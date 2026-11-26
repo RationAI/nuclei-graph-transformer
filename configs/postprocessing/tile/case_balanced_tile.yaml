@@ -1,0 +1,51 @@
+# @package _global_
+
+# Case-balanced tile-level evaluation on the MMCI TL test set (tab:res-tile / tab:res-tile-diff):
+# every tile weighted by 1 / n(patient, class), as the nucleus-level case-balanced run 3f35af1e.
+# postprocessing/tile/case_balanced_tile.py. No training, no inference: the aligned tiles and the
+# patient resamples of the pooled tile-level bootstrap (run e97db5a5, NB-A-64 pooling).
+
+# Experiment 97 and run e97db5a5 live on this server.
+mlflow_tracking_uri: http://mlflow.rationai-mlflow:5000/
+
+source_run: e97db5a51cf4470e8febbf6805938894 # MMCI TL Test: Pixel vs Nuclei Paired Bootstrap
+aligned_artifact: aligned_tiles.parquet
+resamples_artifact: bootstrap_resamples.npz # real patient ids: read, never logged
+replicates_artifact: replicates.npz # pooled AUPRC / AUROC replicates, must be reproduced
+resamples_seed: 20261114
+
+# Real ids -> thesis P1-P10 (ranked by carcinoma nucleus share); used for labels and the preflight.
+patient_label_mapping: ${project_path}/results/mmci_tl_per_patient/patient_label_mapping.csv
+
+pi0: 0.5 # calibrated AUPRC reference prevalence
+
+models:
+  virchow2: {label: "Virchow2 (frozen, linear head)", columns: [virchow2]}
+  vgg16: {label: "VGG-16", columns: [vgg16]}
+  shape: {label: "Nuclei model (Shape + RoVE)", columns: [shape_seed1, shape_seed2, shape_seed3]}
+  positions: {label: "Position only + RoVE", columns: [positions_seed1, positions_seed2, positions_seed3]}
+
+# A - B; the family of the pooled tile-level AUPRC comparisons (e97db5a5). Holm over these five,
+# separately for every metric / weighting.
+comparisons:
+  - [shape, virchow2]
+  - [shape, vgg16]
+  - [positions, virchow2]
+  - [positions, vgg16]
+  - [shape, positions]
+
+ci_level: 0.95
+chunk: 25 # resamples evaluated together
+out_dir: ${project_path}/evaluation/mmci_test/case_balanced_tile
+log_mlflow: true
+recompute: true # false: log the outputs already in out_dir (e.g. after log_mlflow=false)
+
+metadata:
+  experiment_id: "97"
+  run_name: "MMCI TL Test: case-balanced tile-level metrics (1 / n(patient, class))"
+  description: >-
+    Tile level, MMCI TL test (tab:res-tile): VGG-16, Virchow2 (frozen + linear head), the nuclei
+    model pooled into tile ROIs (Shape + RoVE, NB-A-64, mean of three seeds) and Position only +
+    RoVE. Pooled and case-balanced (w = 1 / n(patient, class), as nucleus-level run 3f35af1e)
+    AUPRC, calibrated AUPRC (pi0 = 0.5) and AUROC; the patient resamples of e97db5a5 (seed
+    20261114, B = 2000); paired differences with Holm over the five comparisons of e97db5a5.
