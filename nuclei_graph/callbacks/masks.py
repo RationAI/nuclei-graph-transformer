@@ -5,7 +5,6 @@ from typing import Any
 import mlflow
 import numpy as np
 import pandas as pd
-import pyvips
 import torch
 from einops import rearrange
 from lightning import Callback, LightningModule, Trainer
@@ -13,8 +12,9 @@ from mlflow.tracking import MlflowClient
 from openslide import OpenSlide
 from PIL import Image as PILImage
 from PIL import ImageDraw
-from rationai.masks import slide_resolution, write_big_tiff
+from rationai.masks import slide_resolution
 
+from nuclei_graph.mask_tiff import write_mask_tiff
 from nuclei_graph.nuclei_graph_typing import Batch, Outputs
 
 
@@ -130,9 +130,9 @@ class NucleiPredictionMasksCallback(BaseMasksCallback):
 
         output_path = self._get_output_path(slide_id)
 
-        write_big_tiff(
-            image=pyvips.Image.new_from_array(np.array(mask)),
-            path=output_path,
+        write_mask_tiff(
+            np.array(mask),
+            output_path,
             mpp_x=mask_mpp_x,
             mpp_y=mask_mpp_y,
             tile_width=self.mask_tile_width,
@@ -207,9 +207,9 @@ class AttentionMasksCallback(BaseMasksCallback):
 
         output_path = self._get_output_path(slide_id)
 
-        write_big_tiff(
-            image=pyvips.Image.new_from_array(np.array(mask)),
-            path=output_path,
+        write_mask_tiff(
+            np.array(mask),
+            output_path,
             mpp_x=mask_mpp_x,
             mpp_y=mask_mpp_y,
             tile_width=self.mask_tile_width,

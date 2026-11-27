@@ -21,15 +21,16 @@ from typing import Any
 import hydra
 import numpy as np
 import pandas as pd
-import pyvips
 import ray
 from mlflow.artifacts import download_artifacts
 from omegaconf import DictConfig
 from PIL import Image, ImageDraw
-from rationai.masks import process_items, write_big_tiff
+from rationai.masks import process_items
 from rationai.mlkit import autolog
 from rationai.mlkit.lightning.loggers import MLFlowLogger
 from ratiopath.openslide import OpenSlide
+
+from nuclei_graph.mask_tiff import write_mask_tiff
 
 
 def merge_predictions(
@@ -69,9 +70,9 @@ def process_slide(
         pixel_val = round(row.nuclei_prediction * 255)
         canvas.polygon(xy=row.polygon, outline=pixel_val, fill=pixel_val)
 
-    write_big_tiff(
-        image=pyvips.Image.new_from_array(np.array(mask)),
-        path=output_dir / slide_path.with_suffix(".tiff").name,
+    write_mask_tiff(
+        np.array(mask),
+        output_dir / slide_path.with_suffix(".tiff").name,
         mpp_x=mask_mpp_x,
         mpp_y=mask_mpp_y,
         tile_width=mask_tile_width,
