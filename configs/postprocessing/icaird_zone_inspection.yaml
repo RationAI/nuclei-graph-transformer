@@ -1,0 +1,86 @@
+# @package _global_
+
+# Where does the iCAIRD nucleus model call carcinoma? (postprocessing.icaird_zone_inspection)
+# Shape + RoVE + k-NN (k = 24), seed mean of three seeds, on the 60 re-annotated positive test slides
+# (zones), the 185 negative test slides and the low-grade test slides; distance curve against the
+# PANDA Radboud test set. Stored test predictions; no training. Low grade needs a GPU inference
+# (stage lowgrade_job writes the job; postprocessing/nucleus_inference_at_commit.py runs it).
+
+defaults:
+  - /data/sources/icaird_cervix
+  - _self_
+
+# lowgrade_job: slide table + inference job of the low-grade test slides (needs a GPU to run)
+# zones: per-nucleus zone and signed distance on the positive test slides (cache, no slide ids)
+# analysis: tables, distance curves, figure, heatmap slide selection
+stages: [zones, analysis]
+compute_only: false # true: write the outputs without an MLflow run
+workers: 32
+
+results_dir: ${project_path}/evaluation/icaird_test/results # run b973c17b (tab:res-nucleus iCAIRD)
+test_slides: ${project_path}/evaluation/icaird_test/inference/test_slides.parquet # 245, the mapping run's test table
+reannotation_labels: ${dataset.paths.supervision.reannotation} # annot_label: zone 1 must reproduce it
+# The pathologist's regions: xOpat exports of sensitive exp 187, run 43a04125 (annotations/), local
+# copy checked identical to the MLflow artifacts on 2026-11-27; parsed as the label builder does.
+regions_dir: ${project_path}/evaluation/icaird_test/report/regions_json/annotations
+annotations_dir: ${dataset.paths.annotations} # QuPath GeoJSON (coarse dataset annotation)
+coarse_classes: "(?i)^(high\\s*grade|malignant)$" # = the merged carcinoma mask of the training labels
+tissue_masks: ${dataset.mlflow_uris.masks.tissue}
+inside_fraction: 0.75 # >= 75 % of the 64 polygon vertices inside (rule of the re-annotation labels)
+
+# Test predictions, seed order 1, 2, 3 (as icaird_test_results; slide = row of the sorted test slides)
+test_predictions:
+  - ${project_path}/evaluation/icaird_test/predictions/98f53183f3064eb19f6d121e08445369.parquet
+  - ${project_path}/evaluation/icaird_test/inference/f1778db59b254b658f79d73fe15897ed_test.parquet # seed 2 at epoch 687
+  - ${project_path}/evaluation/icaird_test/predictions/38cb840775cb40c4958fa1896270f399.parquet
+threshold_key: threshold.youden_threshold # dotted path in ${results_dir}/checks.json: seed-mean validation Youden threshold
+resamples: ${results_dir}/bootstrap_resamples_icaird_test.npz # B = 2,000, seed 20261108, stratified
+
+lowgrade:
+  inference_dir: ${project_path}/evaluation/icaird_test/inference
+  mapping_excluded_uri: ${mlflow_project_pc}/8ac7be17811d47ce8a2b607ca934d499/artifacts/icaird_cervix/excluded_slides.csv
+  index_csv: ${dataset.paths.wsi_data.metadata_csv}
+  training_runs: # seed order; local checkpoints of the validation inference (icaird_test_results)
+    - {run: b11255b6544141b2ab5834c07df0bf1c, checkpoint: epoch=411-step=20188}
+    - {run: f1778db59b254b658f79d73fe15897ed, checkpoint: epoch=687-step=33712}
+    - {run: 85397ce971cb4c1a87eeafcea3699ad9, checkpoint: epoch=299-step=14700}
+  checkpoints_dir: ${project_path}/evaluation/icaird_test/checkpoints
+  configs_dir: ${project_path}/evaluation/icaird_test/inference/configs
+  bootstrap_seed: 20261108
+  n_resamples: 2000
+
+radboud:
+  inputs_path: /mnt/public_projects/nuclei_based_wsi_analysis
+  slides_uri: ${mlflow_project_pc}/5b9c6f096026425fa2b04c4e74b7a6f3/artifacts/panda/slides_mapping_test.parquet
+  predictions_dir: ${project_path}/evaluation/radboud_test/predictions
+  eval_runs: [a5ee0cd9d08f4e3e92e5e55d71a1d9a7, 98fc505c09ed41348e5b5b200afd465c, 777fb4134250483bab02ba57ce484ea4] # shape k-NN + RoVE
+  # focus_size_analysis_radboud geometry: signed distance (+ inside) to the G3-5 label mask after a
+  # 50 um closing (gland masks -> foci), stride 4 x 0.4862 um
+  geometry_dir: ${project_path}/evaluation/radboud_test/focus_geometry/nuclei
+  sd_column: sd_50
+  resamples: ${radboud.inputs_path}/evaluation/radboud_test/q2_sources_bootstrap/bootstrap_resamples_radboud_test.npz
+
+distance:
+  bin_um: 25
+  max_um: 1000
+  score_bins: 2000 # grid of the bootstrap medians (resolution 0.0005)
+  min_slides: 5 # bins with fewer slides are not drawn
+ci_level: 0.95
+
+heatmaps: # slides of the report_fast page
+  n_follow: 1
+  n_spread: 3
+  min_zone1: 0.9 # the model finds the pathologist's regions
+  min_zone3_nuclei: 20000 # enough tissue outside the coarse annotation to judge spread
+
+parent_run_id: b973c17b033140f687f8bd93fe22aed6 # iCAIRD test results
+out_dir: ${project_path}/evaluation/icaird_test/zone_inspection
+repo_figures_dir: figures
+
+metadata:
+  run_name: "iCAIRD zone inspection: where the nucleus model calls carcinoma (shape + RoVE, seed mean)"
+  hyperparams:
+    inside_fraction: ${inside_fraction}
+    resamples: ${resamples}
+    radboud_sd: ${radboud.sd_column}
+    bin_um: ${distance.bin_um}

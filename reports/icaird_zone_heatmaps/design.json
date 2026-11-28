@@ -1,0 +1,103 @@
+{
+ "params": {
+  "sessionName": "icaird-zone-heatmaps",
+  "bypassCookies": true,
+  "theme": "auto"
+ },
+ "data": [
+  {
+   "dataID": "data/Public/Public/cervix/iCAIRD/slides/SLIDE.tiff",
+   "protocol": "wsi_service"
+  },
+  {
+   "dataID": "public_mlflow/37/RUN/artifacts/heatmaps/prediction/NAME.tiff",
+   "protocol": "wsi_service",
+   "options": {
+    "format": "png"
+   }
+  },
+  {
+   "dataID": "public_mlflow/37/RUN/artifacts/heatmaps/coarse/NAME.tiff",
+   "protocol": "wsi_service",
+   "options": {
+    "format": "png"
+   }
+  },
+  {
+   "dataID": "public_mlflow/37/RUN/artifacts/heatmaps/regions/NAME.tiff",
+   "protocol": "wsi_service",
+   "options": {
+    "format": "png"
+   }
+  }
+ ],
+ "background": [
+  {
+   "id": "bg0",
+   "name": "iCAIRD slide",
+   "dataReference": 0,
+   "visualizationIndex": 0,
+   "lossless": false
+  }
+ ],
+ "visualizations": [
+  {
+   "name": "iCAIRD slide",
+   "order": [
+    "prediction",
+    "coarse",
+    "regions"
+   ],
+   "shaders": {
+    "prediction": {
+     "type": "heatmap",
+     "name": "Predicted carcinoma probability (shape + RoVE, seed mean)",
+     "visible": 1,
+     "fixed": false,
+     "params": {
+      "color": "#ff1744",
+      "threshold": 1,
+      "inverse": false,
+      "opacity": 0.8
+     },
+     "dataReferences": [
+      1
+     ]
+    },
+    "coarse": {
+     "type": "edge",
+     "name": "Coarse dataset annotation (high grade / malignant)",
+     "visible": 1,
+     "fixed": false,
+     "params": {
+      "inner_color": "#2962ff",
+      "outer_color": "#2962ff",
+      "threshold": 50,
+      "opacity": 1.0
+     },
+     "dataReferences": [
+      2
+     ]
+    },
+    "regions": {
+     "type": "edge",
+     "name": "Pathologist's regions (test labels)",
+     "visible": 1,
+     "fixed": false,
+     "params": {
+      "inner_color": "#00c853",
+      "outer_color": "#00c853",
+      "threshold": 50,
+      "opacity": 1.0
+     },
+     "dataReferences": [
+      3
+     ]
+    }
+   }
+  }
+ ],
+ "plugins": {
+  "slide-info": {}
+ }
+}
