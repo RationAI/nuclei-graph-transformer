@@ -13,6 +13,7 @@ defaults:
 # lowgrade_job: slide table + inference job of the low-grade test slides (needs a GPU to run)
 # zones: per-nucleus zone and signed distance on the positive test slides (cache, no slide ids)
 # analysis: tables, distance curves, figure, heatmap slide selection
+# followup (alone): second threshold + lesion extent vs detection, appended to the zone-inspection run
 stages: [zones, analysis]
 compute_only: false # true: write the outputs without an MLflow run
 workers: 32
@@ -35,6 +36,25 @@ test_predictions:
   - ${project_path}/evaluation/icaird_test/predictions/38cb840775cb40c4958fa1896270f399.parquet
 threshold_key: threshold.youden_threshold # dotted path in ${results_dir}/checks.json: seed-mean validation Youden threshold
 resamples: ${results_dir}/bootstrap_resamples_icaird_test.npz # B = 2,000, seed 20261108, stratified
+
+# Validation set of the operating points (as icaird_test_results, run b973c17b): seed-mean predictions
+# of the three shape checkpoints, training supervision (annotation_sparse) as labels.
+validation:
+  metadata_uri: ${dataset.mlflow_uris.metadata.valid}
+  supervision_dir: ${dataset.paths.supervision.annotation}
+  label_column: annot_label
+  inference_dir: ${project_path}/evaluation/icaird_test/inference
+  valid_training_runs: # seed order
+    - b11255b6544141b2ab5834c07df0bf1c
+    - f1778db59b254b658f79d73fe15897ed
+    - 85397ce971cb4c1a87eeafcea3699ad9
+  valid_parts: [main, big0, big1, big2, big3]
+  negative_quantile: 0.95 # t2 = this quantile of the scores of all validation negative-slide nuclei
+
+followup:
+  run_id: null # null: run_id.txt of out_dir (the zone-inspection run, 11869f06)
+  bootstrap_seed: 20261108 # fresh within-subcategory resamples for the Spearman CIs
+  n_resamples: 2000
 
 lowgrade:
   inference_dir: ${project_path}/evaluation/icaird_test/inference

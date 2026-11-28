@@ -30,7 +30,14 @@ score grid. Radboud reference: the same model type (shape k-NN + RoVE, seed mean
 around the carcinoma regions of the PANDA gland masks (G3–5 after a 50 µm closing; signed distances
 of focus_size_analysis_radboud).
 
+Follow-up (stages=[followup], appended to the zone-inspection run under followup/): the validation
+Youden threshold recomputed; a second threshold t2 = 95th percentile of the validation negative-slide
+nuclei, with the zone shares at both thresholds; per positive slide the lesion extent (nuclei in the
+coarse annotation, their share of the slide) against zone-1 detection, Spearman ρ with slide-bootstrap
+CIs (all 60 and per subcategory), figure figures/icaird_extent_detection.{pdf,png}.
+
 Usage: uv run -m postprocessing.icaird_zone_inspection [stages=[lowgrade_job]] [compute_only=true]
+       uv run -m postprocessing.icaird_zone_inspection "stages=[followup]"
 """
 
 import hashlib
@@ -440,36 +447,52 @@ def summary_of_shares(d: pd.DataFrame, weights: NDArray, level: float, group: st
             "slides_gt_5pct": int((s > 0.05).sum()), "slides_gt_20pct": int((s > 0.2).sum())}
 
 
-def analysis(config: DictConfig, slides: pd.DataFrame, zone_checks: pd.DataFrame) -> dict:
-    out = Path(config.out_dir)
-    level = float(config.ci_level)
+def youden_t(config: DictConfig) -> float:
     node = json.loads((Path(config.results_dir) / "checks.json").read_text())
     for part in config.threshold_key.split("."):
         node = node[part]
-    t = float(node)
-    slide, key, p = seed_mean([pd.read_parquet(f) for f in config.test_predictions])
-    n_slides = len(slides)
-    pos_rows = np.flatnonzero(slides["is_carcinoma"].to_numpy())
+    return float(node)
 
-    # zone per nucleus: positive slides from the cache, negative slides = 4 (N)
-    zone = np.full(len(p), 4, np.int8)
+
+def load_test(config: DictConfig, slides: pd.DataFrame) -> dict[str, NDArray]:
+    """Seed-mean test predictions with zone, signed distance and in_coarse per nucleus."""
+    out = Path(config.out_dir)
+    slide, key, p = seed_mean([pd.read_parquet(f) for f in config.test_predictions])
+    zone = np.full(len(p), 4, np.int8)  # negative slides = 4 (N)
     sd = np.full(len(p), np.nan)
-    bounds = np.searchsorted(slide, np.arange(n_slides + 1))
-    for s in pos_rows:
+    in_coarse = np.zeros(len(p), bool)
+    bounds = np.searchsorted(slide, np.arange(len(slides) + 1))
+    for s in np.flatnonzero(slides["is_carcinoma"].to_numpy()):
         c = pd.read_parquet(out / "cache" / "zones" / f"{s}.parquet")
         lo, hi = bounds[s], bounds[s + 1]
         assert np.array_equal(np.sort(c["key"].to_numpy()), key[lo:hi]), f"row {s}: keys != predictions"
         c = c.sort_values("key")
         zone[lo:hi] = c["zone"].to_numpy()
         sd[lo:hi] = c["sd_um"].to_numpy()
-    use = zone != EXCLUDED
-    called = p >= t
+        in_coarse[lo:hi] = c["in_coarse"].to_numpy()
+    return {"slide": slide, "key": key, "p": p, "zone": zone, "sd": sd, "in_coarse": in_coarse}
 
-    # counts per slide and zone (slides × 4)
+
+def zone_counts(slide: NDArray, zone: NDArray, called: NDArray, n_slides: int) -> tuple[NDArray, NDArray]:
+    """(n, k): nuclei and nuclei called per slide and zone (slides × 4; excluded nuclei left out)."""
+    use = zone != EXCLUDED
     n = np.zeros((n_slides, 4))
     k = np.zeros((n_slides, 4))
     np.add.at(n, (slide[use], zone[use] - 1), 1)
     np.add.at(k, (slide[use], zone[use] - 1), called[use])
+    return n, k
+
+
+def analysis(config: DictConfig, slides: pd.DataFrame, zone_checks: pd.DataFrame) -> dict:
+    out = Path(config.out_dir)
+    level = float(config.ci_level)
+    t = youden_t(config)
+    test = load_test(config, slides)
+    slide, p, zone, sd = test["slide"], test["p"], test["zone"], test["sd"]
+    n_slides = len(slides)
+    pos_rows = np.flatnonzero(slides["is_carcinoma"].to_numpy())
+    use = zone != EXCLUDED
+    n, k = zone_counts(slide, zone, p >= t, n_slides)
     weights = np.load(config.resamples)["multiplicities"].astype(np.float64)
     assert weights.shape[1] == n_slides
 
@@ -700,6 +723,306 @@ def markdown(config, dist, shares, summary, per, curve, chosen, counts) -> str:
 
 
 # --------------------------------------------------------------------------
+# Stage followup (appended to the zone-inspection run)
+# --------------------------------------------------------------------------
+
+
+def validation_thresholds(config: DictConfig) -> dict:
+    """Recompute the validation Youden threshold and the negative-slide quantile threshold.
+
+    Validation set, labels and seed mean as icaird_test_results (run b973c17b): the 392 validation
+    slides, the training supervision (label-1 nuclei of positive slides = inside the coarse dataset
+    annotation; label-0 nuclei of positive slides ignored; every nucleus of a negative slide = 0),
+    the mean p of the three shape checkpoints. t2 = the `quantile` of the scores of all nuclei of
+    the validation negative slides (pooled over nuclei).
+    """
+    from postprocessing.icaird_test_results import sparse_labels, valid_predictions
+    from postprocessing.patient_score_quantiles_mmci import youden_threshold
+
+    v = config.validation
+    vslides = pd.read_parquet(download_artifacts(v.metadata_uri)).sort_values("slide_id", ignore_index=True)
+    frames = valid_predictions(v, vslides)
+    ref = frames[0][["slide", "key"]]
+    vy, _ = sparse_labels(vslides, ref, Path(v.supervision_dir), v.label_column)
+    _, _, vp = seed_mean(frames)
+    del frames
+    keep = vy >= 0
+    t, j = youden_threshold(vy[keep], vp[keep])
+    neg = vy == 0
+    assert (neg == ~vslides["is_carcinoma"].to_numpy()[ref["slide"].to_numpy()]).all()
+    t2 = float(np.quantile(vp[neg], float(v.negative_quantile)))
+    pos = vy == 1
+    stored = json.loads((Path(config.results_dir) / "checks.json").read_text())["threshold"]
+    info = {
+        "youden_recomputed": t,
+        "youden_stored": stored["youden_threshold"],
+        "youden_J": j,
+        "negative_quantile": float(v.negative_quantile),
+        "negative_quantile_threshold": t2,
+        "validation_slides": len(vslides),
+        "validation_positive_slides": int(vslides["is_carcinoma"].sum()),
+        "validation_negative_slides": int((~vslides["is_carcinoma"]).sum()),
+        "validation_negative_nuclei": int(neg.sum()),
+        "validation_positive_nuclei": int(pos.sum()),
+        "validation_ignored_nuclei": int((~keep).sum()),
+        "validation_recall_youden": float((vp[pos] >= t).mean()),
+        "validation_FPR_youden": float((vp[neg] >= t).mean()),
+        "validation_recall_t2": float((vp[pos] >= t2).mean()),
+        "validation_FPR_t2": float((vp[neg] >= t2).mean()),
+    }
+    assert t == info["youden_stored"], "recomputed Youden threshold != b973c17b"
+    assert info["validation_positive_nuclei"] == stored["validation_positive_nuclei"]
+    return info
+
+
+def spearman_ci(x: NDArray, v: NDArray, weights: NDArray, level: float) -> dict:
+    """Spearman rho of (x, v) and its slide-bootstrap percentile CI (weights: resamples × slides)."""
+    from postprocessing.icaird_test_results import spearman
+
+    def rho(a: NDArray, b: NDArray) -> float:
+        return np.nan if np.ptp(a) == 0 or np.ptp(b) == 0 else spearman(a, b)
+
+    w = weights.astype(np.int64)
+    reps = np.array([rho(np.repeat(x, r), np.repeat(v, r)) for r in w])
+    reps = reps[np.isfinite(reps)]
+    a = (1 - level) / 2 * 100
+    lo, hi = np.percentile(reps, [a, 100 - a]) if len(reps) else (np.nan, np.nan)
+    return {"slides": len(x), "rho": rho(x, v), "ci_lo": float(lo), "ci_hi": float(hi),
+            "valid_resamples": len(reps)}
+
+
+EXTENTS = {"coarse_nuclei": "nuclei in the coarse annotation", "coarse_share": "their share of the slide"}
+DETECTIONS = {"share_z1_t": "zone 1 called (t)", "share_z1_t2": "zone 1 called (t2)", "median_z1": "zone 1 median"}
+
+
+def followup(config: DictConfig) -> dict:
+    out = Path(config.out_dir)
+    fdir = out / "followup"
+    fdir.mkdir(exist_ok=True)
+    level = float(config.ci_level)
+    slides = test_slides(config)
+    n_slides = len(slides)
+    pos_rows = np.flatnonzero(slides["is_carcinoma"].to_numpy())
+    neg = ~slides["is_carcinoma"].to_numpy()
+    t = youden_t(config)
+    cache = fdir / "validation_thresholds.json"
+    if not cache.exists():
+        cache.write_text(json.dumps(validation_thresholds(config), indent=1))
+    vt = json.loads(cache.read_text())
+    t2 = vt["negative_quantile_threshold"]
+
+    test = load_test(config, slides)
+    slide, p, zone = test["slide"], test["p"], test["zone"]
+    weights = np.load(config.resamples)["multiplicities"].astype(np.float64)
+    n, k = zone_counts(slide, zone, p >= t, n_slides)
+    _, k2 = zone_counts(slide, zone, p >= t2, n_slides)
+    sub = slides["subcategory"].to_numpy()
+    groups = {"All positive slides": slides["is_carcinoma"].to_numpy()}
+    groups |= {label: sub == code for code, label in SUBTYPES.items()}
+
+    # second threshold: share per zone, next to t
+    tables = []
+    for kk in (k, k2):
+        tables.append(pd.concat(
+            [share_table(groups, (1, 2, 3), kk, n, weights, level),
+             share_table({"Negative slides": neg}, (4,), kk, n, weights, level)], ignore_index=True))
+    both = tables[0].merge(tables[1], on=["group", "zone", "slides", "nuclei"], suffixes=("_t", "_t2"))
+    both.to_csv(fdir / "positive_share_two_thresholds.csv", index=False)
+
+    # lesion extent vs detection, per positive slide
+    total = np.bincount(slide, minlength=n_slides)
+    coarse = np.bincount(slide, weights=test["in_coarse"], minlength=n_slides)
+    z1 = zone == 1
+    med = np.full(n_slides, np.nan)
+    bounds = np.searchsorted(slide, np.arange(n_slides + 1))
+    for s in pos_rows:
+        ps, zs = p[bounds[s] : bounds[s + 1]], z1[bounds[s] : bounds[s + 1]]
+        med[s] = np.median(ps[zs])
+    per = pd.DataFrame({
+        "name": slides["name"].to_numpy()[pos_rows],
+        "subcategory": slides["subcategory"].map(SUBTYPES).to_numpy()[pos_rows],
+        "nuclei": total[pos_rows],
+        "coarse_nuclei": coarse[pos_rows].astype(int),
+        "coarse_share": coarse[pos_rows] / total[pos_rows],
+        "nuclei_z1": n[pos_rows, 0].astype(int),
+        "share_z1_t": k[pos_rows, 0] / n[pos_rows, 0],
+        "share_z1_t2": k2[pos_rows, 0] / n[pos_rows, 0],
+        "median_z1": med[pos_rows],
+    })
+    assert (per["nuclei_z1"] > 0).all()
+
+    # Spearman: all 60 with the positive stratum of the shared resamples; within a subcategory
+    # (10 slides) fresh resamples of its slides (same seed)
+    rng = np.random.default_rng(int(config.followup.bootstrap_seed))
+    b = int(config.followup.n_resamples)
+    rows = []
+    for gname in groups:
+        if gname == "All positive slides":
+            m, w = np.ones(len(per), bool), weights[:, pos_rows]
+        else:
+            m = (per["subcategory"] == gname).to_numpy()
+            draws = rng.integers(0, m.sum(), size=(b, m.sum()))
+            w = np.stack([np.bincount(d, minlength=m.sum()) for d in draws])
+        for e in EXTENTS:
+            for d in DETECTIONS:
+                r = spearman_ci(per.loc[m, e].to_numpy(float), per.loc[m, d].to_numpy(float), w, level)
+                rows.append({"group": gname, "extent": e, "detection": d} | r)
+    rho = pd.DataFrame(rows)
+    order = {label: i for i, label in enumerate(SUBTYPES.values())}
+    per["_o"] = per["subcategory"].map(order)
+    per["_i"] = per["name"].str.split("#").str[1].astype(int)
+    per = per.sort_values(["_o", "_i"]).drop(columns=["_o", "_i"]).reset_index(drop=True)
+    per.to_csv(fdir / "extent_detection.csv", index=False)
+    rho.to_csv(fdir / "extent_detection_spearman.csv", index=False)
+
+    from visualization.icaird_extent_detection_figure import save_extent_figure
+
+    for dd in [fdir / "figures"] + ([REPO / config.repo_figures_dir] if config.get("repo_figures_dir") else []):
+        save_extent_figure(per, t, dd)
+    (fdir / "report_followup.md").write_text(followup_markdown(vt, t, both, per, rho))
+    return {"t": t, "t2": t2, "validation": vt, "shares": both, "rho": rho}
+
+
+def ci_cell(a: float, lo: float, hi: float, fmt=pct) -> str:
+    return "–" if not np.isfinite(a) else f"{fmt(a)} [{fmt(lo)}, {fmt(hi)}]"
+
+
+def rho_fmt(v: float) -> str:
+    return "–" if not np.isfinite(v) else f"{v:+.2f}"
+
+
+def followup_markdown(vt: dict, t: float, both: pd.DataFrame, per: pd.DataFrame, rho: pd.DataFrame) -> str:
+    t2 = vt["negative_quantile_threshold"]
+    q = 100 * vt["negative_quantile"]
+    lines = [
+        "# iCAIRD zone inspection, follow-up: thresholds, lesion extent vs detection",
+        "",
+        "## Operating points",
+        "",
+        f"- **t = {t:.4f} (validation Youden).** Youden J = TPR − FPR maximised over the distinct scores "
+        "(highest t on ties) of the seed-mean probability (three shape + RoVE checkpoints) on the "
+        f"labelled nuclei of the {vt['validation_slides']} validation slides "
+        f"({vt['validation_positive_slides']} positive, {vt['validation_negative_slides']} negative). "
+        "Labels are the training supervision, not the pathologist's re-annotation: label 1 = nuclei of "
+        "positive slides inside the coarse dataset annotation "
+        f"({vt['validation_positive_nuclei']:,}); label 0 = every nucleus of a negative slide "
+        f"({vt['validation_negative_nuclei']:,}); the other nuclei of positive slides are ignored "
+        f"({vt['validation_ignored_nuclei']:,}). J = {vt['youden_J']:.3f}; validation recall "
+        f"{100 * vt['validation_recall_youden']:.1f} %, FPR {100 * vt['validation_FPR_youden']:.2f} %. "
+        "Recomputed here from the validation predictions: identical to the stored value of b973c17b.",
+        f"- **t2 = {t2:.4f}**: the {q:.0f}th percentile of the seed-mean scores of all "
+        f"{vt['validation_negative_nuclei']:,} nuclei of the {vt['validation_negative_slides']} validation "
+        f"negative slides (pooled over nuclei). Validation FPR {100 * vt['validation_FPR_t2']:.2f} %, "
+        f"recall {100 * vt['validation_recall_t2']:.1f} %. t2 < t: the Youden point already has a "
+        "validation FPR below 5 %.",
+        "",
+        "## Share of nuclei called carcinoma at both thresholds (%, 95 % slide-bootstrap CI)",
+        "",
+    ]
+    s = both.copy()
+    s["nuclei"] = s["nuclei"].map(lambda v: f"{v:,}")
+    s[f"t = {t:.3f}"] = [ci_cell(a, b, c) for a, b, c in zip(s["share_t"], s["ci_lo_t"], s["ci_hi_t"], strict=True)]
+    s[f"t2 = {t2:.3f}"] = [ci_cell(a, b, c) for a, b, c in zip(s["share_t2"], s["ci_lo_t2"], s["ci_hi_t2"], strict=True)]
+    lines += [md_table(s[["group", "zone", "slides", "nuclei", f"t = {t:.3f}", f"t2 = {t2:.3f}"]]), "",
+              "Same resamples as the main tables (b973c17b, B = 2,000, stratified positive / negative).", ""]
+
+    lines += [
+        "## Lesion extent vs detection (60 re-annotated slides)",
+        "",
+        "Extent: nuclei inside the coarse annotation (≥ 75 % of the vertices) and their share of the "
+        "slide's nuclei. Detection: share of zone-1 nuclei called carcinoma at t and t2, median "
+        "zone-1 score. Spearman ρ with a 95 % slide-bootstrap CI: all 60 slides with the positive "
+        "stratum of the shared resamples; within a subcategory (10 slides) 2,000 fresh resamples of its "
+        "slides. No tests. – = undefined (a variable is constant, e.g. every SCC slide has 100 % of "
+        "zone 1 called); `valid` = resamples where ρ is defined.",
+        "",
+    ]
+    hit, miss = per["share_z1_t"] >= 0.99, per["share_z1_t"] <= 0.01
+    missed = per[miss]
+    lines += [
+        f"Zone-1 detection at t is mostly all-or-nothing: {int(hit.sum())} slides ≥ 99 %, "
+        f"{int(miss.sum())} ≤ 1 %, {int((~hit & ~miss).sum())} in between, so within a subcategory ρ "
+        "mostly reflects where the one or two missed slides fall in the extent ranking. Missed slides "
+        "(≤ 1 %): " + ", ".join(f"{r.name} ({r.coarse_nuclei:,} nuclei, {pct(r.coarse_share)} %)"
+                                for r in missed.itertuples()) + ".",
+        "",
+    ]
+    for e, elabel in EXTENTS.items():
+        r = rho[rho["extent"] == e]
+        rows = []
+        for g, d in r.groupby("group", sort=False):
+            row = {"group": g, "slides": int(d["slides"].iloc[0])}
+            for dname, dlabel in DETECTIONS.items():
+                x = d[d["detection"] == dname].iloc[0]
+                row[dlabel.replace("(t)", f"(t = {t:.3f})").replace("(t2)", f"(t2 = {t2:.3f})")] = (
+                    ci_cell(x["rho"], x["ci_lo"], x["ci_hi"], rho_fmt) + f" ({x['valid_resamples']})"
+                )
+            rows.append(row)
+        lines += [f"### ρ with the extent = {elabel} (valid resamples in brackets)", "", md_table(pd.DataFrame(rows)), ""]
+
+    p_ = per.copy()
+    p_["coarse_nuclei"] = p_["coarse_nuclei"].map(lambda v: f"{v:,}")
+    p_["nuclei_z1"] = p_["nuclei_z1"].map(lambda v: f"{v:,}")
+    p_["coarse_share"] = p_["coarse_share"].map(pct)
+    for c in ("share_z1_t", "share_z1_t2"):
+        p_[c] = p_[c].map(pct)
+    p_["median_z1"] = p_["median_z1"].map(f3)
+    p_ = p_.rename(columns={"coarse_nuclei": "coarse nuclei", "coarse_share": "coarse share (%)",
+                            "nuclei_z1": "zone-1 nuclei", "share_z1_t": "zone 1 called at t (%)",
+                            "share_z1_t2": "zone 1 called at t2 (%)", "median_z1": "zone-1 median"})
+    lines += ["## Per slide", "",
+              "Figure: figures/icaird_extent_detection.pdf (extent on a log axis vs zone-1 share called at t).", "",
+              md_table(p_.drop(columns=["subcategory", "nuclei"])), ""]
+    return "\n".join(lines)
+
+
+def followup_note(res: dict) -> str:
+    s = res["shares"]
+    s = s[s["group"].isin(["All positive slides", "Negative slides"])]
+    share = "; ".join(
+        f"zone {r.zone.split(':')[0]} {100 * r.share_t2:.1f} %" for r in s.itertuples()
+    )
+    r = res["rho"]
+    r = r[(r["group"] == "All positive slides") & (r["extent"] == "coarse_nuclei") & (r["detection"] == "share_z1_t")].iloc[0]
+    return (
+        f"\n\nFollow-up (followup/): t = {res['t']:.3f} = validation Youden on the training supervision "
+        f"(recomputed, identical). Second threshold t2 = {res['t2']:.3f} = 95th percentile of the "
+        f"validation negative-slide nuclei; share called at t2: {share}. Lesion extent vs detection: "
+        f"Spearman rho (coarse-annotation nuclei vs zone-1 share called at t, 60 slides) = {r.rho:+.2f} "
+        f"[{r.ci_lo:+.2f}, {r.ci_hi:+.2f}]; per subcategory in followup/report_followup.md."
+    )
+
+
+def append_followup(config: DictConfig) -> None:
+    """Run the follow-up and log it to the existing zone-inspection run (followup/)."""
+    from mlflow.tracking import MlflowClient
+
+    out = Path(config.out_dir)
+    run_id = config.followup.run_id or (out / "run_id.txt").read_text().strip()
+    res = followup(config)
+    client = MlflowClient()
+    run = client.get_run(run_id)
+    fdir = out / "followup"
+    for name in ("validation_thresholds.json", "positive_share_two_thresholds.csv", "extent_detection.csv",
+                 "extent_detection_spearman.csv", "report_followup.md"):
+        client.log_artifact(run_id, str(fdir / name), "followup")
+    for ext in ("pdf", "png"):
+        client.log_artifact(run_id, str(fdir / "figures" / f"icaird_extent_detection.{ext}"), "followup/figures")
+    for source in (*SOURCES, "visualization/icaird_extent_detection_figure.py"):
+        client.log_artifact(run_id, str(REPO / source), "followup/code")
+    client.set_tag(run_id, "code_commit_followup", code_commit())
+    client.log_metric(run_id, "threshold_negative_p95", res["t2"])
+    for r in res["shares"].itertuples():
+        if r.group in ("All positive slides", "Negative slides"):
+            client.log_metric(run_id, f"share_called_t2/zone_{r.zone.split(':')[0]}", r.share_t2)
+    note = run.data.tags.get("mlflow.note.content", "")
+    marker = "\n\nFollow-up (followup/)"
+    note = note.split(marker)[0] + followup_note(res)
+    client.set_tag(run_id, "mlflow.note.content", note)
+    print("appended follow-up to run", run_id)
+
+
+# --------------------------------------------------------------------------
 
 
 def compute(config: DictConfig) -> dict:
@@ -765,7 +1088,9 @@ def logged(config: DictConfig, logger: MLFlowLogger) -> None:
 @with_cli_args(["+postprocessing=icaird_zone_inspection"])
 @hydra.main(config_path="../configs", config_name="postprocessing", version_base=None)
 def main(config: DictConfig) -> None:
-    if config.compute_only or "analysis" not in config.stages:
+    if list(config.stages) == ["followup"]:
+        followup(config) if config.compute_only else append_followup(config)
+    elif config.compute_only or "analysis" not in config.stages:
         compute(config)
     else:
         logged(config)
