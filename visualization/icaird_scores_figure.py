@@ -14,6 +14,7 @@ Usage: uv run -m visualization.icaird_scores_figure [--results-dir DIR] [--out-d
 """
 
 import argparse
+from itertools import pairwise
 from pathlib import Path
 
 import matplotlib
@@ -38,12 +39,15 @@ from visualization.thesis_results_figures import (
 
 RESULTS_DIR = Path("/mnt/projects/nuclei_based_wsi_analysis/evaluation/icaird_test/zone_inspection/followup")
 STEM = "icaird_scores"
-RED, GREY = "#B03A3A", "#8C8C8C"
-BOX_W = 0.42
+RED, GREY = "#B03A2E", "#9A9A9A"  # as res_patient_scores
+BOX_W = 0.28  # data units, as res_patient_scores (groups 1 apart)
 P_TICKS = (0.001, 0.01, 0.1, 0.5, 0.9, 0.99, 0.999)
 FIG_H_IN = 2.7
-# display names; tick labels are top-aligned, so one-line names get a blank first line (counts stay level)
-NAMES = {"Adenocarcinoma": "adeno-\ncarcinoma", "Other": "\nother"}
+TICK_SIZE = FONT_SIZE - 1  # x labels of both panels; at 8 pt the bin labels of (b) do not fit side by side
+NAMES = {"Adenocarcinoma": "Adenocarc."}
+LABEL_PT = (8.5, 17.0)  # baselines of the name and the slide count, points below the x axis (both panels)
+XLABEL_PAD = 17.0
+MIN_GAP_PT = 2.0  # asserted horizontal gap between neighbouring x labels
 
 
 def logit(p: np.ndarray | float) -> np.ndarray:
@@ -58,10 +62,31 @@ def kilo(v: float) -> str:
 def extent_label(key: str) -> str:
     lo, hi = (float(v) for v in key.split("-"))
     if lo == 0:
-        return f"$<${kilo(hi)}"
+        return f"$<${kilo(hi)}"  # the glyph brings its own space
     if not np.isfinite(hi):
         return f"$\\geq${kilo(lo)}"
-    return f"{kilo(lo)}-{kilo(hi)}"
+    return f"{kilo(lo)} to {kilo(hi)}"
+
+
+def tick_labels(ax: plt.Axes, xs: list[float], names: list[str], counts: list[int]) -> None:
+    """Two lines per tick (name, number of slides) on fixed baselines, so both panels line up."""
+    ax.set_xticks(xs, [""] * len(xs))
+    for x, name, n in zip(xs, names, counts, strict=True):
+        for text, dy in ((NAMES.get(name, name), LABEL_PT[0]), (str(n), LABEL_PT[1])):
+            ax.annotate(text, (x, 0), xycoords=ax.get_xaxis_transform(), xytext=(0, -dy), gid="xlabel",
+                        textcoords="offset points", ha="center", va="baseline", fontsize=TICK_SIZE,
+                        annotation_clip=False)
+
+
+def assert_no_overlap(fig: plt.Figure) -> None:
+    fig.canvas.draw()
+    r = fig.canvas.get_renderer()
+    boxes = sorted((t.get_window_extent(r) for ax in fig.axes for t in ax.texts if t.get_gid() == "xlabel"),
+                   key=lambda b: (round(b.y0), b.x0))
+    gap = MIN_GAP_PT * fig.dpi / 72
+    for b0, b1 in pairwise(boxes):
+        if round(b0.y0) == round(b1.y0):
+            assert b1.x0 - b0.x1 >= gap, f"x labels overlap: {b0} {b1}"
 
 
 def draw_box(ax: plt.Axes, x: float, r: pd.Series, color: str) -> None:
@@ -77,7 +102,7 @@ def style(ax: plt.Axes, xlabel: str) -> None:
     ax.set_ylim(logit(0.0006), logit(0.9997))
     ax.set_yticks(logit(np.array(P_TICKS)), [f"{p:g}" for p in P_TICKS])
     ax.grid(axis="y", color=GRID, linewidth=0.6)
-    ax.set_xlabel(xlabel)
+    ax.set_xlabel(xlabel, labelpad=XLABEL_PAD)
     clean_spines(ax)
 
 
@@ -90,25 +115,22 @@ def scores_figure(boxes: pd.DataFrame) -> plt.Figure:
 
     with plt.rc_context(RC):
         fig, (ax_a, ax_b) = plt.subplots(
-            1, 2, figsize=(TEXT_W_IN, FIG_H_IN), sharey=True, gridspec_kw={"width_ratios": [6.2, 5.6]}
+            1, 2, figsize=(TEXT_W_IN, FIG_H_IN), sharey=True, gridspec_kw={"width_ratios": [5.0, 6.0]}
         )
         for i, r in a.iterrows():
             draw_box(ax_a, i, r, RED)
-        ax_a.set_xticks(range(len(a)), [f"{NAMES.get(g, chr(10) + g)}\n{n}" for g, n in zip(a["group"], a["slides"], strict=True)])
-        ax_a.set_xlim(-0.6, len(a) - 0.4)
+        tick_labels(ax_a, list(range(len(a))), list(a["group"]), [int(n) for n in a["slides"]])
+        ax_a.set_xlim(-0.5, len(a) - 0.5)
         style(ax_a, "subcategory (number of slides)")
 
         for i, r in b.iterrows():
             draw_box(ax_b, i, r, RED)
-        xn = len(b) + 0.3
+        xn = len(b) + 0.2
         draw_box(ax_b, xn, neg, GREY)
-        ax_b.axvline(len(b) - 0.35, color=INK, linewidth=0.6, linestyle=(0, (1, 2)))
-        ax_b.set_xticks(
-            [*range(len(b)), xn],
-            [*(f"\n{extent_label(g)}\n{n}" for g, n in zip(b["group"], b["slides"], strict=True)),
-             f"\nnegative slides\n{int(neg['slides'])}"],  # three lines as in (a): x labels level
-        )
-        ax_b.set_xlim(-0.6, xn + 0.75)
+        ax_b.axvline(len(b) - 0.4, color=INK, linewidth=0.6, linestyle=(0, (1, 2)))
+        tick_labels(ax_b, [*range(len(b)), xn], [*map(extent_label, b["group"]), "negative slides"],
+                    [*(int(n) for n in b["slides"]), int(neg["slides"])])
+        ax_b.set_xlim(-0.5, xn + 0.5)
         style(ax_b, "nuclei in the coarse annotation (number of slides)")
 
         ax_a.set_ylabel("Predicted probability")
@@ -121,6 +143,7 @@ def scores_figure(boxes: pd.DataFrame) -> plt.Figure:
         fig.legend(handles=handles, loc="upper center", ncol=2, frameon=False, fontsize=FONT_SIZE - 0.5,
                    bbox_to_anchor=(0.5, 1.0), handlelength=1.6, columnspacing=1.6)
         fig.tight_layout(rect=(0, 0, 1, 0.93), w_pad=1.2)
+        assert_no_overlap(fig)
     return fig
 
 
