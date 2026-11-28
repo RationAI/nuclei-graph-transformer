@@ -878,7 +878,7 @@ def followup(config: DictConfig) -> dict:
     from visualization.icaird_extent_detection_figure import save_extent_figure
 
     for dd in [fdir / "figures"] + ([REPO / config.repo_figures_dir] if config.get("repo_figures_dir") else []):
-        save_extent_figure(per, t, dd)
+        save_extent_figure(per, dd)
     (fdir / "report_followup.md").write_text(followup_markdown(vt, t, both, per, rho))
     return {"t": t, "t2": t2, "validation": vt, "shares": both, "rho": rho}
 
@@ -971,7 +971,8 @@ def followup_markdown(vt: dict, t: float, both: pd.DataFrame, per: pd.DataFrame,
                             "nuclei_z1": "zone-1 nuclei", "share_z1_t": "zone 1 called at t (%)",
                             "share_z1_t2": "zone 1 called at t2 (%)", "median_z1": "zone-1 median"})
     lines += ["## Per slide", "",
-              "Figure: figures/icaird_extent_detection.pdf (extent on a log axis vs zone-1 share called at t).", "",
+              "Figure: figures/icaird_extent_detection.pdf (slides binned by extent, decade bins with the top two "
+              "merged, vs the median zone-1 score on a logit axis; boxes over slides, every slide drawn).", "",
               md_table(p_.drop(columns=["subcategory", "nuclei"])), ""]
     return "\n".join(lines)
 
