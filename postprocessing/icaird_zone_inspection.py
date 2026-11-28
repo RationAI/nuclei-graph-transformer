@@ -34,7 +34,8 @@ Follow-up (stages=[followup], appended to the zone-inspection run under followup
 Youden threshold recomputed; a second threshold t2 = 95th percentile of the validation negative-slide
 nuclei, with the zone shares at both thresholds; per positive slide the lesion extent (nuclei in the
 coarse annotation, their share of the slide) against zone-1 detection, Spearman ρ with slide-bootstrap
-CIs (all 60 and per subcategory), figure figures/icaird_extent_detection.{pdf,png}.
+CIs (all 60 and per subcategory); figure figures/icaird_scores.{pdf,png} (lesional scores by subcategory
+and extent bin, negative slides).
 
 Usage: uv run -m postprocessing.icaird_zone_inspection [stages=[lowgrade_job]] [compute_only=true]
        uv run -m postprocessing.icaird_zone_inspection "stages=[followup]"
@@ -926,10 +927,10 @@ def followup(config: DictConfig) -> dict:
     boxes = box_stats(slides, slide, p, zone, coarse_row, list(config.followup.extent_edges))
     boxes.to_csv(fdir / "box_stats.csv", index=False)
 
-    from visualization.icaird_extent_detection_figure import save_extent_figure
+    from visualization.icaird_scores_figure import save_scores_figure
 
     for dd in [fdir / "figures"] + ([REPO / config.repo_figures_dir] if config.get("repo_figures_dir") else []):
-        save_extent_figure(boxes, t, dd)
+        save_scores_figure(boxes, dd)
     (fdir / "report_followup.md").write_text(followup_markdown(vt, t, both, per, rho))
     return {"t": t, "t2": t2, "validation": vt, "shares": both, "rho": rho}
 
@@ -1022,10 +1023,10 @@ def followup_markdown(vt: dict, t: float, both: pd.DataFrame, per: pd.DataFrame,
                             "nuclei_z1": "zone-1 nuclei", "share_z1_t": "zone 1 called at t (%)",
                             "share_z1_t2": "zone 1 called at t2 (%)", "median_z1": "zone-1 median"})
     lines += ["## Per slide", "",
-              "Figure: figures/icaird_extent_detection.pdf: predicted probability (logit axis) of the zone-1 "
-              "nuclei (red) and the zone-3 nuclei (grey) per subcategory (a) and per extent bin (b), with the "
-              "negative slides; box = quartiles, whiskers = 5th–95th percentile, every slide weighted equally "
-              "(box_stats.csv).", "",
+              "Figure: figures/icaird_scores.pdf: predicted probability (logit axis) of the lesional nuclei "
+              "(zone 1) per subcategory (a) and per extent bin (b), and of the nuclei of the negative slides "
+              "(b); box = quartiles, whiskers = 5th–95th percentile, every slide weighted equally "
+              "(box_stats.csv; its zone-3 rows are not plotted).", "",
               md_table(p_.drop(columns=["subcategory", "nuclei"])), ""]
     return "\n".join(lines)
 
@@ -1061,8 +1062,8 @@ def append_followup(config: DictConfig) -> None:
                  "extent_detection_spearman.csv", "box_stats.csv", "report_followup.md"):
         client.log_artifact(run_id, str(fdir / name), "followup")
     for ext in ("pdf", "png"):
-        client.log_artifact(run_id, str(fdir / "figures" / f"icaird_extent_detection.{ext}"), "followup/figures")
-    for source in (*SOURCES, "visualization/icaird_extent_detection_figure.py"):
+        client.log_artifact(run_id, str(fdir / "figures" / f"icaird_scores.{ext}"), "followup/figures")
+    for source in (*SOURCES, "visualization/icaird_scores_figure.py"):
         client.log_artifact(run_id, str(REPO / source), "followup/code")
     client.set_tag(run_id, "code_commit_followup", code_commit())
     client.log_metric(run_id, "threshold_negative_p95", res["t2"])
