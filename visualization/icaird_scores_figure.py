@@ -133,7 +133,7 @@ def scores_figure(boxes: pd.DataFrame) -> plt.Figure:
         ax_b.set_xlim(-0.5, xn + 0.5)
         style(ax_b, "nuclei in the coarse annotation (number of slides)")
 
-        ax_a.set_ylabel("Predicted probability")
+        ax_a.set_ylabel("Predicted probability (logit scale)")
         for ax, tag in ((ax_a, "(a)"), (ax_b, "(b)")):
             ax.set_title(tag, loc="left", fontsize=FONT_SIZE + 1, pad=4)
         handles = [
