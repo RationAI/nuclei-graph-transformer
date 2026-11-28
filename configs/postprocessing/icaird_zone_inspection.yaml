@@ -55,6 +55,7 @@ followup:
   run_id: null # null: run_id.txt of out_dir (the zone-inspection run, 11869f06)
   bootstrap_seed: 20261108 # fresh within-subcategory resamples for the Spearman CIs
   n_resamples: 2000
+  extent_edges: [1000, 10000, 100000] # figure (b): bins of the nuclei inside the coarse annotation
 
 lowgrade:
   inference_dir: ${project_path}/evaluation/icaird_test/inference

@@ -791,6 +791,52 @@ def spearman_ci(x: NDArray, v: NDArray, weights: NDArray, level: float) -> dict:
             "valid_resamples": len(reps)}
 
 
+def weighted_quantiles(v: NDArray, w: NDArray, qs: tuple[float, ...]) -> NDArray:
+    """Quantiles of v with weights w (midpoint rule on the cumulative weights)."""
+    o = np.argsort(v, kind="stable")
+    v, w = v[o], w[o]
+    cw = (np.cumsum(w) - w / 2) / w.sum()
+    return np.interp(qs, cw, v)
+
+
+BOX_QS = (0.05, 0.25, 0.5, 0.75, 0.95)
+
+
+def box_stats(
+    slides: pd.DataFrame, slide: NDArray, p: NDArray, zone: NDArray, coarse: NDArray, edges: list[float]
+) -> pd.DataFrame:
+    """Score quantiles per (panel, group, kind), every slide weighted equally (nucleus weight 1 / n).
+
+    Panels: "subcategory" (the six subcategories) and "extent" (bins of the nuclei inside the coarse
+    annotation; `edges` inner edges). Kinds: zone 1 (pathologist's regions) and zone 3 (outside the
+    coarse annotation) of the group's positive slides; one "negative" group (zone N) per panel.
+    """
+    is_pos = slides["is_carcinoma"].to_numpy()
+    sub = slides["subcategory"].map(SUBTYPES).to_numpy()
+    ebin = np.digitize(coarse, edges)
+    bounds = [0, *edges, np.inf]
+    keys = [f"{bounds[i]:g}-{bounds[i + 1]:g}" for i in range(len(bounds) - 1)]
+    groups = [("subcategory", label, is_pos & (sub == label)) for label in SUBTYPES.values()]
+    groups += [("extent", keys[i], is_pos & (ebin == i)) for i in range(len(keys))]
+    rows = []
+    for panel, gname, sel in groups:
+        for kind, z in (("zone 1", 1), ("zone 3", 3)):
+            m = sel[slide] & (zone == z)
+            n = np.bincount(slide[m], minlength=len(slides))
+            w = 1.0 / n[slide[m]]
+            q = weighted_quantiles(p[m], w, BOX_QS)
+            rows.append({"panel": panel, "group": gname, "kind": kind, "slides": int((n > 0).sum()),
+                         "nuclei": int(m.sum()), "median_extent": float(np.median(coarse[sel])),
+                         **dict(zip(("q05", "q25", "q50", "q75", "q95"), q, strict=True))})
+    m = (~is_pos)[slide]
+    n = np.bincount(slide[m], minlength=len(slides))
+    q = weighted_quantiles(p[m], 1.0 / n[slide[m]], BOX_QS)
+    neg = {"group": "Negative slides", "kind": "negative", "slides": int((~is_pos).sum()), "nuclei": int(m.sum()),
+           "median_extent": 0.0, **dict(zip(("q05", "q25", "q50", "q75", "q95"), q, strict=True))}
+    rows += [{"panel": panel} | neg for panel in ("subcategory", "extent")]
+    return pd.DataFrame(rows)
+
+
 EXTENTS = {"coarse_nuclei": "nuclei in the coarse annotation", "coarse_share": "their share of the slide"}
 DETECTIONS = {"share_z1_t": "zone 1 called (t)", "share_z1_t2": "zone 1 called (t2)", "median_z1": "zone 1 median"}
 
@@ -875,10 +921,15 @@ def followup(config: DictConfig) -> dict:
     per.to_csv(fdir / "extent_detection.csv", index=False)
     rho.to_csv(fdir / "extent_detection_spearman.csv", index=False)
 
+    coarse_row = np.zeros(n_slides)
+    coarse_row[pos_rows] = coarse[pos_rows]
+    boxes = box_stats(slides, slide, p, zone, coarse_row, list(config.followup.extent_edges))
+    boxes.to_csv(fdir / "box_stats.csv", index=False)
+
     from visualization.icaird_extent_detection_figure import save_extent_figure
 
     for dd in [fdir / "figures"] + ([REPO / config.repo_figures_dir] if config.get("repo_figures_dir") else []):
-        save_extent_figure(per, dd)
+        save_extent_figure(boxes, t, dd)
     (fdir / "report_followup.md").write_text(followup_markdown(vt, t, both, per, rho))
     return {"t": t, "t2": t2, "validation": vt, "shares": both, "rho": rho}
 
@@ -971,8 +1022,10 @@ def followup_markdown(vt: dict, t: float, both: pd.DataFrame, per: pd.DataFrame,
                             "nuclei_z1": "zone-1 nuclei", "share_z1_t": "zone 1 called at t (%)",
                             "share_z1_t2": "zone 1 called at t2 (%)", "median_z1": "zone-1 median"})
     lines += ["## Per slide", "",
-              "Figure: figures/icaird_extent_detection.pdf (slides binned by extent, decade bins with the top two "
-              "merged, vs the median zone-1 score on a logit axis; boxes over slides, every slide drawn).", "",
+              "Figure: figures/icaird_extent_detection.pdf: predicted probability (logit axis) of the zone-1 "
+              "nuclei (red) and the zone-3 nuclei (grey) per subcategory (a) and per extent bin (b), with the "
+              "negative slides; box = quartiles, whiskers = 5th–95th percentile, every slide weighted equally "
+              "(box_stats.csv).", "",
               md_table(p_.drop(columns=["subcategory", "nuclei"])), ""]
     return "\n".join(lines)
 
@@ -1005,7 +1058,7 @@ def append_followup(config: DictConfig) -> None:
     run = client.get_run(run_id)
     fdir = out / "followup"
     for name in ("validation_thresholds.json", "positive_share_two_thresholds.csv", "extent_detection.csv",
-                 "extent_detection_spearman.csv", "report_followup.md"):
+                 "extent_detection_spearman.csv", "box_stats.csv", "report_followup.md"):
         client.log_artifact(run_id, str(fdir / name), "followup")
     for ext in ("pdf", "png"):
         client.log_artifact(run_id, str(fdir / "figures" / f"icaird_extent_detection.{ext}"), "followup/figures")
