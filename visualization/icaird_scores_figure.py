@@ -131,7 +131,7 @@ def scores_figure(boxes: pd.DataFrame) -> plt.Figure:
         tick_labels(ax_b, [*range(len(b)), xn], [*map(extent_label, b["group"]), "negative slides"],
                     [*(int(n) for n in b["slides"]), int(neg["slides"])])
         ax_b.set_xlim(-0.5, xn + 0.5)
-        style(ax_b, "nuclei in the coarse annotation (number of slides)")
+        style(ax_b, "nuclei in the annotation (number of slides)")
 
         ax_a.set_ylabel("Predicted probability")
         for ax, tag in ((ax_a, "(a)"), (ax_b, "(b)")):
