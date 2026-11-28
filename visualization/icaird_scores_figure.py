@@ -24,6 +24,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
+from matplotlib.colors import to_rgba
 from matplotlib.patches import Patch
 
 from visualization.thesis_results_figures import (
@@ -41,6 +42,7 @@ RESULTS_DIR = Path("/mnt/projects/nuclei_based_wsi_analysis/evaluation/icaird_te
 STEM = "icaird_scores"
 RED, GREY = "#B03A2E", "#9A9A9A"  # as res_patient_scores
 BOX_W = 0.28  # data units, as res_patient_scores (groups 1 apart)
+OFFSET = 0.165  # box centre from the group centre, as res_patient_scores: red left, hollow right
 P_TICKS = (0.001, 0.01, 0.1, 0.5, 0.9, 0.99, 0.999)
 FIG_H_IN = 2.7
 TICK_SIZE = FONT_SIZE - 1  # x labels of both panels; at 8 pt the bin labels of (b) do not fit side by side
@@ -89,11 +91,12 @@ def assert_no_overlap(fig: plt.Figure) -> None:
             assert b1.x0 - b0.x1 >= gap, f"x labels overlap: {b0} {b1}"
 
 
-def draw_box(ax: plt.Axes, x: float, r: pd.Series, color: str) -> None:
+def draw_box(ax: plt.Axes, x: float, r: pd.Series, color: str, hollow: bool = False) -> None:
     q05, q25, q50, q75, q95 = logit(r[["q05", "q25", "q50", "q75", "q95"]].to_numpy(float))
     ax.vlines(x, q05, q95, color=color, linewidth=0.8, zorder=2)
-    ax.add_patch(plt.Rectangle((x - BOX_W / 2, q25), BOX_W, q75 - q25, facecolor=color, alpha=0.45,
-                               edgecolor=color, linewidth=0.6, zorder=3))
+    fill = {"facecolor": "white", "edgecolor": color, "linewidth": 0.8} if hollow else {
+        "facecolor": to_rgba(color, 0.45), "edgecolor": to_rgba(color, 0.45), "linewidth": 0.6}
+    ax.add_patch(plt.Rectangle((x - BOX_W / 2, q25), BOX_W, q75 - q25, zorder=3, **fill))
     ax.hlines(q50, x - BOX_W / 2, x + BOX_W / 2, color=color, linewidth=1.6, zorder=4)
 
 
@@ -106,10 +109,18 @@ def style(ax: plt.Axes, xlabel: str) -> None:
     clean_spines(ax)
 
 
+def zone3(boxes: pd.DataFrame, panel: pd.DataFrame, name: str) -> pd.DataFrame:
+    """Zone-3 rows (same slides, tissue outside the coarse annotation) in the order of the zone-1 rows."""
+    z3 = boxes[(boxes["panel"] == name) & (boxes["kind"] == "zone 3")].set_index("group").loc[panel["group"]]
+    assert (z3["slides"].to_numpy() == panel["slides"].to_numpy()).all()
+    return z3.reset_index()
+
+
 def scores_figure(boxes: pd.DataFrame) -> plt.Figure:
     a = boxes[(boxes["panel"] == "subcategory") & (boxes["kind"] == "zone 1")]
     a = a.sort_values("median_extent", ascending=False, kind="stable").reset_index(drop=True)
     b = boxes[(boxes["panel"] == "extent") & (boxes["kind"] == "zone 1")].iloc[::-1].reset_index(drop=True)
+    a3, b3 = zone3(boxes, a, "subcategory"), zone3(boxes, b, "extent")
     neg = boxes[(boxes["panel"] == "extent") & (boxes["kind"] == "negative")].iloc[0]
     assert len(a) == 6 and len(b) == 4 and a["slides"].sum() == b["slides"].sum() == 60
 
@@ -118,13 +129,15 @@ def scores_figure(boxes: pd.DataFrame) -> plt.Figure:
             1, 2, figsize=(TEXT_W_IN, FIG_H_IN), sharey=True, gridspec_kw={"width_ratios": [5.0, 6.0]}
         )
         for i, r in a.iterrows():
-            draw_box(ax_a, i, r, RED)
+            draw_box(ax_a, i - OFFSET, r, RED)
+            draw_box(ax_a, i + OFFSET, a3.loc[i], GREY, hollow=True)
         tick_labels(ax_a, list(range(len(a))), list(a["group"]), [int(n) for n in a["slides"]])
         ax_a.set_xlim(-0.5, len(a) - 0.5)
         style(ax_a, "subcategory (number of slides)")
 
         for i, r in b.iterrows():
-            draw_box(ax_b, i, r, RED)
+            draw_box(ax_b, i - OFFSET, r, RED)
+            draw_box(ax_b, i + OFFSET, b3.loc[i], GREY, hollow=True)
         xn = len(b) + 0.2
         draw_box(ax_b, xn, neg, GREY)
         ax_b.axvline(len(b) - 0.4, color=INK, linewidth=0.6, linestyle=(0, (1, 2)))
@@ -138,9 +151,11 @@ def scores_figure(boxes: pd.DataFrame) -> plt.Figure:
             ax.set_title(tag, loc="left", fontsize=FONT_SIZE + 1, pad=4)
         handles = [
             Patch(facecolor=RED, alpha=0.45, edgecolor=RED, label="lesional nuclei (pathologist's regions)"),
+            Patch(facecolor="white", edgecolor=GREY, linewidth=0.8,
+                  label="unlabeled nuclei outside the coarse annotation"),
             Patch(facecolor=GREY, alpha=0.45, edgecolor=GREY, label="nuclei of negative slides"),
         ]
-        fig.legend(handles=handles, loc="upper center", ncol=2, frameon=False, fontsize=FONT_SIZE - 0.5,
+        fig.legend(handles=handles, loc="upper center", ncol=3, frameon=False, fontsize=FONT_SIZE - 0.5,
                    bbox_to_anchor=(0.5, 1.0), handlelength=1.6, columnspacing=1.6)
         fig.tight_layout(rect=(0, 0, 1, 0.93), w_pad=1.2)
         assert_no_overlap(fig)
