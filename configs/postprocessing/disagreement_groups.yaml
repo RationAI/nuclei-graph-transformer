@@ -99,6 +99,23 @@ links:
   sources_table_run: a925ae67
   context_probes_run: 03d76ec7f61346d694dff5c3aa8ab56c
 
+# stage=contrasts: paired between-group differences of a gain (postprocessing.disagreement_groups.contrasts),
+# on the saved resamples and thresholds.csv of the group run; written to out_dir/contrasts and appended
+# to the group run under contrasts/ (compute_only=true: files only).
+stage: groups # groups | contrasts
+contrasts:
+  run_id: f666d5c2a59f4947ad43f2cfddaee407
+  gains: # gain = sign × Δ(pair), Δ = X − Y
+    context: {pair: self_vs_knn, sign: -1, label: "context (k-NN − self-only)"}
+    texture: {pair: shape_vs_texture, sign: -1, label: "texture (texture − shape)"}
+  tested: # Holm over these
+    - {gain: context, a: G4, b: G3}
+    - {gain: context, a: G4, b: G5}
+    - {gain: context, a: benign epithelium, b: stroma}
+  descriptive:
+    - {gain: texture, a: G5, b: G4}
+    - {gain: texture, a: G5, b: G3}
+
 compute_only: false # true: write the outputs without an MLflow run
 out_dir: ${project_path}/evaluation/radboud_test/disagreement_groups
 repo_figures_dir: null # optional copy of res_groups_{sources,context}.{pdf,png}

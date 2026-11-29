@@ -56,6 +56,7 @@ from tqdm import tqdm
 from nuclei_graph.mlflow_utils import tag_parent_run
 from postprocessing.bootstrap_sources import (
     bootstrap_p,
+    holm,
     label_predictions,
     load_labels,
     load_run,
@@ -723,9 +724,170 @@ def logged(config: DictConfig, logger: MLFlowLogger) -> None:
     logger.log_artifact(str(out / "config-resolved.yaml"), "code")
 
 
+# --------------------------------------------------------------------------
+# Contrasts between groups (stage=contrasts)
+# --------------------------------------------------------------------------
+
+
+def contrasts(config: DictConfig) -> Path:
+    """Paired between-group differences of a gain, on the saved resamples of the group table.
+
+    gain = sign × Δ of a pair (context: k-NN − self-only = −Δ(self_vs_knn); texture: texture − shape
+    = −Δ(shape_vs_texture)); contrast A − B = gain_A − gain_B, per resample from the same slide
+    multiplicities, so the CI and p are paired. Thresholds = thresholds.csv of the group run; the
+    per-group Δ, CI and p are asserted equal to deltas.csv. Holm over the `tested` contrasts only.
+    """
+    out = Path(config.out_dir)
+    cdir = out / "contrasts"
+    cdir.mkdir(exist_ok=True)
+    cc = config.contrasts
+    gains = OmegaConf.to_container(cc.gains)
+    pairs = {pr.name: pr for pr in config.pairs}
+    needed = sorted(
+        {c for g in gains.values() for c in (pairs[g["pair"]].x, pairs[g["pair"]].y)}
+    )
+    runs = {k: v for k, v in configurations(config).items() if k in needed}
+    th = pd.read_csv(out / "thresholds.csv").set_index("configuration")["threshold"]
+    stored = pd.read_csv(out / "deltas.csv")
+
+    data = load_test(config, runs)
+    groups, _ = build_groups(config, data)
+    masks = {g["group"]: g["mask"] for g in groups}
+    true_class = {g["group"]: g["true_class"] for g in groups}
+    y = data["y"]
+    boot = Bootstrap(config, data["slide"], len(data["slides"]))
+    correct = {n: (data["p_mean"][n] >= th[n]) == (y == 1) for n in needed}
+
+    rows = [
+        *({"tested": True} | dict(c) for c in cc.tested),
+        *({"tested": False} | dict(c) for c in cc.descriptive),
+    ]
+    cache: dict[tuple[str, str], tuple[float, NDArray]] = {}
+
+    def gain(name: str, group: str) -> tuple[float, NDArray]:
+        if (name, group) not in cache:
+            g = gains[name]
+            pr = pairs[g["pair"]]
+            mask, cx, cy = masks[group], correct[pr.x], correct[pr.y]
+            n_per = boot.counts(mask)
+            nx, ny = boot.counts(mask & cx & ~cy), boot.counts(mask & cy & ~cx)
+            delta = 100 * (nx.sum() - ny.sum()) / n_per.sum()
+            reps = 100 * boot.ratio(nx - ny, n_per)
+            ref = stored[(stored["pair"] == pr.name) & (stored["group"] == group)].iloc[
+                0
+            ]
+            ok = np.isfinite(reps)
+            assert abs(delta - ref["delta_pp"]) < 1e-9, (name, group)
+            assert np.allclose(
+                boot.ci(reps), (ref["ci_lo"], ref["ci_hi"]), atol=1e-9
+            ), (name, group)
+            assert bootstrap_p(reps[ok]) == ref["p"], (name, group)
+            cache[name, group] = (g["sign"] * delta, g["sign"] * reps)
+        return cache[name, group]
+
+    out_rows = []
+    for r in rows:
+        assert true_class[r["a"]] == true_class[r["b"]]
+        da, ra = gain(r["gain"], r["a"])
+        db, rb = gain(r["gain"], r["b"])
+        diff = ra - rb
+        ok = np.isfinite(diff)
+        lo, hi = boot.ci(diff)
+        out_rows.append(
+            r
+            | {
+                "metric": METRIC[true_class[r["a"]]],
+                "gain_label": gains[r["gain"]]["label"],
+                "gain_a_pp": da,
+                "gain_b_pp": db,
+                "difference_pp": da - db,
+                "ci_lo": lo,
+                "ci_hi": hi,
+                "p": bootstrap_p(diff[ok]),
+                "resamples_used": int(ok.sum()),
+            }
+        )
+    table = pd.DataFrame(out_rows)
+    tested = table["tested"].to_numpy(bool)
+    table["p_holm"] = np.nan
+    # p = 0 means p < 1/B: Holm on the bound 1/B, so p_holm is an upper bound for those rows
+    floored = np.maximum(
+        table.loc[tested, "p"].to_numpy(), 1 / table["resamples_used"].min()
+    )
+    table.loc[tested, "p_holm"] = holm(floored)
+    table.to_csv(cdir / "contrasts.csv", index=False)
+    (cdir / "report_contrasts.md").write_text(
+        contrasts_markdown(config, table, th, needed)
+    )
+    return cdir
+
+
+def fmt_p(p: float, n: int, bound: float | None = None) -> str:
+    """P = 0 of B resamples: "< 1/B"; a Holm value computed from that bound: "≤ value"."""
+    if p == 0:
+        return f"< {1 / n:.4f}" if bound is None else f"≤ {bound:.4f}"
+    return f"{p:.4f}" if bound is None else f"{bound:.4f}"
+
+
+def contrasts_markdown(
+    config: DictConfig, t: pd.DataFrame, th: pd.Series, needed: list[str]
+) -> str:
+    n = int(t["resamples_used"].max())
+    lines = [
+        "# Between-group differences of the context and texture gains (Radboud test)",
+        "",
+        "Gain = metric of the richer model − metric of the poorer one, in percentage points, each model "
+        "at its own seed-mean validation Youden threshold ("
+        + ", ".join(f"{c} {th[c]:.4f}" for c in needed)
+        + "). Context gain: k-NN − self-only (no positions in attention, mean of three seeds). Texture "
+        "gain: texture − shape (k-NN + RoVE, mean of three seeds). Recall for the Gleason patterns "
+        "(carcinoma nuclei), specificity for the benign compartments.",
+        "",
+        "Difference A − B = gain in A − gain in B. 95 % percentile CI and two-sided p (2 × the smaller "
+        f"tail) from the same {n:,} stratified slide resamples as the group table (seed 20261108), "
+        "paired: both gains of a resample use the same slide multiplicities. Holm over the three "
+        "context contrasts (a p of 0 enters Holm as 1/B, so their adjusted value is an upper bound); the texture contrasts are descriptive (unadjusted p, not in the Holm family).",
+        "",
+        "| gain | contrast | metric | gain in A (pp) | gain in B (pp) | A − B (pp) [95 % CI] | p | p (Holm) |",
+        "|---|---|---|---:|---:|---|---:|---:|",
+    ]
+    for r in t.itertuples():
+        p = fmt_p(r.p, r.resamples_used)
+        ph = fmt_p(r.p, r.resamples_used, bound=r.p_holm) if r.tested else "–"
+        lines.append(
+            f"| {r.gain_label} | {r.a} − {r.b} | {r.metric} | {r.gain_a_pp:+.2f} | {r.gain_b_pp:+.2f} | "
+            f"{r.difference_pp:+.2f} [{r.ci_lo:+.2f}, {r.ci_hi:+.2f}] | {p} | {ph} |"
+        )
+    return "\n".join(lines) + "\n"
+
+
+def append_contrasts(config: DictConfig, cdir: Path) -> None:
+    from mlflow.tracking import MlflowClient
+
+    run = config.contrasts.run_id
+    client = MlflowClient()
+    client.set_tag(run, "code_commit_contrasts", code_commit())
+    t = pd.read_csv(cdir / "contrasts.csv")
+    for r in t.itertuples():
+        stem = f"contrasts/{r.gain}/{metric_slug(r.a)}_minus_{metric_slug(r.b)}"
+        client.log_metric(run, f"{stem}/difference_pp", float(r.difference_pp))
+        if r.tested:
+            client.log_metric(run, f"{stem}/p_holm", float(r.p_holm))
+    for name in ("contrasts.csv", "report_contrasts.md"):
+        client.log_artifact(run, str(cdir / name), "contrasts")
+    for source in SOURCES[:1] + SOURCES[2:3]:
+        client.log_artifact(run, str(REPO / source), "contrasts/code")
+    print("appended to run", run)
+
+
 @with_cli_args(["+postprocessing=disagreement_groups"])
 @hydra.main(config_path="../configs", config_name="postprocessing", version_base=None)
 def main(config: DictConfig) -> None:
+    if config.stage == "contrasts":
+        cdir = contrasts(config)
+        if not config.compute_only:
+            append_contrasts(config, cdir)
+        return
     if config.compute_only:
         compute(config)
     else:
