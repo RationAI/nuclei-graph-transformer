@@ -504,6 +504,9 @@ def he_panel(
 ) -> np.ndarray:
     """H&E at panel_px; with `outlines`: carcinoma (>= 3) solid, benign epithelium (2) dashed.
 
+    The benign mask is closed with a disk of `benign.closing_um` first (fragments of one gland
+    joined; lumens and the stroma between glands stay open at 10 µm).
+
     Contours (islands and holes) enclosing less than `outline.min_area_um2` are dropped. Lines
     are drawn on a supersampled canvas and area-downsampled (antialiasing); with `halo`, a
     dark stroke `halo.extra_px` wider goes under every line.
@@ -517,8 +520,14 @@ def he_panel(
     min_px = o.min_area_um2 / mpp**2
     halo_mask = np.zeros((px * ss, px * ss), np.uint8)
     lines = []
+    # benign epithelium: a closing joins the fragments of a gland (carcinoma pixels stay out)
+    benign = (region.label == 2).astype(np.uint8)
+    r = round(render.benign.closing_um / mpp)
+    if r > 0:
+        disk = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1))
+        benign = cv2.morphologyEx(benign, cv2.MORPH_CLOSE, disk) & (region.label < 3)
     for mask, color, dashed in (
-        (region.label == 2, render.benign.color, True),
+        (benign > 0, render.benign.color, True),
         (region.label >= 3, render.carcinoma_color, False),
     ):
         contours, _ = cv2.findContours(
