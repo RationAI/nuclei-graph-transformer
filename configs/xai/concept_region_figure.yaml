@@ -64,14 +64,15 @@ selection:
 
 render:
   gray_weight: 0.6 # concept panels: gray_weight · gray + (1 - gray_weight) · white
-  color: "#0072B2" # Okabe-Ito blue
-  alt_color: null # e.g. "#0b3d91" to render a comparison set
+  color: "#0b3d91" # dark blue (panels, colour bar); was #0072B2 in run 6e3229f7
+  alt_color: "#0072B2" # comparison set (suffix _alt: panels, colour bar, preview); null: none
   ramp_start: 0.25 # alpha 0 at v = c / s_j <= ramp_start
   max_alpha: 0.9 # alpha at v = 1
   supersample: 2 # polygons drawn at this factor, then box-downsampled (antialiasing)
   carcinoma_color: "#FFD700"
-  benign_color: "#E6E6E6"
-  outline_px: 2
+  carcinoma_min_area_um2: 300.0 # carcinoma contours (islands, holes) enclosing less are not drawn
+  outline_px: 2 # carcinoma line
+  benign_line: {color: "#404040", px: 2, dash_px: 14, gap_px: 9} # benign epithelium, dashed
   font_dir: ${oc.env:HOME}/.local/share/fonts/lmodern
   label_px: 64 # letter cap size in px at native resolution
   label_pad_px: 14
@@ -86,7 +87,7 @@ mlflow:
   log: true
   tracking_uri: https://mlflow.rationai.cloud.e-infra.cz/
   experiment_id: "37"
-  run_name: "XAI: concept region figure (k16 seed 1)"
+  run_name: "XAI: concept region figure (k16 seed 1) v2" # v1 = 6e3229f7
   links: # recorded as tags
     sae_training_run_id: 4cf1db8f2cff4fef844426e57a387b99
     refit_magnitudes_run_id: 6532785defde40c7a9669fa4ff6c5774

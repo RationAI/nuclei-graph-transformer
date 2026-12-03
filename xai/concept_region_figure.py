@@ -466,21 +466,49 @@ def concept_panel(
     return np.clip(np.rint(out), 0, 255).astype(np.uint8)
 
 
-def he_panel(region: Region, render: DictConfig, outlines: bool) -> np.ndarray:
+def dashed_contour(
+    image: np.ndarray, contour: np.ndarray, color: tuple, px: int, dash: int, gap: int
+) -> None:
+    """Draw a closed contour as dashes of `dash` px separated by `gap` px (arc length)."""
+    pts = contour.reshape(-1, 2).astype(np.float64)
+    pts = np.vstack([pts, pts[:1]])
+    arc = np.concatenate(
+        [[0.0], np.cumsum(np.linalg.norm(np.diff(pts, axis=0), axis=1))]
+    )
+    on = (arc % (dash + gap)) < dash
+    start = None
+    for k in range(len(pts)):
+        if on[k] and start is None:
+            start = k
+        if start is not None and (not on[k] or k == len(pts) - 1):
+            seg = pts[start : k + 1].round().astype(np.int32)
+            if len(seg) > 1:
+                cv2.polylines(image, [seg], False, color, px, lineType=cv2.LINE_AA)
+            start = None
+
+
+def he_panel(
+    region: Region, render: DictConfig, outlines: bool, mpp: float
+) -> np.ndarray:
+    """H&E; with `outlines`, carcinoma (>= 3) as a solid line, benign epithelium (2) dashed.
+
+    Carcinoma contours (islands and holes) enclosing less than `carcinoma_min_area_um2` are
+    not drawn.
+    """
     out = region.rgb.copy()
     if not outlines:
         return out
-    for mask, color in (
-        (region.label == 2, render.benign_color),
-        (region.label >= 3, render.carcinoma_color),
-    ):
-        contours, _ = cv2.findContours(
-            mask.astype(np.uint8), cv2.RETR_LIST, cv2.CHAIN_APPROX_NONE
-        )
-        rgb = tuple(int(x) for x in hex_rgb(color))
-        cv2.drawContours(
-            out, contours, -1, rgb, render.outline_px, lineType=cv2.LINE_AA
-        )
+    flags = (cv2.RETR_LIST, cv2.CHAIN_APPROX_NONE)
+    benign, _ = cv2.findContours((region.label == 2).astype(np.uint8), *flags)
+    line = render.benign_line
+    rgb = tuple(int(x) for x in hex_rgb(line.color))
+    for contour in benign:
+        dashed_contour(out, contour, rgb, line.px, line.dash_px, line.gap_px)
+    carcinoma, _ = cv2.findContours((region.label >= 3).astype(np.uint8), *flags)
+    min_px = render.carcinoma_min_area_um2 / mpp**2
+    carcinoma = [c for c in carcinoma if cv2.contourArea(c) >= min_px]
+    rgb = tuple(int(x) for x in hex_rgb(render.carcinoma_color))
+    cv2.drawContours(out, carcinoma, -1, rgb, render.outline_px, lineType=cv2.LINE_AA)
     return out
 
 
@@ -533,14 +561,14 @@ def save_jpeg(image: np.ndarray, path: Path, quality: int) -> None:
     Image.fromarray(image).save(path, quality=quality, subsampling=0, dpi=(300, 300))
 
 
-def colorbar(render: DictConfig, path: Path) -> None:
+def colorbar(render: DictConfig, path: Path, color: str) -> None:
     style(render)
     fig, ax = plt.subplots(figsize=(50 / 25.4, 13 / 25.4), dpi=600)
     v = np.linspace(render.ramp_start, 1.0, 512)
     alpha = (v - render.ramp_start) / (1 - render.ramp_start) * render.max_alpha
     # background: a light-stroma gray (200) after the panels' lightening
     gray = np.full(3, render.gray_weight * 200.0 + (1 - render.gray_weight) * 255.0)
-    strip = gray * (1 - alpha[:, None]) + hex_rgb(render.color) * alpha[:, None]
+    strip = gray * (1 - alpha[:, None]) + hex_rgb(color) * alpha[:, None]
     ax.imshow(
         (strip[None] / 255).repeat(2, 0),
         extent=(render.ramp_start, 1, 0, 1),
@@ -619,7 +647,7 @@ def run_select(config: DictConfig, data: Data) -> None:
         panels = [
             thumbnail(
                 add_scale_bar(
-                    add_label(he_panel(region, render, True), "H&E", render),
+                    add_label(he_panel(region, render, True, mpp), "H&E", render),
                     mpp,
                     render,
                 ),
@@ -675,7 +703,9 @@ def run_render(config: DictConfig, data: Data) -> None:
         (False, "concept_region_he_plain.jpg"),
     ):
         image = add_scale_bar(
-            add_label(he_panel(region, render, outlines), "H&E", render), mpp, render
+            add_label(he_panel(region, render, outlines, mpp), "H&E", render),
+            mpp,
+            render,
         )
         save_jpeg(image, out / name, render.jpeg_quality)
         files.append(name)
@@ -690,19 +720,20 @@ def run_render(config: DictConfig, data: Data) -> None:
             name = f"concept_region_{letter}{suffix}.jpg"
             save_jpeg(image, out / name, render.jpeg_quality)
             files.append(name)
-    colorbar(render, out / "concept_colorbar.png")
-    files.append("concept_colorbar.png")
+    for suffix, color in colors:
+        colorbar(render, out / f"concept_colorbar{suffix}.png", color)
+        files.append(f"concept_colorbar{suffix}.png")
     sizes = {Image.open(out / f).size for f in files if f.endswith(".jpg")}
     assert len(sizes) == 1, f"panel sizes differ: {sizes}"
 
-    # preview: large H&E on the left, the concepts (in `concepts` order) in a 2 x 2 grid
+    # preview (one per colour): large H&E on the left, the concepts (in `concepts` order)
+    # in a 2 x 2 grid; 150 mm wide, so a concept panel is ~35 mm
     style(render)
     assert len(data.letters) == 4, "the preview grid holds four concepts"
     gap = 0.02  # of the figure width
     width = 150 / 25.4
     small = (1 - 3 * gap) / 4  # a concept panel's side, as a share of the width
     big = 2 * small + gap
-    fig = plt.figure(figsize=(width, width * big))
     boxes = [(0, 0, big, 1)] + [
         (
             big + gap + col * (small + gap),
@@ -712,13 +743,16 @@ def run_render(config: DictConfig, data: Data) -> None:
         )
         for row, col in ((0, 0), (0, 1), (1, 0), (1, 1))
     ]
-    for (x, y, w_, h_), name in zip(boxes, ["he", *data.letters], strict=True):
-        ax = fig.add_axes((x, y, w_, h_))
-        ax.imshow(Image.open(out / f"concept_region_{name}.jpg"))
-        ax.set_axis_off()
-    fig.savefig(out / "concept_region_preview.pdf", dpi=300)
-    plt.close(fig)
-    files.append("concept_region_preview.pdf")
+    for suffix, _ in colors:
+        fig = plt.figure(figsize=(width, width * big))
+        names = ["he", *(f"{letter}{suffix}" for letter in data.letters)]
+        for (x, y, w_, h_), name in zip(boxes, names, strict=True):
+            ax = fig.add_axes((x, y, w_, h_))
+            ax.imshow(Image.open(out / f"concept_region_{name}.jpg"))
+            ax.set_axis_off()
+        fig.savefig(out / f"concept_region_preview{suffix}.pdf", dpi=300)
+        plt.close(fig)
+        files.append(f"concept_region_preview{suffix}.pdf")
 
     # numbers of the region (nuclei with the centroid in the window)
     numbers = {}
