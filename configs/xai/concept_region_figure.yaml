@@ -71,7 +71,9 @@ render:
   max_alpha: 0.9 # alpha at v = 1
   supersample: 2 # nucleus polygons drawn at this factor, then box-downsampled (antialiasing)
   carcinoma_color: "#FFD700" # solid
-  benign: {color: "#00DC50", dash_px: 16, gap_px: 10, closing_um: 10.0} # dashed; closing joins gland fragments (20 µm bridges stroma)
+  # benign epithelium: solid since v5 (dashed in v3/v4); closing_um > 0 closes the mask first
+  # (10 µm in v4; 0 = the mask as stored)
+  benign: {color: "#00DC50", dashed: false, dash_px: 16, gap_px: 10, closing_um: 0.0}
   outline:
     px: 6 # at panel_px (spec 5; 7 in v3, the author asked for a tiny bit thinner)
     supersample: 4
@@ -101,7 +103,7 @@ mlflow:
   log: true
   tracking_uri: https://mlflow.rationai.cloud.e-infra.cz/
   experiment_id: "37"
-  run_name: "XAI: concept region figure (k16 seed 1) v4 print" # v1 6e3229f7, v2 6dd1db95, v3 6e2c2797
+  run_name: "XAI: concept region figure (k16 seed 1) v5 print" # v1 6e3229f7, v2 6dd1db95, v3 6e2c2797, v4 0b69a21f
   links: # recorded as tags
     sae_training_run_id: 4cf1db8f2cff4fef844426e57a387b99
     refit_magnitudes_run_id: 6532785defde40c7a9669fa4ff6c5774

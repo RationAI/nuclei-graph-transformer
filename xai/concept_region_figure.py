@@ -502,10 +502,10 @@ def dashes(pts: np.ndarray, dash: float, gap: float) -> list[np.ndarray]:
 def he_panel(
     region: Region, render: DictConfig, mpp: float, outlines: bool, halo: bool
 ) -> np.ndarray:
-    """H&E at panel_px; with `outlines`: carcinoma (>= 3) solid, benign epithelium (2) dashed.
+    """H&E at panel_px; with `outlines`: carcinoma (>= 3) and benign epithelium (2) outlined.
 
-    The benign mask is closed with a disk of `benign.closing_um` first (fragments of one gland
-    joined; lumens and the stroma between glands stay open at 10 µm).
+    The benign line is dashed when `benign.dashed`; with `benign.closing_um` > 0 its mask is
+    closed with a disk first (joins gland fragments; 20 µm bridges stroma).
 
     Contours (islands and holes) enclosing less than `outline.min_area_um2` are dropped. Lines
     are drawn on a supersampled canvas and area-downsampled (antialiasing); with `halo`, a
@@ -527,7 +527,7 @@ def he_panel(
         disk = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1))
         benign = cv2.morphologyEx(benign, cv2.MORPH_CLOSE, disk) & (region.label < 3)
     for mask, color, dashed in (
-        (benign > 0, render.benign.color, True),
+        (benign > 0, render.benign.color, bool(render.benign.dashed)),
         (region.label >= 3, render.carcinoma_color, False),
     ):
         contours, _ = cv2.findContours(
