@@ -80,8 +80,8 @@ render:
     min_area_um2: 300.0 # contours (islands, holes) enclosing less are not drawn, both classes
     halo: {extra_px: 1, color: "#000000", alpha: 0.5} # dark stroke under every line
   font_dir: ${oc.env:HOME}/.local/share/fonts/lmodern
-  label_px: 90 # Latin Modern Roman bold, px size (cap height ~2.5 mm at 48 mm)
-  label_pad_px: 14 # white box, flush in the top-left corner
+  label_px: 70 # Latin Modern Roman bold, px size (cap height ~2.2 mm at 48 mm; 90 until v5)
+  label_pad_px: 11 # white box, flush in the top-left corner (14 until v5)
   scale_bar_um: 100.0
   scale_bar_px_height: 7
   scale_label_px: 55 # Latin Modern Roman regular
@@ -103,7 +103,7 @@ mlflow:
   log: true
   tracking_uri: https://mlflow.rationai.cloud.e-infra.cz/
   experiment_id: "37"
-  run_name: "XAI: concept region figure (k16 seed 1) v5 print" # v1 6e3229f7, v2 6dd1db95, v3 6e2c2797, v4 0b69a21f
+  run_name: "XAI: concept region figure (k16 seed 1) v6 print" # v1 6e3229f7, v2 6dd1db95, v3 6e2c2797, v4 0b69a21f, v5 3230e864
   links: # recorded as tags
     sae_training_run_id: 4cf1db8f2cff4fef844426e57a387b99
     refit_magnitudes_run_id: 6532785defde40c7a9669fa4ff6c5774
