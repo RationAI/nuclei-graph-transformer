@@ -45,6 +45,7 @@ Usage:
 import json
 import os
 from dataclasses import dataclass
+from itertools import pairwise
 from multiprocessing import get_context
 from pathlib import Path
 from typing import Any
@@ -58,6 +59,7 @@ import pandas as pd
 import pyarrow.parquet as pq
 import pyvips
 from matplotlib import font_manager
+from matplotlib.patches import Rectangle
 from omegaconf import DictConfig, OmegaConf
 from PIL import Image, ImageDraw, ImageFont
 from rationai.mlkit import with_cli_args
@@ -442,9 +444,15 @@ def lightened_gray(rgb: np.ndarray, weight: float) -> np.ndarray:
     return weight * gray + (1 - weight) * 255.0
 
 
+def to_panel(image: np.ndarray, px: int) -> np.ndarray:
+    """Area-downsample a native (level-0) panel to `px` x `px`."""
+    return cv2.resize(image, (px, px), interpolation=cv2.INTER_AREA)
+
+
 def concept_panel(
     region: Region, j: int, scale: float, render: DictConfig, color: str
 ) -> np.ndarray:
+    """Lightened gray H&E with the nuclei filled by the ramp of c_j / s_j (panel_px)."""
     base = lightened_gray(region.rgb, render.gray_weight)
     v = np.minimum(region.c[:, j] / scale, 1.0)
     alpha = (
@@ -463,95 +471,132 @@ def concept_panel(
         / 255
     )
     out = base[..., None] * (1 - a[..., None]) + hex_rgb(color) * a[..., None]
-    return np.clip(np.rint(out), 0, 255).astype(np.uint8)
+    return to_panel(np.clip(np.rint(out), 0, 255).astype(np.uint8), render.panel_px)
 
 
-def dashed_contour(
-    image: np.ndarray, contour: np.ndarray, color: tuple, px: int, dash: int, gap: int
-) -> None:
-    """Draw a closed contour as dashes of `dash` px separated by `gap` px (arc length)."""
-    pts = contour.reshape(-1, 2).astype(np.float64)
+def background_gray(region: Region, config: DictConfig, mpp: float) -> float:
+    """Median of the lightened tissue (non-glass) pixels: the colour bar's low end."""
+    base = lightened_gray(region.rgb, config.render.gray_weight)
+    glass = glass_mask(region.rgb, config.selection, mpp)
+    return float(np.median(base[~glass]))
+
+
+def dashes(pts: np.ndarray, dash: float, gap: float) -> list[np.ndarray]:
+    """Split a closed polyline into dashes of `dash` separated by `gap` (arc length)."""
     pts = np.vstack([pts, pts[:1]])
     arc = np.concatenate(
         [[0.0], np.cumsum(np.linalg.norm(np.diff(pts, axis=0), axis=1))]
     )
     on = (arc % (dash + gap)) < dash
-    start = None
+    out, start = [], None
     for k in range(len(pts)):
         if on[k] and start is None:
             start = k
         if start is not None and (not on[k] or k == len(pts) - 1):
-            seg = pts[start : k + 1].round().astype(np.int32)
-            if len(seg) > 1:
-                cv2.polylines(image, [seg], False, color, px, lineType=cv2.LINE_AA)
+            if k > start:
+                out.append(pts[start : k + 1])
             start = None
+    return out
 
 
 def he_panel(
-    region: Region, render: DictConfig, outlines: bool, mpp: float
+    region: Region, render: DictConfig, mpp: float, outlines: bool, halo: bool
 ) -> np.ndarray:
-    """H&E; with `outlines`, carcinoma (>= 3) as a solid line, benign epithelium (2) dashed.
+    """H&E at panel_px; with `outlines`: carcinoma (>= 3) solid, benign epithelium (2) dashed.
 
-    Carcinoma contours (islands and holes) enclosing less than `carcinoma_min_area_um2` are
-    not drawn.
+    Contours (islands and holes) enclosing less than `outline.min_area_um2` are dropped. Lines
+    are drawn on a supersampled canvas and area-downsampled (antialiasing); with `halo`, a
+    dark stroke `halo.extra_px` wider goes under every line.
     """
-    out = region.rgb.copy()
+    px, o = render.panel_px, render.outline
+    out = to_panel(region.rgb, px).astype(np.float64)
     if not outlines:
-        return out
-    flags = (cv2.RETR_LIST, cv2.CHAIN_APPROX_NONE)
-    benign, _ = cv2.findContours((region.label == 2).astype(np.uint8), *flags)
-    line = render.benign_line
-    rgb = tuple(int(x) for x in hex_rgb(line.color))
-    for contour in benign:
-        dashed_contour(out, contour, rgb, line.px, line.dash_px, line.gap_px)
-    carcinoma, _ = cv2.findContours((region.label >= 3).astype(np.uint8), *flags)
-    min_px = render.carcinoma_min_area_um2 / mpp**2
-    carcinoma = [c for c in carcinoma if cv2.contourArea(c) >= min_px]
-    rgb = tuple(int(x) for x in hex_rgb(render.carcinoma_color))
-    cv2.drawContours(out, carcinoma, -1, rgb, render.outline_px, lineType=cv2.LINE_AA)
-    return out
+        return out.astype(np.uint8)
+    ss = o.supersample
+    k = px * ss / region.size  # native px -> supersampled panel px
+    min_px = o.min_area_um2 / mpp**2
+    halo_mask = np.zeros((px * ss, px * ss), np.uint8)
+    lines = []
+    for mask, color, dashed in (
+        (region.label == 2, render.benign.color, True),
+        (region.label >= 3, render.carcinoma_color, False),
+    ):
+        contours, _ = cv2.findContours(
+            mask.astype(np.uint8), cv2.RETR_LIST, cv2.CHAIN_APPROX_NONE
+        )
+        polylines = []
+        for c in contours:
+            if cv2.contourArea(c) < min_px:
+                continue
+            pts = c.reshape(-1, 2).astype(np.float64) * k
+            if dashed:
+                polylines += [
+                    (d, False)
+                    for d in dashes(
+                        pts, render.benign.dash_px * ss, render.benign.gap_px * ss
+                    )
+                ]
+            else:
+                polylines.append((pts, True))
+        line_mask = np.zeros_like(halo_mask)
+        for pts, closed in polylines:
+            p = [pts.round().astype(np.int32)]
+            cv2.polylines(line_mask, p, closed, 255, round(o.px * ss), cv2.LINE_8)
+            if halo:
+                width = round((o.px + o.halo.extra_px) * ss)
+                cv2.polylines(halo_mask, p, closed, 255, width, cv2.LINE_8)
+        lines.append((line_mask, color))
+
+    def alpha(m: np.ndarray) -> np.ndarray:
+        a = cv2.resize(
+            m.astype(np.float32) / 255, (px, px), interpolation=cv2.INTER_AREA
+        )
+        return a[..., None].astype(np.float64)
+
+    if halo:
+        a = alpha(halo_mask) * o.halo.alpha
+        out = out * (1 - a) + hex_rgb(o.halo.color) * a
+    for line_mask, color in lines:
+        a = alpha(line_mask)
+        out = out * (1 - a) + hex_rgb(color) * a
+    return np.clip(np.rint(out), 0, 255).astype(np.uint8)
 
 
 def font(render: DictConfig, bold: bool, px: int) -> ImageFont.FreeTypeFont:
     directory = Path(render.font_dir)
     path = directory / ("lmroman10-bold.otf" if bold else "lmroman10-regular.otf")
-    if not path.exists():
-        path = directory / "lmroman10-regular.otf"
+    assert path.exists(), f"missing font {path}"
     return ImageFont.truetype(str(path), px)
 
 
 def add_label(image: np.ndarray, text: str, render: DictConfig) -> np.ndarray:
+    """`text` flush in the top-left corner on a white box (label_pad_px padding)."""
     pil = Image.fromarray(image)
     draw = ImageDraw.Draw(pil)
     f = font(render, bold=True, px=render.label_px)
     left, top, right, bottom = draw.textbbox((0, 0), text, font=f)
     pad = render.label_pad_px
-    margin = round(float(render.margin_fraction * image.shape[1]))
-    box = (
-        margin,
-        margin,
-        margin + right - left + 2 * pad,
-        margin + bottom - top + 2 * pad,
-    )
-    draw.rectangle(box, fill="white")
-    draw.text((margin + pad - left, margin + pad - top), text, font=f, fill="black")
+    draw.rectangle((0, 0, right - left + 2 * pad, bottom - top + 2 * pad), fill="white")
+    draw.text((pad - left, pad - top), text, font=f, fill="black")
     return np.asarray(pil)
 
 
-def add_scale_bar(image: np.ndarray, mpp: float, render: DictConfig) -> np.ndarray:
+def add_scale_bar(
+    image: np.ndarray, um_per_px: float, render: DictConfig
+) -> np.ndarray:
     pil = Image.fromarray(image)
     draw = ImageDraw.Draw(pil)
-    length = render.scale_bar_um / mpp
+    length = render.scale_bar_um / um_per_px
     margin = round(float(render.margin_fraction * image.shape[1]))
     f = font(render, bold=False, px=render.scale_label_px)
-    text = f"{render.scale_bar_um:g} µm"
+    text = f"{render.scale_bar_um:g} \u00b5m"  # upright micro sign (regular font)
     left, top, right, bottom = draw.textbbox((0, 0), text, font=f)
     x0 = margin
     y1 = image.shape[0] - margin
     y0 = y1 - render.scale_bar_px_height
-    draw.rectangle((x0, y0, x0 + length, y1), fill="black")
+    draw.rectangle((x0, y0, x0 + length - 1, y1 - 1), fill="black")
     tx = x0 + length / 2 - (right - left) / 2 - left
-    ty = y0 - 8 - (bottom - top) - top
+    ty = y0 - 10 - (bottom - top) - top
     draw.text((tx, ty), text, font=f, fill="black")
     return np.asarray(pil)
 
@@ -561,27 +606,55 @@ def save_jpeg(image: np.ndarray, path: Path, quality: int) -> None:
     Image.fromarray(image).save(path, quality=quality, subsampling=0, dpi=(300, 300))
 
 
-def colorbar(render: DictConfig, path: Path, color: str) -> None:
-    style(render)
-    fig, ax = plt.subplots(figsize=(50 / 25.4, 13 / 25.4), dpi=600)
-    v = np.linspace(render.ramp_start, 1.0, 512)
-    alpha = (v - render.ramp_start) / (1 - render.ramp_start) * render.max_alpha
-    # background: a light-stroma gray (200) after the panels' lightening
-    gray = np.full(3, render.gray_weight * 200.0 + (1 - render.gray_weight) * 255.0)
-    strip = gray * (1 - alpha[:, None]) + hex_rgb(color) * alpha[:, None]
-    ax.imshow(
-        (strip[None] / 255).repeat(2, 0),
-        extent=(render.ramp_start, 1, 0, 1),
-        aspect="auto",
+def draw_colorbar(
+    fig: plt.Figure, x_mm: float, y_mm: float, render: DictConfig, low_gray: float
+) -> None:
+    """Colour bar block (colorbar.width_mm x height_mm, lower-left at x_mm, y_mm) in vector.
+
+    The bar runs from ramp_start to 1 of s_j: the panels' ramp over the lightened background
+    gray `low_gray`, drawn as abutting rectangles (no raster image in the PDF).
+    """
+    cb = render.colorbar
+    fw, fh = fig.get_size_inches() * 25.4
+    side = cb.side_mm  # room for the half-width of the end tick labels
+    ax = fig.add_axes(
+        (
+            (x_mm + side) / fw,
+            (y_mm + cb.height_mm - cb.top_mm - cb.bar_mm) / fh,
+            (cb.width_mm - 2 * side) / fw,
+            cb.bar_mm / fh,
+        )
     )
+    v = np.linspace(render.ramp_start, 1.0, cb.steps + 1)
+    color = hex_rgb(render.color)
+    for a0, a1 in pairwise(v):
+        mid = (a0 + a1) / 2
+        alpha = (mid - render.ramp_start) / (1 - render.ramp_start) * render.max_alpha
+        rgb = (low_gray * (1 - alpha) + color * alpha) / 255
+        overlap = (a1 - a0) * 0.6  # abutting fills without hairline seams
+        ax.add_patch(
+            Rectangle(
+                (a0, 0), a1 - a0 + overlap, 1, facecolor=rgb, edgecolor="none", lw=0
+            )
+        )
     ax.set_xlim(render.ramp_start, 1)
+    ax.set_ylim(0, 1)
     ax.set_yticks([])
-    ax.set_xticks([0.25, 0.5, 1.0], ["0.25", "0.5", "1"])
-    ax.set_xlabel(r"activation / $s_j$")
-    for side in ("top", "right", "left"):
-        ax.spines[side].set_visible(False)
-    fig.tight_layout(pad=0.2)
-    fig.savefig(path, dpi=600)
+    ticks = list(cb.ticks)
+    ax.set_xticks(ticks, [f"{t:g}" for t in ticks])
+    ax.tick_params(axis="x", length=2, width=0.5, pad=1.5, labelsize=cb.font_pt)
+    ax.set_xlabel(r"activation / $s_j$", fontsize=cb.font_pt, labelpad=2)
+    for side_name in ("top", "right", "left"):
+        ax.spines[side_name].set_visible(False)
+    ax.spines["bottom"].set_linewidth(0.5)
+
+
+def save_colorbar(render: DictConfig, path: Path, low_gray: float) -> None:
+    style(render)
+    cb = render.colorbar
+    fig = plt.figure(figsize=(cb.width_mm / 25.4, cb.height_mm / 25.4))
+    draw_colorbar(fig, 0, 0, render, low_gray)
+    fig.savefig(path)
     plt.close(fig)
 
 
@@ -592,9 +665,9 @@ def style(render: DictConfig) -> None:
     mpl.rcParams.update(
         {
             "font.family": "Latin Modern Roman" if fonts else "serif",
-            "font.size": 8,
+            "font.size": render.colorbar.font_pt,
             "mathtext.fontset": "cm",
-            "axes.linewidth": 0.6,
+            "axes.linewidth": 0.5,
             "pdf.fonttype": 42,
         }
     )
@@ -644,14 +717,11 @@ def run_select(config: DictConfig, data: Data) -> None:
     for w in chosen.itertuples(index=False):
         region = read_region(data, config, w.slide_index, w.x0_um, w.y0_um)
         mpp = float(data.slides.iloc[w.slide_index].mpp_x)
+        um_per_px = config.selection.window_um / render.panel_px
+        he = he_panel(region, render, mpp, outlines=True, halo=True)
         panels = [
             thumbnail(
-                add_scale_bar(
-                    add_label(he_panel(region, render, True, mpp), "H&E", render),
-                    mpp,
-                    render,
-                ),
-                px,
+                add_scale_bar(add_label(he, "H&E", render), um_per_px, render), px
             )
         ]
         for j, letter in enumerate(data.letters):
@@ -697,62 +767,67 @@ def run_render(config: DictConfig, data: Data) -> None:
     region = read_region(data, config, slide_index, float(w.x0_um), float(w.y0_um))
     mpp = float(data.slides.iloc[slide_index].mpp_x)
 
+    um_per_px = config.selection.window_um / render.panel_px
     files = []
-    for outlines, name in (
+    for halo, name in (
         (True, "concept_region_he.jpg"),
-        (False, "concept_region_he_plain.jpg"),
+        (False, "concept_region_he_nohalo.jpg"),
     ):
-        image = add_scale_bar(
-            add_label(he_panel(region, render, outlines, mpp), "H&E", render),
-            mpp,
-            render,
-        )
+        image = he_panel(region, render, mpp, outlines=True, halo=halo)
+        image = add_scale_bar(add_label(image, "H&E", render), um_per_px, render)
         save_jpeg(image, out / name, render.jpeg_quality)
         files.append(name)
-    colors = [("", render.color)] + (
-        [("_alt", render.alt_color)] if render.alt_color else []
-    )
-    for suffix, color in colors:
-        for j, letter in enumerate(data.letters):
-            image = add_label(
-                concept_panel(region, j, data.scales[j], render, color), letter, render
-            )
-            name = f"concept_region_{letter}{suffix}.jpg"
-            save_jpeg(image, out / name, render.jpeg_quality)
-            files.append(name)
-    for suffix, color in colors:
-        colorbar(render, out / f"concept_colorbar{suffix}.png", color)
-        files.append(f"concept_colorbar{suffix}.png")
-    sizes = {Image.open(out / f).size for f in files if f.endswith(".jpg")}
-    assert len(sizes) == 1, f"panel sizes differ: {sizes}"
-
-    # preview (one per colour): large H&E on the left, the concepts (in `concepts` order)
-    # in a 2 x 2 grid; 150 mm wide, so a concept panel is ~35 mm
-    style(render)
-    assert len(data.letters) == 4, "the preview grid holds four concepts"
-    gap = 0.02  # of the figure width
-    width = 150 / 25.4
-    small = (1 - 3 * gap) / 4  # a concept panel's side, as a share of the width
-    big = 2 * small + gap
-    boxes = [(0, 0, big, 1)] + [
-        (
-            big + gap + col * (small + gap),
-            (1 - row) * (small + gap) / big,
-            small,
-            small / big,
+    for j, letter in enumerate(data.letters):
+        image = add_label(
+            concept_panel(region, j, data.scales[j], render, render.color),
+            letter,
+            render,
         )
-        for row, col in ((0, 0), (0, 1), (1, 0), (1, 1))
-    ]
-    for suffix, _ in colors:
-        fig = plt.figure(figsize=(width, width * big))
-        names = ["he", *(f"{letter}{suffix}" for letter in data.letters)]
-        for (x, y, w_, h_), name in zip(boxes, names, strict=True):
-            ax = fig.add_axes((x, y, w_, h_))
-            ax.imshow(Image.open(out / f"concept_region_{name}.jpg"))
-            ax.set_axis_off()
-        fig.savefig(out / f"concept_region_preview{suffix}.pdf", dpi=300)
-        plt.close(fig)
-        files.append(f"concept_region_preview{suffix}.pdf")
+        name = f"concept_region_{letter}.jpg"
+        save_jpeg(image, out / name, render.jpeg_quality)
+        files.append(name)
+    sizes = {Image.open(out / f).size for f in files}
+    assert sizes == {(render.panel_px, render.panel_px)}, f"panel sizes: {sizes}"
+    low_gray = background_gray(region, config, mpp)
+    save_colorbar(render, out / "concept_colorbar.pdf", low_gray)
+    files.append("concept_colorbar.pdf")
+
+    # preview at print size: 3 x 2 grid (H&E, G, B / H, A, colour bar)
+    pv = render.preview
+    style(render)
+    fig = plt.figure(figsize=(pv.width_mm / 25.4, pv.height_mm / 25.4))
+    names = ["he", *data.letters, None]
+    assert len(names) == 6, (
+        "the preview grid holds H&E, four concepts and the colour bar"
+    )
+    top = (pv.height_mm - 2 * pv.panel_mm - pv.gap_mm) / 2  # vertical margin
+    for k, name in enumerate(names):
+        row, col = divmod(k, 3)
+        x = col * (pv.panel_mm + pv.gap_mm)
+        y = pv.height_mm - top - (row + 1) * pv.panel_mm - row * pv.gap_mm
+        if name is None:  # colour bar, centred in its slot
+            cb = render.colorbar
+            draw_colorbar(
+                fig,
+                x + (pv.panel_mm - cb.width_mm) / 2,
+                y + (pv.panel_mm - cb.height_mm) / 2,
+                render,
+                low_gray,
+            )
+            continue
+        ax = fig.add_axes(
+            (
+                x / pv.width_mm,
+                y / pv.height_mm,
+                pv.panel_mm / pv.width_mm,
+                pv.panel_mm / pv.height_mm,
+            )
+        )
+        ax.imshow(Image.open(out / f"concept_region_{name}.jpg"), interpolation="none")
+        ax.set_axis_off()
+    fig.savefig(out / "concept_region_preview.pdf", dpi=600)
+    plt.close(fig)
+    files.append("concept_region_preview.pdf")
 
     # numbers of the region (nuclei with the centroid in the window)
     numbers = {}
@@ -777,8 +852,11 @@ def run_render(config: DictConfig, data: Data) -> None:
         "code_commit": commit,
         "code_dirty": dirty,
         "window_um": config.selection.window_um,
-        "panel_px": int(region.size),
+        "panel_px": int(render.panel_px),
+        "native_px": int(region.size),
         "mpp": mpp,
+        "um_per_panel_px": um_per_px,
+        "colorbar_low_gray": low_gray,
         "selection": OmegaConf.to_container(config.selection),
         "contact_sheet_rank": int(config.choice),
         "score": float(w.score),
