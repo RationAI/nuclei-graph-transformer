@@ -99,6 +99,27 @@ evaluation:
   pi0: 0.385 # calibrated AUPRC (Siblini et al. 2020), as Appendix F / slide_error_analysis_radboud
   low_prevalence: 0.05
   min_carcinoma_nuclei: 50
+  # Extra analyses (step 1 a-c, fixed 2026-12-05 before the test set is used)
+  # a: near-benign AUROC: the carcinoma nuclei of each bin against the benign nuclei of positive slides at
+  #    most near_benign_um from the nearest focus (inside the closed focus included: signed distance
+  #    >= -near_benign_um); near_out: outside the focus only (0 - near_benign_um, the bands' ground)
+  near_benign_um: 100
+  # b: recall at matched FPR: per model, the threshold whose FPR over all benign nuclei of the split equals
+  #    the reference's FPR at its Youden threshold (on validation; the thresholds are reused on test)
+  matched_fpr_reference: control
+  large_bin: "1-3" # large-focus recall (mm²)
+  # c: false positives on slides labelled without carcinoma (is_carcinoma = False) by compartment: the
+  #    geometry's mask class (vertex rule, >= overlap_threshold of the polygon vertices on the Radboud
+  #    label mask value); any other class (background, mixed) = other
+  compartments: {benign_epithelium: 2, stroma: 1}
+
+# Extra analyses: output folders and runs (validation_extra = step 1; test = step 2, once)
+extra:
+  results_dir: ${write_path}/results/${split}_extra
+  validation_run: 4f2f799c # the shared validation evaluation (prefix; the new runs are nested under it)
+  report_models: [control, a1_focus_seeding, a2_focus_weight, a3_crop_balanced, b1_self_head, b2_k8, b2_k12]
+  compartment_models: [control, a2_focus_weight, a3_crop_balanced]
+  protocol: ${write_path}/results/test_protocol.json # frozen before step 2 (thresholds, bins, metrics, code)
 
 selection: # step 2
   max_auprc_drop: 0.005

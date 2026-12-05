@@ -31,6 +31,7 @@ import json
 import multiprocessing as mp
 import os
 import re
+import shutil
 import subprocess
 import sys
 from collections import defaultdict
@@ -277,7 +278,7 @@ def load_split(config: DictConfig, split: str) -> dict:
     for s, sid in enumerate(tqdm(slides["slide_id"], desc=f"{split} geometry")):
         n = pd.read_parquet(
             gdir / "nuclei" / f"{sid}.parquet",
-            columns=["key", "y_rule", f"focus_{d}", f"sd_{d}"],
+            columns=["key", "cls", "y_rule", f"focus_{d}", f"sd_{d}"],
         )
         n.insert(0, "slide", np.int16(s))
         nuc.append(n)
@@ -305,6 +306,7 @@ def load_split(config: DictConfig, split: str) -> dict:
         "y": y.astype(np.int8),
         "focus": nuclei[f"focus_{d}"].to_numpy(),
         "sd": nuclei[f"sd_{d}"].to_numpy(),
+        "cls": nuclei["cls"].to_numpy(),
         "foci": pd.concat(foci, ignore_index=True),
         "unmatched": unmatched,
     }
@@ -348,7 +350,30 @@ def eval_index(config: DictConfig, data: dict) -> dict:
         & (car_per_slide >= int(ev.min_carcinoma_nuclei))
     )
     starts = np.r_[0, np.cumsum(n_per_slide)]
+    # extra analyses: near-benign nuclei (1a), large bin (1b), negative-slide compartments (1c)
+    near_um = float(ev.near_benign_um)
+    with np.errstate(invalid="ignore"):  # sd is NaN on slides without foci
+        near = (y == 0) & positive[slide] & (sd >= -near_um)
+        near_out = near & (sd < 0)
+    labels = [f"{lo:g}-{hi:g}" for lo, hi in pairwise(edges)]
+    negative_label = ~data["slides"]["is_carcinoma"].to_numpy(bool)
+    assert not (y[negative_label[slide]] == 1).any(), (
+        "carcinoma nucleus on a negative slide"
+    )
+    neg_nuc = negative_label[slide]
+    compartment = np.zeros(len(y), np.int8)  # 0 = other
+    comp_names = ["other"]
+    for j, (name, value) in enumerate(ev.compartments.items(), start=1):
+        compartment[data["cls"] == int(value)] = j
+        comp_names.append(str(name))
     return {
+        "near": near,
+        "near_out": near_out,
+        "large_bin": labels.index(str(ev.large_bin)),
+        "negative_slide_nuclei": neg_nuc,
+        "negative_slides_label": int(negative_label.sum()),
+        "compartment": compartment,
+        "compartment_names": comp_names,
         "bin": nbin,
         "band": band,
         "bin_labels": [f"{lo:g}-{hi:g}" for lo, hi in pairwise(edges)],
@@ -472,25 +497,51 @@ def all_scores(
 # --------------------------------------------------------------------------
 
 
-def auroc_groups(ix: dict) -> dict[str, NDArray[np.bool_]]:
-    """Carcinoma nuclei of each focus-area bin and of the small bins together (AUROC positives)."""
-    groups = {
-        f"AUROC_bin_{lab}": ix["bin"] == b for b, lab in enumerate(ix["bin_labels"])
-    }
-    groups["AUROC_small"] = np.isin(ix["bin"], ix["small_bins"])
+def benign_sets(ix: dict, y: NDArray) -> dict[str, NDArray[np.bool_]]:
+    """AUROC negatives: all benign nuclei, near-benign nuclei, near-benign nuclei outside the focus.
+
+    near: benign nuclei of positive slides within ``near_benign_um`` of a focus (inside included);
+    near_out: of those, outside the focus only.
+    """
+    return {"all": y == 0, "near": ix["near"], "near_out": ix["near_out"]}
+
+
+def auroc_groups(ix: dict) -> dict[str, tuple[NDArray[np.bool_], str]]:
+    """{metric: (carcinoma nuclei, benign set)} of the AUROC groups.
+
+    Each focus-area bin and the small bins together, against all benign nuclei (AUROC_*) and the
+    near-benign nuclei (AUROC_near_*); the small bins also against the near-benign nuclei outside
+    the focus (AUROC_nearout_small).
+    """
+    small = np.isin(ix["bin"], ix["small_bins"])
+    groups = {}
+    for prefix, neg in (("AUROC", "all"), ("AUROC_near", "near")):
+        for b, lab in enumerate(ix["bin_labels"]):
+            groups[f"{prefix}_bin_{lab}"] = (ix["bin"] == b, neg)
+        groups[f"{prefix}_small"] = (small, neg)
+    groups["AUROC_nearout_small"] = (small, "near_out")
     return groups
 
 
-def bin_aurocs(ix: dict, z: NDArray, y: NDArray) -> dict[str, float]:
-    """AUROC of each bin's carcinoma nuclei against all benign nuclei of the split.
+def bootstrap_groups(ix: dict) -> list[str]:
+    """The AUROC groups with bootstrap replicates: the small bins, small, and the large bin."""
+    labs = [ix["bin_labels"][b] for b in ix["small_bins"]] + [
+        ix["bin_labels"][ix["large_bin"]]
+    ]
+    keys = [f"{p}_bin_{lab}" for p in ("AUROC", "AUROC_near") for lab in labs]
+    return [*keys, "AUROC_small", "AUROC_near_small", "AUROC_nearout_small"]
 
-    Threshold-free check of the recall gains (ties count half).
+
+def bin_aurocs(ix: dict, z: NDArray, y: NDArray) -> dict[str, float]:
+    """AUROC of each bin's carcinoma nuclei against a benign set (`auroc_groups`; ties count half).
+
+    Threshold-free check of the recall gains.
     """
-    neg = np.sort(z[y == 0])
+    negs = {k: np.sort(z[sel]) for k, sel in benign_sets(ix, y).items()}
     out = {}
-    for k, sel in auroc_groups(ix).items():
-        p = z[sel]
-        if not len(p):
+    for k, (sel, which) in auroc_groups(ix).items():
+        p, neg = z[sel], negs[which]
+        if not len(p) or not len(neg):
             out[k] = np.nan
             continue
         below = np.searchsorted(neg, p, side="left")
@@ -499,8 +550,43 @@ def bin_aurocs(ix: dict, z: NDArray, y: NDArray) -> dict[str, float]:
     return out
 
 
-def seed_metrics(data: dict, ix: dict, z: NDArray, t: float) -> tuple[dict, NDArray]:
-    """Metrics of one seed's logits `z` at threshold `t`; per-slide calibrated AUPRC of the low slides."""
+def extra_ratios(
+    ix: dict, y: NDArray, hit: NDArray, hit_m: NDArray | None
+) -> dict[str, tuple[NDArray[np.bool_], NDArray[np.bool_]]]:
+    """{metric: (numerator nuclei, denominator nuclei)} of the extra threshold metrics.
+
+    1b (`hit_m` = z >= the matched-FPR threshold): recall of the small bins, of each small bin and of
+    the large bin, and the FPR over all benign nuclei (the matched value, a check). 1c (`hit` = z >=
+    the Youden threshold): FPR on the slides labelled without carcinoma, overall and per compartment,
+    and each compartment's share of those false positives.
+    """
+    out = {}
+    small = np.isin(ix["bin"], ix["small_bins"])
+    large = ix["bin"] == ix["large_bin"]
+    if hit_m is not None:
+        out["recall_small_mFPR"] = (small & hit_m, small)
+        for b in ix["small_bins"]:
+            sel = ix["bin"] == b
+            out[f"recall_bin_{ix['bin_labels'][b]}_mFPR"] = (sel & hit_m, sel)
+        out["recall_large_mFPR"] = (large & hit_m, large)
+        out["FPR_mFPR"] = ((y == 0) & hit_m, y == 0)
+    neg = ix["negative_slide_nuclei"]
+    fp = neg & hit
+    out["FPR_neg"] = (fp, neg)
+    for j, name in enumerate(ix["compartment_names"]):
+        sel = neg & (ix["compartment"] == j)
+        out[f"FPR_neg_{name}"] = (fp & sel, sel)
+        out[f"FPshare_neg_{name}"] = (fp & sel, fp)
+    return out
+
+
+def seed_metrics(
+    data: dict, ix: dict, z: NDArray, t: float, t_m: float | None = None
+) -> tuple[dict, NDArray]:
+    """Metrics of one seed's logits `z` at threshold `t` (and the matched-FPR threshold `t_m`).
+
+    Also returns the per-slide calibrated AUPRC of the low slides.
+    """
     y = data["y"]
     hit = z >= t
     pos, neg = y == 1, y == 0
@@ -523,6 +609,13 @@ def seed_metrics(data: dict, ix: dict, z: NDArray, t: float) -> tuple[dict, NDAr
     for j, lab in enumerate(ix["band_labels"]):
         sel = ix["band"] == j
         m[f"FPR_out_{lab}um"] = float(hit[sel].mean()) if sel.any() else np.nan
+    if t_m is not None:
+        m["threshold_logit_mFPR"] = float(t_m)
+    for k, (num, den) in extra_ratios(
+        ix, y, hit, None if t_m is None else z >= t_m
+    ).items():
+        d = int(den.sum())
+        m[k] = float(num.sum() / d) if d else np.nan
     cal = np.array(
         [
             calibrated_ap(
@@ -555,15 +648,62 @@ def youden_thresholds(
     return stored[name][: len(zs)]
 
 
+def threshold_at_fpr(neg: NDArray, fpr: float) -> float:
+    """The threshold t with mean(neg >= t) = fpr (to one nucleus): the round(fpr n)-th largest."""
+    k = round(fpr * len(neg))
+    assert 1 <= k <= len(neg), (fpr, len(neg))
+    return float(np.partition(neg, len(neg) - k)[len(neg) - k])
+
+
+def matched_fpr_path(config: DictConfig) -> Path:
+    return Path(config.write_path) / "thresholds_matched_fpr.json"
+
+
+def matched_thresholds(
+    config: DictConfig, data: dict, scores: dict
+) -> dict[str, list[float]]:
+    """1b: per model and seed, the threshold with the reference's FPR over all benign nuclei.
+
+    The target is the FPR of the reference (seed 0) at its Youden threshold. Computed on
+    validation, stored, reused on test.
+    """
+    path = matched_fpr_path(config)
+    if data["split"] == "validation":
+        ref = str(config.evaluation.matched_fpr_reference)
+        y = data["y"]
+        z_ref = scores[ref][1][0]
+        t_ref = youden_thresholds(config, data, ref, scores[ref][1])[0]
+        target = float((z_ref[y == 0] >= t_ref).mean())
+        stored = {
+            "reference": ref,
+            "target_fpr": target,
+            "thresholds": {
+                name: [threshold_at_fpr(z[y == 0], target) for z in zs]
+                for name, (_, zs) in scores.items()
+            },
+        }
+        stored["thresholds"][ref][0] = float(
+            t_ref
+        )  # the reference keeps its own threshold
+        path.write_text(json.dumps(stored, indent=1))
+    stored = json.loads(path.read_text())
+    out = {}
+    for name, (_, zs) in scores.items():
+        assert name in stored["thresholds"], f"{name}: no matched-FPR thresholds"
+        out[name] = stored["thresholds"][name][: len(zs)]
+    return out
+
+
 def evaluate_models(
     config: DictConfig, data: dict, ix: dict, scores: dict
 ) -> dict[str, pd.DataFrame]:
     rows, cal_rows = [], []
+    matched = matched_thresholds(config, data, scores)
     for name, (label, zs) in scores.items():
         ts = youden_thresholds(config, data, name, zs)
         cals = []
-        for seed, (z, t) in enumerate(zip(zs, ts, strict=True)):
-            m, cal = seed_metrics(data, ix, z, t)
+        for seed, (z, t, t_m) in enumerate(zip(zs, ts, matched[name], strict=True)):
+            m, cal = seed_metrics(data, ix, z, t, t_m)
             rows.append({"model": name, "label": label, "seed": seed, **m})
             cals.append(cal)
         cal_mean = np.mean(cals, axis=0)  # per slide: mean over seeds (Appendix F)
@@ -918,8 +1058,13 @@ def replicates(
     zs: list[NDArray],
     ts: list[float],
     weights: NDArray,
+    ts_m: list[float] | None = None,
 ) -> dict[str, NDArray]:
-    """Seed-averaged bootstrap replicates of the shared metrics (resamples,) each."""
+    """Seed-averaged bootstrap replicates of the shared metrics (resamples,) each.
+
+    With `ts_m` (the matched-FPR thresholds) also the 1b recalls. Thresholds stay fixed within
+    the resamples.
+    """
     b = config.bootstrap
     y, slide = data["y"], data["slide"]
     n_slides = len(data["slides"])
@@ -928,7 +1073,7 @@ def replicates(
     hi = max(hi, max(float(z.max()) for z in zs))
     out: dict[str, list[NDArray]] = defaultdict(list)
     cal_per_slide = []
-    for z, t in zip(zs, ts, strict=True):
+    for i, (z, t) in enumerate(zip(zs, ts, strict=True)):
         exact = {"AUPRC": average_precision_score(y, z), "AUROC": roc_auc_score(y, z)}
         n_bins = int(b.histogram.n_bins)
         while True:
@@ -956,24 +1101,32 @@ def replicates(
         assert err <= float(b.histogram.tolerance), (
             f"histogram grid too coarse ({err:.1e})"
         )
-        # positives of the small-bin AUROCs (the selection's; a (slides, bins) array each), same grid
-        small = {f"AUROC_bin_{ix['bin_labels'][b]}" for b in ix["small_bins"]}
+
+        # positives and benign sets of the bootstrapped AUROC groups (a (slides, bins) array each), same grid
+        def hist(sel: NDArray, flat: NDArray = flat, n_bins: int = n_bins) -> NDArray:
+            return (
+                np.bincount(flat[sel], minlength=n_slides * n_bins)
+                .reshape(n_slides, n_bins)
+                .astype(np.float32)
+            )
+
+        groups = auroc_groups(ix)
         group_pos = {
-            k: np.bincount(flat[sel], minlength=n_slides * n_bins)
-            .reshape(n_slides, n_bins)
-            .astype(np.float32)
-            for k, sel in auroc_groups(ix).items()
-            if sel.any() and (k in small or k == "AUROC_small")
+            k: (hist(groups[k][0]), groups[k][1])
+            for k in bootstrap_groups(ix)
+            if groups[k][0].any()
         }
+        neg_sets = {k: hist(sel) for k, sel in benign_sets(ix, y).items() if k != "all"}
         for start in range(0, len(weights), 100):
             w = weights[start : start + 100].astype(np.float32)
-            wneg = (w @ neg).astype(np.float64)
-            for k, v in hist_metrics((w @ pos).astype(np.float64), wneg).items():
+            wneg = {"all": (w @ neg).astype(np.float64)}
+            wneg.update({k: (w @ h).astype(np.float64) for k, h in neg_sets.items()})
+            for k, v in hist_metrics((w @ pos).astype(np.float64), wneg["all"]).items():
                 out[f"{k}#{start}"].append(v)
-            for k, gp in group_pos.items():
-                v = hist_metrics((w @ gp).astype(np.float64), wneg)["AUROC"]
+            for k, (gp, which) in group_pos.items():
+                v = hist_metrics((w @ gp).astype(np.float64), wneg[which])["AUROC"]
                 out[f"{k}#{start}"].append(v)
-        del pos, neg, group_pos
+        del pos, neg, group_pos, neg_sets
         hit = z >= t
         counts = {}
         for b_, lab in enumerate(ix["bin_labels"]):
@@ -982,10 +1135,12 @@ def replicates(
         for j, lab in enumerate(ix["band_labels"]):
             counts[f"FPR_out_{lab}um"] = ix["band"] == j
         counts["recall"], counts["FPR"] = y == 1, y == 0
-        for k, sel in counts.items():
-            num = np.bincount(slide[sel & hit], minlength=n_slides).astype(np.float64)
-            den = np.bincount(slide[sel], minlength=n_slides).astype(np.float64)
-            with np.errstate(invalid="ignore"):
+        ratios = {k: (sel & hit, sel) for k, sel in counts.items()}
+        ratios.update(extra_ratios(ix, y, hit, None if ts_m is None else z >= ts_m[i]))
+        for k, (num_sel, den_sel) in ratios.items():
+            num = np.bincount(slide[num_sel], minlength=n_slides).astype(np.float64)
+            den = np.bincount(slide[den_sel], minlength=n_slides).astype(np.float64)
+            with np.errstate(invalid="ignore", divide="ignore"):
                 out[k].append((weights @ num) / (weights @ den))
         _, cal = seed_metrics_low(data, ix, z)
         cal_per_slide.append(cal)
@@ -1082,20 +1237,216 @@ def seed_spread(per_seed: pd.DataFrame) -> pd.DataFrame:
     return sd.reset_index()
 
 
+def extra_counts(data: dict, ix: dict) -> dict:
+    """Sizes of the extra analyses' nucleus sets (no slide ids)."""
+    y = data["y"]
+    neg = ix["negative_slide_nuclei"]
+    return {
+        "near_benign_um": float(ix.get("near_um", np.nan)),
+        "benign_nuclei": int((y == 0).sum()),
+        "near_benign_nuclei": int(ix["near"].sum()),
+        "near_benign_nuclei_outside_focus": int(ix["near_out"].sum()),
+        "large_bin": ix["bin_labels"][ix["large_bin"]],
+        "carcinoma_nuclei_large_bin": int((ix["bin"] == ix["large_bin"]).sum()),
+        "negative_slides_label": ix["negative_slides_label"],
+        "slides_without_carcinoma_nuclei": int((~ix["positive_slides"]).sum()),
+        "negative_slide_nuclei": int(neg.sum()),
+        "negative_slide_nuclei_per_compartment": {
+            name: int((neg & (ix["compartment"] == j)).sum())
+            for j, name in enumerate(ix["compartment_names"])
+        },
+    }
+
+
+def bootstrap_models(
+    config: DictConfig,
+    data: dict,
+    ix: dict,
+    scores: dict,
+    names: list[str],
+    weights: NDArray,
+) -> dict[str, dict[str, NDArray]]:
+    matched = matched_thresholds(config, data, scores)
+    reps = {}
+    for name in names:
+        zs = scores[name][1]
+        ts = youden_thresholds(config, data, name, zs)
+        print(f"  bootstrap {name}")
+        reps[name] = replicates(config, data, ix, zs, ts, weights, matched[name])
+    return reps
+
+
+def model_cis(reps: dict[str, dict[str, NDArray]], ci_level: float) -> pd.DataFrame:
+    q = (1 - ci_level) / 2 * 100
+    return pd.DataFrame(
+        [
+            {
+                "model": name,
+                "metric": k,
+                "ci_lo": float(np.nanpercentile(v, q)),
+                "ci_hi": float(np.nanpercentile(v, 100 - q)),
+            }
+            for name, rep in reps.items()
+            for k, v in rep.items()
+        ]
+    )
+
+
+def code_hashes() -> dict[str, str]:
+    import hashlib
+
+    return {f: hashlib.sha256((REPO / f).read_bytes()).hexdigest() for f in CODE}
+
+
+def find_run(client: MlflowClient, experiment_id: str, prefix: str) -> str:
+    runs = client.search_runs(
+        [experiment_id], filter_string="tags.study = 'small_foci'", max_results=1000
+    )
+    (run_id,) = [r.info.run_id for r in runs if r.info.run_id.startswith(prefix)]
+    return run_id
+
+
+def log_extra(
+    config: DictConfig, out: Path, run_name: str, role: str, allowed: set[str]
+) -> str:
+    """New MLflow run (experiment 37) nested under the shared validation evaluation."""
+    client = MlflowClient()
+    exp = str(config.metadata.experiment_id)
+    parent = find_run(client, exp, str(config.extra.validation_run))
+    preflight(out, allowed | {parent})
+    with mlflow.start_run(
+        experiment_id=exp,
+        run_name=run_name,
+        tags={
+            "study": "small_foci",
+            "role": role,
+            "mlflow.parentRunId": parent,
+            **git_info(*CODE),
+        },
+    ) as run:
+        for f in CODE:
+            mlflow.log_artifact(str(REPO / f), "code")
+        mlflow.log_artifacts(str(out), "results")
+        print(f"MLflow run {run.info.run_id} (parent {parent})")
+        return run.info.run_id
+
+
+def study_run_ids(config: DictConfig) -> set[str]:
+    ids = {r for m in config.study_models.values() for r in m.training_runs}
+    for m in config.existing_models.values():
+        ids |= set(m.training_runs) | set(m.eval_runs)
+    return ids
+
+
+def stage_extra(config: DictConfig) -> None:
+    """Step 1 (validation): near-benign AUROC (a), matched FPR (b), compartments (c).
+
+    With the paired slide bootstrap against control and seed units.
+    """
+    assert config.split == "validation", "step 1 is validation only"
+    data = load_split(config, "validation")
+    ix = eval_index(config, data)
+    ix["near_um"] = float(config.evaluation.near_benign_um)
+    scores = all_scores(config, data)
+    models = [str(m) for m in config.extra.report_models]
+    missing = [m for m in models if m not in scores]
+    assert not missing, f"no validation predictions of {missing}"
+    tables = evaluate_models(config, data, ix, scores)
+    out = Path(config.extra.results_dir)
+    write_tables(out, tables, {**split_counts(data, ix), **extra_counts(data, ix)})
+    spread = seed_spread(tables["per_seed"])
+    spread.to_csv(out / "seed_spread.csv", index=False)
+    weights = validation_resamples(config, data, ix)
+    reps = bootstrap_models(config, data, ix, scores, models, weights)
+    ci = float(config.bootstrap.ci_level)
+    comp = paired_differences(
+        reps, tables["summary"], [(m, "control") for m in models if m != "control"], ci
+    )
+    comp.to_csv(out / "bootstrap_vs_control.csv", index=False)
+    model_cis(reps, ci).to_csv(out / "bootstrap_cis.csv", index=False)
+    shutil.copy(matched_fpr_path(config), out / "thresholds_matched_fpr.json")
+    extra_report(config, out, "validation")
+    if config.log_mlflow:
+        log_extra(
+            config,
+            out,
+            "small_foci: extra validation analyses (near-benign AUROC, matched FPR, compartments)",
+            "evaluation_extra",
+            study_run_ids(config),
+        )
+
+
+def stage_freeze(config: DictConfig) -> None:
+    """Fixes the step-2 protocol before the test set is used: thresholds, bins, metrics, code."""
+    path = Path(config.extra.protocol)
+    assert not path.exists(), f"{path} exists: the protocol is fixed once"
+    assert (
+        Path(config.write_path) / "results" / "validation_extra" / "report.md"
+    ).exists(), "step 1 is not complete"
+    youden = json.loads(thresholds_path(config).read_text())
+    matched = json.loads(matched_fpr_path(config).read_text())
+    models = ["main", *[str(m) for m in config.extra.report_models]]
+    protocol = {
+        "fixed": pd.Timestamp.now(tz="UTC").isoformat(),
+        "models": models,
+        "reference": "control",
+        "youden_thresholds_logit": {m: youden[m] for m in models},
+        "matched_fpr": {
+            "target_fpr_validation": matched["target_fpr"],
+            "reference": matched["reference"],
+            "thresholds_logit": {m: matched["thresholds"][m] for m in models},
+        },
+        "evaluation": OmegaConf.to_container(config.evaluation, resolve=True),
+        "bootstrap": {
+            "resamples": str(config.bootstrap.resamples),
+            "resamples_seed": int(config.bootstrap.resamples_seed),
+            "ci_level": float(config.bootstrap.ci_level),
+        },
+        "code_sha256": code_hashes(),
+    }
+    path.write_text(json.dumps(protocol, indent=1))
+    print(f"protocol fixed: {path}")
+
+
+def check_protocol(config: DictConfig, models: list[str]) -> dict:
+    protocol = json.loads(Path(config.extra.protocol).read_text())
+    assert protocol["models"] == models, "models differ from the protocol"
+    assert protocol["code_sha256"] == code_hashes(), (
+        "code changed after the protocol was fixed"
+    )
+    ev = OmegaConf.to_container(config.evaluation, resolve=True)
+    assert protocol["evaluation"] == ev, "evaluation settings differ from the protocol"
+    youden = json.loads(thresholds_path(config).read_text())
+    matched = json.loads(matched_fpr_path(config).read_text())
+    for m in models:
+        assert youden[m] == protocol["youden_thresholds_logit"][m], m
+        assert (
+            matched["thresholds"][m] == protocol["matched_fpr"]["thresholds_logit"][m]
+        ), m
+    return protocol
+
+
 def stage_test(config: DictConfig) -> None:
+    """Step 2: the test set, once, with the protocol fixed by `freeze` (validation thresholds)."""
     from visualization.small_foci_figures import recall_fpr_figure
 
     b = config.bootstrap
+    models = ["main", *[str(m) for m in config.extra.report_models]]
+    check_protocol(config, models)
+    out = Path(config.write_path) / "results" / "test"
+    assert not (out / "summary.csv").exists(), (
+        f"{out}: the test set was already evaluated"
+    )
     data = load_split(config, "test")
     ix = eval_index(config, data)
+    ix["near_um"] = float(config.evaluation.near_benign_um)
     scores = all_scores(config, data)
-    keep = ["main", str(b.reference), *[str(m) for m in b.models]]
-    missing = [m for m in keep if m not in scores]
+    missing = [m for m in models if m not in scores]
     assert not missing, f"no test predictions of {missing}"
-    scores = {m: scores[m] for m in keep}
+    scores = {m: scores[m] for m in models}
     tables = evaluate_models(config, data, ix, scores)
-    out = Path(config.write_path) / "results" / "test"
-    write_tables(out, tables, split_counts(data, ix))
+    write_tables(out, tables, {**split_counts(data, ix), **extra_counts(data, ix)})
+    seed_spread(tables["per_seed"]).to_csv(out / "seed_spread.csv", index=False)
     recall_fpr_figure(
         tables["per_seed"],
         ix["bin_labels"],
@@ -1113,36 +1464,281 @@ def stage_test(config: DictConfig) -> None:
         "resample strata differ"
     )
     weights = r["multiplicities"].astype(np.float64)
-    reps = {}
-    for name, (_, zs) in scores.items():
-        ts = youden_thresholds(config, data, name, zs)
-        reps[name] = replicates(config, data, ix, zs, ts, weights)
-    q = (1 - float(b.ci_level)) / 2 * 100
-    pairs = [(m, str(b.reference)) for m in b.models] + [
-        (m, "main") for m in [str(b.reference), *b.models]
-    ]
-    comp = paired_differences(reps, tables["summary"], pairs, float(b.ci_level))
-    is_auprc = comp["metric"] == "AUPRC"
+    reps = bootstrap_models(config, data, ix, scores, models, weights)
+    ci = float(b.ci_level)
+    pairs = [(m, "control") for m in models if m not in ("main", "control")]
+    pairs += [(m, "main") for m in models if m != "main"]
+    comp = paired_differences(reps, tables["summary"], pairs, ci)
+    is_auprc = (comp["metric"] == "AUPRC") & (comp["reference"] == "control")
     comp["p_holm"] = np.nan
     comp.loc[is_auprc, "p_holm"] = holm(comp.loc[is_auprc, "p"].to_numpy())
     comp.to_csv(out / "bootstrap_comparisons.csv", index=False)
-    ci = []
-    for name, rep in reps.items():
-        for k, v in rep.items():
-            ci.append(
-                {
-                    "model": name,
-                    "metric": k,
-                    "ci_lo": float(np.nanpercentile(v, q)),
-                    "ci_hi": float(np.nanpercentile(v, 100 - q)),
-                }
-            )
-    pd.DataFrame(ci).to_csv(out / "bootstrap_cis.csv", index=False)
-    print(
-        comp[
-            comp["metric"].isin(["AUPRC", "recall_small", "calibrated_AUPRC_median"])
-        ].to_string(index=False)
+    comp[comp["reference"] == "control"].to_csv(
+        out / "bootstrap_vs_control.csv", index=False
     )
+    model_cis(reps, ci).to_csv(out / "bootstrap_cis.csv", index=False)
+    shutil.copy(Path(config.extra.protocol), out / "test_protocol.json")
+    extra_report(config, out, "test")
+    if config.log_mlflow:
+        log_extra(
+            config,
+            out,
+            "small_foci: test evaluation (step 2, once)",
+            "evaluation_test",
+            study_run_ids(config),
+        )
+
+
+def fmt_cell(
+    d: float, lo: float, hi: float, su: float | None = None, digits: int = 3
+) -> str:
+    if not np.isfinite(d):
+        return "-"
+    cell = f"{d:+.{digits}f} [{lo:+.{digits}f}, {hi:+.{digits}f}]"
+    if su is not None and np.isfinite(su):
+        cell += f" ({su:+.1f} su)"
+    return cell
+
+
+def wide_table(
+    comp: pd.DataFrame,
+    spread: pd.Series | None,
+    models: list[str],
+    metrics: dict[str, str],
+    digits: int = 3,
+) -> pd.DataFrame:
+    """Model rows, one cell per metric: difference from control [95 % CI] (seed units)."""
+    c = comp[comp["reference"] == "control"].set_index(["model", "metric"])
+    rows = []
+    for m in models:
+        row = {"model": m}
+        for k, title in metrics.items():
+            if (m, k) not in c.index:
+                row[title] = "-"
+                continue
+            r = c.loc[(m, k)]
+            su = None
+            if spread is not None and k in spread.index and spread[k] > 0:
+                su = float(r["difference"]) / (np.sqrt(2) * float(spread[k]))
+            row[title] = fmt_cell(
+                float(r["difference"]), float(r["ci_lo"]), float(r["ci_hi"]), su, digits
+            )
+        rows.append(row)
+    return pd.DataFrame(rows)
+
+
+def value_table(
+    summary: pd.DataFrame,
+    cis: pd.DataFrame,
+    models: list[str],
+    metrics: dict[str, str],
+    digits: int = 3,
+) -> pd.DataFrame:
+    """Model rows, one cell per metric: value [95 % CI]."""
+    s = summary.set_index("model")
+    c = cis.set_index(["model", "metric"])
+    rows = []
+    for m in models:
+        row = {"model": m}
+        for k, title in metrics.items():
+            v = float(s.loc[m, k]) if k in s.columns else np.nan
+            if (m, k) in c.index:
+                lo, hi = c.loc[(m, k), ["ci_lo", "ci_hi"]]
+                row[title] = f"{v:.{digits}f} [{lo:.{digits}f}, {hi:.{digits}f}]"
+            else:
+                row[title] = f"{v:.{digits}f}" if np.isfinite(v) else "-"
+        rows.append(row)
+    return pd.DataFrame(rows)
+
+
+def md(df: pd.DataFrame) -> str:
+    cols = list(df.columns)
+    head = "| " + " | ".join(cols) + " |\n| " + " | ".join("---" for _ in cols) + " |\n"
+    return (
+        head
+        + "\n".join(
+            "| " + " | ".join(str(v) for v in r) + " |"
+            for r in df.itertuples(index=False)
+        )
+        + "\n"
+    )
+
+
+def extra_report(config: DictConfig, out: Path, split: str) -> None:
+    """report.md and the wide CSV tables of the extra analyses (and, on test, the step-2 tables)."""
+    summary = pd.read_csv(out / "summary.csv")
+    comp = pd.read_csv(out / "bootstrap_vs_control.csv")
+    cis = pd.read_csv(out / "bootstrap_cis.csv")
+    spread_df = pd.read_csv(out / "seed_spread.csv").set_index("model")
+    sm = str(config.selection.seed_spread_model)
+    spread = spread_df.loc[sm] if sm in spread_df.index else None
+    counts = json.loads((out / "counts.json").read_text())
+    bins = list(counts["foci_per_bin"])
+    s1, s2 = bins[0], bins[1]
+    large = str(config.evaluation.large_bin)
+    models = [str(m) for m in config.extra.report_models]
+    others = [m for m in models if m != "control"]
+    s = summary.set_index("model")
+    near = int(config.evaluation.near_benign_um)
+    ci_pct = round(float(config.bootstrap.ci_level) * 100)
+    resamples = (
+        int(config.selection.bootstrap.n_resamples)
+        if split == "validation"
+        else "canonical test"
+    )
+    tables, parts = {}, []
+    parts.append(
+        f"# small_foci: extra analyses, {split}\n\n"
+        f"Each arm is a single seed (seed 0), so a difference below about 2 seed units (su) cannot be told "
+        f"apart from run-to-run variation. Cells: difference from control [{ci_pct} % paired stratified "
+        f"slide-bootstrap interval, {resamples} resamples] (su = difference / (sqrt 2 x the seed SD of "
+        f"{sm} on {split}, 3 seeds)). Thresholds are fixed within the resamples.\n\n"
+        f"{counts['slides']} slides ({counts['positive_slides']} with carcinoma nuclei, "
+        f"{counts['negative_slides_label']} labelled without carcinoma), {counts['nuclei']:,} nuclei; foci in "
+        f"the two smallest bins {list(counts['foci_per_bin'].values())[:2]}; benign nuclei {counts['benign_nuclei']:,}, "
+        f"near-benign (≤ {near} µm of a focus, inside included) {counts['near_benign_nuclei']:,}, of them outside "
+        f"the focus {counts['near_benign_nuclei_outside_focus']:,}; carcinoma nuclei in the {large} mm² bin "
+        f"{counts['carcinoma_nuclei_large_bin']:,}.\n"
+    )
+
+    if split == "test":
+        std = {
+            "AUPRC": "AUPRC",
+            "AUROC": "AUROC",
+            "recall_small": "recall small",
+            f"recall_bin_{s1}": f"recall {s1}",
+            f"recall_bin_{s2}": f"recall {s2}",
+            f"recall_bin_{large}": f"recall {large}",
+            "AUROC_small": "AUROC small",
+            "FPR": "FPR",
+            "FPR_out_0-50um": "FPR 0-50 µm",
+        }
+        t = wide_table(comp, spread, others, std)
+        tables["test_differences"] = t
+        parts.append(
+            "## Step 2: test, difference from control (Youden thresholds from validation)\n\n"
+            + md(t)
+        )
+        vals = value_table(
+            summary,
+            cis,
+            ["main", *models],
+            {**std, "threshold_logit": "threshold (logit)"},
+        )
+        tables["test_values"] = vals
+        parts.append("\nValues [interval]:\n\n" + md(vals))
+        cal = value_table(
+            summary, cis, models, {"calibrated_AUPRC_median": "calibrated AUPRC median"}
+        )
+        cal["slides"] = [int(s.loc[m, "low_prevalence_slides"]) for m in models]
+        cald = wide_table(
+            comp, None, others, {"calibrated_AUPRC_median": "difference from control"}
+        )
+        cal = cal.merge(cald, on="model", how="left").fillna("")
+        tables["test_calibrated_auprc"] = cal
+        parts.append(
+            "\nCalibrated AUPRC (π₀ = 0.385), median over the slides with < 5 % carcinoma and ≥ 50 "
+            "carcinoma nuclei: descriptive only.\n\n" + md(cal)
+        )
+
+    a = {
+        "AUROC_small": "AUROC small vs all benign",
+        "AUROC_near_small": f"AUROC small vs near benign (≤ {near} µm)",
+        "AUROC_nearout_small": f"AUROC small vs near benign outside (0-{near} µm)",
+        f"AUROC_bin_{s1}": f"{s1} vs all",
+        f"AUROC_near_bin_{s1}": f"{s1} vs near",
+        f"AUROC_bin_{s2}": f"{s2} vs all",
+        f"AUROC_near_bin_{s2}": f"{s2} vs near",
+        f"AUROC_bin_{large}": f"{large} vs all",
+        f"AUROC_near_bin_{large}": f"{large} vs near",
+    }
+    t = wide_table(comp, spread, others, a)
+    ratio = []
+    for m in others:
+        d_all = float(s.loc[m, "AUROC_small"] - s.loc["control", "AUROC_small"])
+        d_near = float(
+            s.loc[m, "AUROC_near_small"] - s.loc["control", "AUROC_near_small"]
+        )
+        ratio.append(f"{d_near / d_all:.2f}" if abs(d_all) > 1e-9 else "-")
+    t["Δnear / Δall (small)"] = ratio
+    tables["a_near_benign_auroc"] = t
+    parts.append(f"## 1a: near-benign AUROC ({split})\n\n" + md(t))
+    v = value_table(summary, cis, ["main", *models], {k: a[k] for k in list(a)[:3]})
+    tables["a_values"] = v
+    parts.append("\nValues [interval]:\n\n" + md(v))
+
+    b = {
+        "recall_small_mFPR": "recall small",
+        f"recall_bin_{s1}_mFPR": f"recall {s1}",
+        f"recall_bin_{s2}_mFPR": f"recall {s2}",
+        "recall_large_mFPR": f"recall {large} (large)",
+    }
+    t = wide_table(comp, spread, others, b)
+    tables["b_matched_fpr"] = t
+    target = json.loads(
+        (
+            out
+            / (
+                "thresholds_matched_fpr.json"
+                if split == "validation"
+                else "test_protocol.json"
+            )
+        ).read_text()
+    )
+    target_fpr = target.get(
+        "target_fpr", target.get("matched_fpr", {}).get("target_fpr_validation")
+    )
+    parts.append(
+        f"\n## 1b: recall at matched FPR ({split})\n\nThreshold per model: its FPR over all benign "
+        f"validation nuclei = control's at its Youden threshold ({target_fpr:.4f}); fixed on validation"
+        + (", reused here" if split == "test" else "")
+        + ".\n\n"
+        + md(t)
+    )
+    v = value_table(
+        summary,
+        cis,
+        ["main", *models],
+        {
+            "threshold_logit": "Youden threshold",
+            "threshold_logit_mFPR": "matched threshold",
+            "FPR_mFPR": "FPR (matched)",
+            **b,
+        },
+        4,
+    )
+    tables["b_values"] = v
+    parts.append("\nValues [interval]:\n\n" + md(v))
+
+    comp_models = [str(m) for m in config.extra.compartment_models]
+    names = ["benign_epithelium", "stroma", "other"]
+    c_metrics = {"FPR_neg": "FPR, all"}
+    c_metrics.update({f"FPR_neg_{n}": f"FPR, {n.replace('_', ' ')}" for n in names})
+    c_metrics.update(
+        {f"FPshare_neg_{n}": f"share of FP, {n.replace('_', ' ')}" for n in names}
+    )
+    v = value_table(summary, cis, comp_models, c_metrics, 4)
+    tables["c_compartments"] = v
+    d = wide_table(
+        comp, spread, [m for m in comp_models if m != "control"], c_metrics, 4
+    )
+    tables["c_compartments_differences"] = d
+    per = counts["negative_slide_nuclei_per_compartment"]
+    parts.append(
+        f"\n## 1c: false positives on the {counts['negative_slides_label']} slides labelled without "
+        f"carcinoma ({split}, Youden thresholds)\n\nCompartment = the Radboud label mask class by the "
+        f"vertex rule (≥ {config.overlap_threshold:g} of the polygon vertices on value 2 = benign "
+        f"epithelium, 1 = stroma; else other). Nuclei: "
+        + ", ".join(f"{k.replace('_', ' ')} {n:,}" for k, n in per.items())
+        + ".\n\n"
+        + md(v)
+        + "\nDifference from control:\n\n"
+        + md(d)
+    )
+    for k, t in tables.items():
+        t.to_csv(out / f"table_{k}.csv", index=False)
+    (out / "report.md").write_text("\n".join(parts))
+    print((out / "report.md").read_text())
 
 
 # --------------------------------------------------------------------------
@@ -1449,6 +2045,8 @@ STAGES = {
     "fusion": stage_fusion,
     "test": stage_test,
     "report": stage_report,
+    "extra": stage_extra,
+    "freeze": stage_freeze,
 }
 
 
