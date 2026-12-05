@@ -1,0 +1,110 @@
+# @package _global_
+
+# Q4 sources (postprocessing.source_probes): linear probes from the final representation h of the
+# k-NN + RoVE models (k = 24) with position only, shape and texture input, three seeds each.
+# h comes from scripts/reporting/context_probes_extract.py --set sources (each evaluation run's
+# code and mask). Nuclei, sample and protocols as postprocessing.context_probes (concepts) and
+# postprocessing.gleason_concepts (G4+5 vs G3; its functions, unchanged).
+
+defaults:
+  - /data/sources/panda
+  - _self_
+
+inputs_path: ${project_path} # the public project is the project mount here
+label_masks_dir: ${dataset.paths.masks.annotation} # 0 bg, 1 stroma, 2 benign, 3-5 Gleason; level 0
+overlap_threshold: 0.5 # vertex rule of the thesis labels (checked against the stored labels)
+workers: 14 # gleason_concepts pattern cache
+n_jobs: 14 # xai.epithelium_separation class cache
+path_remap: null
+
+# Nuclei (validation sample, test rows, slide tables) and h: the extraction work folder.
+probe_inputs_dir: ${project_path}/evaluation/radboud_test/context_probes
+max_slide_share: 0.01 # of the validation sample (asserted)
+
+xai_dir: ${inputs_path}/xai/c8f268536be8416f9fe395eea95c458e
+xai:
+  slides: ${xai_dir}/slides.parquet
+  sae_model: ${xai_dir}/sae/sae_k16_seed1_l13.pt # k = 16, L1, seed 1 (SAE training run 4cf1db8f)
+  deck_key: ${xai_dir}/session/key.csv
+  stable_concepts: [A, B, C, D, E, F, G, H]
+  stable_indices: [0, 1, 2, 3, 4, 6, 8, 12] # asserted against the deck key
+  index:
+    validation: ${xai_dir}/activations/validation/index.parquet
+    test: ${xai_dir}/activations/test/index.parquet
+  h:
+    validation: ${xai_dir}/activations/validation/h.npy
+    test: ${xai_dir}/activations/test/h.npy
+  codes:
+    validation: ${xai_dir}/concepts/k16_seed1/morphometry/codes_validation.npy
+    test: ${xai_dir}/concepts/k16_seed1/codes_test.npy
+  code_check_rows: 200000 # stored κ vs encoding the stored h (per split)
+  code_tolerance: 5.0e-3 # stored test codes were encoded in TF32 (context_probes)
+morphometry: # rows in XAI index order (asserted)
+  validation: ${xai_dir}/concepts/k16_seed1/morphometry/morphometry_validation.parquet
+  test: ${xai_dir}/concepts/k16_seed1/morphometry/morphometry_test.parquet
+  area: area_um2 # target log(area)
+  od: h_od_mean_norm # target on the random per-slide OD sample (od_random_sample, test only)
+od_probe: # OLS cross-fitted within the OD sample: folds of whole slides
+  folds: 5
+  seed: 20261205
+
+# Shared stratified slide bootstrap (Q2 run 205c2bea; seed 20261108, B = 2,000).
+resamples: ${inputs_path}/evaluation/radboud_test/q2_sources_bootstrap/bootstrap_resamples_radboud_test.npz
+bootstrap:
+  ci_level: 0.95
+histogram: # as gleason_concepts
+  initial_bins: 4096
+  max_bins: 262144
+  tolerance: 1.0e-4
+
+# Binary probes (epithelium vs stroma; G4+5 vs G3): the protocol of gleason_concepts (tab:res-gleason)
+probe:
+  seed: 20261121
+  heldout_slide_share: 0.25
+  max_slide_share: 0.01
+  C_grid: [1.0e-4, 3.0e-4, 1.0e-3, 3.0e-3, 1.0e-2, 3.0e-2, 0.1, 0.3, 1.0, 3.0, 10.0]
+  max_iter: 5000
+  selection_tolerance: 5.0e-4
+
+# Sources: evaluation runs (q4_configurations of disagreement_analysis.yaml), seeds 1-3 in order.
+sources:
+  position:
+    label: position only
+    runs: [1f5e2e4ae47f4c21af954e62352a2eff, da7333771a3e46ec9f719da2b3f31061, d0311fe0668c4591b9727ed2a5bb14d4]
+  shape:
+    label: shape
+    runs: [a5ee0cd9d08f4e3e92e5e55d71a1d9a7, 98fc505c09ed41348e5b5b200afd465c, 777fb4134250483bab02ba57ce484ea4]
+  texture:
+    label: texture
+    runs: [750915eae4e54d9493667ab27a1c5398, c34590a148594bb08814b4f7220bebbe, 06b0580706da4afdb7641cb3a18eff77]
+# The analysed model c8f26853 = shape seed 3 (its evaluation run 777fb413; asserted from MLflow
+# when the run is logged). It is a reference only: the source comparison uses the other two shape
+# seeds. Its probes use the stored XAI h (as context_probes / gleason_concepts); the re-extracted
+# h of 777fb413 is probed too, as a check.
+analysed:
+  model_run: c8f268536be8416f9fe395eea95c458e
+  eval_run: 777fb4134250483bab02ba57ce484ea4
+  label: shape (analysed model, reference)
+# Paired differences of the seed-mean scores (x − y); shape = the two non-analysed seeds
+contrasts:
+  - [shape, position]
+  - [texture, shape]
+  - [texture, position]
+
+cache_dir: ${project_path}/evaluation/radboud_test/gleason_concepts_cache # per slide id: local only
+class_cache_dir: ${project_path}/evaluation/radboud_test/source_probes # classes/<split>/<slide id>.npy: local only
+out_dir: ${project_path}/evaluation/radboud_test/source_probes/out
+compute_only: false # true: no MLflow run
+
+parent_run_id: c8f268536be8416f9fe395eea95c458e
+links:
+  sae_training_run_id: 4cf1db8f2cff4fef844426e57a387b99
+  context_probes_run_id: 03d76ec7f61346d694dff5c3aa8ab56c
+  gleason_concepts_run_id: fa36b112e0724fc3a194d3ffdbd18985
+
+metadata:
+  run_name: "Q4 sources: linear probes of h (epithelium, Gleason, area, H-OD, concepts A-H; Radboud)"
+  hyperparams:
+    resamples: ${resamples}
+    probe_seed: ${probe.seed}
+    od_folds: ${od_probe.folds}

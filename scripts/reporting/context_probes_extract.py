@@ -1,7 +1,14 @@
-"""Final representations h of the context configurations, for tab:res-context-probes.
+"""Final representations h of the context and source configurations, for the linear probes.
 
-For the self-only, k-NN (no position encoding) and dense models of tab:res-context (three seeds
-each), `h` = the output of `net.final_norm` with each evaluation run's own code and mask: the
+Model sets (`--set`):
+- context (tab:res-context-probes): the self-only, k-NN (no position encoding) and dense models of
+  tab:res-context, three seeds each;
+- sources (postprocessing/source_probes.py): the k-NN + RoVE models (k = 24) of tab:res-sources
+  with position only, shape and texture input, three seeds each (q4_configurations of
+  configs/postprocessing/disagreement_analysis.yaml); shape seed 3 (777fb413) is the evaluation
+  of the analysed model c8f26853. The texture models load their nucleus patches (bbox) with
+  their commit's dataset, as evaluated.
+For each, `h` = the output of `net.final_norm` with each evaluation run's own code and mask: the
 checkpoint runs in a git worktree of the evaluation run's commit
 (`postprocessing/nucleus_inference_at_commit.py`, whole slides, TF32), with the evaluation run's
 resolved config (paths remapped to the read-only mount). Nuclei are those of the analysed model's
@@ -17,13 +24,17 @@ prediction config at commit 99510237 (configs/experiment/modeling/prediction/nuc
 radboud.yaml) is the training config with `context: none`, used here with the training run's
 resolved config. Self-only seeds 2-3: see CONTEXT_OVERRIDE.
 
-Subcommands (in order):
+Subcommands (in order; `prepare`, `extract` and `check` take `--set`, default context):
     prepare    checkpoints and configs from MLflow (needs the public MLflow credentials in the env)
     sample     slide tables per split and the validation sample (`--n`, `--seed`)
     test_rows  every test nucleus, in the order of the outputs
     pilot      24-slide test sample: variants of runs (see `PILOT`), compared with their predictions
     extract    all models x splits (resumable: an existing output is kept)
     check      stored vs re-predicted test probabilities, all test nuclei -> check.csv
+               (sources: models_sources.csv, check_sources.csv)
+
+Paths: where the public project is not mounted at PUBLIC (this script was first run where it
+is, read-only), the project mount REMOTE holds the public data itself and no path is remapped.
 
 Work folder: WORK (no slide ids in the CSV/JSON outputs; the slide tables keep them, as inputs).
 """
@@ -47,12 +58,15 @@ from postprocessing.bootstrap_sources import (
     exact_metrics,
     label_predictions,
     load_labels,
+    load_run,
     nucleus_keys,
 )
 
 
 REMOTE = "/mnt/projects/nuclei_based_wsi_analysis"
 PUBLIC = "/mnt/public_projects/nuclei_based_wsi_analysis"
+if not Path(PUBLIC).exists():  # the public project is the project mount here
+    PUBLIC = REMOTE
 XAI = Path(PUBLIC) / "xai/c8f268536be8416f9fe395eea95c458e"
 WORK = Path(REMOTE) / "evaluation/radboud_test/context_probes"
 CACHE = Path(REMOTE) / "evaluation/radboud_test/predictions"
@@ -81,6 +95,28 @@ MODELS = (
     ("dense", 2, "df298e11a4c543dbaf57a378baab98e6", "b4379405", "evaluation"),
     ("dense", 3, "ba58d016ece74741a93b409d49526e5a", "b4379405", "evaluation"),
 )
+# The source configurations (k-NN + RoVE, k = 24): position only (embedding blank), shape (efd),
+# texture (bbox patches); evaluation runs of q4_configurations, seeds in that order.
+SOURCE_MODELS = (
+    ("position", 1, "1f5e2e4ae47f4c21af954e62352a2eff", "a2f10781", "evaluation"),
+    ("position", 2, "da7333771a3e46ec9f719da2b3f31061", "96860cec", "evaluation"),
+    ("position", 3, "d0311fe0668c4591b9727ed2a5bb14d4", "96860cec", "evaluation"),
+    ("shape", 1, "a5ee0cd9d08f4e3e92e5e55d71a1d9a7", "96860cec", "evaluation"),
+    ("shape", 2, "98fc505c09ed41348e5b5b200afd465c", "96860cec", "evaluation"),
+    ("shape", 3, "777fb4134250483bab02ba57ce484ea4", "96860cec", "evaluation"),
+    ("texture", 1, "750915eae4e54d9493667ab27a1c5398", "b4379405", "evaluation"),
+    ("texture", 2, "c34590a148594bb08814b4f7220bebbe", "0a54d195", "evaluation"),
+    ("texture", 3, "06b0580706da4afdb7641cb3a18eff77", "0a54d195", "evaluation"),
+)
+MODEL_SETS = {"context": MODELS, "sources": SOURCE_MODELS}
+
+
+def set_file(name: str, model_set: str) -> Path:
+    """models.csv / check.csv of the context set, models_sources.csv / ... of the others."""
+    stem, suffix = name.split(".")
+    return WORK / (name if model_set == "context" else f"{stem}_{model_set}.{suffix}")
+
+
 # Self-only seeds 2-3: their logged evaluation configs say context knn (data and net), but their
 # stored predictions are reproduced only with context none, as trained (pilot on the 24-slide
 # test sample, pilot.csv: mean |dp| 6e-5 with none; Pearson 0.38 and AUPRC 0.49 vs 0.66 with knn).
@@ -115,13 +151,13 @@ def with_context(cfg: dict, context: str) -> dict:
     return cfg
 
 
-def prepare() -> None:
+def prepare(model_set: str) -> None:
     import mlflow
     from mlflow.tracking import MlflowClient
 
     client = MlflowClient()
     rows = []
-    for name, seed, eval_run, commit, source in MODELS:
+    for name, seed, eval_run, commit, source in MODEL_SETS[model_set]:
         out = WORK / "models" / eval_run
         out.mkdir(parents=True, exist_ok=True)
         run = client.get_run(eval_run)
@@ -166,10 +202,12 @@ def prepare() -> None:
                     "attention_variant"
                 ),
                 "use_rope": cfg["model"]["net"]["config"].get("use_rope"),
+                "embedding_mode": cfg["data"]["dataset"].get("embedding_mode"),
+                "patch_size": cfg["data"]["dataset"].get("patch_size"),
             }
         )
         print(rows[-1], flush=True)
-    pd.DataFrame(rows).to_csv(WORK / "models.csv", index=False)
+    pd.DataFrame(rows).to_csv(set_file("models.csv", model_set), index=False)
 
 
 # --------------------------------------------------------------------------
@@ -332,7 +370,8 @@ def compare(stored: pd.DataFrame, new: pd.DataFrame, y: np.ndarray) -> dict:
 def stored_on(slides: pd.DataFrame, eval_run: str) -> tuple[pd.DataFrame, np.ndarray]:
     """The cached stored predictions of `eval_run` on `slides` (slide = row in `slides`), labels."""
     test = slide_tables()["test"]
-    stored = pd.read_parquet(CACHE / f"{eval_run}.parquet")
+    # the cached aligned predictions; downloaded if not cached yet
+    stored, _ = load_run(eval_run, test["slide_id"].tolist(), CACHE, "predictions")
     position = {s: i for i, s in enumerate(slides["slide_id"])}
     stored["slide"] = test["slide_id"].to_numpy()[stored["slide"].to_numpy()]
     stored = stored[stored["slide"].isin(position)]
@@ -398,8 +437,8 @@ def pilot() -> None:
     pd.DataFrame(rows).to_csv(WORK / "pilot.csv", index=False)
 
 
-def extract(only: list[str] | None) -> None:
-    for name, seed, eval_run, commit, _ in MODELS:
+def extract(model_set: str, only: list[str] | None) -> None:
+    for name, seed, eval_run, commit, _ in MODEL_SETS[model_set]:
         if only and name not in only:
             continue
         model_dir = WORK / "models" / eval_run
@@ -435,10 +474,10 @@ def extract(only: list[str] | None) -> None:
             )
 
 
-def check() -> None:
+def check(model_set: str) -> None:
     slides = pd.read_parquet(WORK / "slides_test.parquet")
     rows = []
-    for name, seed, eval_run, commit, _ in MODELS:
+    for name, seed, eval_run, commit, _ in MODEL_SETS[model_set]:
         out = WORK / "outputs" / f"{eval_run}_test_all.parquet"
         if not out.exists():
             continue
@@ -463,7 +502,7 @@ def check() -> None:
             }
         )
         print(rows[-1], flush=True)
-    pd.DataFrame(rows).to_csv(WORK / "check.csv", index=False)
+    pd.DataFrame(rows).to_csv(set_file("check.csv", model_set), index=False)
 
 
 def main() -> None:
@@ -475,10 +514,11 @@ def main() -> None:
     parser.add_argument("--n", type=int, default=2_000_000)
     parser.add_argument("--seed", type=int, default=20261119)
     parser.add_argument("--only", nargs="*")
+    parser.add_argument("--set", choices=sorted(MODEL_SETS), default="context")
     args = parser.parse_args()
     WORK.mkdir(parents=True, exist_ok=True)
     if args.command == "prepare":
-        prepare()
+        prepare(args.set)
     elif args.command == "sample":
         sample(args.n, args.seed)
     elif args.command == "test_rows":
@@ -486,9 +526,9 @@ def main() -> None:
     elif args.command == "pilot":
         pilot()
     elif args.command == "extract":
-        extract(args.only)
+        extract(args.set, args.only)
     else:
-        check()
+        check(args.set)
 
 
 if __name__ == "__main__":
