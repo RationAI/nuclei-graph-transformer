@@ -103,6 +103,14 @@ evaluation:
 selection: # step 2
   max_auprc_drop: 0.005
   max_selected: 2
+  # Descriptive only (the rule above decides): paired stratified slide bootstrap of each run - control on
+  # validation (positive and negative slides drawn separately, as the canonical test resamples), and the
+  # seed SD of the existing models' three validation seeds as the run-to-run spread.
+  bootstrap:
+    n_resamples: 2000
+    seed: 20261205
+    resamples: ${write_path}/validation_bootstrap_resamples.npz
+  seed_spread_model: main
 
 bootstrap: # step 3: canonical stratified slide resamples of Radboud test (Q2-Q4)
   resamples: ${local_project_path}/evaluation/radboud_test/q2_sources_bootstrap/bootstrap_resamples_radboud_test.npz

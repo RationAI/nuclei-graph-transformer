@@ -21,7 +21,10 @@ Stages (``stages``):
 ``predict``
     Validation (or test) predictions of the study's training runs with their own commit and config.
 ``evaluate`` / ``fusion`` / ``test`` / ``report``
-    Shared evaluation, step 0 (late fusion), step 3 (bootstrap on test) and the report.
+    Shared evaluation, step 0 (late fusion), step 3 (bootstrap on test) and the report. On validation,
+    evaluate also writes the paired slide bootstrap of each run against control and the seed spread of
+    the multi-seed models; the selection table puts them, the threshold-free small-focus AUROC and a
+    verdict (eligible / trade-off / threshold only / none) next to the preset step 2 rule.
 """
 
 import json
@@ -58,6 +61,7 @@ from postprocessing.bootstrap_sources import (
     label_predictions,
     load_labels,
     load_run,
+    stratified_resamples,
 )
 from postprocessing.focus_geometry_radboud import slide_geometry
 from postprocessing.nucleus_results_mmci import CREDENTIAL_URL
@@ -468,6 +472,33 @@ def all_scores(
 # --------------------------------------------------------------------------
 
 
+def auroc_groups(ix: dict) -> dict[str, NDArray[np.bool_]]:
+    """Carcinoma nuclei of each focus-area bin and of the small bins together (AUROC positives)."""
+    groups = {
+        f"AUROC_bin_{lab}": ix["bin"] == b for b, lab in enumerate(ix["bin_labels"])
+    }
+    groups["AUROC_small"] = np.isin(ix["bin"], ix["small_bins"])
+    return groups
+
+
+def bin_aurocs(ix: dict, z: NDArray, y: NDArray) -> dict[str, float]:
+    """AUROC of each bin's carcinoma nuclei against all benign nuclei of the split.
+
+    Threshold-free check of the recall gains (ties count half).
+    """
+    neg = np.sort(z[y == 0])
+    out = {}
+    for k, sel in auroc_groups(ix).items():
+        p = z[sel]
+        if not len(p):
+            out[k] = np.nan
+            continue
+        below = np.searchsorted(neg, p, side="left")
+        tied = np.searchsorted(neg, p, side="right") - below
+        out[k] = float((below + 0.5 * tied).mean() / len(neg))
+    return out
+
+
 def seed_metrics(data: dict, ix: dict, z: NDArray, t: float) -> tuple[dict, NDArray]:
     """Metrics of one seed's logits `z` at threshold `t`; per-slide calibrated AUPRC of the low slides."""
     y = data["y"]
@@ -488,6 +519,7 @@ def seed_metrics(data: dict, ix: dict, z: NDArray, t: float) -> tuple[dict, NDAr
         m[f"recall_bin_{lab}"] = float(hit[sel].mean()) if sel.any() else np.nan
     small = np.isin(ix["bin"], ix["small_bins"])
     m["recall_small"] = float(hit[small].mean())
+    m.update(bin_aurocs(ix, z, y))
     for j, lab in enumerate(ix["band_labels"]):
         sel = ix["band"] == j
         m[f"FPR_out_{lab}um"] = float(hit[sel].mean()) if sel.any() else np.nan
@@ -609,6 +641,23 @@ def stage_evaluate(config: DictConfig) -> None:
         config.split,
     )
     print(tables["summary"].drop(columns="label").to_string(index=False))
+    if config.split == "validation":
+        seed_spread(tables["per_seed"]).to_csv(out / "seed_spread.csv", index=False)
+        study = [m for m in config.study_models if m in scores and m != "control"]
+        if "control" in scores and study:
+            weights = validation_resamples(config, data, ix)
+            reps = {}
+            for name in ["control", *study]:
+                zs = scores[name][1]
+                ts = youden_thresholds(config, data, name, zs)
+                reps[name] = replicates(config, data, ix, zs, ts, weights)
+            comp = paired_differences(
+                reps,
+                tables["summary"],
+                [(m, "control") for m in study],
+                float(config.bootstrap.ci_level),
+            )
+            comp.to_csv(out / "bootstrap_vs_control.csv", index=False)
 
 
 # --------------------------------------------------------------------------
@@ -907,13 +956,24 @@ def replicates(
         assert err <= float(b.histogram.tolerance), (
             f"histogram grid too coarse ({err:.1e})"
         )
+        # positives of the small-bin AUROCs (the selection's; a (slides, bins) array each), same grid
+        small = {f"AUROC_bin_{ix['bin_labels'][b]}" for b in ix["small_bins"]}
+        group_pos = {
+            k: np.bincount(flat[sel], minlength=n_slides * n_bins)
+            .reshape(n_slides, n_bins)
+            .astype(np.float32)
+            for k, sel in auroc_groups(ix).items()
+            if sel.any() and (k in small or k == "AUROC_small")
+        }
         for start in range(0, len(weights), 100):
             w = weights[start : start + 100].astype(np.float32)
-            for k, v in hist_metrics(
-                (w @ pos).astype(np.float64), (w @ neg).astype(np.float64)
-            ).items():
+            wneg = (w @ neg).astype(np.float64)
+            for k, v in hist_metrics((w @ pos).astype(np.float64), wneg).items():
                 out[f"{k}#{start}"].append(v)
-        del pos, neg
+            for k, gp in group_pos.items():
+                v = hist_metrics((w @ gp).astype(np.float64), wneg)["AUROC"]
+                out[f"{k}#{start}"].append(v)
+        del pos, neg, group_pos
         hit = z >= t
         counts = {}
         for b_, lab in enumerate(ix["bin_labels"]):
@@ -930,7 +990,7 @@ def replicates(
         _, cal = seed_metrics_low(data, ix, z)
         cal_per_slide.append(cal)
     res = {}
-    for k in ("AUPRC", "AUROC"):
+    for k in sorted({key.split("#")[0] for key in out if "#" in key}):
         parts = sorted(
             (key for key in out if key.startswith(f"{k}#")),
             key=lambda s: int(s.split("#")[1]),
@@ -958,6 +1018,68 @@ def seed_metrics_low(data: dict, ix: dict, z: NDArray) -> tuple[None, NDArray]:
             for s in ix["low_slides"]
         ]
     )
+
+
+def paired_differences(
+    reps: dict[str, dict[str, NDArray]],
+    summary: pd.DataFrame,
+    pairs: list[tuple[str, str]],
+    ci_level: float,
+) -> pd.DataFrame:
+    """Model - reference per metric: point = the seed-mean difference, CI and p from the replicates."""
+    q = (1 - ci_level) / 2 * 100
+    summary = summary.set_index("model")
+    rows = []
+    for a, ref in pairs:
+        for k in reps[a]:
+            diff = reps[a][k] - reps[ref][k]
+            point = (
+                float(summary.loc[a, k] - summary.loc[ref, k])
+                if k in summary.columns
+                else float(np.nan)
+            )
+            rows.append(
+                {
+                    "model": a,
+                    "reference": ref,
+                    "metric": k,
+                    "difference": point,
+                    "ci_lo": float(np.nanpercentile(diff, q)),
+                    "ci_hi": float(np.nanpercentile(diff, 100 - q)),
+                    "p": bootstrap_p(diff[np.isfinite(diff)]),
+                }
+            )
+    return pd.DataFrame(rows)
+
+
+def validation_resamples(config: DictConfig, data: dict, ix: dict) -> NDArray:
+    """Stratified slide resamples of the validation slides (made once, reused while they match)."""
+    b = config.selection.bootstrap
+    path = Path(b.resamples)
+    ids = data["slides"]["slide_id"].to_numpy(str)
+    positive = ix["positive_slides"]
+    if path.exists():
+        r = np.load(path)
+        if (
+            int(r["seed"]) == int(b.seed)
+            and np.array_equal(r["slide_ids"], ids)
+            and np.array_equal(r["positive"], positive)
+            and len(r["multiplicities"]) == int(b.n_resamples)
+        ):
+            return r["multiplicities"].astype(np.float64)
+    m = stratified_resamples(positive, int(b.n_resamples), int(b.seed))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    np.savez(path, slide_ids=ids, positive=positive, multiplicities=m, seed=int(b.seed))
+    return m.astype(np.float64)
+
+
+def seed_spread(per_seed: pd.DataFrame) -> pd.DataFrame:
+    """SD over seeds of every metric, for the models with more than one seed (run-to-run spread)."""
+    metrics = [c for c in per_seed.columns if c not in ("model", "label", "seed")]
+    multi = per_seed.groupby("model").filter(lambda g: len(g) > 1)
+    sd = multi.groupby("model")[metrics].std(ddof=1)
+    sd.insert(0, "seeds", multi.groupby("model").size())
+    return sd.reset_index()
 
 
 def stage_test(config: DictConfig) -> None:
@@ -996,31 +1118,10 @@ def stage_test(config: DictConfig) -> None:
         ts = youden_thresholds(config, data, name, zs)
         reps[name] = replicates(config, data, ix, zs, ts, weights)
     q = (1 - float(b.ci_level)) / 2 * 100
-    summary = tables["summary"].set_index("model")
-    rows = []
     pairs = [(m, str(b.reference)) for m in b.models] + [
         (m, "main") for m in [str(b.reference), *b.models]
     ]
-    for a, ref in pairs:
-        for k in reps[a]:
-            diff = reps[a][k] - reps[ref][k]
-            point = (
-                float(summary.loc[a, k] - summary.loc[ref, k])
-                if k in summary.columns
-                else float(np.nan)
-            )
-            rows.append(
-                {
-                    "model": a,
-                    "reference": ref,
-                    "metric": k,
-                    "difference": point,
-                    "ci_lo": float(np.nanpercentile(diff, q)),
-                    "ci_hi": float(np.nanpercentile(diff, 100 - q)),
-                    "p": bootstrap_p(diff[np.isfinite(diff)]),
-                }
-            )
-    comp = pd.DataFrame(rows)
+    comp = paired_differences(reps, tables["summary"], pairs, float(b.ci_level))
     is_auprc = comp["metric"] == "AUPRC"
     comp["p_holm"] = np.nan
     comp.loc[is_auprc, "p_holm"] = holm(comp.loc[is_auprc, "p"].to_numpy())
@@ -1066,30 +1167,71 @@ def fmt_table(df: pd.DataFrame, cols: list[str], digits: int = 3) -> str:
     return head + "\n".join(lines) + "\n"
 
 
+VERDICTS = {
+    "eligible": "eligible: recall up in both smallest bins, AUPRC within the margin",
+    "trade-off": "trade-off: small-focus recall and AUROC up, AUPRC below the margin",
+    "threshold": "recall up only through the threshold: small-focus AUROC not up",
+    "none": "no small-focus recall gain",
+}
+
+
 def selection(
-    config: DictConfig, summary: pd.DataFrame, bins: list[str]
+    config: DictConfig,
+    summary: pd.DataFrame,
+    bins: list[str],
+    boot: pd.DataFrame | None = None,
+    spread: pd.DataFrame | None = None,
 ) -> pd.DataFrame:
-    """Step 2 rule on validation: recall up in both smallest bins, AUPRC down by at most max_auprc_drop."""
+    """Step 2 rule on validation: recall up in both smallest bins, AUPRC down by at most max_auprc_drop.
+
+    `eligible` / `selected` are the preset rule alone. Next to it, descriptive only: the threshold-free
+    small-focus AUROC, the calibrated AUPRC of low-prevalence slides and the near-focus FPR; the paired
+    slide-bootstrap CI of recall_small and AUROC_small against control (`boot`); each difference in
+    units of the run-to-run spread, delta / (sqrt 2 x seed SD of `selection.seed_spread_model`), the
+    SD of a difference of two single-seed runs (`spread`); and a verdict separating a small-focus gain
+    that costs pooled AUPRC (dominated by the large foci) from no gain or a gain from the threshold only.
+    """
     s = summary.set_index("model")
     ref = s.loc["control"]
     small = [f"recall_bin_{b}" for b in bins[: int(config.evaluation.small_bins)]]
+    near = [c for c in s.columns if c.startswith("FPR_out_")][:1]
+    extra = ["AUROC_small", "calibrated_AUPRC_median", *near, "threshold_logit"]
+    extra = [c for c in extra if c in s.columns]
+    sd = None
+    if spread is not None and len(spread):
+        sm = str(config.selection.seed_spread_model)
+        sd = spread.set_index("model").loc[sm] if sm in set(spread["model"]) else None
     rows = []
     for name in config.study_models:
         if name == "control" or name not in s.index:
             continue
         r = s.loc[name]
-        d = {c: float(r[c] - ref[c]) for c in [*small, "recall_small", "AUPRC"]}
-        ok = all(d[c] > 0 for c in small) and d["AUPRC"] >= -float(
-            config.selection.max_auprc_drop
-        )
-        rows.append(
-            {
-                "model": name,
-                "seeds": int(r["seeds"]),
-                **{f"delta_{k}": v for k, v in d.items()},
-                "eligible": ok,
-            }
-        )
+        d = {c: float(r[c] - ref[c]) for c in [*small, "recall_small", "AUPRC", *extra]}
+        gain = all(d[c] > 0 for c in small)
+        auprc_ok = d["AUPRC"] >= -float(config.selection.max_auprc_drop)
+        ok = gain and auprc_ok
+        if not gain:
+            verdict = "none"
+        elif d.get("AUROC_small", np.inf) <= 0:
+            verdict = "threshold"
+        else:
+            verdict = "eligible" if auprc_ok else "trade-off"
+        row = {
+            "model": name,
+            "seeds": int(r["seeds"]),
+            **{f"delta_{k}": v for k, v in d.items()},
+        }
+        if boot is not None and len(boot):
+            b = boot[boot["model"] == name].set_index("metric")
+            for k in ("recall_small", "AUROC_small"):
+                if k in b.index:
+                    row[f"{k}_ci_lo"] = float(b.loc[k, "ci_lo"])
+                    row[f"{k}_ci_hi"] = float(b.loc[k, "ci_hi"])
+        if sd is not None:
+            for k in ("recall_small", "AUROC_small", "AUPRC"):
+                if k in sd.index and k in d and sd[k] > 0:
+                    row[f"{k}_seed_units"] = d[k] / (np.sqrt(2) * float(sd[k]))
+        rows.append({**row, "eligible": ok, "verdict": verdict})
     t = pd.DataFrame(rows)
     if t.empty:
         return t
@@ -1175,6 +1317,7 @@ def stage_report(config: DictConfig) -> None:
             "seeds",
             *SHOW,
             *[f"recall_bin_{b}" for b in bins[:2]],
+            *[c for c in ("AUROC_small",) if c in summ.columns],
             *[f"FPR_out_{b}um" for b in bands],
             "calibrated_AUPRC_median",
             "low_prevalence_slides",
@@ -1186,12 +1329,43 @@ def stage_report(config: DictConfig) -> None:
             f"benign nuclei per band: {list(counts['benign_nuclei_per_band'].values())}.\n"
         )
         if sub == "validation":
-            sel = selection(config, summ, bins)
+            boot_path = res / sub / "bootstrap_vs_control.csv"
+            spread_path = res / sub / "seed_spread.csv"
+            sel = selection(
+                config,
+                summ,
+                bins,
+                pd.read_csv(boot_path) if boot_path.exists() else None,
+                pd.read_csv(spread_path) if spread_path.exists() else None,
+            )
             if len(sel):
                 sel.to_csv(res / "selection_validation.csv", index=False)
+                rule = [
+                    "model",
+                    "seeds",
+                    *[c for c in sel.columns if c.startswith("delta_recall_bin_")],
+                    "delta_AUPRC",
+                    "eligible",
+                    "selected",
+                    "verdict",
+                ]
+                rest = ["model", *[c for c in sel.columns if c not in rule]]
                 parts.append(
                     "\n### Selection (step 2 rule)\n\n"
-                    + fmt_table(sel, list(sel.columns), 4)
+                    + fmt_table(sel, rule, 4)
+                    + "\nVerdicts: "
+                    + "; ".join(VERDICTS.values())
+                    + ". Pooled AUPRC is dominated by the large foci, so a run that moves weight to "
+                    "small foci can lose it by design: a trade-off is reported as such, with the "
+                    "calibrated AUPRC of the low-prevalence slides as the fairer view.\n"
+                    "\n### Selection, uncertainty and checks (descriptive)\n\n"
+                    + fmt_table(sel, rest, 4)
+                    + "\nCIs: paired stratified slide bootstrap of run - control on validation "
+                    f"({int(config.selection.bootstrap.n_resamples)} resamples). *_seed_units: the "
+                    "difference over sqrt 2 x the seed SD of "
+                    f"{config.selection.seed_spread_model} (validation), the SD of a difference of two "
+                    "single-seed runs; |value| < 2 is within run-to-run noise. AUROC_small is "
+                    "threshold-free: a recall gain without it comes from a lower threshold.\n"
                 )
     comp = res / "test" / "bootstrap_comparisons.csv"
     if comp.exists():
@@ -1202,6 +1376,7 @@ def stage_report(config: DictConfig) -> None:
                     "AUPRC",
                     "AUROC",
                     "recall_small",
+                    "AUROC_small",
                     "FPR_out_0-50um",
                     "calibrated_AUPRC_median",
                 ]
