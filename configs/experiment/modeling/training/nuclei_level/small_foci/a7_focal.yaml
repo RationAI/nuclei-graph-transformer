@@ -1,0 +1,23 @@
+# @package _global_
+# small_foci Wave 2, A7: sigmoid focal loss (Lin et al. 2017), γ = 2, no α class weighting
+# (torchvision.ops.sigmoid_focal_loss with alpha = -1, reduction "mean" over the supervised nuclei).
+# The comparator that needs no annotation structure. Validation loss (checkpoint rule) stays the mean
+# BCE. Everything else as the control.
+
+defaults:
+  - /experiment/modeling/training/nuclei_level/small_foci/_base
+  - _self_
+
+model:
+  train_loss: focal
+  focal_gamma: 2.0
+
+logger:
+  tags:
+    intervention: a7_focal
+    wave: "2"
+
+metadata:
+  run_name: "small_foci: A7 focal loss (gamma 2)"
+  hyperparams:
+    focal_gamma: ${model.focal_gamma}

@@ -1,0 +1,49 @@
+# small_foci Wave 2, step 2: the selection rule, fixed before any Wave 2 arm is evaluated (2026-12-05).
+# Read by the Wave 2 validation evaluation; not to be changed after evaluation starts. Validation only:
+# the test split is not used in Wave 2.
+#
+# An arm qualifies if, against control on validation, all four criteria hold. Every arm is reported
+# whether or not it qualifies. No tuning of N0, the exponent, the cap or the benign-epithelium weight.
+
+reference: control # training run 1fcc9be8 (Wave 1, seed 0)
+arms: [a4_floored_focus_weight, a5_floored_focus_weight_benign_epithelium, a7_focal]
+seed: 0 # one training run per arm
+
+definitions:
+  matched_fpr: >-
+    Per model, the threshold at which its FPR over all benign validation nuclei equals the control's
+    benign FPR at the control's own validation Youden threshold. The target FPR is derived from the
+    control's validation predictions (not hard-coded); each model's threshold is the round(FPR x n)-th
+    largest logit of its benign validation nuclei (threshold_at_fpr of postprocessing.small_foci_radboud).
+  recall_small_mFPR: >-
+    Recall at the matched-FPR threshold pooled over the carcinoma nuclei of the foci in the two smallest
+    focus-area bins (0-0.001 and 0.001-0.003 mm2 closed area; foci with >= 5 carcinoma nuclei), as Wave 1.
+  recall_large_mFPR: Recall at the matched-FPR threshold of the carcinoma nuclei of the 1-3 mm2 bin, as Wave 1.
+  FPR_neg_mFPR: >-
+    FPR at the matched-FPR threshold over all nuclei of the validation slides labelled without carcinoma
+    (is_carcinoma = False).
+  AUPRC: Threshold-free AUPRC over all validation nuclei.
+  seed_unit: >-
+    For a metric m, delta_m / (sqrt(2) x SD_m), SD_m = the SD (ddof 1) of m over the three seeds of the
+    existing main model on validation (its validation predictions re-predicted at the evaluation commit
+    96860cec, checked against Wave 1's per-seed values): the SD of a difference of two single-seed runs, as
+    Wave 1.
+  bootstrap: >-
+    Paired stratified slide bootstrap on validation (positive and negative slides resampled separately),
+    2,000 resamples, seed 20261205 (as Wave 1's selection), thresholds fixed within the resamples; 95 %
+    percentile intervals of arm - control.
+
+criteria: # arm - control on validation; all must hold
+  small_focus_recall:
+    metric: recall_small_mFPR
+    min_difference: 0.10
+    min_seed_units: 2.0 # strictly above
+  large_focus_recall:
+    metric: recall_large_mFPR
+    min_seed_units: -2.0 # no worse than -2 seed units
+  negative_slide_fpr:
+    metric: FPR_neg_mFPR
+    rule: the 95 % bootstrap interval of the difference includes 0 or lies below it (ci_lo <= 0)
+  auprc:
+    metric: AUPRC
+    min_difference: -0.005 # at least control - 0.005 (point estimate)

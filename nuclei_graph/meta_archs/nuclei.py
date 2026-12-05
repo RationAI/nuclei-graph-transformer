@@ -14,12 +14,13 @@ from torchmetrics.classification import (
     BinaryPrecision,
     BinaryRecall,
 )
+from torchvision.ops import sigmoid_focal_loss
 
 from nuclei_graph.data.datamodules.collator import ensure_block_mask
 from nuclei_graph.nuclei_graph_typing import Batch, Outputs
 
 
-TRAIN_LOSSES = ("bce", "focus_weighted", "crop_balanced")
+TRAIN_LOSSES = ("bce", "focus_weighted", "crop_balanced", "focal")
 
 
 def focus_weighted_bce(
@@ -65,8 +66,11 @@ class NucleiModelMetaArch(LightningModule):
     Args:
         train_loss: Training loss over the supervised nuclei: "bce" (mean BCE), "focus_weighted"
             (`focus_weighted_bce`; needs the `focus_nuclei` labels of the dataset's `foci`) or
-            "crop_balanced" (`crop_balanced_bce`). Validation and test always use the mean BCE.
+            "crop_balanced" (`crop_balanced_bce`) or "focal" (sigmoid focal loss, Lin et al. 2017,
+            `torchvision.ops.sigmoid_focal_loss` without alpha class weighting, mean over the nuclei).
+            Validation and test always use the mean BCE.
         focus_weight_power: The exponent of "focus_weighted".
+        focal_gamma: The focusing parameter gamma of "focal".
     """
 
     def __init__(
@@ -76,6 +80,7 @@ class NucleiModelMetaArch(LightningModule):
         net: nn.Module,
         train_loss: str = "bce",
         focus_weight_power: float = 0.5,
+        focal_gamma: float = 2.0,
     ) -> None:
         super().__init__()
         assert train_loss in TRAIN_LOSSES, f"Invalid train_loss: {train_loss}"
@@ -84,6 +89,7 @@ class NucleiModelMetaArch(LightningModule):
         self.net = net
         self.train_loss = train_loss
         self.focus_weight_power = focus_weight_power
+        self.focal_gamma = focal_gamma
         self.bce = nn.BCEWithLogitsLoss()
 
         metrics: dict[str, Metric | MetricCollection] = {
@@ -147,6 +153,14 @@ class NucleiModelMetaArch(LightningModule):
         """The `train_loss` of the supervised nuclei (`sup_mask` over the real nuclei)."""
         if self.train_loss == "bce":
             return self.bce(logits_sup, targets_sup)
+        if self.train_loss == "focal":
+            return sigmoid_focal_loss(
+                logits_sup,
+                targets_sup,
+                alpha=-1,
+                gamma=self.focal_gamma,
+                reduction="mean",
+            )
         if self.train_loss == "focus_weighted":
             focus_nuclei = batch["labels"].get("focus_nuclei")
             assert focus_nuclei is not None, "focus_weighted needs the dataset's foci"

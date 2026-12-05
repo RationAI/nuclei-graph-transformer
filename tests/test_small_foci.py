@@ -335,7 +335,7 @@ def batch_for_loss() -> dict:
     }
 
 
-@pytest.mark.parametrize("loss", ["bce", "focus_weighted", "crop_balanced"])
+@pytest.mark.parametrize("loss", ["bce", "focus_weighted", "crop_balanced", "focal"])
 def test_meta_arch_training_loss(loss: str) -> None:
     arch = NucleiModelMetaArch(lr=1e-4, warmup_epochs=1, net=Net(), train_loss=loss)
     arch.log = lambda *a, **k: None  # type: ignore[method-assign]
@@ -350,6 +350,8 @@ def test_meta_arch_training_loss(loss: str) -> None:
         "focus_weighted",
     ):  # equal focus sizes: focus_weighted = mean BCE
         assert torch.allclose(got, nn.BCEWithLogitsLoss()(z, y))
+    elif loss == "focal":
+        assert torch.allclose(got, focal_reference(z, y, 2.0).mean())
     else:
         crop = torch.repeat_interleave(torch.arange(2), torch.tensor([4, 7]))[sup]
         assert torch.allclose(got, crop_balanced_bce(z, y, crop, 2))
@@ -357,7 +359,41 @@ def test_meta_arch_training_loss(loss: str) -> None:
 
 def test_meta_arch_rejects_unknown_loss() -> None:
     with pytest.raises(AssertionError):
-        NucleiModelMetaArch(lr=1e-4, warmup_epochs=1, net=Net(), train_loss="focal")
+        NucleiModelMetaArch(lr=1e-4, warmup_epochs=1, net=Net(), train_loss="unknown")
+
+
+def focal_reference(z: torch.Tensor, y: torch.Tensor, gamma: float) -> torch.Tensor:
+    """Per-nucleus focal loss (1 - p_t)^gamma * BCE, no alpha (Lin et al. 2017)."""
+    p = torch.sigmoid(z)
+    p_t = p * y + (1 - p) * (1 - y)
+    return (1 - p_t) ** gamma * bce(z, y)
+
+
+def test_focal_loss_a7() -> None:
+    """A7: gamma = 2, no alpha weighting, mean over the supervised nuclei; gamma 0 = mean BCE."""
+    z = torch.tensor([0.3, -1.0, 2.0, 0.5, -0.2, 4.0])
+    y = torch.tensor([1.0, 1.0, 0.0, 1.0, 0.0, 1.0])
+    arch = NucleiModelMetaArch(lr=1e-4, warmup_epochs=1, net=Net(), train_loss="focal")
+    assert arch.focal_gamma == 2.0
+    sup = torch.ones(6, dtype=torch.bool)
+    got = arch.training_loss({}, z, y, sup)  # type: ignore[arg-type]
+    assert torch.allclose(got, focal_reference(z, y, 2.0).mean())
+    # positives and negatives are weighted alike (no alpha): swapping the classes and the logits
+    assert torch.allclose(got, arch.training_loss({}, -z, 1 - y, sup))  # type: ignore[arg-type]
+    arch0 = NucleiModelMetaArch(
+        lr=1e-4, warmup_epochs=1, net=Net(), train_loss="focal", focal_gamma=0.0
+    )
+    assert torch.allclose(
+        arch0.training_loss({}, z, y, sup),  # type: ignore[arg-type]
+        nn.BCEWithLogitsLoss()(z, y),
+    )
+
+
+def test_loss_defaults_unchanged() -> None:
+    """Defaults of the meta-architecture stay the mean BCE (control, A2 and A3 unchanged)."""
+    arch = NucleiModelMetaArch(lr=1e-4, warmup_epochs=1, net=Net())
+    assert arch.train_loss == "bce"
+    assert arch.focus_weight_power == 0.5
 
 
 # --------------------------------------------------------------------------
