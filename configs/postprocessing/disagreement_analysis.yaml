@@ -1,8 +1,10 @@
 # @package _global_
 
 # Disagreement analysis between model configurations on the PANDA Radboud test nuclei
-# (postprocessing.disagreement_analysis, part A). Stored predictions, stored SAE grouping, the
-# epithelial mask and the morphometry of the thesis analysis only; no training, no inference.
+# (postprocessing.disagreement_analysis, part A). Stored predictions, the PANDA label masks (vertex
+# rule), the morphometry of the thesis analysis (and the stored SAE grouping, if mounted) only; no
+# training, no inference. Main output: the direction contrast X>Y vs Y>X in model-independent
+# groups (fig:res-groups-sources), each model at its own validation Youden threshold.
 # Paths, resamples, Q3 configurations and the epithelium cache are those of tab:res-context
 # (results_context); the Q4 configurations are the with-context models of tab:res-sources.
 
@@ -24,9 +26,14 @@ q4_configurations:
 sources_config: configs/postprocessing/results_sources.yaml
 # Q3 (self, knn, dense) come from results_context.yaml's `configurations` (no positions in attention).
 
-threshold: 0.40 # nucleus-level operating point of the thesis (Youden on validation, 0.4021)
+# Operating point: each configuration's own Youden threshold (seed-mean validation probability),
+# read from thresholds.csv of the group run (fig:res-groups-sources). `threshold` (the shape model's
+# Youden value) for every configuration is kept as a sensitivity check (operating_point = fixed);
+# part B (disagreement_review_material) used it.
+threshold: 0.40
+youden_thresholds: ${reference_dir}/f666d5c2/thresholds.csv
 strong_disagreement: 0.5 # |p_X − p_Y| at least this
-# X > Y = X correct and Y wrong at `threshold` (seed-mean probabilities, p >= threshold = carcinoma)
+# X > Y = X correct and Y wrong (seed-mean probabilities, p >= t = carcinoma)
 pairs:
   - name: texture_vs_shape
     question: Q4
@@ -55,12 +62,104 @@ pairs:
 
 # Dominant stable concept per nucleus (A-H / other) saved by run 3c6e64a5 (sources_concepts), rows in
 # the predictions' (slide, key) order; its per-group nucleus and carcinoma counts are asserted.
+# Optional: skipped when the file is not mounted. Not used to explain the contrasts (the concepts
+# come from the shape model).
 concepts:
   run: 3c6e64a5e1d34530b8806f516fe07524
   dir: ${project_path}/evaluation/radboud_test/q2_sources_concepts
+
+# Artifacts of earlier runs, downloaded to reference_dir/<run[:8]>/ (thresholds and exact checks)
+reference_dir: ${out_dir}/reference
+references:
+  - [f666d5c2a59f4947ad43f2cfddaee407, thresholds.csv] # own Youden thresholds (fig:res-groups-sources)
+  - [f666d5c2a59f4947ad43f2cfddaee407, groups.csv]
+  - [f666d5c2a59f4947ad43f2cfddaee407, deltas.csv]
+  - [fa36b112e0724fc3a194d3ffdbd18985, checks.json] # Gleason pattern counts
+  - [44ffd16586d84e70967d5a4e5051594a, counts.csv] # epithelial count
+
 # Epithelial nuclei of run 44ffd165 (carcinoma ∪ benign epithelium by the vertex rule); its count is asserted.
 epithelium_run: 44ffd16586d84e70967d5a4e5051594a
-epithelium_counts_reference: ${project_path}/evaluation/radboud_test/q2_sources_epithelium/counts.csv
+epithelium_counts_reference: ${reference_dir}/44ffd165/counts.csv
+
+# Per-slide label caches (vertex rule, PANDA label masks at level 0): epithelium classes as
+# xai.epithelium_separation (classes/<slide>.npy) and Gleason patterns as gleason_concepts
+# (gleason/<slide>.npz); rebuilt here when missing (one mask read per slide). Pattern counts are
+# asserted equal to run fa36b112, group sizes and disagreement counts to the group run.
+label_caches:
+  rebuild: true
+  dir: ${out_dir}/cache/labels
+  label_masks_dir: ${dataset.paths.masks.annotation}
+  overlap_threshold: 0.5
+  workers: 3 # each holds a level-0 label mask (several GB)
+epithelium:
+  classes_dir: ${label_caches.dir}/classes
+gleason:
+  run: fa36b112e0724fc3a194d3ffdbd18985
+  cache_dir: ${label_caches.dir}/gleason
+  checks: ${reference_dir}/fa36b112/checks.json
+
+# Groups and pairs of the group run (postprocessing.disagreement_groups, f666d5c2); its group sizes
+# and X>Y / Y>X counts at the own Youden thresholds are asserted (pairs in its orientation).
+groups:
+  share_edges: [0.0, 0.05, 0.20, 0.50, 1.0]
+  share_labels: ["< 5 %", "5–20 %", "20–50 %", "> 50 %"]
+groups_reference:
+  run: f666d5c2a59f4947ad43f2cfddaee407
+  sizes: ${reference_dir}/f666d5c2/groups.csv
+  deltas: ${reference_dir}/f666d5c2/deltas.csv
+  pairs:
+    - {name: position_vs_shape, x: position_knn, y: shape_knn}
+    - {name: shape_vs_texture, x: shape_knn, y: texture_knn}
+    - {name: self_vs_knn, x: self, y: knn}
+    - {name: knn_vs_dense, x: knn, y: dense}
+
+# Direction contrast: d = (median X>Y − median Y>X) / robust SD of the group (IQR / 1.349), with the
+# both-correct and both-wrong sets as references; CIs from the shared slide resamples, medians of
+# weighted per-slide histograms (n_bins quantile bins of the group's values).
+contrast:
+  n_bins: 2000
+  top_n: 5
+  min_effect: 0.1 # |d| below this = negligible (set before the run)
+  max_histogram_error: 0.02 # |histogram − exact| quantile (inverted-CDF definition), robust SDs (asserted)
+  table: # appendix_table.tex (draft): one row per pair × group, the two largest |d|
+    exclude: [boundary_dist_um] # quantised (mask level 1, 1.94 µm): lumpy bootstrap medians
+    min_measured: 100 # nuclei with a value in each direction (OD: random sample only)
+    labels: {short_axis_um: short axis, long_axis_um: long axis, area_um2: area, axis_ratio: axis ratio, circularity: circularity, irregularity: contour irregularity, h_od_mean_norm: H-OD (norm.), h_od_sd_norm: H-OD SD in nucleus, h_od_p95_p50_norm: "H-OD p95$-$p50 in nucleus", knn8_mean_dist_um: 8-NN distance, pleomorphism_cv: neighbour pleomorphism, orientation_coherence: orientation coherence}
+  max_unique_bins: 50000 # features with at most this many distinct values in a group: one bin per value (exact)
+  pairs:
+    - {pair: shape_vs_position, groups: [benign epithelium, stroma, "< 5 %"]}
+    - {pair: texture_vs_shape, groups: [G5, "< 5 %", benign epithelium]}
+
+# Hypotheses from external feedback; expect = predicted sign of d = (X>Y − Y>X) per feature, in the
+# pair's orientation (shape_vs_position: X = shape, Y = position only; texture_vs_shape: X = texture).
+hypotheses:
+  - id: H1
+    statement: "benign epithelium: P>S nuclei are larger than S>P nuclei"
+    pair: shape_vs_position
+    groups: [benign epithelium]
+    expect: {area_um2: -1}
+  - id: H2
+    statement: "stroma: S>P nuclei are more elongated, more coherently oriented and in denser neighbourhoods than P>S nuclei"
+    pair: shape_vs_position
+    groups: [stroma]
+    expect: {axis_ratio: 1, orientation_coherence: 1, knn8_mean_dist_um: -1}
+  - id: H3
+    statement: "carcinoma below 5 %: S>P nuclei are larger and more pleomorphic than P>S nuclei"
+    pair: shape_vs_position
+    groups: ["< 5 %"]
+    expect: {area_um2: 1, pleomorphism_cv: 1}
+  - id: H4
+    statement: "carcinoma in G5 and below 5 %: T>S nuclei have higher normalised H-OD and more regular outlines than S>T nuclei"
+    pair: texture_vs_shape
+    groups: [G5, "< 5 %"]
+    expect: {h_od_mean_norm: 1, circularity: 1, irregularity: -1}
+
+# H-OD spread within the polygon on the random per-slide OD sample (chromatin-texture proxy),
+# pixels as xai.morphometry_features; cached, not logged.
+od_spread:
+  enabled: true
+  cache: ${out_dir}/cache/od_spread_random_sample.npy
+  workers: 6
 
 # Morphometry: the continuous attributes of the thesis concept signature (xai.concept_morphometry,
 # xai.morphometry_context); rows in the order of the XAI index (matched by slide and nucleus key).
@@ -75,6 +174,7 @@ morphometry:
     area_um2: area
     long_axis_um: long axis
     short_axis_um: short axis
+    axis_ratio: axis ratio (elongation)
     circularity: circularity
     irregularity: contour irregularity
     h_od_mean_norm: hematoxylin OD (norm.)
@@ -82,7 +182,10 @@ morphometry:
     pleomorphism_cv: pleomorphism of neighbours
     orientation_coherence: orientation coherence of neighbours
     boundary_dist_um: distance to epithelium-stroma boundary
+    h_od_sd_norm: H-OD SD within nucleus (norm.)
+    h_od_p95_p50_norm: H-OD p95 − p50 within nucleus (norm.)
   od_features: [h_od_mean_norm]
+  od_spread_features: [h_od_sd_norm, h_od_p95_p50_norm] # from od_spread
   top_n: 5
 
 parent_run_id: c8f268536be8416f9fe395eea95c458e
@@ -91,6 +194,8 @@ links:
   sources_epithelium_run: 44ffd16586d84e70967d5a4e5051594a
   context_table_run: 027eeaee99854b09955e608b11b23295
   sources_table_run: a925ae67
+  thresholds_run: f666d5c2a59f4947ad43f2cfddaee407
+  replaces_run: cdaf1247dde44868b3035b914987c743
 
 compute_only: false # true: write the outputs without an MLflow run (no credentials needed)
 log_run: null # postprocessing.disagreement_net: an existing run to add its outputs to
@@ -98,9 +203,13 @@ out_dir: ${project_path}/evaluation/radboud_test/disagreement
 repo_figures_dir: null # optional copy of res_disagreement_{context,sources}.{pdf,png}
 
 metadata:
-  run_name: "Disagreement profiles between configurations (Q3, Q4; Radboud test)"
+  run_name: "Disagreement direction contrasts in model-independent groups (Q3, Q4; Radboud test)"
   hyperparams:
-    threshold: ${threshold}
+    operating_point: own Youden threshold (seed-mean validation probability); fixed ${threshold} as sensitivity
+    threshold_fixed: ${threshold}
+    n_bins: ${contrast.n_bins}
+    min_effect: ${contrast.min_effect}
+    od_spread: ${od_spread.enabled}
     strong_disagreement: ${strong_disagreement}
     resamples: ${resamples}
     ci_level: ${bootstrap.ci_level}
