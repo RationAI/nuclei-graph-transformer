@@ -81,7 +81,7 @@ study_models:
   control: {label: "Control (main config, fixed block mask)", training_runs: [1fcc9be8d4af49ddaa2bd366241a0080]}
   a1_focus_seeding: {label: "A1 focus-balanced seeding", training_runs: [9bf18dbe7c984f80bf1b4e7ca15273e5]}
   a2_focus_weight: {label: "A2 focus-size loss weight", training_runs: [17c151b78875422383793c8b1b4aa175]}
-  a3_crop_balanced: {label: "A3 per-crop class-balanced loss", training_runs: []}
+  a3_crop_balanced: {label: "A3 per-crop class-balanced loss", training_runs: [1efaa80fb2824274be22aaddb71590bb]}
   b1_self_head: {label: "B1 self-evidence head", training_runs: [33af8ee853e14f599d1fc0ee1bb44926], components: true}
   b2_k8: {label: "B2 k = 8", training_runs: [9aa3af52817f4c63ad1f589e0f6a4d75]}
   b2_k12: {label: "B2 k = 12", training_runs: [6a7b27ed8bbf4a1fb76a07b8f61fae2b]}
