@@ -1,0 +1,17 @@
+# @package _global_
+
+# small_foci step 1 (screening), after predict_validation: shared evaluation of the study's runs next
+# to the existing main and self-only models on validation (recall per focus-area bin, FPR by distance
+# outside the nearest focus, AUPRC, low-prevalence calibrated AUPRC), the step 2 selection table
+# against control, and the report (logged to MLflow, experiment 37). Needs the train-slide focus
+# geometry (${geometry_dirs.train}) and the existing models' validation cache (${existing_inference_cache}),
+# which live in this machine's project: run where the public project is mounted read-only at
+# /mnt/public_projects (as the geometry and foci_table stages). CPU only.
+#
+#   uv run -m postprocessing.small_foci_radboud +experiment=postprocessing/small_foci_radboud/evaluate_validation
+
+stages: [evaluate, report]
+split: validation
+
+# written by predict_validation on the public cluster
+predictions_dir: ${local_project_path}/evaluation/radboud_small_foci/predictions

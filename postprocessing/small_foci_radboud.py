@@ -40,6 +40,7 @@ import numpy as np
 import pandas as pd
 import yaml
 from mlflow.artifacts import download_artifacts
+from mlflow.exceptions import MlflowException
 from mlflow.tracking import MlflowClient
 from numpy.typing import NDArray
 from omegaconf import DictConfig, OmegaConf
@@ -707,6 +708,35 @@ def training_info(client: MlflowClient, run_id: str, tmp: Path) -> dict:
     }
 
 
+def download_checkpoint(
+    client: MlflowClient, run_id: str, path: str, dst: Path, attempts: int = 5
+) -> Path:
+    """The run's .ckpt under ``path``: kept if already complete (size as in MLflow), else downloaded.
+
+    The public server's artifact proxy sometimes drops a ~100 MB transfer mid-stream ("Response
+    ended prematurely") and serves no byte ranges, so a failed download is retried from the start.
+    """
+    (ckpt,) = [
+        f for f in client.list_artifacts(run_id, path) if f.path.endswith(".ckpt")
+    ]
+    local = dst / ckpt.path
+    for attempt in range(1, attempts + 1):
+        if local.is_file() and local.stat().st_size == ckpt.file_size:
+            return local
+        try:
+            client.download_artifacts(run_id, ckpt.path, str(dst))
+        except MlflowException as e:
+            if attempt == attempts:
+                raise
+            print(
+                f"  {run_id[:8]}: checkpoint download failed ({attempt}/{attempts}): {e}"
+            )
+    assert local.is_file() and local.stat().st_size == ckpt.file_size, (
+        f"{run_id}: incomplete checkpoint {local}"
+    )
+    return local
+
+
 def stage_predict(config: DictConfig) -> None:
     client = MlflowClient()
     tmp = Path(config.tmp_dir)
@@ -733,9 +763,7 @@ def stage_predict(config: DictConfig) -> None:
         runs = []
         for info, _ in items:
             t = info["training_run"]
-            local = Path(client.download_artifacts(t, info["checkpoint"], str(tmp / t)))
-            if local.is_dir():
-                (local,) = list(local.rglob("*.ckpt"))
+            local = download_checkpoint(client, t, info["checkpoint"], tmp / t)
             cfg_path = tmp / t / "config-remapped.yaml"
             cfg_path.write_text(yaml.safe_dump(remap(info["train_cfg"], config)))
             runs.append({"checkpoint": str(local), "config": str(cfg_path)})

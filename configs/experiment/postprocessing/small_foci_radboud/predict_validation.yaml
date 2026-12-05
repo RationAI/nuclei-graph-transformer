@@ -1,0 +1,17 @@
+# @package _global_
+
+# small_foci step 1 (screening): validation predictions of the study's training runs (study_models in
+# postprocessing/small_foci_radboud.yaml). Each run is predicted at its own commit with its resolved
+# training config and its checkpoint; one inference job per k (here k = 24: control, A1, A2, B1;
+# k = 8; k = 12). Writes ${predictions_dir}/<training run>_validation.parquet (slide, key, logit;
+# B1 also logit_context, logit_self) and skips runs whose file exists. Needs a GPU.
+#
+#   uv run -m postprocessing.small_foci_radboud +experiment=postprocessing/small_foci_radboud/predict_validation
+
+stages: [predict]
+split: validation
+
+# Run on the public cluster (GPU), where the public project is mounted at /mnt/projects, as in the
+# slide tables and the training configs: no path remapping. The predictions land in the public
+# project (${predictions_dir}), where evaluate_validation reads them through /mnt/public_projects.
+local_project_path: ${remote_project_path}
