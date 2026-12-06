@@ -1,0 +1,37 @@
+# @package _global_
+# small_foci Wave 2, A4: floored focus-size loss weight. Positive nuclei weighted by
+# clamp((N0 / focus size in carcinoma nuclei)^0.35, 1, 4) with N0 = 2000: foci of >= 2000 carcinoma
+# nuclei keep weight 1 (no down-weighting of large foci, unlike A2), small foci at most 4.
+# Negatives 1; no renormalization of positives or negatives; the loss is mean(w x BCE) over all
+# supervised nuclei. Validation loss (checkpoint rule) stays the unweighted mean BCE. Everything else
+# as the control (seeding unchanged: the focus table gives focus sizes only).
+
+defaults:
+  - /experiment/modeling/training/nuclei_level/small_foci/_base
+  - _self_
+
+data:
+  dataset:
+    foci: ${foci_table} # focus sizes only; seeding unchanged
+
+model:
+  train_loss: floored_focus_weighted
+  focus_weight_n0: 2000.0
+  focus_weight_exponent: 0.35
+  focus_weight_cap: 4.0
+  benign_epithelium_weight: 1.0 # none (the default); A5: 2.5
+
+logger:
+  tags:
+    intervention: a4_floored_focus_weight
+    wave: "2"
+
+metadata:
+  run_name: "small_foci: A4 floored focus-size loss weight"
+  hyperparams:
+    focus_weight_n0: ${model.focus_weight_n0}
+    focus_weight_exponent: ${model.focus_weight_exponent}
+    focus_weight_cap: ${model.focus_weight_cap}
+    benign_epithelium_weight: ${model.benign_epithelium_weight}
+    code_commit: ${code_commit:}
+    code_dirty: ${code_dirty:}

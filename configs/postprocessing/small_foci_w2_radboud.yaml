@@ -1,0 +1,21 @@
+# @package _global_
+
+# Study small_foci, Wave 2 (postprocessing.small_foci_w2_radboud): the Wave 1 settings
+# (small_foci_radboud.yaml) with the Wave 2 work folder. Validation only: the test split is not used.
+
+defaults:
+  - /postprocessing/small_foci_radboud
+  - _self_
+
+stages: [benign_table]
+local_project_path: /mnt/projects/nuclei_based_wsi_analysis # the public project here
+write_path: ${project_path}/evaluation/radboud_small_foci_w2
+# geometry_dirs.train = ${write_path}/focus_geometry_train: the train geometry recomputed in Wave 2
+# (its focus table identical to Wave 1's, f02506e1)
+
+# training input of A5: benign-epithelium negatives of the train-table slides
+benign_table:
+  path: ${write_path}/benign_table/radboud_train_benign_epithelium.parquet
+  log_mlflow: true
+  allow_dirty: false # the table's run logs the commit of this code
+  run_name: "small_foci W2: benign-epithelium table of the Radboud training slides"

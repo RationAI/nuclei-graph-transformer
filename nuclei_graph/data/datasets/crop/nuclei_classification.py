@@ -3,6 +3,7 @@ from typing import Any
 import numpy as np
 import torch
 
+from nuclei_graph.data.benign_epithelium import BenignEpitheliumTable
 from nuclei_graph.data.datasets.crop.base import BaseCropDataset
 from nuclei_graph.data.foci import FociTable
 from nuclei_graph.nuclei_graph_typing import Sample, Targets
@@ -21,6 +22,10 @@ class NucleiClassificationDataset(BaseCropDataset):
         pos_seed_mode: How the seed of a positive crop is drawn: "nucleus" uniform over the
             slide's positive nuclei; "focus" a focus uniformly, then a positive nucleus within
             it (needs `foci`).
+        benign_epithelium: URI or path of the benign-epithelium table
+            (`nuclei_graph.data.benign_epithelium`). With it, each sample's labels also hold
+            `benign_epithelium`, whether each nucleus is benign epithelium (training only; no
+            random draw).
     """
 
     def __init__(
@@ -28,6 +33,7 @@ class NucleiClassificationDataset(BaseCropDataset):
         *args: Any,
         foci: str | None = None,
         pos_seed_mode: str = "nucleus",
+        benign_epithelium: str | None = None,
         **kwargs: Any,
     ) -> None:
         super().__init__(*args, **kwargs)
@@ -39,6 +45,11 @@ class NucleiClassificationDataset(BaseCropDataset):
         )
         self.pos_seed_mode = pos_seed_mode
         self.foci = FociTable(foci) if foci is not None else None
+        self.benign_epithelium = (
+            BenignEpitheliumTable(benign_epithelium)
+            if benign_epithelium is not None
+            else None
+        )
 
     def __getitem__(self, idx: int) -> Sample:
         slide = self.metadata.iloc[idx]
@@ -78,6 +89,9 @@ class NucleiClassificationDataset(BaseCropDataset):
         if self.foci is not None:
             sizes = self.foci.focus_sizes(slide.slide_id, len(nuclei), ids)
             labels["focus_nuclei"] = torch.from_numpy(sizes)[crop_indices_t]
+        if self.benign_epithelium is not None:
+            flags = self.benign_epithelium.mask(slide.slide_id, len(nuclei), ids)
+            labels["benign_epithelium"] = torch.from_numpy(flags)[crop_indices_t]
 
         # Geometry & Augmentations
         crop_polygons, crop_pos, crop_pos_centered = self.process_geometry(

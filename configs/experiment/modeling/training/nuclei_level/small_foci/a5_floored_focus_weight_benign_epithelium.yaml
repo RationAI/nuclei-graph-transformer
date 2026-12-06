@@ -1,0 +1,31 @@
+# @package _global_
+# small_foci Wave 2, A5: A4 plus benign-epithelium negatives at loss weight 2.5 (one change against
+# A4). Benign epithelium = vertex-rule class 2 of the Radboud label masks: on carcinoma slides
+# without a carcinoma label, on negative slides all (benign-epithelium table, below). Other negatives
+# 1, positives as A4; no renormalization; mean(w x BCE) over all supervised nuclei. Validation loss
+# (checkpoint rule) stays the unweighted mean BCE; validation datasets never load the table.
+
+defaults:
+  - /experiment/modeling/training/nuclei_level/small_foci/a4_floored_focus_weight
+  - _self_
+
+# postprocessing.small_foci_w2_radboud, stage benign_table (MLflow run below)
+benign_epithelium_table_run: ???
+benign_epithelium_table: mlflow-artifacts:/37/${benign_epithelium_table_run}/artifacts/benign_table/radboud_train_benign_epithelium.parquet
+
+data:
+  dataset:
+    benign_epithelium: ${benign_epithelium_table}
+
+model:
+  benign_epithelium_weight: 2.5
+
+logger:
+  tags:
+    intervention: a5_floored_focus_weight_benign_epithelium
+
+metadata:
+  run_name: "small_foci: A5 floored focus-size weight + benign-epithelium negatives 2.5"
+  hyperparams:
+    benign_epithelium_table: ${benign_epithelium_table}
+    benign_epithelium_table_run: ${benign_epithelium_table_run}

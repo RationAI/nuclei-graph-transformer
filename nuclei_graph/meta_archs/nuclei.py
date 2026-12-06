@@ -20,7 +20,13 @@ from nuclei_graph.data.datamodules.collator import ensure_block_mask
 from nuclei_graph.nuclei_graph_typing import Batch, Outputs
 
 
-TRAIN_LOSSES = ("bce", "focus_weighted", "crop_balanced", "focal")
+TRAIN_LOSSES = (
+    "bce",
+    "focus_weighted",
+    "crop_balanced",
+    "focal",
+    "floored_focus_weighted",
+)
 
 
 def focus_weighted_bce(
@@ -39,6 +45,52 @@ def focus_weighted_bce(
         assert bool((sizes > 0).all()), "positive nucleus without a focus size"
         w = sizes.pow(-power)
         weights[pos] = w / w.mean()
+    return (weights * bce).mean()
+
+
+def floored_focus_weights(
+    targets: Tensor,
+    focus_nuclei: Tensor,
+    n0: float,
+    exponent: float,
+    cap: float,
+    benign: Tensor | None = None,
+    benign_weight: float = 1.0,
+) -> Tensor:
+    """Per-nucleus weights of `floored_focus_weighted_bce`.
+
+    Positives: clamp((n0 / focus size)^exponent, 1, cap), so foci of at least n0 carcinoma nuclei
+    keep weight 1 and small foci are capped; negatives 1, benign-epithelium negatives
+    (`benign`) `benign_weight`. No renormalization of positives or negatives.
+    """
+    pos = targets > 0.5
+    weights = torch.ones_like(targets)
+    if pos.any():
+        sizes = focus_nuclei[pos].to(weights.dtype)
+        assert bool((sizes > 0).all()), "positive nucleus without a focus size"
+        weights[pos] = (n0 / sizes).pow(exponent).clamp(1.0, cap)
+    if benign is not None:
+        benign = benign.bool()
+        assert not bool((benign & pos).any()), "benign-epithelium flag on a positive"
+        weights[benign] = benign_weight
+    return weights
+
+
+def floored_focus_weighted_bce(
+    logits: Tensor,
+    targets: Tensor,
+    focus_nuclei: Tensor,
+    n0: float,
+    exponent: float,
+    cap: float,
+    benign: Tensor | None = None,
+    benign_weight: float = 1.0,
+) -> Tensor:
+    """BCE weighted by `floored_focus_weights`, the mean over all nuclei (sum / count)."""
+    bce = F.binary_cross_entropy_with_logits(logits, targets, reduction="none")
+    weights = floored_focus_weights(
+        targets, focus_nuclei, n0, exponent, cap, benign, benign_weight
+    )
     return (weights * bce).mean()
 
 
@@ -67,10 +119,16 @@ class NucleiModelMetaArch(LightningModule):
         train_loss: Training loss over the supervised nuclei: "bce" (mean BCE), "focus_weighted"
             (`focus_weighted_bce`; needs the `focus_nuclei` labels of the dataset's `foci`) or
             "crop_balanced" (`crop_balanced_bce`) or "focal" (sigmoid focal loss, Lin et al. 2017,
-            `torchvision.ops.sigmoid_focal_loss` without alpha class weighting, mean over the nuclei).
+            `torchvision.ops.sigmoid_focal_loss` without alpha class weighting, mean over the nuclei)
+            or "floored_focus_weighted" (`floored_focus_weighted_bce`; needs `focus_nuclei`).
             Validation and test always use the mean BCE.
         focus_weight_power: The exponent of "focus_weighted".
         focal_gamma: The focusing parameter gamma of "focal".
+        focus_weight_n0, focus_weight_exponent, focus_weight_cap: n0, exponent and cap of
+            "floored_focus_weighted".
+        benign_epithelium_weight: Weight of the benign-epithelium negatives in
+            "floored_focus_weighted" (1: none; otherwise needs the dataset's `benign_epithelium`
+            labels).
     """
 
     def __init__(
@@ -81,15 +139,26 @@ class NucleiModelMetaArch(LightningModule):
         train_loss: str = "bce",
         focus_weight_power: float = 0.5,
         focal_gamma: float = 2.0,
+        focus_weight_n0: float = 2000.0,
+        focus_weight_exponent: float = 0.35,
+        focus_weight_cap: float = 4.0,
+        benign_epithelium_weight: float = 1.0,
     ) -> None:
         super().__init__()
         assert train_loss in TRAIN_LOSSES, f"Invalid train_loss: {train_loss}"
+        assert (
+            benign_epithelium_weight == 1.0 or train_loss == "floored_focus_weighted"
+        ), "benign_epithelium_weight needs train_loss='floored_focus_weighted'"
         self.lr = lr
         self.warmup_epochs = warmup_epochs
         self.net = net
         self.train_loss = train_loss
         self.focus_weight_power = focus_weight_power
         self.focal_gamma = focal_gamma
+        self.focus_weight_n0 = focus_weight_n0
+        self.focus_weight_exponent = focus_weight_exponent
+        self.focus_weight_cap = focus_weight_cap
+        self.benign_epithelium_weight = benign_epithelium_weight
         self.bce = nn.BCEWithLogitsLoss()
 
         metrics: dict[str, Metric | MetricCollection] = {
@@ -169,6 +238,28 @@ class NucleiModelMetaArch(LightningModule):
                 targets_sup,
                 focus_nuclei[: len(sup_mask)][sup_mask],
                 self.focus_weight_power,
+            )
+        if self.train_loss == "floored_focus_weighted":
+            focus_nuclei = batch["labels"].get("focus_nuclei")
+            assert focus_nuclei is not None, (
+                "floored_focus_weighted needs the dataset's foci"
+            )
+            benign = None
+            if self.benign_epithelium_weight != 1.0:
+                benign = batch["labels"].get("benign_epithelium")
+                assert benign is not None, (
+                    "benign_epithelium_weight needs the dataset's benign_epithelium"
+                )
+                benign = benign[: len(sup_mask)][sup_mask]
+            return floored_focus_weighted_bce(
+                logits_sup,
+                targets_sup,
+                focus_nuclei[: len(sup_mask)][sup_mask],
+                self.focus_weight_n0,
+                self.focus_weight_exponent,
+                self.focus_weight_cap,
+                benign,
+                self.benign_epithelium_weight,
             )
         seq_lens = batch["seq_lens"]
         crop_ids = torch.repeat_interleave(

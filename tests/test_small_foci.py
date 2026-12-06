@@ -1,4 +1,6 @@
-"""Study small_foci: focus table, seeding (A1), losses (A2, A3) and self-evidence head (B1).
+"""Study small_foci: focus table, seeding, losses, benign-epithelium table, self head.
+
+A1 seeding; A2, A3, A4, A5 and A7 losses; the A5 benign-epithelium table; the B1 self-evidence head.
 
 The defaults must keep the current behaviour.
 """
@@ -15,6 +17,10 @@ import torch
 from omegaconf import OmegaConf
 from torch import nn
 
+from nuclei_graph.data.benign_epithelium import (
+    BENIGN_COLUMNS,
+    BenignEpitheliumTable,
+)
 from nuclei_graph.data.datamodules.collator import GraphCollator
 from nuclei_graph.data.datamodules.crop import CropDataModule
 from nuclei_graph.data.datasets.crop.nuclei_classification import (
@@ -29,6 +35,8 @@ from nuclei_graph.data.supervision import (
 from nuclei_graph.meta_archs.nuclei import (
     NucleiModelMetaArch,
     crop_balanced_bce,
+    floored_focus_weighted_bce,
+    floored_focus_weights,
     focus_weighted_bce,
 )
 from nuclei_graph.modeling.models.transformer import Transformer
@@ -257,6 +265,8 @@ def test_eval_datasets_drop_the_focus_options() -> None:
     dm = CropDataModule.__new__(CropDataModule)
     dm.dataset_cfg = OmegaConf.create({"foci": "x", "pos_seed_mode": "focus"})
     assert dm.eval_dataset_overrides() == {"foci": None, "pos_seed_mode": "nucleus"}
+    dm.dataset_cfg = OmegaConf.create({"foci": "x", "benign_epithelium": "y"})
+    assert dm.eval_dataset_overrides() == {"foci": None, "benign_epithelium": None}
     dm.dataset_cfg = OmegaConf.create({})
     assert dm.eval_dataset_overrides() == {}
 
@@ -463,3 +473,301 @@ def test_self_head_adds_a_self_logit() -> None:
     model(x=x, pos=pos, block_mask=None, seq_lens=seq_lens)["nuclei"].sum().backward()
     assert model.self_head.weight.grad is not None
     assert model.class_head.weight.grad is not None
+
+
+# --------------------------------------------------------------------------
+# Wave 2: A4 (floored focus-size weight) and A5 (+ benign-epithelium negatives)
+# --------------------------------------------------------------------------
+
+N0, EXPONENT, CAP, BENIGN_WEIGHT = 2000.0, 0.35, 4.0, 2.5
+
+
+def a4_reference(sizes: np.ndarray) -> np.ndarray:
+    """A4 positive weight: clamp((N0 / size)^0.35, 1, 4), no renormalization."""
+    return np.clip((N0 / sizes) ** EXPONENT, 1.0, CAP)
+
+
+def test_floored_focus_weights_a4() -> None:
+    """Large foci exactly 1, small foci capped at 4, negatives 1; no renormalization."""
+    sizes = torch.tensor(
+        [1.0, 5.0, 38.0, 39.0, 200.0, 1999.0, 2000.0, 6000.0, 0.0, 0.0]
+    )
+    y = torch.tensor([1.0] * 8 + [0.0, 0.0])
+    w = floored_focus_weights(y, sizes, N0, EXPONENT, CAP)
+    assert (
+        w[0] == 4.0 and w[1] == 4.0 and w[2] == 4.0
+    )  # (2000 / 38)^0.35 = 4.0006: capped
+    assert 3.9 < w[3] < 4.0
+    assert torch.allclose(
+        w[:8], torch.from_numpy(a4_reference(sizes[:8].numpy())).float()
+    )
+    assert w[5] > 1.0 and w[6] == 1.0 and w[7] == 1.0  # n0 and larger: exactly 1
+    assert torch.equal(w[8:], torch.ones(2))
+    # no renormalization: a batch of large foci only keeps weight 1, the weights do not depend on
+    # the other nuclei of the batch
+    assert torch.equal(
+        floored_focus_weights(
+            torch.ones(3), torch.tensor([5e3, 1e4, 3e4]), N0, EXPONENT, CAP
+        ),
+        torch.ones(3),
+    )
+    assert torch.equal(
+        floored_focus_weights(y[:2], sizes[:2], N0, EXPONENT, CAP), w[:2]
+    )
+    with pytest.raises(AssertionError, match="focus size"):
+        floored_focus_weights(torch.ones(2), torch.zeros(2), N0, EXPONENT, CAP)
+
+
+def test_floored_focus_weighted_bce_a4_a5() -> None:
+    """mean(w x BCE) over all nuclei; A5 weights only the benign-epithelium negatives."""
+    z = torch.tensor([0.3, -1.0, 2.0, 0.5, -0.2, 4.0, 1.5])
+    y = torch.tensor([1.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0])
+    sizes = torch.tensor([10.0, 5000.0, 0.0, 300.0, 0.0, 0.0, 0.0])
+    benign = torch.tensor([False, False, True, False, False, True, False])
+    w4 = torch.tensor(
+        [
+            *a4_reference(np.array([10.0, 5000.0])),
+            1.0,
+            a4_reference(np.array([300.0]))[0],
+            1.0,
+            1.0,
+            1.0,
+        ]
+    ).float()
+    expected4 = (w4 * bce(z, y)).sum() / 7
+    got4 = floored_focus_weighted_bce(z, y, sizes, N0, EXPONENT, CAP)
+    assert torch.allclose(got4, expected4)
+    w5 = w4.clone()
+    w5[benign] = BENIGN_WEIGHT
+    got5 = floored_focus_weighted_bce(
+        z, y, sizes, N0, EXPONENT, CAP, benign, BENIGN_WEIGHT
+    )
+    assert torch.allclose(got5, (w5 * bce(z, y)).sum() / 7)
+    w = floored_focus_weights(y, sizes, N0, EXPONENT, CAP, benign, BENIGN_WEIGHT)
+    assert torch.equal(w != w4, benign)  # only the benign-epithelium negatives change
+    assert bool((y[benign] == 0).all())
+    with pytest.raises(AssertionError, match="benign-epithelium flag on a positive"):
+        floored_focus_weights(y, sizes, N0, EXPONENT, CAP, y > 0.5, BENIGN_WEIGHT)
+
+
+def test_meta_arch_a4_a5() -> None:
+    """The meta-architecture's A4 / A5 loss: supervised nuclei only; A5 needs the flags."""
+    batch = batch_for_loss()
+    n = int(batch["seq_lens"].sum())
+    sup = batch["sup_mask"][:n]
+    labels = batch["labels"]["nuclei"]
+    batch["labels"]["focus_nuclei"] = torch.where(
+        labels == 1, torch.arange(len(labels)).float() * 400 + 10, 0.0
+    )
+    benign = (labels == 0) & (torch.arange(len(labels)) % 2 == 0)
+    batch["labels"]["benign_epithelium"] = benign
+    z = batch["features"][:n, 0][sup]
+    y = labels[:n][sup]
+    sizes = batch["labels"]["focus_nuclei"][:n][sup]
+    a4 = NucleiModelMetaArch(
+        lr=1e-4, warmup_epochs=1, net=Net(), train_loss="floored_focus_weighted"
+    )
+    assert (a4.focus_weight_n0, a4.focus_weight_exponent, a4.focus_weight_cap) == (
+        N0,
+        EXPONENT,
+        CAP,
+    )
+    a4.log = lambda *a, **k: None  # type: ignore[method-assign]
+    assert torch.allclose(
+        a4.training_step(batch),
+        floored_focus_weighted_bce(z, y, sizes, N0, EXPONENT, CAP),
+    )
+    a5 = NucleiModelMetaArch(
+        lr=1e-4,
+        warmup_epochs=1,
+        net=Net(),
+        train_loss="floored_focus_weighted",
+        benign_epithelium_weight=BENIGN_WEIGHT,
+    )
+    a5.log = lambda *a, **k: None  # type: ignore[method-assign]
+    expected = floored_focus_weighted_bce(
+        z, y, sizes, N0, EXPONENT, CAP, benign[:n][sup], BENIGN_WEIGHT
+    )
+    assert torch.allclose(a5.training_step(batch), expected)
+    assert not torch.allclose(expected, a4.training_step(batch))
+    del batch["labels"]["benign_epithelium"]
+    with pytest.raises(AssertionError, match="benign_epithelium"):
+        a5.training_step(batch)
+    with pytest.raises(AssertionError, match="floored_focus_weighted"):
+        NucleiModelMetaArch(
+            lr=1e-4, warmup_epochs=1, net=Net(), benign_epithelium_weight=BENIGN_WEIGHT
+        )
+    # validation stays the unweighted mean BCE (checkpoint rule)
+    a5.val_step_losses, a5.val_step_sizes = [], []
+    batch["labels"]["benign_epithelium"] = benign
+    a5.validation_step(batch)
+    assert torch.allclose(
+        a5.val_step_losses[0] / a5.val_step_sizes[0], bce(z, y).mean()
+    )
+    assert (
+        NucleiModelMetaArch(
+            lr=1e-4, warmup_epochs=1, net=Net()
+        ).benign_epithelium_weight
+        == 1.0
+    )
+
+
+def add_negative_slide_and_benign_table(slide: dict, tmp_path: Path) -> dict:
+    """A negative slide n0 (the same nuclei, labels 0) and a benign-epithelium table.
+
+    s0 (carcinoma): every third non-carcinoma nucleus is benign epithelium; n0: every third nucleus,
+    carcinoma-shaped regions included (class 2 on a negative slide).
+    """
+    meta = pd.concat(
+        [slide["meta"], slide["meta"].assign(slide_id="n0", is_carcinoma=False)],
+        ignore_index=True,
+    )
+    sup = DatasetSupervision(
+        {
+            **slide["sup"].supervision_map,
+            "n0": SlideSupervision(
+                0, AnnotationNucleiSupervision(False, torch.zeros(N))
+            ),
+        }
+    )
+    every_third = np.arange(N) % 3 == 0
+    flags = {"s0": every_third & (slide["focus"] == 0), "n0": every_third}
+    keys = nucleus_keys(slide["ids"])
+    rows = [
+        pd.DataFrame(
+            {
+                "slide_key": np.full(int(f.sum()), slide_key(s), np.uint64),
+                "slide_nuclei": np.full(int(f.sum()), N, np.int32),
+                "index": np.flatnonzero(f).astype(np.int32),
+                "key": keys[f],
+            }
+        )
+        for s, f in flags.items()
+    ]
+    path = tmp_path / "benign.parquet"
+    pd.concat(rows, ignore_index=True)[list(BENIGN_COLUMNS)].to_parquet(path)
+    return {**slide, "meta": meta, "sup": sup, "benign": str(path), "flags": flags}
+
+
+def test_benign_table_flags_and_id_check(slide: dict, tmp_path: Path) -> None:
+    s = add_negative_slide_and_benign_table(slide, tmp_path)
+    table = BenignEpitheliumTable(s["benign"])
+    assert len(table) == 2
+    for sid in ("s0", "n0"):
+        assert np.array_equal(table.mask(sid, N, s["ids"]), s["flags"][sid])
+    assert not table.mask("other", 5).any()
+    cols = pd.read_parquet(s["benign"]).columns
+    assert list(cols) == [
+        "slide_key",
+        "slide_nuclei",
+        "index",
+        "key",
+    ]  # no slide identifier
+    wrong = s["ids"].copy()
+    b, o = np.flatnonzero(s["flags"]["s0"])[0], np.flatnonzero(~s["flags"]["s0"])[0]
+    wrong[b], wrong[o] = wrong[o], wrong[b]
+    with pytest.raises(AssertionError, match="nuclei differ"):
+        BenignEpitheliumTable(s["benign"]).get("s0", wrong)
+    with pytest.raises(AssertionError, match="nuclei"):
+        BenignEpitheliumTable(s["benign"]).get("s0", s["ids"][:-1])
+
+
+def test_a5_dataset_flags_negatives_only_and_draws_unchanged(
+    slide: dict, tmp_path: Path
+) -> None:
+    """Loading the tables draws no random number: crops identical to the control's.
+
+    The flags lie on negatives only, and negative slides carry no positive label.
+    """
+    s = add_negative_slide_and_benign_table(slide, tmp_path)
+    control = dataset(s)
+    a5 = dataset(s, foci=s["foci"], benign_epithelium=s["benign"])
+    a4 = dataset(s, foci=s["foci"])
+    assert control.benign_epithelium is None and a4.benign_epithelium is None
+    for seed in range(20):
+        for idx in (0, 1):
+            seed_all(seed)
+            a = control[idx]
+            seed_all(seed)
+            b = a5[idx]
+            seed_all(seed)
+            c = a4[idx]
+            for key in ("features", "pos", "sup_mask", "seq_len"):
+                assert torch.equal(a[key], b[key]), key
+                assert torch.equal(a[key], c[key]), key
+            assert torch.equal(a["labels"]["nuclei"], b["labels"]["nuclei"])
+            assert "benign_epithelium" not in a["labels"]
+            assert "benign_epithelium" not in c["labels"]
+            flags, y = b["labels"]["benign_epithelium"], b["labels"]["nuclei"]
+            assert flags.dtype == torch.bool and flags.shape == y.shape
+            assert not bool((flags & (y == 1)).any())
+            if idx == 1:  # negative slide
+                assert bool((y == 0).all())
+                assert bool((b["labels"]["focus_nuclei"] == 0).all())
+    batch = GraphCollator(block_size=16, k=4, predict=False, context="knn")(
+        [a5[0], a5[1]]
+    )
+    n = int(batch["seq_lens"].sum())
+    flags = batch["labels"]["benign_epithelium"]
+    assert flags.dtype == torch.bool and flags.shape == batch["labels"]["nuclei"].shape
+    assert flags[:n].any() and not flags[n:].any()
+    assert not bool((flags[:n] & (batch["labels"]["nuclei"][:n] == 1)).any())
+
+
+# Step 0 (scripts/reporting/small_foci_w2_step0.py): 200 training batches of seed 0 (A2's config),
+# aggregated to positive nuclei per batch, focus-area bin and focus size, and the negatives per batch
+# (no identifiers). Its reported A4 medians per bin and pooled positive / negative weight ratios:
+STEP0 = Path(__file__).parent / "data" / "small_foci_w2_step0"
+STEP0_A4_MEDIAN = {
+    "<5 nuclei": 4.0,
+    "0-0.001": 4.0,
+    "0.001-0.003": 4.0,
+    "0.003-0.01": 4.0,
+    "0.01-0.03": 3.0203959167873817,
+    "0.03-0.1": 2.0423013606691836,
+    "0.1-0.3": 1.4168861171681972,
+    "0.3-1": 1.0,
+    "1-3": 1.0,
+    "3-10": 1.0,
+}
+STEP0_POOLED = {"A4": 0.8372095803012095, "A5": 0.6224207336447389}
+STEP0_FIRST_BATCHES = {  # batch: (A4, A5) ratios of batch_ratios.csv
+    0: (0.6733451578964214, 0.4869572459319144),
+    1: (0.8945731419214134, 0.6201274938317565),
+}
+
+
+def test_a4_a5_weights_reproduce_step0() -> None:
+    """The training loss's weights reproduce Step 0's numbers.
+
+    `floored_focus_weights` gives Step 0's A4 medians per area bin, its per-batch ratios on fixed
+    batches and its pooled ratios (0.84 A4, 0.62 A5).
+    """
+    counts = pd.read_parquet(STEP0 / "positive_size_counts.parquet")
+    neg = pd.read_csv(STEP0 / "batch_negatives.csv").set_index("batch")
+    assert len(neg) == 200 and set(counts["batch"]) == set(neg.index)
+    sizes = np.sort(counts["size"].unique()).astype(np.float32)
+    w = floored_focus_weights(
+        torch.ones(len(sizes)), torch.from_numpy(sizes), N0, EXPONENT, CAP
+    ).numpy()
+    counts["w"] = w[np.searchsorted(sizes, counts["size"].to_numpy())]
+    for b, expected in STEP0_A4_MEDIAN.items():
+        q = counts[counts["bin"] == b]
+        median = float(np.median(np.repeat(q["w"].to_numpy(), q["count"].to_numpy())))
+        assert median == pytest.approx(expected, rel=1e-6), b
+
+    def ratios(c: pd.DataFrame, n: pd.DataFrame) -> tuple[float, float]:
+        pos_w = float((c["w"] * c["count"]).sum())
+        neg_w = float(n["negatives"].sum())
+        benign_w = neg_w + (BENIGN_WEIGHT - 1) * float(
+            n["benign_epithelium_negatives"].sum()
+        )
+        return pos_w / neg_w, pos_w / benign_w
+
+    for batch, expected in STEP0_FIRST_BATCHES.items():
+        got = ratios(counts[counts["batch"] == batch], neg.loc[[batch]])
+        assert got == pytest.approx(expected, rel=1e-5), batch
+    a4, a5 = ratios(counts, neg)
+    assert a4 == pytest.approx(STEP0_POOLED["A4"], rel=1e-5)
+    assert a5 == pytest.approx(STEP0_POOLED["A5"], rel=1e-5)
+    assert round(a4, 2) == 0.84 and round(a5, 2) == 0.62

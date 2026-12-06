@@ -1,3 +1,5 @@
+import subprocess
+from pathlib import Path
 from random import randint
 
 import hydra
@@ -14,6 +16,32 @@ OmegaConf.register_new_resolver(
 )
 OmegaConf.register_new_resolver("mul", lambda a, b: a * b)
 OmegaConf.register_new_resolver("add", lambda a, b: a + b)
+
+
+def _git(*args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        ["git", *args],
+        cwd=Path(__file__).parents[1],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def code_commit() -> str:
+    """HEAD of the repository the run starts from ("unknown" outside a git checkout)."""
+    head = _git("rev-parse", "HEAD")
+    return head.stdout.strip() if head.returncode == 0 else "unknown"
+
+
+def code_dirty() -> bool:
+    """Whether tracked files differ from HEAD."""
+    return _git("diff", "--quiet", "HEAD", "--").returncode != 0
+
+
+# run parameters (e.g. small_foci Wave 2); mlflow also tags the commit as mlflow.source.git.commit
+OmegaConf.register_new_resolver("code_commit", code_commit, use_cache=True)
+OmegaConf.register_new_resolver("code_dirty", code_dirty, use_cache=True)
 
 
 @hydra.main(config_path="../configs", config_name="ml", version_base=None)
