@@ -2,6 +2,9 @@
 
 # Study small_foci, Wave 2 (postprocessing.small_foci_w2_radboud): the Wave 1 settings
 # (small_foci_radboud.yaml) with the Wave 2 work folder. Validation only: the test split is not used.
+#
+#   uv run -m postprocessing.small_foci_w2_radboud                            # benign_table
+#   uv run -m postprocessing.small_foci_w2_radboud 'stages=[predict,evaluate]' # validation evaluation
 
 defaults:
   - /postprocessing/small_foci_radboud
@@ -19,3 +22,26 @@ benign_table:
   log_mlflow: true
   allow_dirty: false # the table's run logs the commit of this code
   run_name: "small_foci W2: benign-epithelium table of the Radboud training slides"
+
+# the main model's validation predictions re-predicted at 96860cec
+# (scripts/reporting/small_foci_w2_existing_validation.py): the seed units of the selection rule
+existing_inference_cache: ${write_path}/existing_inference_cache
+
+w2:
+  # Wave 2 training runs (seed 0, one each), filled in as they finish
+  arms:
+    a7_focal: {label: "A7 focal loss (gamma 2)", training_runs: [6642738d520c40a2b79a433a79bd78e8]}
+    a4_floored_focus_weight: {label: "A4 floored focus-size weight", training_runs: []}
+    a5_floored_focus_weight_benign_epithelium: {label: "A5 A4 + benign-epithelium negatives 2.5", training_runs: []}
+  predictions_dir: ${write_path}/predictions
+  # Wave 1 runs compared (study_models of small_foci_radboud.yaml; their Wave 1 validation predictions)
+  wave1_models: [control, a2_focus_weight, a3_crop_balanced]
+  wave1_predictions_dir: ${project_path}/evaluation/radboud_small_foci/predictions
+  # carcinoma share among the 24 nearest labelled neighbours (itself excluded): [0, .25), [.25, .5),
+  # [.5, .75), [.75, 1]
+  neighbour_k: 24
+  neighbour_share_bins: [0.0, 0.25, 0.5, 0.75, 1.0]
+  step0_dir: ${write_path}/step0
+  results_dir: ${write_path}/results/validation
+  log_mlflow: true
+  run_name: "small_foci W2: validation evaluation (A7, A4, A5 vs control, A2, A3)"

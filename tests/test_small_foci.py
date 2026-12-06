@@ -835,3 +835,57 @@ def test_wave2_configs_change_only_the_loss(arm: str) -> None:
     assert c.get("data.dataset.pos_seed_mode", "nucleus") == "nucleus"
     if arm != "a7_focal":
         assert c["metadata.hyperparams.code_commit"] != "unknown"
+
+
+def test_wave2_selection_rule_as_committed() -> None:
+    """The committed rule: boundaries inclusive / strict as written."""
+    from postprocessing.small_foci_w2_radboud import apply_selection, selection_rule
+
+    rule = selection_rule()
+    assert rule["reference"] == "control"
+
+    def comp(small: tuple, large_u: float, neg_lo: float, auprc: float) -> pd.DataFrame:
+        rows = [
+            ("recall_small_mFPR", small[0], small[1], 0.0),
+            ("recall_large_mFPR", -0.01, large_u, 0.0),
+            ("FPR_neg_mFPR", 0.0, 0.0, neg_lo),
+            ("AUPRC", auprc, 0.0, 0.0),
+        ]
+        return pd.DataFrame(
+            [
+                {
+                    "model": "x",
+                    "reference": "control",
+                    "metric": m,
+                    "difference": d,
+                    "seed_units": u,
+                    "ci_lo": lo,
+                    "ci_hi": 1.0,
+                }
+                for m, d, u, lo in rows
+            ]
+        )
+
+    def verdict(*args) -> bool:
+        return bool(apply_selection(rule, comp(*args), ["x"])["qualifies"].iloc[0])
+
+    assert verdict((0.10, 2.01), -2.0, 0.0, -0.005)  # all at their boundaries
+    assert not verdict((0.0999, 5.0), 0.0, -1.0, 0.0)  # small-focus difference
+    assert not verdict((0.2, 2.0), 0.0, -1.0, 0.0)  # units must be strictly above 2
+    assert not verdict((0.2, 5.0), -2.01, -1.0, 0.0)  # large-focus recall
+    assert not verdict(
+        (0.2, 5.0), 0.0, 0.0001, 0.0
+    )  # negative-slide FPR interval above 0
+    assert not verdict((0.2, 5.0), 0.0, -1.0, -0.0051)  # AUPRC
+
+
+def test_wave2_neighbour_share_bins() -> None:
+    from postprocessing.small_foci_w2_radboud import share_bins
+
+    config = OmegaConf.create(
+        {"w2": {"neighbour_share_bins": [0.0, 0.25, 0.5, 0.75, 1.0]}}
+    )
+    share = np.array([np.nan, 0.0, 6 / 24, 0.2499, 0.5, 17 / 24, 0.75, 1.0])
+    b, labels = share_bins(config, share)
+    assert labels == ["0-0.25", "0.25-0.5", "0.5-0.75", "0.75-1"]
+    assert b.tolist() == [-1, 0, 1, 0, 2, 2, 3, 3]
