@@ -75,7 +75,10 @@ def build_benign_table(config: DictConfig) -> tuple[pd.DataFrame, dict]:
     }
     for row in tqdm(meta.itertuples(), total=len(meta), desc="benign table"):
         check = json.loads((gdir / "checks" / f"{row.slide_id}.json").read_text())
-        assert check["label_mismatch"] == 0, f"slide {row.Index}: label mismatch"
+        # vertex rule == annot_label on carcinoma slides; negative slides have no label file
+        # (labels 0 by the rule, as the geometry stage)
+        expected = 0 if row.is_carcinoma else None
+        assert check["label_mismatch"] == expected, f"slide {row.Index}: label check"
         n = pd.read_parquet(
             gdir / "nuclei" / f"{row.slide_id}.parquet",
             columns=["key", "cls", "y_rule"],
