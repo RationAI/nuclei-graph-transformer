@@ -771,3 +771,67 @@ def test_a4_a5_weights_reproduce_step0() -> None:
     assert a4 == pytest.approx(STEP0_POOLED["A4"], rel=1e-5)
     assert a5 == pytest.approx(STEP0_POOLED["A5"], rel=1e-5)
     assert round(a4, 2) == 0.84 and round(a5, 2) == 0.62
+
+
+ARMS_W2 = (
+    "a7_focal",
+    "a4_floored_focus_weight",
+    "a5_floored_focus_weight_benign_epithelium",
+)
+LOSS_KEYS = (  # the only resolved keys allowed to differ from the control (besides labels)
+    "model.train_loss",
+    "model.focal_gamma",
+    "model.focus_weight_n0",
+    "model.focus_weight_exponent",
+    "model.focus_weight_cap",
+    "model.benign_epithelium_weight",
+    "data.dataset.foci",  # focus sizes only (pos_seed_mode stays nucleus)
+    "data.dataset.benign_epithelium",
+    "benign_epithelium_table",
+    "benign_epithelium_table_run",
+)
+
+
+def resolved_training_config(arm: str) -> dict:
+    from hydra import compose, initialize_config_dir
+
+    import nuclei_graph.__main__  # noqa: F401  (code_commit / code_dirty resolvers)
+
+    with initialize_config_dir(
+        str(Path(__file__).parents[1] / "configs"), version_base=None, job_name="ml"
+    ):
+        c = compose(
+            "ml",
+            overrides=[
+                f"experiment/modeling/training=nuclei_level/small_foci/{arm}",
+                "seed=0",
+            ],
+        )
+
+    def flat(d: dict, prefix: str = "") -> dict:
+        out = {}
+        for k, v in d.items():
+            out |= (
+                flat(v, f"{prefix}{k}.") if isinstance(v, dict) else {f"{prefix}{k}": v}
+            )
+        return out
+
+    return flat(OmegaConf.to_container(c, resolve=True))  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("arm", ARMS_W2)
+def test_wave2_configs_change_only_the_loss(arm: str) -> None:
+    """Seed, sampler, splits, epochs, augmentations and the checkpoint rule as the control."""
+    control, c = resolved_training_config("control"), resolved_training_config(arm)
+    changed = {
+        k
+        for k in set(control) | set(c)
+        if control.get(k, "<absent>") != c.get(k, "<absent>")
+        and not k.startswith(("logger.", "metadata."))
+    }
+    assert changed <= set(LOSS_KEYS), changed - set(LOSS_KEYS)
+    assert c["seed"] == 0 and c["monitor"] == "validation/loss"
+    assert c["checkpoint_mode"] == "min"
+    assert c.get("data.dataset.pos_seed_mode", "nucleus") == "nucleus"
+    if arm != "a7_focal":
+        assert c["metadata.hyperparams.code_commit"] != "unknown"

@@ -10,7 +10,7 @@ defaults:
   - _self_
 
 # postprocessing.small_foci_w2_radboud, stage benign_table (MLflow run below)
-benign_epithelium_table_run: ???
+benign_epithelium_table_run: 0605705066084e7ab9e2e2dc18c8367b # 3,862 of 3,912 slides, 7.53M nuclei; built at b54f966e
 benign_epithelium_table: mlflow-artifacts:/37/${benign_epithelium_table_run}/artifacts/benign_table/radboud_train_benign_epithelium.parquet
 
 data:
