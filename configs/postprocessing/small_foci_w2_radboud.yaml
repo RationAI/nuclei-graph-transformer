@@ -28,11 +28,11 @@ benign_table:
 existing_inference_cache: ${write_path}/existing_inference_cache
 
 w2:
-  # Wave 2 training runs (seed 0, one each), filled in as they finish
+  # Wave 2 training runs (seed 0, one each; A7 at c8f1ee38, A4 / A5 at 856c63be)
   arms:
     a7_focal: {label: "A7 focal loss (gamma 2)", training_runs: [6642738d520c40a2b79a433a79bd78e8]}
-    a4_floored_focus_weight: {label: "A4 floored focus-size weight", training_runs: []}
-    a5_floored_focus_weight_benign_epithelium: {label: "A5 A4 + benign-epithelium negatives 2.5", training_runs: []}
+    a4_floored_focus_weight: {label: "A4 floored focus-size weight", training_runs: [102b80d9299f4869901a125f85050ecd]}
+    a5_floored_focus_weight_benign_epithelium: {label: "A5 A4 + benign-epithelium negatives 2.5", training_runs: [388ad69f7c3e49359496c4685da7cbdc]}
   predictions_dir: ${write_path}/predictions
   # Wave 1 runs compared (study_models of small_foci_radboud.yaml; their Wave 1 validation predictions)
   wave1_models: [control, a2_focus_weight, a3_crop_balanced]
