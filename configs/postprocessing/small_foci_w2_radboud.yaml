@@ -28,11 +28,17 @@ benign_table:
 existing_inference_cache: ${write_path}/existing_inference_cache
 
 w2:
-  # Wave 2 training runs (seed 0, one each; A7 at c8f1ee38, A4 / A5 at 856c63be)
+  # Wave 2 training runs (seed 0, one each). The first runs (A7 6642738d at c8f1ee38, A4 102b80d9 and
+  # A5 388ad69f at 856c63be) stopped at 12-08 02:36 (epochs 241 / 194 / 190 of 300) and were resumed at
+  # 856c63be from their best checkpoints (Lightning ckpt_path). Per arm, the run holding the single best
+  # validation loss over the whole trajectory (the checkpoint rule):
+  #   A7: resumed 5693fcd8, epoch 262, 0.3332 (original 227, 0.3336; resume ran to epoch 299)
+  #   A4: original 102b80d9, epoch 161, 0.2920 (resumes 390e4f30 / 1833a21a from it: epoch 171, 0.2927)
+  #   A5: resumed e1037c2a, epoch 195, 0.3002 (original 142, 0.3017; resume stopped at epoch 270)
   arms:
-    a7_focal: {label: "A7 focal loss (gamma 2)", training_runs: [6642738d520c40a2b79a433a79bd78e8]}
+    a7_focal: {label: "A7 focal loss (gamma 2)", training_runs: [5693fcd8537e4cce95c9b82eeefe988e]}
     a4_floored_focus_weight: {label: "A4 floored focus-size weight", training_runs: [102b80d9299f4869901a125f85050ecd]}
-    a5_floored_focus_weight_benign_epithelium: {label: "A5 A4 + benign-epithelium negatives 2.5", training_runs: [388ad69f7c3e49359496c4685da7cbdc]}
+    a5_floored_focus_weight_benign_epithelium: {label: "A5 A4 + benign-epithelium negatives 2.5", training_runs: [e1037c2a705f479f86df7968f11d6a62]}
   predictions_dir: ${write_path}/predictions
   # Wave 1 runs compared (study_models of small_foci_radboud.yaml; their Wave 1 validation predictions)
   wave1_models: [control, a2_focus_weight, a3_crop_balanced]
