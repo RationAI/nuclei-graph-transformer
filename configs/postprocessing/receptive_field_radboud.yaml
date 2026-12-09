@@ -1,0 +1,77 @@
+# @package _global_
+
+# Post hoc, exploratory (postprocessing.receptive_field_radboud): the receptive field of the proposed
+# model (shape, k-NN, rotated values; existing_models.main, three seeds) around small carcinoma foci
+# on PANDA Radboud test. Inference only. Foci, bins and labels exactly as small_foci_radboud (50 um
+# closing, >= 5 carcinoma nuclei, small = the two smallest area bins < 0.003 mm², large = 1-3 mm²);
+# the test geometry of Wave 2 (identical to Wave 1's counts).
+#
+#   uv run -m postprocessing.receptive_field_radboud 'stages=[regions,predict,radius,probe,analyze]'
+
+defaults:
+  - /postprocessing/small_foci_w2_radboud
+  - _self_
+
+stages: [regions]
+rf_path: ${project_path}/evaluation/radboud_receptive_field
+
+rf:
+  model: main # existing_models.<model>: training runs, evaluation runs, commit (seeds 0, 1, 2)
+  commit: 96860cec # the evaluation runs' code (their stored test predictions; Youden thresholds)
+  checkpoints_dir: ${project_path}/evaluation/radboud_test/context_probes/models # <eval run>/{checkpoint.ckpt,config.yaml}
+  # validation Youden thresholds of main (re-predicted at 96860cec, = Wave 1 replay)
+  thresholds: ${write_path}/thresholds.json
+  thresholds_check: ${write_path}/wave1_replay/thresholds.json
+  regions_dir: ${rf_path}/regions
+  predictions_dir: ${rf_path}/predictions
+  probe_dir: ${rf_path}/probe
+  results_dir: ${rf_path}/results
+  tmp_dir: ${rf_path}/_tmp
+  shards: 6 # inference processes on the one GPU
+  threads_per_shard: 2
+
+  # 1. crop intervention
+  crop_sizes: [128, 256, 512, 1024, 2048, 4096, 8192]
+  training_crop_range: [512, 8192] # crop_size_min / max of the training runs (checked)
+  alpha: 0.8 # crop growth: cost = alpha * edge + (1 - alpha) * distance to the seed (training value)
+  near_benign_um: 50 # benign nuclei within 50 um (centroid distance) of a focus nucleus
+  control:
+    seed: 20261209
+    benign_class: 2 # geometry class (vertex rule on the Radboud label mask): benign epithelium
+    min_slide_nuclei: 50 # negative slides with at least this many benign-epithelium nuclei
+
+  # 2. radius curve (existing whole-slide test predictions of the three seeds)
+  radii_um: [25, 50, 100, 200, 400, 800, 1600]
+
+  # 3. attention and input gradients (optional)
+  probe:
+    seed: 20261210
+    per_group: 2000
+    groups: [small_focus, large_focus, benign_epithelium, stroma]
+    stroma_class: 1
+    distance_bins_um: [0, 25, 50, 100, 200, 400]
+    quantile: 0.9
+
+  bootstrap_resamples: ${bootstrap.resamples}
+  ci_level: 0.95
+
+  run_name: "receptive field (post hoc): proposed model, Radboud test"
+  run_description: >-
+    POST HOC, EXPLORATORY analysis (not pre-registered; inference only, no retraining) of the receptive
+    field of the proposed model (shape, k-NN, rotated values, k = 24; training runs 5401eebe, 084da1a0,
+    c8f26853, seeds 0-2; evaluated with the code of their evaluation runs, commit 96860cec) on the
+    PANDA Radboud test set. Reported values are means over the three seeds with 95% intervals from the
+    canonical stratified slide resamples of Radboud test (seed 20261108, B = 2000). Foci exactly as
+    small_foci_radboud (closed Gleason mask, 50 um closing, >= 5 carcinoma nuclei; small = < 0.003 mm²,
+    the two smallest area bins; large = 1-3 mm²). (1) Crop intervention: per region a crop grown with
+    the training procedure (Delaunay graph, best-first, alpha = 0.8, at most 5N nuclei) from the region
+    nucleus nearest the region's centroid, at N = 128 and 256 (below the training range 512-8192),
+    512, ..., 8192 nuclei; crop and whole-slide logits from the same code and checkpoints (the
+    whole-slide logits checked against the stored test predictions). Controls: benign-epithelium
+    regions on negative slides (as many as small foci, seed 20261209, spread evenly over the negative
+    slides, each the m nearest benign-epithelium nuclei of a random one with m the size of a randomly
+    paired small focus). Recall at each seed's validation Youden threshold. (2) Radius curve from the
+    stored whole-slide test predictions: Spearman of the logit with the carcinoma share within r
+    (itself excluded) and partial Spearman given log focus area. (3) Attention distances per layer
+    (probabilities rebuilt from q, k and the block mask, checked against the attention output) and
+    mean |dz_i/dx_j| of the input tokens by distance, on 2,000 sampled nuclei per group.
