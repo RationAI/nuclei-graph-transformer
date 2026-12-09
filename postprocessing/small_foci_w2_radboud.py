@@ -355,8 +355,11 @@ def w2_extra_ratios(
     false positives) and the recall of the carcinoma nuclei of each neighbour-share bin.
     """
     out = W1_EXTRA_RATIOS(ix, y, hit, hit_m)
+    small3 = np.isin(ix["bin"], ix["small3_bins"])
+    out["recall_small3"] = (small3 & hit, small3)
     if hit_m is None:
         return out
+    out["recall_small3_mFPR"] = (small3 & hit_m, small3)
     neg = ix["negative_slide_nuclei"]
     fp = neg & hit_m
     out["FPR_neg_mFPR"] = (fp, neg)
@@ -373,6 +376,9 @@ def w2_extra_ratios(
 def w2_auroc_groups(ix: dict) -> dict[str, tuple[NDArray[np.bool_], str]]:
     """Wave 1's AUROC groups plus each neighbour-share bin against all benign nuclei."""
     groups = W1_AUROC_GROUPS(ix)
+    small3 = np.isin(ix["bin"], ix["small3_bins"])
+    groups["AUROC_small3"] = (small3, "all")
+    groups["AUROC_near_small3"] = (small3, "near")
     for b, lab in enumerate(ix["share_labels"]):
         groups[f"AUROC_share_{lab}"] = (ix["share_bin"] == b, "all")
     return groups
@@ -381,6 +387,8 @@ def w2_auroc_groups(ix: dict) -> dict[str, tuple[NDArray[np.bool_], str]]:
 def w2_bootstrap_groups(ix: dict) -> list[str]:
     return [
         *W1_BOOTSTRAP_GROUPS(ix),
+        "AUROC_small3",
+        "AUROC_near_small3",
         *(f"AUROC_share_{lab}" for lab in ix["share_labels"]),
     ]
 
@@ -449,6 +457,22 @@ def share_bins(config: DictConfig, share: NDArray) -> tuple[NDArray, list[str]]:
     )
     labels = [f"{lo:g}-{hi:g}" for lo, hi in pairwise(edges)]
     return b, labels
+
+
+def prepare_index(config: DictConfig, data: dict) -> tuple[dict, dict]:
+    """Wave 1's evaluation index plus the Wave 2 sets (neighbour-share bins, small foci < 0.01)."""
+    ix = w1.eval_index(config, data)
+    ix["near_um"] = float(config.evaluation.near_benign_um)
+    share, share_counts = neighbour_share(config, data)
+    ix["share_bin"], ix["share_labels"] = share_bins(config, share)
+    edges = np.asarray(config.evaluation.area_bins_mm2, float)
+    ix["small3_bins"] = [
+        b
+        for b in range(len(edges) - 1)
+        if edges[b + 1] <= float(config.w2.small3_max_mm2)
+    ]
+    assert ix["small3_bins"] == [0, 1, 2], ix["small3_bins"]
+    return ix, share_counts
 
 
 # --------------------------------------------------------------------------
@@ -725,10 +749,7 @@ def stage_evaluate_w2(config: DictConfig) -> None:
     checks.assign(run=checks["run"].str[:8]).to_csv(out / "arm_runs.csv", index=False)
 
     data = w1.load_split(config, "validation")
-    ix = w1.eval_index(config, data)
-    ix["near_um"] = float(config.evaluation.near_benign_um)
-    share, share_counts = neighbour_share(config, data)
-    ix["share_bin"], ix["share_labels"] = share_bins(config, share)
+    ix, share_counts = prepare_index(config, data)
     scores = w2_scores(config, data)
     with wave2_metrics():
         tables = w1.evaluate_models(config, data, ix, scores)
@@ -836,10 +857,282 @@ def stage_evaluate_w2(config: DictConfig) -> None:
             print(f"MLflow run {run.info.run_id}")
 
 
+# --------------------------------------------------------------------------
+# Wave 2 test: geometry, predictions, frozen protocol, one evaluation
+# --------------------------------------------------------------------------
+
+TEST_MODELS = (
+    "control",
+    "a7_focal",
+    "a4_floored_focus_weight",
+    "a5_floored_focus_weight_benign_epithelium",
+)
+# the requested test table: (threshold, metric, description)
+TEST_METRICS = (
+    ("Youden", "AUPRC", "AUPRC"),
+    ("Youden", "recall_small", "recall, small foci < 0.003 mm2 (Wave 1 small)"),
+    ("Youden", "recall_small3", "recall, small foci < 0.01 mm2"),
+    ("Youden", "AUROC_small", "AUROC small-focus (< 0.003) vs all benign"),
+    ("Youden", "AUROC_small3", "AUROC small-focus (< 0.01) vs all benign"),
+    ("Youden", "recall_bin_1-3", "recall, foci 1-3 mm2"),
+    ("Youden", "FPR_out_0-50um", "FPR, benign nuclei within 50 um outside a focus"),
+    ("matched FPR", "recall_small_mFPR", "recall, small foci < 0.003 mm2"),
+    ("matched FPR", "recall_small3_mFPR", "recall, small foci < 0.01 mm2"),
+    ("matched FPR", "recall_large_mFPR", "recall, foci 1-3 mm2"),
+    ("-", "AUROC_near_small", "AUROC small (< 0.003) vs benign <= 100 um, same slides"),
+    ("-", "AUROC_near_small3", "AUROC small (< 0.01) vs benign <= 100 um, same slides"),
+    ("Youden", "FPR_neg", "FPR on the test slides without carcinoma"),
+    ("matched FPR", "FPR_neg_mFPR", "FPR on the test slides without carcinoma"),
+)
+
+
+def stage_test_geometry(config: DictConfig) -> None:
+    """Per-nucleus focus and signed distance of the test slides (closing 50 um), as 7287d498."""
+    meta = w1.test_slides(config)
+    g = config.geometry
+    out_dir = Path(config.geometry_dirs.test)
+    jobs = [
+        {
+            "slide": s,
+            "slide_id": row.slide_id,
+            "out_dir": str(out_dir),
+            "nuclei_path": row.slide_nuclei_path,
+            "mask_path": str(
+                Path(config.label_masks_dir) / f"{row.slide_id}_mask.tiff"
+            ),
+            "slide_path": row.slide_path,
+            "label_path": str(Path(config.supervision_dir) / f"{row.slide_id}.parquet")
+            if row.is_carcinoma
+            else None,
+            "label_column": config.label_column,
+            "overlap_threshold": float(config.overlap_threshold),
+            "stride": int(g.stride),
+            "mpp": float(row.mpp_x),
+            "closings_um": [int(g.closing_um)],
+        }
+        for s, row in enumerate(meta.itertuples())
+    ]
+    with w1.mp.get_context("spawn").Pool(
+        int(config.w2.geometry_workers), maxtasksperchild=20
+    ) as pool:
+        checks = list(
+            tqdm(
+                pool.imap_unordered(w1.slide_geometry, jobs),
+                total=len(jobs),
+                desc="test geometry",
+            )
+        )
+    checks = pd.DataFrame(checks).sort_values("slide", ignore_index=True)
+    bad = checks["label_mismatch"].fillna(0).astype(int)
+    assert (bad == 0).all(), f"vertex rule != label on {int((bad > 0).sum())} slides"
+    print(
+        f"test geometry: {len(checks)} slides, {int(checks['nuclei'].sum()):,} nuclei, "
+        f"{int(checks['rule_carcinoma'].sum()):,} carcinoma nuclei"
+    )
+
+
+def stage_predict_test(config: DictConfig) -> None:
+    """Test predictions of the control and the arms, each at its own training commit."""
+    assert protocol_path(config).exists(), "freeze the protocol before predicting test"
+    sub = config.copy()
+    with open_dict(sub):
+        sub.split = "test"
+        sub.study_models = {"control": config.study_models.control} | dict(
+            config.w2.arms
+        )
+        sub.predictions_dir = config.w2.predictions_dir
+    w1.stage_predict(sub)
+
+
+def protocol_path(config: DictConfig) -> Path:
+    return Path(config.write_path) / "results" / "test_protocol_w2.json"
+
+
+def code_hashes_w2() -> dict[str, str]:
+    import hashlib
+
+    return {f: hashlib.sha256((REPO / f).read_bytes()).hexdigest() for f in CODE_W2}
+
+
+def stage_freeze_w2(config: DictConfig) -> None:
+    """Fixes the test protocol from the validation evaluation, before any test prediction."""
+    path = protocol_path(config)
+    assert not path.exists(), f"{path} exists: the protocol is fixed once"
+    assert (Path(config.w2.results_dir) / "report.md").exists(), (
+        "validation not evaluated"
+    )
+    youden = json.loads(w1.thresholds_path(config).read_text())
+    matched = json.loads(w1.matched_fpr_path(config).read_text())
+    models = list(TEST_MODELS)
+    b = config.bootstrap
+    protocol = {
+        "fixed": pd.Timestamp.now(tz="UTC").isoformat(),
+        "models": models,
+        "training_runs": {"control": str(config.study_models.control.training_runs[0])}
+        | arm_runs(config),
+        "reference": "control",
+        "validation_evaluation_run": str(config.w2.validation_evaluation_run),
+        "youden_thresholds_logit": {m: youden[m] for m in models},
+        "matched_fpr": {
+            "target_fpr_validation": matched["target_fpr"],
+            "reference": matched["reference"],
+            "thresholds_logit": {m: matched["thresholds"][m] for m in models},
+        },
+        "evaluation": OmegaConf.to_container(config.evaluation, resolve=True),
+        "w2": {
+            "small3_max_mm2": float(config.w2.small3_max_mm2),
+            "neighbour_k": int(config.w2.neighbour_k),
+            "neighbour_share_bins": list(config.w2.neighbour_share_bins),
+        },
+        "metrics": [m for _, m, _ in TEST_METRICS],
+        "bootstrap": {
+            "resamples": str(b.resamples),
+            "resamples_seed": int(b.resamples_seed),
+            "ci_level": float(b.ci_level),
+        },
+        "code_sha256": code_hashes_w2(),
+        "code_commit": code_commit()[0],
+    }
+    path.write_text(json.dumps(protocol, indent=1))
+    print(f"protocol fixed: {path}")
+
+
+def check_protocol_w2(config: DictConfig) -> dict:
+    protocol = json.loads(protocol_path(config).read_text())
+    assert protocol["models"] == list(TEST_MODELS)
+    assert protocol["code_sha256"] == code_hashes_w2(), "code changed after the freeze"
+    assert protocol["evaluation"] == OmegaConf.to_container(
+        config.evaluation, resolve=True
+    )
+    youden = json.loads(w1.thresholds_path(config).read_text())
+    matched = json.loads(w1.matched_fpr_path(config).read_text())
+    for m in TEST_MODELS:
+        assert youden[m] == protocol["youden_thresholds_logit"][m], m
+        assert (
+            matched["thresholds"][m] == protocol["matched_fpr"]["thresholds_logit"][m]
+        ), m
+    return protocol
+
+
+def stage_test_w2(config: DictConfig) -> None:
+    """The test set, once, with the protocol frozen from validation (thresholds from validation)."""
+    protocol = check_protocol_w2(config)
+    out = Path(config.write_path) / "results" / "test"
+    assert not (out / "summary.csv").exists(), (
+        f"{out}: the test set was already evaluated"
+    )
+    out.mkdir(parents=True, exist_ok=True)
+    data = w1.load_split(config, "test")
+    ix, share_counts = prepare_index(config, data)
+    scores = {}
+    for name, run in protocol["training_runs"].items():
+        path = Path(config.w2.predictions_dir) / f"{run}_test.parquet"
+        label = (
+            str(config.study_models.control.label)
+            if name == "control"
+            else str(config.w2.arms[name].label)
+        )
+        scores[name] = (label, [read_logits(path, data, name)])
+    b = config.bootstrap
+    r = np.load(b.resamples)
+    assert int(r["seed"]) == int(b.resamples_seed) == 20261108
+    assert list(r["slide_ids"]) == data["slides"]["slide_id"].tolist(), (
+        "resample slides"
+    )
+    assert np.array_equal(r["positive"], ix["positive_slides"]), "resample strata"
+    weights = r["multiplicities"].astype(np.float64)
+    with wave2_metrics():
+        tables = w1.evaluate_models(config, data, ix, scores)
+        counts = {
+            **w1.split_counts(data, ix),
+            **w1.extra_counts(data, ix),
+            "carcinoma_nuclei_small3": int(np.isin(ix["bin"], ix["small3_bins"]).sum()),
+            **{f"neighbours_{k}": v for k, v in share_counts.items()},
+        }
+        w1.write_tables(out, tables, counts)
+        reps = w1.bootstrap_models(config, data, ix, scores, list(TEST_MODELS), weights)
+    ci = float(b.ci_level)
+    pairs = [(m, "control") for m in TEST_MODELS if m != "control"]
+    comp = w1.paired_differences(reps, tables["summary"], pairs, ci)
+    comp.to_csv(out / "bootstrap_vs_control.csv", index=False)
+    w1.model_cis(reps, ci).to_csv(out / "bootstrap_cis.csv", index=False)
+    (out / "test_protocol_w2.json").write_text(protocol_path(config).read_text())
+
+    summ = tables["summary"].set_index("model")
+    rows = []
+    for thr, k, desc in TEST_METRICS:
+        row = {
+            "threshold": thr,
+            "metric": k,
+            "description": desc,
+            "control": fmt(summ.loc["control", k]),
+        }
+        for arm in TEST_MODELS[1:]:
+            c = comp[(comp["model"] == arm) & (comp["metric"] == k)]
+            row[arm] = fmt(summ.loc[arm, k])
+            row[f"{arm} - control [95% CI]"] = (
+                f"{c.iloc[0]['difference']:+.4f} [{c.iloc[0]['ci_lo']:+.4f}, "
+                f"{c.iloc[0]['ci_hi']:+.4f}]"
+                if len(c)
+                else "-"
+            )
+        rows.append(row)
+    table = pd.DataFrame(rows)
+    table.to_csv(out / "test_table.csv", index=False)
+    lines = [
+        "# small_foci Wave 2: test evaluation (seed 0, once)",
+        "",
+        (
+            "Thresholds from validation (frozen protocol). Paired stratified slide bootstrap on "
+            "the canonical Radboud test resamples (seed 20261108, 2,000), thresholds fixed. "
+            f"Test slides without carcinoma: {counts['negative_slides_label']}."
+        ),
+        "",
+        w1.md(table),
+    ]
+    (out / "report.md").write_text("\n".join(lines))
+    print("\n".join(lines))
+    if config.w2.log_mlflow:
+        allowed = (
+            set(protocol["training_runs"].values())
+            | {str(config.w2.validation_evaluation_run)}
+            | w1.study_run_ids(config)
+        )
+        w1.preflight(out, allowed)
+        with mlflow.start_run(
+            experiment_id=str(config.metadata.experiment_id),
+            run_name=str(config.w2.test_run_name),
+            tags={
+                "study": "small_foci",
+                "role": "evaluation_test",
+                "wave": "2",
+                "mlflow.note.content": str(config.w2.test_run_description),
+                **git_info(*CODE_W2),
+            },
+        ) as run:
+            mlflow.log_params(
+                {
+                    "bootstrap_seed": int(b.resamples_seed),
+                    "validation_evaluation_run": str(
+                        config.w2.validation_evaluation_run
+                    ),
+                    **{f"run_{k}": v for k, v in protocol["training_runs"].items()},
+                }
+            )
+            for f in CODE_W2:
+                mlflow.log_artifact(str(REPO / f), "code")
+            mlflow.log_artifacts(str(out), "results")
+            print(f"MLflow run {run.info.run_id}")
+
+
 STAGES = {
     "benign_table": stage_benign_table,
     "predict": stage_predict_w2,
     "evaluate": stage_evaluate_w2,
+    "test_geometry": stage_test_geometry,
+    "freeze": stage_freeze_w2,
+    "predict_test": stage_predict_test,
+    "test": stage_test_w2,
 }
 
 

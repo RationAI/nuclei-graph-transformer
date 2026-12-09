@@ -14,7 +14,11 @@ stages: [benign_table]
 local_project_path: /mnt/projects/nuclei_based_wsi_analysis # the public project here
 write_path: ${project_path}/evaluation/radboud_small_foci_w2
 # geometry_dirs.train = ${write_path}/focus_geometry_train: the train geometry recomputed in Wave 2
-# (its focus table identical to Wave 1's, f02506e1)
+# (its focus table identical to Wave 1's, f02506e1). The test geometry of 7287d498 is not on this
+# machine: recomputed with Wave 1's slide_geometry (closing 50 um only, the one evaluated), checked
+# against Wave 1's test counts.
+geometry_dirs:
+  test: ${write_path}/focus_geometry_test
 
 # training input of A5: benign-epithelium negatives of the train-table slides
 benign_table:
@@ -47,6 +51,9 @@ w2:
   # [.5, .75), [.75, 1]
   neighbour_k: 24
   neighbour_share_bins: [0.0, 0.25, 0.5, 0.75, 1.0]
+  # small foci < 0.01 mm2 (the three smallest bins), reported next to Wave 1's small foci (< 0.003)
+  small3_max_mm2: 0.01
+  geometry_workers: 3 # test geometry (thread limit of this machine)
   step0_dir: ${write_path}/step0
   results_dir: ${write_path}/results/validation
   log_mlflow: true
@@ -62,3 +69,16 @@ w2:
     resolved training config matched the committed arm config. A7 does not log code_commit /
     code_dirty (its config predates those parameters); its resolved config matched the committed
     one and it was trained at 856c63be, so this is accepted.
+  # test (once, after the freeze): the control and the three arms, thresholds from validation
+  validation_evaluation_run: d9584c8968ac4544a6d2b7fdac92f9f2 # validation evaluation (no arm qualifies)
+  test_run_name: "small_foci W2: test evaluation (A7, A4, A5 vs control; once, frozen protocol)"
+  test_run_description: >-
+    small_foci Wave 2 test evaluation, once, with the protocol frozen from the validation
+    evaluation (Youden and matched-FPR thresholds per model from validation only): A7 focal loss,
+    A4 floored focus-size weight and A5 A4 + benign-epithelium negatives 2.5 (seed 0 each) against
+    the control 1fcc9be8 (seed 0), on PANDA Radboud test (978 slides, 181 without carcinoma).
+    Paired stratified slide bootstrap on the canonical test resamples (seed 20261108, 2,000).
+    Run by the user's decision after the validation evaluation; the Wave 2 plan had kept the
+    test split for the selected preset only. Checkpoints: lowest validation loss over the whole
+    trajectory (A7 5693fcd8, A4 102b80d9, A5 e1037c2a). A7 does not log code_commit / code_dirty;
+    its resolved config matched the committed one and it was trained at 856c63be.
