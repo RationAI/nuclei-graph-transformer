@@ -51,3 +51,14 @@ w2:
   results_dir: ${write_path}/results/validation
   log_mlflow: true
   run_name: "small_foci W2: validation evaluation (A7, A4, A5 vs control, A2, A3)"
+  run_description: >-
+    small_foci Wave 2, validation only, seed 0 per arm: A7 focal loss (gamma 2), A4 floored
+    focus-size weight, A5 A4 + benign-epithelium negatives 2.5, against the control 1fcc9be8 and the
+    Wave 1 arms A2 / A3, with the committed protocol and selection rule
+    (configs/postprocessing/small_foci_w2_selection.yaml). Checkpoints: per arm the run holding the
+    single lowest validation loss over the whole trajectory, a rule fixed in advance: A7 5693fcd8
+    (resumed, epoch 262), A4 102b80d9 (original, epoch 161; its resumes 390e4f30 / 1833a21a reached
+    only 0.2927 > 0.2920), A5 e1037c2a (resumed, epoch 195). All three trained at 856c63be; each
+    resolved training config matched the committed arm config. A7 does not log code_commit /
+    code_dirty (its config predates those parameters); its resolved config matched the committed
+    one and it was trained at 856c63be, so this is accepted.

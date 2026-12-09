@@ -818,6 +818,7 @@ def stage_evaluate_w2(config: DictConfig) -> None:
                 "study": "small_foci",
                 "role": "evaluation",
                 "wave": "2",
+                "mlflow.note.content": str(config.w2.run_description),
                 **git_info(*CODE_W2),
             },
         ) as run:
