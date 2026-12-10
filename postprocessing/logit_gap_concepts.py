@@ -181,7 +181,53 @@ def stage_encode(config: DictConfig) -> None:
 # --------------------------------------------------------------------------
 
 
-def load_data(config: DictConfig) -> dict:
+def xai_order(
+    config: DictConfig, slide_ids: list[str], slide: NDArray, key: NDArray, y: NDArray
+) -> NDArray[np.int64]:
+    """Row of the XAI arrays for each nucleus in export order; cached (the index is read in batches)."""
+    import pyarrow.parquet as pq
+
+    path = out_dir(config, "cache") / "xai_order.npy"
+    if path.exists():
+        order = np.load(path)
+        assert len(order) == len(y)
+        return order
+    pos = {sid: i for i, sid in enumerate(slide_ids)}
+    codes, keys, labels = [], [], []
+    pf = pq.ParquetFile(Path(str(config.gap.activations)) / "test" / "index.parquet")
+    for batch in pf.iter_batches(500_000, columns=["slide_id", "nucleus_id", "label"]):
+        b = batch.to_pandas()
+        codes.append(b["slide_id"].astype(str).map(pos).to_numpy())
+        keys.append(nucleus_keys(b["nucleus_id"]))
+        labels.append(b["label"].to_numpy())
+    code = np.concatenate(codes)
+    assert not np.isnan(code.astype(float)).any(), "XAI rows outside the test slides"
+    code = code.astype(np.int64)
+    keys_all, label = np.concatenate(keys), np.concatenate(labels)
+    order = np.lexsort((keys_all, code))
+    assert np.array_equal(code[order], slide), "slides differ"
+    assert np.array_equal(keys_all[order], key), "nuclei differ"
+    assert np.array_equal(label[order], y), "labels differ"
+    np.save(path, order)
+    return order
+
+
+def take(mm: NDArray, idx: NDArray) -> NDArray:
+    """mm[idx] for a memory map, reading the rows in file order."""
+    s = np.argsort(idx, kind="stable")
+    out = np.empty((len(idx), *mm.shape[1:]), mm.dtype)
+    out[s] = mm[idx[s]]
+    return out
+
+
+def load_data(
+    config: DictConfig, version: str = "l1", keep: NDArray | None = None
+) -> dict:
+    """Per-nucleus data in export order (with `keep`, only those nuclei).
+
+    The big arrays are read for the kept nuclei alone; the checks run over all test nuclei, in
+    chunks.
+    """
     g = config.gap
     ex = dict(np.load(str(g.hom_export)))
     fid = dict(np.load(foci_ids_path(config)))
@@ -192,50 +238,54 @@ def load_data(config: DictConfig) -> dict:
     h, hbin = hg.h_bins(config, hom["lab1"], hom["same1"])
     slide_ids = ex["slide_ids"].tolist()
     slide, key, y = ex["slide"], ex["key"], ex["y"]
-
-    # XAI rows -> export order (slide, 64-bit nucleus key)
-    index = pd.read_parquet(
-        Path(str(g.activations)) / "test" / "index.parquet",
-        columns=["slide_id", "nucleus_id", "label"],
-    )
-    code = pd.Categorical(index["slide_id"].astype(str), categories=slide_ids).codes
-    assert (code >= 0).all(), "XAI rows outside the test slides"
-    keys = nucleus_keys(index["nucleus_id"])
-    order = np.lexsort((keys, code))
-    assert np.array_equal(code[order], slide), "slides differ"
-    assert np.array_equal(keys[order], key), "nuclei differ"
-    assert np.array_equal(index["label"].to_numpy()[order], y), "labels differ"
-    del index, keys, code
+    n = len(y)
+    order = xai_order(config, slide_ids, slide, key, y)
+    rows = np.arange(n) if keep is None else np.flatnonzero(keep)
+    src = order[rows]
 
     _, head, wu, b0, letters = sae_parts(config)
-    acts = load_activations(str(g.activations), "test")
-    z = head_logits(head, acts.h, int(g.encode_batch))
-    z_stored = np.asarray(acts.logits, np.float64)
-    checks = {"max_abs_head_vs_stored_logits": float(np.abs(z - z_stored).max())}
-    z = z[order]
-    phi = np.load(str(g.contributions))[order]
-    kappa = np.load(str(g.codes))[order]
-    assert phi.shape == kappa.shape == (len(y), 16)
-    err = 0.0
-    for i in range(0, len(y), 1_000_000):
-        err = max(
-            err,
-            float(
-                np.abs(
-                    phi[i : i + 1_000_000]
-                    - kappa[i : i + 1_000_000].astype(np.float64) * wu
-                ).max()
-            ),
-        )
-    assert err < float(g.contribution_tolerance), err
-    checks["max_abs_stored_phi_vs_kappa_wu"] = err
-
-    # the contribution version of tab:res-concepts: its shares are reproduced
-    abs_sum = np.abs(phi.astype(np.float64)).sum(0)
-    share = abs_sum / abs_sum.sum() * 100
     idx_of = {letter: j for j, letter in letters.items()}
     stable_idx = [idx_of[c] for c in g.concepts]
     unstable_idx = [j for j in range(16) if j not in stable_idx]
+    act_dir = Path(str(g.activations)) / "test"
+    h_mm = np.load(act_dir / "h.npy", mmap_mode="r")
+    logit_mm = np.load(act_dir / "logits.npy", mmap_mode="r")
+    phi_mm = np.load(str(g.contributions), mmap_mode="r")
+    kap_mm = np.load(str(g.codes), mmap_mode="r")
+    ref_mm = np.load(str(g.refit_codes), mmap_mode="r") if version == "refit" else None
+    assert version in ("l1", "refit"), version
+    assert len(h_mm) == len(logit_mm) == len(phi_mm) == len(kap_mm) == n
+    assert phi_mm.shape == kap_mm.shape == (n, 16)
+
+    # checks over all test nuclei, chunk by chunk in file order
+    z_raw = np.empty(n)
+    err_z = err_phi = 0.0
+    abs_l1 = np.zeros(16)
+    abs_ref, zeroed = np.zeros(16), 0
+    ch = int(g.encode_batch)
+    for i in range(0, n, ch):
+        sl = slice(i, min(i + ch, n))
+        z_raw[sl] = head(np.asarray(h_mm[sl], np.float64))
+        err_z = max(
+            err_z, float(np.abs(z_raw[sl] - np.asarray(logit_mm[sl], np.float64)).max())
+        )
+        k = np.asarray(kap_mm[sl], np.float64)
+        p = np.asarray(phi_mm[sl], np.float64)
+        err_phi = max(err_phi, float(np.abs(p - k * wu).max()))
+        abs_l1 += np.abs(p).sum(0)
+        if ref_mm is not None:
+            r = np.asarray(ref_mm[sl], np.float64)
+            assert not ((r > 0) & (k == 0)).any(), "refit outside the encoder's support"
+            zeroed += int(((k > 0) & (r == 0)).sum())
+            abs_ref += np.abs(r * wu).sum(0)
+    checks = {
+        "max_abs_head_vs_stored_logits": err_z,
+        "max_abs_stored_phi_vs_kappa_wu": err_phi,
+    }
+    assert err_phi < float(g.contribution_tolerance), err_phi
+
+    # the contribution version of tab:res-concepts: its shares are reproduced
+    share = abs_l1 / abs_l1.sum() * 100
     table = {c: round(float(share[idx_of[c]]), 1) for c in g.concepts}
     assert table == dict(g.table_shares_pct), (table, dict(g.table_shares_pct))
     unstable_share = round(float(share[unstable_idx].sum()), 1)
@@ -245,13 +295,31 @@ def load_data(config: DictConfig) -> dict:
         UNSTABLE: unstable_share,
     }
 
-    z_hat = b0 + phi.astype(np.float64).sum(1)
+    z = z_raw[src]
+    del z_raw
+    if version == "refit":
+        # sensitivity: the NNLS-refitted magnitudes κ̃ (refit run 6532785d) on the encoder's
+        # support, same rows as the stored codes; φ̃_ij = κ̃_ij wᵀu_j
+        share_r = abs_ref / abs_ref.sum()
+        imp = pd.read_csv(str(g.importance)).query("split == 'test'")
+        ref = imp.set_index("letter")["share_abs_phi_refit"]
+        diff = max(abs(float(share_r[idx_of[c]]) - float(ref[c])) for c in g.concepts)
+        assert diff < 1e-6, diff
+        checks["refit_active_entries_set_to_zero"] = zeroed
+        checks["refit_shares_vs_refit_run_importance_max_abs_diff"] = diff
+        checks["refit_shares_pct"] = {
+            **{c: round(float(share_r[idx_of[c]]) * 100, 1) for c in g.concepts},
+            UNSTABLE: round(float(share_r[unstable_idx].sum()) * 100, 1),
+        }
+        kappa = take(ref_mm, src)
+        phi = kappa.astype(np.float64) * wu
+    else:
+        kappa = take(kap_mm, src)
+        phi = take(phi_mm, src).astype(np.float64)
+
+    z_hat = b0 + phi.sum(1)
     terms = np.column_stack(
-        [
-            phi[:, stable_idx].astype(np.float64),
-            phi[:, unstable_idx].astype(np.float64).sum(1),
-            z - z_hat,
-        ]
+        [phi[:, stable_idx], phi[:, unstable_idx].sum(1), z - z_hat]
     )
     active = kappa[:, stable_idx] > 0
     del phi, kappa
@@ -267,35 +335,34 @@ def load_data(config: DictConfig) -> dict:
     area, fbin = fid["area_mm2"], fid["bin"]
     small = carc & (fbin >= 0) & (area < float(g.small_max_mm2))
     assert np.array_equal(small, carc & np.isin(fbin, ex["small_bins"])), "small bins"
-    edges_label = str(g.large_bin)
     large = carc & (fbin == int(ex["large_bin"]))
-    lo, hi = (float(v) for v in edges_label.split("-"))
+    lo, hi = (float(v) for v in str(g.large_bin).split("-"))
     assert ((area[large] >= lo) & (area[large] < hi)).all(), "large bin"
     medium = carc & (fbin >= 0) & ~small & ~large
     unbinned = carc & (fbin < 0)
     focus_gid = slide.astype(np.int64) * 10_000_000 + fid["focus"]
     return {
         "n_slides": len(slide_ids),
-        "slide": slide,
-        "y": y,
-        "cls": ex["cls"],
-        "h": h,
-        "hbin": hbin,
+        "slide": slide[rows],
+        "y": y[rows],
+        "cls": ex["cls"][rows],
+        "h": h[rows],
+        "hbin": hbin[rows],
         "z": z,
         "z_hat": z_hat,
         "b0": b0,
         "terms": terms,
         "term_names": [*g.concepts, UNSTABLE, RESID],
         "active": active,
-        "pattern": pattern,
+        "pattern": pattern[rows],
         "groups": {
-            "small": small,
-            "medium": medium,
-            "large": large,
-            "unbinned": unbinned,
+            "small": small[rows],
+            "medium": medium[rows],
+            "large": large[rows],
+            "unbinned": unbinned[rows],
         },
-        "focus_gid": focus_gid,
-        "area": area,
+        "focus_gid": focus_gid[rows],
+        "area": area[rows],
         "wu": {c: float(wu[idx_of[c]]) for c in g.concepts},
         "checks": checks,
     }
@@ -1012,7 +1079,195 @@ def stage_analyze(config: DictConfig) -> None:
         print(f"MLflow run {run.info.run_id}")
 
 
-STAGES = {"export": stage_export, "encode": stage_encode, "analyze": stage_analyze}
+# --------------------------------------------------------------------------
+# sensitivity: C1 with the NNLS-refitted magnitudes (refit run 6532785d)
+# --------------------------------------------------------------------------
+
+
+def gap_term_reps(d: dict, sums: Sums, s_mask: NDArray, l_mask: NDArray) -> tuple:
+    """Point and replicates of mean(small) − mean(large) for z, ẑ and every term."""
+    vals = np.column_stack([d["z"], d["z_hat"], d["terms"]])
+    s_n, l_n = sums.count(s_mask), sums.count(l_mask)
+    s_v, l_v = sums.sum(s_mask, vals), sums.sum(l_mask, vals)
+    return point(s_v, s_n) - point(l_v, l_n), sums.rep(s_v, s_n) - sums.rep(l_v, l_n)
+
+
+def c1_rows(config: DictConfig) -> NDArray[np.bool_]:
+    """The nuclei C1 uses: carcinoma of small (< 0.003 mm²) or large (1-3 mm²) binned foci."""
+    ex = dict(np.load(str(config.gap.hom_export)))
+    fid = dict(np.load(foci_ids_path(config)))
+    carc, fbin = ex["y"] == 1, fid["bin"]
+    small = carc & (fbin >= 0) & (fid["area_mm2"] < float(config.gap.small_max_mm2))
+    return small | (carc & (fbin == int(ex["large_bin"])))
+
+
+def stage_c1_refit(config: DictConfig) -> None:
+    global NEG, POS
+    NEG, POS = list(config.gap.negative), list(config.gap.positive)
+    g = config.gap
+    out = out_dir(config, "results_refit")
+    d1 = load_data(config, "l1", keep=c1_rows(config))
+    dr = load_data(config, "refit", keep=c1_rows(config))
+    assert np.array_equal(d1["z"], dr["z"])
+    boot = dg.Bootstrap(config, dr["slide"], dr["n_slides"])
+    sums = Sums(boot, dr["slide"], dr["n_slides"])
+    gap, act, info, sizes = c1(config, dr, sums, boot)
+    sizes = sizes[sizes.group.isin(["small", "large"])]
+    names = ["logit z (gap)", "reconstructed logit z_hat", *dr["term_names"]]
+    neg = [2 + i for i, n in enumerate(dr["term_names"]) if n in NEG]
+    pos = [2 + i for i, n in enumerate(dr["term_names"]) if n in POS]
+    rows = []
+    strata = [("all carcinoma", np.ones(len(dr["y"]), bool))] + [
+        (f"Gleason pattern {p}", dr["pattern"] == p) for p in g.grades
+    ]
+    skipped = {i["stratum"] for i in info if "skipped" in i}
+    for name, m in strata:
+        if name in skipped:
+            continue
+        s_mask, l_mask = dr["groups"]["small"] & m, dr["groups"]["large"] & m
+        p1, r1 = gap_term_reps(d1, sums, s_mask, l_mask)
+        pr, rr = gap_term_reps(dr, sums, s_mask, l_mask)
+        for label, cols in (
+            *((n, [j]) for j, n in enumerate(names)),
+            ("negative stable (G,B,H,F,D)", neg),
+            ("positive stable (A,E,C)", pos),
+        ):
+            a1, ar = p1[cols].sum(), pr[cols].sum()
+            ra1, rar = r1[:, cols].sum(1), rr[:, cols].sum(1)
+            lo1, hi1 = boot.ci(ra1)
+            lor, hir = boot.ci(rar)
+            lod, hid = boot.ci(rar - ra1)
+            lo_s1, hi_s1 = boot.ci(ra1 / r1[:, 0] * 100)
+            lo_sr, hi_sr = boot.ci(rar / rr[:, 0] * 100)
+            rows.append(
+                {
+                    "stratum": name,
+                    "term": label,
+                    "diff_l1": a1,
+                    "diff_l1_lo": lo1,
+                    "diff_l1_hi": hi1,
+                    "share_l1_pct": a1 / p1[0] * 100,
+                    "share_l1_pct_lo": lo_s1,
+                    "share_l1_pct_hi": hi_s1,
+                    "diff_refit": ar,
+                    "diff_refit_lo": lor,
+                    "diff_refit_hi": hir,
+                    "share_refit_pct": ar / pr[0] * 100,
+                    "share_refit_pct_lo": lo_sr,
+                    "share_refit_pct_hi": hi_sr,
+                    "refit_minus_l1": ar - a1,
+                    "refit_minus_l1_lo": lod,
+                    "refit_minus_l1_hi": hid,
+                }
+            )
+    comp = pd.DataFrame(rows)
+    git = git_info(*CODE)
+    gap.to_csv(out / "c1_gap_decomposition_refit.csv", index=False)
+    act.to_csv(out / "c1_concept_activity_refit.csv", index=False)
+    sizes.to_csv(out / "c1_focus_groups_refit.csv", index=False)
+    comp.to_csv(out / "c1_refit_vs_l1.csv", index=False)
+    checks = {
+        k: dr["checks"][k]
+        for k in (
+            "refit_active_entries_set_to_zero",
+            "refit_shares_vs_refit_run_importance_max_abs_diff",
+            "refit_shares_pct",
+            "max_abs_decomposition_error",
+        )
+    }
+    checks |= {"c1_strata": info, "git": git, "refit_run": str(g.refit_run)}
+    (out / "checks_refit.json").write_text(json.dumps(checks, indent=2, default=float))
+
+    L = [
+        "# Sensitivity: C1 with the NNLS-refitted magnitudes — POST HOC, EXPLORATORY",
+        "",
+        (
+            f"Same nuclei, foci, strata and slide resamples as C1; φ̃_ij = κ̃_ij wᵀu_j with κ̃ the NNLS "
+            f"refit of refit run {g.refit_run} (encoder support kept; "
+            f"{checks['refit_active_entries_set_to_zero']:,} active test entries set to 0 by NNLS; "
+            "active = κ̃ > 0). Test shares of |φ̃| reproduce the refit run's importance.csv (max abs "
+            f"diff {checks['refit_shares_vs_refit_run_importance_max_abs_diff']:.1e}): "
+            f"{checks['refit_shares_pct']}. b_0 and z unchanged, so the gap is identical; only the split "
+            "between concepts and residual changes. Refit − L1: paired over the same resamples. "
+            f"Code commit: {git.get('code_commit', '')}."
+        ),
+        "",
+    ]
+    for name in comp.stratum.unique():
+        sub = comp[comp.stratum == name]
+        tab = pd.DataFrame(
+            {
+                "term": sub.term,
+                "L1: small − large (share)": [
+                    f"{r.diff_l1:+.3f} ({r.share_l1_pct:.0f}%)"
+                    for r in sub.itertuples()
+                ],
+                "refit: small − large [95% CI]": [
+                    fi(r.diff_refit, r.diff_refit_lo, r.diff_refit_hi)
+                    for r in sub.itertuples()
+                ],
+                "refit share [95% CI]": [
+                    f"{r.share_refit_pct:.0f}% [{r.share_refit_pct_lo:.0f}, {r.share_refit_pct_hi:.0f}]"
+                    for r in sub.itertuples()
+                ],
+                "refit − L1 [95% CI]": [
+                    fi(r.refit_minus_l1, r.refit_minus_l1_lo, r.refit_minus_l1_hi)
+                    for r in sub.itertuples()
+                ],
+            }
+        )
+        L += [f"**{name}**", "", md(tab), ""]
+    a = act
+    for name in a.stratum.unique():
+        s = a[a.stratum == name]
+        tab = pd.DataFrame(
+            {
+                "concept": s.concept,
+                "active small / large (%)": [
+                    f"{r.active_small_pct:.1f} / {r.active_large_pct:.1f}"
+                    for r in s.itertuples()
+                ],
+                "φ̃ when active small / large": [
+                    f"{r.mean_when_active_small:+.3f} / {r.mean_when_active_large:+.3f}"
+                    for r in s.itertuples()
+                ],
+                "frequency part": [
+                    fi(r.frequency_part, r.frequency_part_lo, r.frequency_part_hi)
+                    for r in s.itertuples()
+                ],
+                "strength part": [
+                    fi(r.strength_part, r.strength_part_lo, r.strength_part_hi)
+                    for r in s.itertuples()
+                ],
+            }
+        )
+        L += [f"Activity, refit — **{name}**", "", md(tab), ""]
+    text = "\n".join(L)
+    (out / "report_refit.md").write_text(text)
+    allowed = {
+        str(g.model_run),
+        str(g.sae_training_run),
+        str(g.refit_run),
+        str(config.gleason.run),
+    }
+    for p in out.rglob("*"):
+        if p.suffix in {".csv", ".json", ".md"}:
+            assert not set(HEX32.findall(p.read_text())) - allowed, p
+    print(text)
+    run = g.get("logged_run")
+    if run and bool(g.get("log_mlflow", True)):
+        client = MlflowClient()
+        client.log_artifacts(run, str(out), "sensitivity_refit")
+        client.set_tag(run, "sensitivity_refit_code_commit", git.get("code_commit", ""))
+        print(f"logged to MLflow run {run} under sensitivity_refit/")
+
+
+STAGES = {
+    "export": stage_export,
+    "encode": stage_encode,
+    "analyze": stage_analyze,
+    "c1_refit": stage_c1_refit,
+}
 
 
 @with_cli_args(["+postprocessing=logit_gap_concepts"])
