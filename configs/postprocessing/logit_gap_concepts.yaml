@@ -1,0 +1,74 @@
+# @package _global_
+
+# POST HOC, EXPLORATORY (postprocessing.logit_gap_concepts): which concepts account for the lower
+# logits of carcinoma nuclei in small foci (follow-up to the local-homophily analysis A/B). No
+# training, no inference through the model, no new autoencoder: stored activations h, stored SAE
+# codes and contributions of the analysed model and SAE; the validation codes are encoded with the
+# analysed SAE (as the stored test codes; the re-encoding of test is checked against them).
+#
+#   .venv/bin/python -m postprocessing.logit_gap_concepts 'stages=[export,encode,analyze]'
+
+defaults:
+  - /postprocessing/homophily_groups
+  - _self_
+
+stages: [export]
+
+gap:
+  out_dir: ${project_path}/evaluation/radboud_test/logit_gap_concepts
+  # the homophily analysis (A): its export (focus-size bins, mask classes) and h (k = 24)
+  hom_export: ${hom.out_dir}/cache/foci_test.npz
+  hom_h: ${hom.out_dir}/cache/homophily_test.npz
+  homophily_run: null # filled at analysis time from MLflow (tag study=homophily_groups)
+
+  # the analysed model and SAE (Section 6.4): thesis model c8f26853 (k-NN + RoVE, seed 3 of the
+  # shape model), SAE k = 16, L1, seed 1 (SAE training run 4cf1db8f)
+  model_run: c8f268536be8416f9fe395eea95c458e
+  sae_training_run: 4cf1db8f2cff4fef844426e57a387b99
+  refit_run: 6532785defde40c7a9669fa4ff6c5774 # not used: tab:res-concepts uses the L1 magnitudes
+  xai_dir: ${inputs_path}/xai/c8f268536be8416f9fe395eea95c458e
+  activations: ${gap.xai_dir}/activations
+  head: ${gap.xai_dir}/activations/head.npz
+  sae_model: ${gap.xai_dir}/sae/sae_k16_seed1_l13.pt
+  codes: ${gap.xai_dir}/concepts/k16_seed1/codes_test.npy # κ (encoder codes, L1)
+  contributions: ${gap.xai_dir}/concepts/k16_seed1/contrib_test.npy # φ_ij = κ_ij wᵀu_j
+  # tab:res-concepts shares (share_abs_phi_l1, test) that the contribution version must reproduce
+  importance: ${gap.xai_dir}/concepts/k16_seed1/refit_nnls/importance.csv
+  table_shares_pct: {G: 41.4, B: 20.1, H: 7.9, A: 6.7, F: 4.1, E: 2.0, D: 1.3, C: 0.1}
+  table_unstable_pct: 16.3
+  deck_key: ${gap.xai_dir}/session/key.csv
+  concepts: [G, B, H, A, F, E, D, C] # tab:res-concepts order
+  negative: [G, B, H, F, D]
+  positive: [A, E, C]
+  stable_indices: [0, 1, 2, 3, 4, 6, 8, 12] # asserted against the deck key
+  contribution_tolerance: 1.0e-5
+  matmul_precision: high # as configs/xai.yaml (the stored codes were encoded on the GPU)
+  encode_batch: 262144
+
+  # foci (Appendix E.4: 50 um closing, closed area, >= 5 carcinoma nuclei per binned focus)
+  small_max_mm2: 0.003 # small: area < 0.003 mm² (the two smallest bins)
+  large_bin: "1-3" # large: the 1-3 mm² bin (recall_large_mFPR of Wave 1 / Wave 2)
+  grades: [3, 4]
+  min_foci: 20 # per side and stratum
+  benign_h_max: 0.5 # C3: FPR over benign nuclei with h < 0.5
+
+  colours: {negative: "#4A7FC1", positive: "#D9822B"} # sae_fig.tex conneg / conpos
+  run_name: "Logit gap of small foci by concept (POST HOC, exploratory; Radboud test)"
+  run_description: >-
+    POST HOC, EXPLORATORY follow-up to the local-homophily analysis (not pre-registered; no
+    training, no new autoencoder, no forward pass of the model). Thesis model c8f26853 (k-NN +
+    RoVE, the seed analysed in Section 6.4) and its analysed SAE (k = 16, L1, seed 1, training run
+    4cf1db8f) with the L1 magnitudes of tab:res-concepts (not the refit 6532785d). φ_ij = κ_ij
+    wᵀu_j, ẑ_i = b_0 + Σ_j φ_ij, r_i = z_i − ẑ_i (z_i = class head on the stored h). Stable
+    concepts A-H individually, the 8 unstable pooled. PANDA Radboud test carcinoma nuclei with
+    foci as Appendix E.4 (closed area, ≥ 5 carcinoma nuclei): small < 0.003 mm², large = the
+    1-3 mm² bin, other binned foci medium. C1: exact decomposition of mean z(small) − mean
+    z(large), overall and within Gleason pattern 3 and 4; C2: mean contributions by k = 24
+    homophily bin (carcinoma; benign by compartment); C3: readout ablation of each stable
+    concept at the validation Youden threshold of ẑ. 95% percentile intervals from the shared
+    stratified slide resamples (seed 20261108, B = 2000).
+
+# the Gleason run's checks.json (reference pattern counts) is not on this mount: the copy logged to
+# its MLflow run (fa36b112, artifact checks.json), downloaded into the work folder
+gleason:
+  checks: ${gap.out_dir}/cache/gleason_run/checks.json
