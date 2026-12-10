@@ -55,6 +55,7 @@ rf:
   bootstrap_resamples: ${bootstrap.resamples}
   ci_level: 0.95
 
+  log_mlflow: true # false: write the results only
   run_name: "receptive field (post hoc): proposed model, Radboud test"
   run_description: >-
     POST HOC, EXPLORATORY analysis (not pre-registered; inference only, no retraining) of the receptive

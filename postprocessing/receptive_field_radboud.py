@@ -762,12 +762,13 @@ def probe_tables(
     config: DictConfig, data: dict, weights: NDArray
 ) -> tuple[pd.DataFrame, pd.DataFrame, dict] | None:
     d = Path(config.rf.probe_dir)
-    n = int(config.rf.shards)
-    if not (d / "attention_0.parquet").exists():
+    shards = sorted(int(f.stem.rsplit("_", 1)[1]) for f in d.glob("probe_check_*.json"))
+    if not shards:
         return None
-    att = pd.concat([pd.read_parquet(d / f"attention_{s}.parquet") for s in range(n)])
-    grad = pd.concat([pd.read_parquet(d / f"gradients_{s}.parquet") for s in range(n)])
-    checks = [json.loads((d / f"probe_check_{s}.json").read_text()) for s in range(n)]
+    assert shards == list(range(len(shards))), shards  # every shard finished
+    att = pd.concat([pd.read_parquet(d / f"attention_{s}.parquet") for s in shards])
+    grad = pd.concat([pd.read_parquet(d / f"gradients_{s}.parquet") for s in shards])
+    checks = [json.loads((d / f"probe_check_{s}.json").read_text()) for s in shards]
     check = {k: max(c[k] for c in checks) for k in checks[0]}
     level = float(config.rf.ci_level)
     n_slides = len(data["slides"])
@@ -1099,6 +1100,8 @@ def stage_analyze(config: DictConfig) -> None:
     m = config.existing_models[rf.model]
     allowed = set(m.training_runs) | set(m.eval_runs)
     w1.preflight(out, allowed)
+    if not bool(rf.log_mlflow):
+        return
     hashes = code_hashes()
     with mlflow.start_run(
         experiment_id=str(config.metadata.experiment_id),
