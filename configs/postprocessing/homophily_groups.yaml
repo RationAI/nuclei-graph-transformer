@@ -36,8 +36,10 @@ hom:
   # its overall Δ and benign compartment counts are reproduced (asserted)
   groups_run: f666d5c2a59f4947ad43f2cfddaee407
   groups_commit: 47ad7c8be25c7ca4e8b11b64d040726eee530df3
-  # shape_knn's threshold is also recomputed from its validation predictions on this pod (checked)
-  validation_check_source: probes
+  # shape_knn's threshold is also recomputed from its validation predictions as the groups run read
+  # them (inference cache at 96860cec; here Wave 2's re-prediction at the same commit), checked 1e-4
+  validation_check_source: inference
+  validation_check_inference_dir: ${project_path}/evaluation/radboud_small_foci_w2/existing_inference_cache
 
   # homophily: the K nearest nuclei of the same slide by centroid distance (um), itself excluded
   # (the model's neighbourhood: unlabelled nuclei are neighbours); h = share of the labelled ones

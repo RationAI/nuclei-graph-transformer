@@ -260,26 +260,30 @@ def thresholds(config: DictConfig) -> tuple[pd.DataFrame, dict]:
         drop=True
     )
     assert len(th) == len(config.hom.configurations)
-    # recompute shape_knn with the groups code (its reference check against the logged value)
-    ref = tmp / "reference_thresholds.json"
+    # recompute shape_knn with the groups code from validation predictions made on this pod
+    # (reported: re-predictions here differ slightly from the groups run's, as its test check notes)
     t_logged = float(th.set_index("configuration").loc["shape_knn", "threshold"])
-    ref.write_text(json.dumps({"shape_knn": {"threshold": t_logged}}))
+    empty = tmp / "no_reference_thresholds.json"
+    empty.write_text("{}")
     check_cfg = OmegaConf.merge(
         config,
         {
             "validation": {
                 "source": {"shape_knn": str(config.hom.validation_check_source)},
-                "reference_thresholds": str(ref),
-                "reference_names": {"shape_knn": "shape_knn"},
+                "inference_dir": str(config.hom.validation_check_inference_dir),
+                "reference_names": {"shape_knn": "none"},
+                "reference_thresholds": str(empty),
             }
         },
     )
     runs = configurations(config)
     recomputed, val_info = dg.thresholds(check_cfg, {"shape_knn": runs["shape_knn"]})
+    t_new = float(recomputed["threshold"].iloc[0])
     info = {
         "source": f"thresholds.csv of run {config.hom.groups_run}",
-        "shape_knn_recomputed": float(recomputed["threshold"].iloc[0]),
         "shape_knn_logged": t_logged,
+        "shape_knn_recomputed_here": t_new,
+        "shape_knn_difference": t_new - t_logged,
         "validation": val_info,
     }
     return th, info

@@ -64,7 +64,7 @@ def _panel(
             f"n = {int(r.n):,}",
             (1.0, i),
             xycoords=("axes fraction", "data"),
-            xytext=(2, 0),
+            xytext=(4, 0),
             textcoords="offset points",
             ha="left",
             va="center",
@@ -92,7 +92,7 @@ def figure_a(
     out.mkdir(parents=True, exist_ok=True)
     d = deltas[deltas["pair"] == PAIR]
     fig, axs = plt.subplots(
-        1, 2, figsize=(ts.TEXTWIDTH_IN, 2.4), gridspec_kw={"wspace": 0.25}
+        1, 2, figsize=(ts.TEXTWIDTH_IN, 2.4), gridspec_kw={"wspace": 0.24}
     )
     for i, (ax, section, cls, title) in enumerate(
         (
@@ -110,10 +110,12 @@ def figure_a(
             ),
         )
     ):
-        _panel(ax, ts, d[d["section"] == section].set_index("group"), labels, cls, True)
+        _panel(
+            ax, ts, d[d["section"] == section].set_index("group"), labels, cls, i == 0
+        )
         lo = min(d[d["section"] == section]["ci_lo"].min(), 0)
         hi = max(d[d["section"] == section]["ci_hi"].max(), 0)
-        pad = 0.18 * (hi - lo)
+        pad = 0.3 * (hi - lo)
         ax.set_xlim(lo - pad, hi + pad)
         ax.text(
             0,
