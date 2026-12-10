@@ -27,6 +27,10 @@ gap:
   sae_training_run: 4cf1db8f2cff4fef844426e57a387b99
   refit_run: 6532785defde40c7a9669fa4ff6c5774 # primary: L1 (tab:res-concepts); refit only in the c1_refit sensitivity stage
   refit_codes: ${gap.xai_dir}/concepts/k16_seed1/refit_nnls/codes_refit_test.npy # κ̃, rows as codes_test
+  refit_validation_codes: ${gap.xai_dir}/concepts/k16_seed1/refit_nnls/codes_refit_validation.npy
+  # primary contribution version (user, 2026-12-10): the NNLS refit; l1 = the tab:res-concepts
+  # magnitudes, kept as the sensitivity (results/ of the logged run)
+  version: refit
   logged_run: 1d300fded0684fababe95259de259a65 # the C1-C3 run; c1_refit adds sensitivity_refit/ to it
   xai_dir: ${inputs_path}/xai/c8f268536be8416f9fe395eea95c458e
   activations: ${gap.xai_dir}/activations

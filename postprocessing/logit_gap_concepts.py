@@ -675,10 +675,37 @@ def c2(config: DictConfig, d: dict, sums: Sums, boot: dg.Bootstrap) -> pd.DataFr
 # --------------------------------------------------------------------------
 
 
+def validation_z_hat_refit(config: DictConfig, n: int) -> tuple[NDArray, dict]:
+    """ẑ of the validation nuclei with the refitted magnitudes (refit run's validation codes)."""
+    g = config.gap
+    _, _, wu, b0, letters = sae_parts(config)
+    mm = np.load(str(g.refit_validation_codes), mmap_mode="r")
+    assert mm.shape == (n, 16), mm.shape
+    z_hat = np.empty(n)
+    abs_sum = np.zeros(16)
+    for i in range(0, n, 1_000_000):
+        phi = np.asarray(mm[i : i + 1_000_000], np.float64) * wu
+        z_hat[i : i + 1_000_000] = b0 + phi.sum(1)
+        abs_sum += np.abs(phi).sum(0)
+    share = abs_sum / abs_sum.sum()
+    imp = pd.read_csv(str(g.importance)).query("split == 'validation'")
+    info = {}
+    if len(imp):
+        ref = imp.set_index("letter")["share_abs_phi_refit"]
+        idx_of = {letter: j for j, letter in letters.items()}
+        diff = max(abs(float(share[idx_of[c]]) - float(ref[c])) for c in g.concepts)
+        assert diff < 1e-6, diff
+        info["validation_refit_shares_vs_refit_run_max_abs_diff"] = diff
+    return z_hat, info
+
+
 def c3(
-    config: DictConfig, d: dict, sums: Sums, boot: dg.Bootstrap
+    config: DictConfig, d: dict, sums: Sums, boot: dg.Bootstrap, version: str = "l1"
 ) -> tuple[pd.DataFrame, dict]:
     val = dict(np.load(out_dir(config, "cache") / "validation.npz"))
+    extra = {}
+    if version == "refit":
+        val["z_hat"], extra = validation_z_hat_refit(config, len(val["y"]))
     t, j_stat = youden_threshold(val["y"], val["z_hat"])
     t_model, j_model = youden_threshold(val["y"], val["z"])
     info = {
@@ -689,6 +716,8 @@ def c3(
         "n_validation_carcinoma": int(val["y"].sum()),
         "for_reference_threshold_z_validation_youden": t_model,
         "for_reference_J_z_validation": j_model,
+        "contribution_version": version,
+        **extra,
     }
     y, gr = d["y"], d["groups"]
     benign = y == 0
@@ -754,6 +783,50 @@ def md(df: pd.DataFrame) -> str:
     return "\n".join(out)
 
 
+def version_text(g: DictConfig, d: dict) -> str:
+    c = d["checks"]
+    if "refit_shares_pct" in c:
+        return (
+            f"Contribution version (primary): the NNLS-refitted magnitudes κ̃ of refit run {g.refit_run} "
+            "(the encoder's support kept, magnitudes refitted without the L1 penalty; "
+            f"{c['refit_active_entries_set_to_zero']:,} active test entries set to 0; active = κ̃ > 0); "
+            f"φ_ij = κ̃_ij wᵀu_j. Test shares of |φ̃|: {c['refit_shares_pct']} (reproduce the refit "
+            f"run's importance.csv to {c['refit_shares_vs_refit_run_importance_max_abs_diff']:.0e}). "
+            "C1-C3 and the figure all use the refit; the C3 threshold is the validation Youden "
+            "threshold of the refitted ẑ."
+        )
+    return (
+        "Contribution version: the raw L1 magnitudes (codes κ of the encoder), the version of "
+        f"tab:res-concepts — its shares are reproduced exactly from them "
+        f"({c['tab_res_concepts_shares_reproduced_l1']}); the NNLS refit ({g.refit_run}) is not used."
+    )
+
+
+def l1_sensitivity_line(config: DictConfig, gap: pd.DataFrame) -> list[str]:
+    """One line comparing C1 with the L1 magnitudes (results/ of the L1 analysis)."""
+    path = Path(config.gap.out_dir) / "results" / "c1_gap_decomposition.csv"
+    if not path.exists():
+        return []
+    l1 = pd.read_csv(path).query("stratum == 'all carcinoma'").set_index("term")
+    rf = gap.query("stratum == 'all carcinoma'").set_index("term")
+    terms = ["A", "B", "F", UNSTABLE, RESID]
+    pairs = ", ".join(
+        f"{t} {l1.loc[t, 'share_of_gap_pct']:.0f}% (refit {rf.loc[t, 'share_of_gap_pct']:.0f}%)"
+        for t in terms
+    )
+    return [
+        "## Sensitivity: L1 magnitudes",
+        "",
+        (
+            "With the raw L1 magnitudes (codes κ, the version of tab:res-concepts; all C1-C3 "
+            "tables in results/ of the same MLflow run), the residual takes "
+            f"{l1.loc[RESID, 'share_of_gap_pct']:.0f}% of the gap (all carcinoma) instead of "
+            f"{rf.loc[RESID, 'share_of_gap_pct']:.0f}%, and the concept shares are smaller: {pairs}."
+        ),
+        "",
+    ]
+
+
 def report(
     config: DictConfig,
     d: dict,
@@ -778,10 +851,8 @@ def report(
         "",
         (
             f"- Model: {g.model_run} (thesis model, k-NN + RoVE, seed analysed in Section 6.4). "
-            f"SAE: k = 16, L1, seed 1 (training run {g.sae_training_run}). Contribution version: the "
-            "raw L1 magnitudes (codes κ of the encoder), the version of tab:res-concepts — its shares "
-            f"are reproduced exactly from them ({d['checks']['tab_res_concepts_shares_reproduced_l1']}); "
-            f"the NNLS refit ({g.refit_run}) is not used."
+            f"SAE: k = 16, L1, seed 1 (training run {g.sae_training_run}). "
+            + version_text(g, d)
         ),
         (
             f"- z = class head on the stored h (max |z − stored logit| = "
@@ -819,6 +890,16 @@ def report(
         ),
         "",
         "## C1. Decomposition of the logit gap (mean z(small) − mean z(large))",
+        "",
+        "Active (κ > 0, refit: κ̃ > 0) in small vs large foci, all carcinoma: "
+        + "; ".join(
+            f"{r.concept} {r.active_small_pct:.1f}% [{r.active_small_pct_lo:.1f}, "
+            f"{r.active_small_pct_hi:.1f}] vs {r.active_large_pct:.1f}% "
+            f"[{r.active_large_pct_lo:.1f}, {r.active_large_pct_hi:.1f}]"
+            for r in act.query("stratum == 'all carcinoma'").itertuples()
+            if r.concept in ("A", "B", "F")
+        )
+        + ".",
         "",
     ]
     for i in info:
@@ -920,11 +1001,17 @@ def report(
             f"{c3i['n_validation']:,} validation nuclei, {c3i['n_validation_carcinoma']:,} carcinoma), fixed; "
             "a nucleus is positive if its score ≥ t. For reference only: the Youden threshold of the "
             f"model's z on the same nuclei is {c3i['for_reference_threshold_z_validation_youden']:.4f}. "
-            f"Validation codes encoded with the analysed SAE ({enc['device']}, matmul precision "
-            f"{enc['matmul_precision']}); the same encoding of the test nuclei against the stored codes: "
-            f"max |Δκ| = {enc['test_reencoding_vs_stored_codes']['max_abs_diff']:.2e}, "
-            f"{enc['test_reencoding_vs_stored_codes']['support_mismatch_entries']:,} of "
-            f"{enc['test_reencoding_vs_stored_codes']['entries']:,} entries differ in support."
+            + (
+                "Validation ẑ from the refit run's stored validation codes κ̃ (their |φ̃| shares "
+                "reproduce its importance.csv to "
+                f"{c3i.get('validation_refit_shares_vs_refit_run_max_abs_diff', float('nan')):.0e})."
+                if c3i.get("contribution_version") == "refit"
+                else f"Validation codes encoded with the analysed SAE ({enc['device']}, matmul precision "
+                f"{enc['matmul_precision']}); the same encoding of the test nuclei against the stored codes: "
+                f"max |Δκ| = {enc['test_reencoding_vs_stored_codes']['max_abs_diff']:.2e}, "
+                f"{enc['test_reencoding_vs_stored_codes']['support_mismatch_entries']:,} of "
+                f"{enc['test_reencoding_vs_stored_codes']['entries']:,} entries differ in support."
+            )
         ),
         "",
         "n: " + ", ".join(f"{k} {v:,}" for k, v in c3i["n"].items()) + ".",
@@ -988,13 +1075,16 @@ def sha256(path: Path) -> str:
 def stage_analyze(config: DictConfig) -> None:
     global NEG, POS
     NEG, POS = list(config.gap.negative), list(config.gap.positive)
-    out = out_dir(config, "results")
-    d = load_data(config)
+    version = str(config.gap.version)
+    out = out_dir(
+        config, "results" if version == "l1" else f"results_{version}_primary"
+    )
+    d = load_data(config, version)
     boot = dg.Bootstrap(config, d["slide"], d["n_slides"])
     sums = Sums(boot, d["slide"], d["n_slides"])
     gap, act, info, sizes = c1(config, d, sums, boot)
     c2t = c2(config, d, sums, boot)
-    c3t, c3i = c3(config, d, sums, boot)
+    c3t, c3i = c3(config, d, sums, boot, version)
     enc = json.loads((out_dir(config, "cache") / "encode_checks.json").read_text())
     git = git_info(*CODE)
     commit = git.get("code_commit", "") or json.dumps(git)
@@ -1027,6 +1117,8 @@ def stage_analyze(config: DictConfig) -> None:
 
     save_figures(config, out / "c2_by_homophily.csv", out / "figures")
     text = report(config, d, gap, act, info, sizes, c2t, c3t, c3i, enc, commit)
+    if version != "l1":
+        text += "\n" + "\n".join(l1_sensitivity_line(config, gap))
     text += (
         f"\nRuns: homophily analysis {hom_run}; model {config.gap.model_run}; SAE training "
         f"{config.gap.sae_training_run}.\n"
@@ -1046,6 +1138,25 @@ def stage_analyze(config: DictConfig) -> None:
             assert not bad, f"{p}: unexpected 32-hex tokens {bad}"
     print(text)
     if not bool(config.gap.get("log_mlflow", True)):
+        return
+    if (
+        version != "l1"
+    ):  # the run of the L1 analysis: the primary version is added to it
+        run_id = str(config.gap.logged_run)
+        client = MlflowClient()
+        client.log_artifacts(run_id, str(out), f"{version}_primary")
+        for p in CODE:
+            client.log_artifact(run_id, str(REPO / p), f"{version}_primary/code")
+        client.set_tag(run_id, "primary_contribution_version", version)
+        client.set_tag(
+            run_id, f"{version}_primary_code_commit", git.get("code_commit", "")
+        )
+        client.set_tag(
+            run_id,
+            f"{version}_primary_threshold_z_hat",
+            str(c3i["threshold_z_hat_validation_youden"]),
+        )
+        print(f"logged to MLflow run {run_id} under {version}_primary/")
         return
     with mlflow.start_run(
         experiment_id="37",
