@@ -19,8 +19,10 @@ seeds:
   matching_run: fa32960bdf424add842e5c4294faafda # "Concepts Across Model Seeds (SAE seed 1, all latents)"
   matching_artifact: cross_model_seed1/matching.csv
   # root of the other models' XAI folders (activations/test/h.npy, index.parquet: the analysed
-  # model's test nuclei in the same row order, xai.cross_model_prepare)
-  other_root: ${inputs_path}/xai
+  # model's test nuclei in the same row order, xai.cross_model_prepare). The h of the recurrence
+  # analysis are on an unidentifiable notebook: re-extracted here, test nuclei only
+  # (postprocessing.logit_gap_seed_activations, verified against the logged r of A and B)
+  other_root: ${gap.out_dir}/seed_activations
   models:
     - name: c8f26853
       role: analysed
