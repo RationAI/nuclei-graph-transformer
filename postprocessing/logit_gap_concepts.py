@@ -488,9 +488,12 @@ def gap_rows(
         add(name, ms_t[j], ml_t[j], t_pt[j], t_rep[:, j])
     neg = [j for j, n in enumerate(names) if n in NEG]
     pos = [j for j, n in enumerate(names) if n in POS]
-    for label, cols in (
-        ("negative stable (G,B,H,F,D)", neg),
-        ("positive stable (A,E,C)", pos),
+    for (
+        label,
+        cols,
+    ) in (  # the members actually pooled (other model seeds: recurring only)
+        (f"negative stable ({','.join(names[j] for j in neg)})", neg),
+        (f"positive stable ({','.join(names[j] for j in pos)})", pos),
     ):
         add(
             label,
