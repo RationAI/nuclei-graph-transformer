@@ -245,7 +245,9 @@ def allowed_multiplicity(block_mask, rows, n_keys: int, block: int):
         num_q = num[0, 0, qb]
         idx_q = idx[0, 0, qb]
         valid = torch.arange(idx_q.shape[1], device=dev)[None, :] < num_q[:, None]
-        mark.scatter_(1, idx_q.clamp(min=0).long(), valid)
+        # only the listed entries (the padding of the lists must not clear a listed block)
+        r, c = torch.nonzero(valid, as_tuple=True)
+        mark[r, idx_q[r, c].long()] = True
         return mark[:, kb]
 
     partial = listed(block_mask.kv_num_blocks, block_mask.kv_indices)
@@ -327,7 +329,9 @@ def run_probe(job: dict, runner: Runner, slides, shard: int) -> None:
                 w = mult[None] * torch.exp(scores - scores.max(-1, keepdim=True).values)
                 p = w / w.sum(-1, keepdim=True)  # (heads, picked, n)
                 recon = torch.einsum("hij,hjd->hid", p, v)
-                max_out_err = max(max_out_err, float((recon - ref).abs().max()))
+                err = float((recon - ref).abs().max())
+                assert err < 0.1, f"attention reconstruction: max error {err}"
+                max_out_err = max(max_out_err, err)
                 max_ref = max(max_ref, float(ref.abs().max()))
                 pm = p.mean(0).double()  # head mean
                 max_mass_err = max(max_mass_err, float((pm.sum(-1) - 1).abs().max()))
