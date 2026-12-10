@@ -187,7 +187,9 @@ def run_homophily(args) -> None:
     foci = FociTable(args.foci)
     n_slides = len(ds.metadata)
     parts: dict[int, tuple] = {}
-    ctx = mp.get_context("fork")
+    # spawn, not fork: the parent holds threads (jemalloc's background thread among them), and forked
+    # workers deadlocked on its locks after a few hundred slides
+    ctx = mp.get_context("spawn")
     with ctx.Pool(args.workers, initializer=_init, initargs=(ds, foci)) as pool:
         for i, *rest in tqdm(
             pool.imap_unordered(_work, range(n_slides), chunksize=4),
