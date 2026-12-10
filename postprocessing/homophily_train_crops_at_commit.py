@@ -8,7 +8,9 @@ training config (``config-remapped.yaml`` of its training run).
 (``seed_everything(seed, workers=True)``, ``instantiate(config.data, _recursive_=False)``,
 ``setup("fit")``, ``train_dataloader()``: its sampler, batch size, ``drop_last``, workers,
 persistent workers and Lightning's worker seeding), iterated for ``--epochs`` epochs. Only the
-collate function is replaced by a list (the GraphCollator draws no random numbers); each sample
+collate function's inner part is replaced by a list (the GraphCollator draws no random numbers);
+it keeps the training's ``ReleaseMemory`` wrapper, which returns each worker's freed memory to the
+OS after every batch (without it the workers grow past the pod's memory in epoch 0); each sample
 is the dataset's own ``__getitem__`` (crop, augmentation, features), from which the crop's nucleus
 indices (id order), targets and supervision mask are kept. Output ``crops.npz``: per crop nucleus
 epoch, batch, crop (position in the batch), slide (row of the training table), local (index in
@@ -70,6 +72,8 @@ def run_crops(args) -> None:
     from torch.utils.data import DataLoader
     from tqdm import tqdm
 
+    from nuclei_graph.data.memory import ReleaseMemory
+
     _, dm = setup(args.config, args.seed)
     ds = dm.train_dataset
     base = type(ds)
@@ -94,6 +98,7 @@ def run_crops(args) -> None:
 
     ds.__class__ = Recording
     ref = dm.train_dataloader()
+    assert isinstance(ref.collate_fn, ReleaseMemory), type(ref.collate_fn)
     dl = DataLoader(
         ds,
         batch_size=ref.batch_size,
@@ -102,7 +107,7 @@ def run_crops(args) -> None:
         num_workers=ref.num_workers,
         prefetch_factor=ref.prefetch_factor,
         persistent_workers=ref.persistent_workers,
-        collate_fn=list,
+        collate_fn=ReleaseMemory(list),
         worker_init_fn=pl_worker_init_function,
     )
     cols: dict[str, list] = {
