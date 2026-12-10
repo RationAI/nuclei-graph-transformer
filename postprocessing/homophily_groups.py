@@ -699,7 +699,8 @@ def report(
     sizes: pd.DataFrame,
     medians: pd.DataFrame,
     rho: pd.DataFrame,
-    b_table: pd.DataFrame,
+    b_dist: pd.DataFrame,
+    recall: pd.DataFrame,
     checks: dict,
 ) -> str:
     lines = [
@@ -732,7 +733,7 @@ def report(
         ("A1. Recall Δ (pp) by h, carcinoma", "h: carcinoma"),
         ("A2. Specificity Δ (pp) by h, benign", "h: benign"),
         *[
-            (f"A2. Specificity Δ (pp) by h, benign {c}", f"h: benign, {c}")
+            (f"A2. Specificity Δ (pp) by h, benign nuclei, {c}", f"h: benign, {c}")
             for c in config.hom.compartments
         ],
         (
@@ -799,14 +800,47 @@ def report(
                 r["median logit self / k-NN"] = (
                     f"{mm.loc['self', 'median_logit']:.2f} / {mm.loc['knn', 'median_logit']:.2f}"
                 )
+                k = mm.loc["knn"]
+                r["Δ median logit k-NN − self"] = fmt(
+                    k.diff_vs_self, k.diff_ci_lo, k.diff_ci_hi, 2
+                )
             rows.append(r)
     lines.append(md(pd.DataFrame(rows)))
     lines += [
         "",
         "## B. Homophily of the training nuclei, weighted by each arm's loss",
         "",
-        md(b_table),
+        (
+            "Shares and means of h with each nucleus weighted by the arm's effective loss weight"
+            " (weights of the class summing to 1); test rows unweighted. Δ small-focus recall at"
+            " matched FPR vs control (Appendix E.4, test, pp, 95% interval) from the runs named."
+            " A table only: no regression, no causal claim."
+        ),
+        "",
+        "### Carcinoma nuclei",
+        "",
     ]
+    share_cols = [c for c in b_dist.columns if c.startswith(("share", "mean"))]
+    carc = b_dist[b_dist["class"] == "carcinoma"].set_index("distribution")[share_cols]
+    carc = carc.round(3)
+    rec = recall.set_index("arm")
+    carc["Δ small-focus recall, mFPR (pp)"] = [
+        fmt(
+            100 * rec.loc[n, "delta_recall_small_mFPR"],
+            100 * rec.loc[n, "ci_lo"],
+            100 * rec.loc[n, "ci_hi"],
+        )
+        if n in rec.index and n != "control"
+        else ("reference" if n == "control" else "")
+        for n in carc.index
+    ]
+    carc["source"] = [
+        rec.loc[n, "source"] if n in rec.index else "" for n in carc.index
+    ]
+    lines.append(md(carc.reset_index()))
+    ben = b_dist[b_dist["class"] == "benign"].set_index("distribution")
+    ben = ben[[c for c in share_cols if "test small foci" not in c]].round(3)
+    lines += ["", "### Benign nuclei (control only)", "", md(ben.reset_index())]
     return "\n".join(lines) + "\n"
 
 
@@ -914,7 +948,7 @@ def stage_analyze(config: DictConfig) -> None:
     }
     (out / "checks.json").write_text(json.dumps(checks, indent=1, default=str))
     (out / "report.md").write_text(
-        report(config, deltas, sizes, medians, rho, b_table.round(4), checks)
+        report(config, deltas, sizes, medians, rho, b_dist, recall, checks)
     )
 
     from visualization.homophily_figure import figure_a, figure_b

@@ -142,11 +142,20 @@ def figure_a(
     plt.close(fig)
 
 
+ARM_LABELS = {
+    "control": "control",
+    "a1_focus_seeding": "A1 focus seeding",
+    "a2_focus_weight": "A2 focus weight",
+    "a3_crop_balanced": "A3 crop balanced",
+    "a4_floored_focus_weight": "A4 floored focus weight",
+}
+
+
 def figure_b(style_dir: str, ecdf: pd.DataFrame, out: Path) -> None:
     ts = _style(style_dir)
     out.mkdir(parents=True, exist_ok=True)
     fig, axs = plt.subplots(
-        1, 2, figsize=(ts.TEXTWIDTH_IN, 2.5), gridspec_kw={"wspace": 0.2}
+        1, 2, figsize=(ts.TEXTWIDTH_IN, 2.9), gridspec_kw={"wspace": 0.2}
     )
     palette = ["#222222", "#3366aa", "#cc7722", "#33997a", "#aa3377"]
     arms = [
@@ -164,15 +173,14 @@ def figure_b(style_dir: str, ecdf: pd.DataFrame, out: Path) -> None:
                 where="post",
                 color=palette[i % 5],
                 lw=1.0,
-                label=n.replace(" (carcinoma)", "").replace(" (benign)", "")
-                + " (train, weighted)",
+                label=ARM_LABELS[n.rsplit(" (", 1)[0]] + " (train, loss-weighted)",
             )
         tests = (
-            ["test: small-focus carcinoma", "test: all carcinoma"]
+            [("test: small-focus carcinoma", "--"), ("test: all carcinoma", ":")]
             if cls == "carcinoma"
-            else ["test: all benign"]
+            else [("test: all benign", ":")]
         )
-        for k, n in enumerate(tests):
+        for n, ls in tests:
             e = ecdf[ecdf["distribution"] == n]
             ax.step(
                 e["h"],
@@ -180,14 +188,13 @@ def figure_b(style_dir: str, ecdf: pd.DataFrame, out: Path) -> None:
                 where="post",
                 color=ts.MUTED,
                 lw=1.0,
-                ls=("--", ":")[k],
-                label=n,
+                ls=ls,
+                label="test: all nuclei of the class" if ls == ":" else n,
             )
         ax.set_xlim(0, 1)
         ax.set_ylim(0, 1.0)
         ax.set_xlabel("homophily $h$ (24 nearest nuclei)")
         ax.set_ylabel("cumulative share" if j == 0 else "")
-        ax.legend(loc="upper left", fontsize=5.5, handlelength=1.6)
         ax.text(
             0,
             1.02,
@@ -208,6 +215,16 @@ def figure_b(style_dir: str, ecdf: pd.DataFrame, out: Path) -> None:
             fontsize=7.5,
             color=ts.INK,
         )
+    handles, labels = axs[0].get_legend_handles_labels()
+    fig.legend(
+        handles,
+        labels,
+        loc="outside lower center",
+        ncol=3,
+        fontsize=5.5,
+        handlelength=2.0,
+        frameon=False,
+    )
     for ext in ("pdf", "png"):
         fig.savefig(out / f"homophily_training.{ext}", dpi=300)
     plt.close(fig)
