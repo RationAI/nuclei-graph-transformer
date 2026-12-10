@@ -1,0 +1,106 @@
+# @package _global_
+
+# POST HOC, EXPLORATORY (postprocessing.homophily_groups): local homophily of nuclei and the
+# small-foci problem (thesis appendix). No training, no inference: stored test predictions, labels,
+# training data pipeline only. Everything but the grouping is the groups analysis
+# (postprocessing.disagreement_groups, MLflow run f666d5c2, code 47ad7c8b): PANDA Radboud test, all
+# nuclei, its labels, seed-mean probability of three seeds, each configuration at its own validation
+# Youden threshold, Δ = share(X correct, Y wrong) − share(Y correct, X wrong) with the shared
+# stratified slide resamples (seed 20261108, B = 2,000). Definitions fixed here before any result.
+#
+#   uv run -m postprocessing.homophily_groups 'stages=[export,test_h,train_crops,analyze]'
+
+defaults:
+  - /postprocessing/disagreement_groups
+  - _self_
+
+# this pod: the public project is mounted at /mnt/projects (the groups run read /mnt/public_projects)
+inputs_path: /mnt/projects/nuclei_based_wsi_analysis
+# public MLflow (experiment 37); credentials from the environment
+mlflow_tracking_uri: https://mlflow.rationai.cloud.e-infra.cz
+
+stages: [export]
+
+# Δ = X − Y, positive: X better. Primary: Q3 k-NN (no positions) vs self-only, the pair of Section
+# 6.3 (res_groups_context; the groups run's self_vs_knn with the sign flipped). Also the thesis model
+# (k-NN + RoVE) vs self-only; secondary: dense (Q3) vs self-only.
+pairs:
+  - {name: knn_vs_self, question: Q3, x: knn, y: self, x_short: k-NN, y_short: self-only}
+  - {name: rove_vs_self, question: Q4, x: shape_knn, y: self, x_short: k-NN + RoVE, y_short: self-only}
+  - {name: dense_vs_self, question: Q3, x: dense, y: self, x_short: dense, y_short: self-only}
+
+hom:
+  out_dir: ${project_path}/evaluation/radboud_test/homophily_groups
+  configurations: [self, knn, dense, shape_knn]
+  # the groups run: its thresholds (seed-mean validation Youden, full precision) are used as logged;
+  # its overall Δ and benign compartment counts are reproduced (asserted)
+  groups_run: f666d5c2a59f4947ad43f2cfddaee407
+  groups_commit: 47ad7c8be25c7ca4e8b11b64d040726eee530df3
+  # shape_knn's threshold is also recomputed from its validation predictions on this pod (checked)
+  validation_check_source: probes
+
+  # homophily: the K nearest nuclei of the same slide by centroid distance (um), itself excluded
+  # (the model's neighbourhood: unlabelled nuclei are neighbours); h = share of the labelled ones
+  # with i's label; undefined with fewer than min_labelled labelled. Two-hop: the nuclei at exactly
+  # two hops on this directed k-NN graph (neighbours of neighbours, without i and its neighbours).
+  k: 24
+  min_labelled: 12
+  bin_edges: [0.0, 0.2, 0.4, 0.6, 0.8, 1.0] # [lo, hi); h = 1 is its own bin
+  min_carcinoma_per_slide: 50 # within-slide Spearman (A4)
+  logit_clip: 20.0 # logit of the seed-mean probability, clipped (medians; |logit| < 20 in practice)
+  logit_bins: 8000 # histogram over [-clip, clip] for the bootstrap of medians (0.005 per bin)
+  compartments: {benign epithelium: 2, stroma: 1} # mask classes, as the groups run (counts asserted)
+
+  # B: training crops (control pipeline) and the arms' loss weights
+  train:
+    seed: 20261211
+    epochs: 5
+    workers: 12
+    drawings: # crops drawn with each arm's own pipeline: training config, commit
+      control:
+        run: 1fcc9be8d4af49ddaa2bd366241a0080
+        commit: 8aabc982
+        config: ${project_path}/evaluation/radboud_small_foci/_tmp/1fcc9be8d4af49ddaa2bd366241a0080/config-remapped.yaml
+      a1_focus_seeding:
+        run: 9bf18dbe7c984f80bf1b4e7ca15273e5
+        commit: 8aabc982
+        config: ${project_path}/evaluation/radboud_small_foci/_tmp/9bf18dbe7c984f80bf1b4e7ca15273e5/config-remapped.yaml
+    # focus sizes of the training nuclei (A2 / A4): the focus table of A2's and A4's configs
+    foci: mlflow-artifacts:/37/f02506e14faf47cab11d50ad19b32c3e/artifacts/foci_table/radboud_train_foci.parquet
+    # arm -> drawing, loss (nuclei_graph.meta_archs.nuclei, as in each arm's training run config)
+    arms:
+      control: {drawing: control, run: 1fcc9be8d4af49ddaa2bd366241a0080, loss: bce}
+      a1_focus_seeding: {drawing: a1_focus_seeding, run: 9bf18dbe7c984f80bf1b4e7ca15273e5, loss: bce}
+      a2_focus_weight: {drawing: control, run: 17c151b78875422383793c8b1b4aa175, loss: focus_weighted, power: 0.5}
+      a3_crop_balanced: {drawing: control, run: 1efaa80fb2824274be22aaddb71590bb, loss: crop_balanced}
+      a4_floored_focus_weight: {drawing: control, run: 102b80d9299f4869901a125f85050ecd, loss: floored_focus_weighted, n0: 2000.0, exponent: 0.35, cap: 4.0}
+    arm_configs: # the arms' training configs, checked against the losses above
+      a2_focus_weight: ${project_path}/evaluation/radboud_small_foci/_tmp/17c151b78875422383793c8b1b4aa175/config-remapped.yaml
+      a3_crop_balanced: ${project_path}/evaluation/radboud_small_foci/_tmp/1efaa80fb2824274be22aaddb71590bb/config-remapped.yaml
+      a4_floored_focus_weight: ${project_path}/evaluation/radboud_small_foci_w2/_tmp/102b80d9299f4869901a125f85050ecd/config-remapped.yaml
+  # B5: Δ small-focus recall at matched FPR (test, vs control) of Appendix E.4 / Wave 2
+  recall_runs:
+    wave1_test: 5108531a # small_foci test run (A1-A3), results/bootstrap_vs_control.csv
+    wave2_test: bd891ca02ed44c97add5b81eea721c16 # A4
+  wave2_test_table: ${project_path}/evaluation/radboud_small_foci_w2/results/test/bootstrap_vs_control.csv
+
+  style_dir: /home/jovyan/nuclei-graph-thesis/figures/scripts # thesis_style.py (groups_net.py styling)
+  run_name: "Local homophily and small foci (POST HOC, exploratory; Radboud test)"
+  run_description: >-
+    POST HOC, EXPLORATORY analysis for the thesis appendix (not pre-registered; no training, no
+    inference). Grouping variable: local homophily h_i, the share of the labelled nuclei among the
+    24 nearest nuclei of the same slide (centroid distance, i excluded; the model's k-NN
+    neighbourhood) that share i's label; undefined with fewer than 12 labelled (no test or
+    training nucleus is unlabelled here: dense annotation labels, missing -> 0). Secondary: two-hop
+    homophily over the nuclei at exactly two hops of the k-NN graph (Mao et al., NeurIPS 2023). Bins
+    [0, 0.2), ..., [0.8, 1) and h = 1. Everything else as the groups analysis (run f666d5c2, code
+    47ad7c8b): PANDA Radboud test, all nuclei, seed-mean probability of three seeds, each
+    configuration at its own validation Youden threshold (as logged by f666d5c2), Δ = share(X
+    correct, Y wrong) - share(Y correct, X wrong) in percentage points with 95% intervals from the
+    shared stratified slide resamples (seed 20261108, B = 2000). Pairs: k-NN (Q3, no positions) -
+    self-only (primary, the Section 6.3 pair), k-NN + RoVE (thesis model) - self-only, dense (Q3) -
+    self-only. Compartments: mask class by the vertex rule (counts equal to f666d5c2's). Foci as
+    Appendix E.4. B: crops of 5 epochs of the control's training pipeline (A1 with its own focus
+    seeding; seed 20261211), each supervised nucleus weighted by the gradient of each arm's training
+    loss at zero logits (its effective per-nucleus weight, batch normalisation included), carcinoma
+    weights summing to 1 per arm.
