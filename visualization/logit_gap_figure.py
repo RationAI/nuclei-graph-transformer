@@ -1,4 +1,4 @@
-"""Figure of postprocessing.logit_gap_concepts C2: mean concept contributions by local homophily.
+"""Figure of postprocessing.logit_gap_concepts C2: mean concept contributions by h (label composition of the 24 nearest nuclei).
 
 Two panels (carcinoma, benign), x = h bin (k = 24), y = mean contribution φ_j of each stable
 concept, the unstable group and the residual. Colours: the concept sign convention of the thesis
@@ -102,7 +102,9 @@ def panel(
         [f"{b}\n{compact(n)}" for b, n in zip(bins.h_bin, bins.n_nuclei, strict=True)],
         fontsize=5.8,
     )
-    ax.set_xlabel("local homophily $h$ ($k$ = 24); below: nuclei per bin")
+    ax.set_xlabel(
+        "$h$: label composition of the 24 nearest nuclei; below: nuclei per bin"
+    )
     ax.set_title(title, loc="left")
     ax.yaxis.grid(True, color="#e6e6e6", lw=0.5)
     ax.set_axisbelow(True)

@@ -1,0 +1,38 @@
+# @package _global_
+
+# POST HOC, EXPLORATORY (postprocessing.logit_gap_seeds): C1 of the logit-gap analysis for the
+# three training seeds of the thesis model, each with its own SAE (k = 16, L1, SAE seed 1, λ = 3:
+# the autoencoders of the recurrence analysis tab:res-model-seeds, runs fa32960b / d292d561).
+# Only the analysed model has an NNLS refit, so all three seeds use the L1 magnitudes.
+# Concepts of the other seeds are mapped to A-H by that analysis' matching (recurs: r >= 0.7 and
+# the same sign of wᵀu); the others are pooled as "unmatched".
+#
+#   .venv/bin/python -m postprocessing.logit_gap_seeds
+
+defaults:
+  - /postprocessing/logit_gap_concepts
+  - _self_
+
+seeds:
+  out_dir: ${gap.out_dir}/results_seeds
+  cache_dir: ${gap.out_dir}/cache/seeds
+  matching_run: fa32960bdf424add842e5c4294faafda # "Concepts Across Model Seeds (SAE seed 1, all latents)"
+  matching_artifact: cross_model_seed1/matching.csv
+  # root of the other models' XAI folders (activations/test/h.npy, index.parquet: the analysed
+  # model's test nuclei in the same row order, xai.cross_model_prepare)
+  other_root: ${inputs_path}/xai
+  models:
+    - name: c8f26853
+      role: analysed
+      run: c8f268536be8416f9fe395eea95c458e
+    - name: 5401eebe
+      role: other
+      run: 5401eebe1212414d99b19e903a22db31
+      sae_run: 561cb53278ab4ae18444dc6187dc42f4 # XAI: SAE Training (sae/sae_k16_seed1_l13.pt)
+    - name: 084da1a0
+      role: other
+      run: 084da1a0f82748049381c84d87b74462
+      sae_run: a3adde3e244b46b78af1ccb47e83f245
+  sae_file: sae_k16_seed1_l13.pt
+  recurring: [G, B, A, E, D] # matched in both other models (tab:res-model-seeds)
+  log_mlflow: true # adds seeds/ to gap.logged_run

@@ -869,7 +869,17 @@ def report(
             "as the definition was applied as written. Carcinoma nuclei of foci with < 5 carcinoma nuclei "
             "are not binned and are in no group."
         ),
-        "- h: k = 24 one-hop homophily of Analysis A (bins [0, 0.2), …, [0.8, 1), h = 1).",
+        (
+            "- h: the label composition of the 24 nearest nuclei — the share of the 24 nearest "
+            "nuclei of the same slide (centroid distance, the nucleus itself excluded) that carry the "
+            "nucleus's own label (Analysis A); bins [0, 0.2), …, [0.8, 1), h = 1."
+        ),
+        (
+            "- Terms: the eight stable concepts A–H individually (stable across autoencoder seeds); "
+            "'unstable (8)' is only the pooled group of the eight concepts that are not. Of A–H, F and "
+            "H are not recurring across model seeds (tab:res-model-seeds; C recurs only with the "
+            "opposite sign)."
+        ),
         (
             "- Grade: Gleason pattern of each carcinoma nucleus as the groups analysis (run fa36b112 "
             "cache: centroid class, vertex rule where the centroid lies outside G3–5). A focus counts in "
@@ -891,15 +901,39 @@ def report(
         "",
         "## C1. Decomposition of the logit gap (mean z(small) − mean z(large))",
         "",
-        "Active (κ > 0, refit: κ̃ > 0) in small vs large foci, all carcinoma: "
-        + "; ".join(
-            f"{r.concept} {r.active_small_pct:.1f}% [{r.active_small_pct_lo:.1f}, "
-            f"{r.active_small_pct_hi:.1f}] vs {r.active_large_pct:.1f}% "
-            f"[{r.active_large_pct_lo:.1f}, {r.active_large_pct_hi:.1f}]"
-            for r in act.query("stratum == 'all carcinoma'").itertuples()
-            if r.concept in ("A", "B", "F")
-        )
-        + ".",
+        (
+            "Activity rates of A, B and F in small vs large foci (share of nuclei with "
+            + (
+                "κ̃ > 0, refitted magnitudes"
+                if "refit_shares_pct" in d["checks"]
+                else "κ > 0"
+            )
+            + "), with 95% intervals:"
+        ),
+        "",
+        md(
+            pd.DataFrame(
+                [
+                    {
+                        "concept": r.concept,
+                        "stratum": r.stratum,
+                        "small foci (%)": f"{r.active_small_pct:.1f} [{r.active_small_pct_lo:.1f}, "
+                        f"{r.active_small_pct_hi:.1f}]",
+                        "large foci (%)": f"{r.active_large_pct:.1f} [{r.active_large_pct_lo:.1f}, "
+                        f"{r.active_large_pct_hi:.1f}]",
+                        "small − large (pp)": fi(
+                            r.active_diff_pp,
+                            r.active_diff_pp_lo,
+                            r.active_diff_pp_hi,
+                            1,
+                        ),
+                    }
+                    for c in ("A", "B", "F")
+                    for r in act.itertuples()
+                    if r.concept == c
+                ]
+            )
+        ),
         "",
     ]
     for i in info:
@@ -974,7 +1008,7 @@ def report(
         ]
 
     L += [
-        "## C2. Mean contributions by local homophily h (k = 24)",
+        "## C2. Mean contributions by h (label composition of the 24 nearest nuclei)",
         "",
         (
             "Means per h bin; 95% intervals in c2_by_homophily.csv. Columns: stable concepts, the "
@@ -1034,8 +1068,13 @@ def report(
         md(pd.DataFrame(tab)),
         "",
         (
-            "This is the exact effect of removing a concept at the readout (ẑ − φ_j); nothing upstream "
-            "of the SAE is ablated, and the other concepts' activations are unchanged."
+            "The ablation sets φ_ij = 0 in the reconstructed logit ẑ_i = b_0 + Σ_j φ_ij for all "
+            "nuclei; the residual r_i = z_i − ẑ_i is not part of the score, and the threshold t is "
+            "chosen on the validation ẑ of the same contribution version and kept fixed. It is the "
+            "exact effect of removing a concept at the readout; nothing upstream of the SAE is "
+            "ablated, and the other concepts' activations are unchanged. Every row reports "
+            "small-focus recall, large-focus recall, the FPR over all benign test nuclei and the "
+            "FPR over benign nuclei with h < 0.5, each with its 95% interval."
         ),
         "",
     ]
@@ -1119,6 +1158,19 @@ def stage_analyze(config: DictConfig) -> None:
     text = report(config, d, gap, act, info, sizes, c2t, c3t, c3i, enc, commit)
     if version != "l1":
         text += "\n" + "\n".join(l1_sensitivity_line(config, gap))
+        import shutil
+
+        l1_dir = Path(config.gap.out_dir) / "results"
+        sens = out_dir(config, out.name, "sensitivity_l1")
+        for name in (
+            "c1_gap_decomposition.csv",
+            "c1_concept_activity.csv",
+            "c2_by_homophily.csv",
+            "c3_readout_ablation.csv",
+            "report.md",
+        ):
+            if (l1_dir / name).exists():
+                shutil.copy(l1_dir / name, sens / name)
     text += (
         f"\nRuns: homophily analysis {hom_run}; model {config.gap.model_run}; SAE training "
         f"{config.gap.sae_training_run}.\n"
