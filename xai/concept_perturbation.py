@@ -66,16 +66,25 @@ whole-slide ones (Pearson r over all 16 codes and of the logits; same for all ta
 Outputs (no slide IDs; slides are numbered by their position among the test slides):
 `OUT_DIR/{targets.parquet, raw/, raw.parquet, perturbation_summary.csv, hypotheses.{csv,md},
 check.json, tab_res_concept_perturbation_{top,active}.tex}`, `figures/res_concept_perturbation
-.{pdf,png}` and `figures/res_concept_perturbation_stats.json`. Not logged to MLflow.
+.{pdf,png}` and `figures/res_concept_perturbation_stats.json`.
+
+Intervention grid (Dec 2026, post hoc, inference only): every stable concept A-H x `GRID`
+(spread, compress, rotated, own → ellipse, own → circle) on the top and active targets, from
+the same summary: `OUT_DIR/{interventions_grid.{csv,md}, tab_res_interventions_full.tex,
+reproduction.json}`; `reproduction.json` checks the cells printed in tab:res-interventions
+before (`THESIS_CELLS`). `--stage log` logs the outputs (no slide IDs: slides are positions
+among the test slides, rows test-index rows) as one new run in MLflow experiment 37.
 
     PYTHONPATH=. python xai/concept_perturbation.py --stage check   # 50 targets, gate
     PYTHONPATH=. python xai/concept_perturbation.py --stage run     # all targets (resumable)
     PYTHONPATH=. python xai/concept_perturbation.py --stage report  # tables, figure, note
+    PYTHONPATH=. python xai/concept_perturbation.py --stage log     # one new MLflow run
 """
 
 import argparse
 import json
 import math
+import re
 import subprocess
 import time
 from collections.abc import Iterator
@@ -102,7 +111,16 @@ from nuclei_graph.nuclei_graph_typing import Sample
 
 MODEL_RUN = "c8f268536be8416f9fe395eea95c458e"
 SAE_TRAINING_RUN = "4cf1db8f2cff4fef844426e57a387b99"
-XAI_DIR = Path(f"/mnt/public_projects/nuclei_based_wsi_analysis/xai/{MODEL_RUN}")
+# the project mount: /mnt/public_projects where the module was first run, /mnt/projects on
+# the pod of the intervention grid (Dec 2026); the first that holds the XAI folder is used
+PROJECT_ROOTS = (
+    Path("/mnt/public_projects/nuclei_based_wsi_analysis"),
+    Path("/mnt/projects/nuclei_based_wsi_analysis"),
+)
+PROJECT = next(
+    (r for r in PROJECT_ROOTS if (r / "xai" / MODEL_RUN).exists()), PROJECT_ROOTS[-1]
+)
+XAI_DIR = PROJECT / "xai" / MODEL_RUN
 CONCEPT_DIR = XAI_DIR / "concepts" / "k16_seed1"
 SAE_MODEL = XAI_DIR / "sae" / "sae_k16_seed1_l13.pt"
 DECK_KEY = XAI_DIR / "session" / "key.csv"
@@ -110,8 +128,8 @@ DECK_KEY = XAI_DIR / "session" / "key.csv"
 ARTIFACTS = Path("mlflow_artifacts/c8f26853")
 CHECKPOINT = ARTIFACTS / "checkpoints" / "epoch=179-step=39240" / "checkpoint.ckpt"
 MODEL_CONFIG = ARTIFACTS / "configs" / "config-resolved.yaml"
-# the slide table holds the public cluster's paths; mounted read-only here
-PATH_REMAP = ("/mnt/projects/", "/mnt/public_projects/")
+# the slide table holds the paths under /mnt/projects/; remapped to the mount in use
+PATH_REMAP = ("/mnt/projects/", f"{PROJECT.parent}/")
 
 OUT_DIR = Path(
     "/mnt/projects/nuclei_based_wsi_analysis/evaluation/radboud_test/concepts/perturbation"
@@ -1040,6 +1058,132 @@ def latex_table(summary: pd.DataFrame, verdicts: pd.DataFrame, group: str) -> st
     return "\n".join(lines)
 
 
+# --- the intervention grid of the thesis (tab:res-interventions, Dec 2026) ---
+
+GRID = ("spread", "compress", "nbr_rotate", "own_ellipse", "own_circle")
+GRID_GROUPS = ("top", "active")
+GRID_LABELS = {
+    "spread": "neighbors spread",
+    "compress": "neighbors compressed",
+    "nbr_rotate": "neighbors rotated",
+    "own_ellipse": r"own contour $\to$ ellipse",
+    "own_circle": r"own contour $\to$ circle",
+}
+# the cells of tab:res-interventions before the grid was completed (run of commit 82b684fe),
+# relative change in % as printed there: (top 300, random active)
+THESIS_CELLS = {
+    ("A", "spread"): ("-26", "-53"),
+    ("A", "nbr_rotate"): ("-7", "-12"),
+    ("C", "own_ellipse"): ("-9", "-52"),
+    ("C", "own_circle"): ("-95", "-94"),
+    ("D", "own_ellipse"): ("-10", "-34"),
+    ("D", "own_circle"): ("-87", "-69"),
+    ("F", "spread"): ("-3", "+22"),
+    ("F", "compress"): ("-5", "-17"),
+    ("G", "spread"): ("-0.1", "+24"),
+    ("G", "compress"): ("-1", "-27"),
+    ("H", "spread"): ("-4", "+40"),
+    ("H", "compress"): ("-15", "-45"),
+}
+
+
+def pct_text(value: float) -> str:
+    """A relative change in % as the thesis prints it: signed, whole, one decimal below 1 %."""
+    v = value * 100
+    return f"{v:+.1f}" if abs(round(v)) < 1 else f"{v:+.0f}"
+
+
+def reproduces(value: float, printed: str) -> bool:
+    """Whether `value` (a fraction) rounds to the printed % (half a unit of its last digit)."""
+    decimals = len(printed.split(".")[1]) if "." in printed else 0
+    return abs(value * 100 - float(printed)) <= 0.5 * 10**-decimals + 1e-9
+
+
+def intervention_grid(summary: pd.DataFrame) -> pd.DataFrame:
+    """One row per (concept, intervention) of `GRID`: relative change of the top / active."""
+    by = summary.set_index(["group", "concept", "perturbation"])
+    rows = []
+    for letter in STABLE:
+        for p in GRID:
+            row: dict = {
+                "concept": letter,
+                "intervention": p,
+                "label": GRID_LABELS[p],
+            }
+            printed = THESIS_CELLS.get((letter, p))
+            for k, group in enumerate(GRID_GROUPS):
+                s = by.loc[(group, letter, p)]
+                row |= {
+                    f"{group}_rel_change": s["rel_change"],
+                    f"{group}_rel_change_lo": s["rel_change_lo"],
+                    f"{group}_rel_change_hi": s["rel_change_hi"],
+                    f"{group}_pct": pct_text(s["rel_change"]),
+                    f"{group}_d_kappa": s["d_kappa"],
+                    f"{group}_off_share": s["off_share"],
+                    f"{group}_n_targets": int(s["n_targets"]),
+                    f"{group}_n_active_crop": int(s["n_active_crop"]),
+                    f"{group}_thesis_pct": printed[k] if printed else "",
+                    f"{group}_reproduces": (
+                        reproduces(s["rel_change"], printed[k]) if printed else None
+                    ),
+                }
+            rows.append(row)
+    return pd.DataFrame(rows)
+
+
+def grid_latex(grid: pd.DataFrame) -> str:
+    """tab:res-interventions with every stable concept and intervention (thesis style)."""
+
+    def cell(text: str) -> str:
+        return "$" + text + r"\%$"
+
+    lines = [
+        r"\begin{tabular}{@{}llcc@{}}",
+        r"\toprule",
+        r"Concept & Change of the input & Top 300 & Random active \\",
+    ]
+    for letter, sub in grid.groupby("concept", sort=False):
+        lines.append(r"\midrule")
+        for r in sub.itertuples():
+            lines.append(
+                f"{letter} & {r.label} & {cell(r.top_pct)} & {cell(r.active_pct)} \\\\"
+            )
+    lines += [r"\bottomrule", r"\end{tabular}", ""]
+    return "\n".join(lines)
+
+
+def grid_markdown(grid: pd.DataFrame) -> str:
+    lines = [
+        "# Interventions on the input: relative change Σ Δκ_j / Σ κ_j",
+        "",
+        (
+            f"Targets per concept: top = its {N_TARGETS} most activated test nuclei (at most "
+            f"{MAX_PER_SLIDE} per slide); active = {N_TARGETS} random test nuclei with "
+            f"κ_j > 0. Model run on the {CROP_SIZE} nuclei nearest to the target; 95 % "
+            f"percentile intervals from {N_BOOT} slide-bootstrap resamples. 'thesis' = the "
+            "value printed in tab:res-interventions before the grid was completed."
+        ),
+        "",
+        "| Concept | Change of the input | Top 300 | Random active | thesis (top / active) |",
+        "|---|---|---|---|---|",
+    ]
+    for r in grid.itertuples():
+        thesis = (
+            f"{r.top_thesis_pct} / {r.active_thesis_pct}"
+            + (" ✓" if r.top_reproduces and r.active_reproduces else " ✗")
+            if r.top_thesis_pct
+            else ""
+        )
+        cells = [
+            f"{getattr(r, g + '_pct')} % [{getattr(r, g + '_rel_change_lo') * 100:+.0f}, "
+            f"{getattr(r, g + '_rel_change_hi') * 100:+.0f}]"
+            for g in GRID_GROUPS
+        ]
+        label = r.label.replace(r"$\to$", "→")
+        lines.append(f"| {r.concept} | {label} | {cells[0]} | {cells[1]} | {thesis} |")
+    return "\n".join(lines) + "\n"
+
+
 VERDICT_SYMBOL = {
     "holds": r"\checkmark",
     "opposite": r"\times",
@@ -1207,9 +1351,116 @@ def code_commit() -> str:
     ).stdout.strip()
 
 
+MLFLOW_EXPERIMENT = "37"
+LOGGED = (
+    "targets.parquet",
+    "raw.parquet",
+    "check.json",
+    "perturbation_summary.csv",
+    "hypotheses.csv",
+    "hypotheses.md",
+    "tab_res_concept_perturbation_top.tex",
+    "tab_res_concept_perturbation_active.tex",
+    "interventions_grid.csv",
+    "interventions_grid.md",
+    "tab_res_interventions_full.tex",
+    "reproduction.json",
+)
+# the only string values the logged tables may hold (no slide or nucleus IDs)
+STRING_VALUES = {
+    "concept": set(STABLE),
+    "group": set(GROUPS),
+    "variant": set(VARIANTS),
+}
+HEX32 = re.compile(r"(?<![0-9a-f])[0-9a-f]{32}(?![0-9a-f])")
+
+
+def assert_no_ids(path: Path) -> None:
+    """No slide or nucleus IDs: parquet strings only from `STRING_VALUES`, no foreign hashes."""
+    if path.suffix == ".parquet":
+        frame = pd.read_parquet(path)
+        for col in frame.columns:
+            if frame[col].dtype == object:
+                assert col in STRING_VALUES, f"{path.name}: string column {col}"
+                assert set(frame[col]) <= STRING_VALUES[col], f"{path.name}: {col}"
+        return
+    found = set(HEX32.findall(path.read_text())) - {MODEL_RUN, SAE_TRAINING_RUN}
+    assert not found, f"{path.name}: unexpected 32-hex tokens {found}"
+
+
+def log_mlflow() -> str:
+    """One new run in experiment 37 with the outputs, the figure and the code."""
+    import mlflow
+
+    commit = code_commit()
+    dirty = subprocess.run(
+        ["git", "status", "--porcelain", "--", __file__],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    assert not dirty, "commit the module before logging"
+    paths = [OUT_DIR / name for name in LOGGED]
+    figs = [FIG, FIG.with_suffix(".png"), FIG.with_name(FIG.stem + "_stats.json")]
+    for path in paths + figs[2:]:
+        assert_no_ids(path)
+    reproduction = json.loads((OUT_DIR / "reproduction.json").read_text())
+    with mlflow.start_run(
+        experiment_id=MLFLOW_EXPERIMENT,
+        run_name="XAI: concept interventions on the input (A-H grid)",
+        tags={
+            "study": "concept_interventions",
+            "post_hoc": "true",
+            "role": "post_hoc_exploratory",
+            "thesis_table": "tab:res-interventions",
+            "model_run": MODEL_RUN,
+            "sae_training_run": SAE_TRAINING_RUN,
+            "code_commit": commit,
+            "mlflow.note.content": (
+                "Post hoc, inference only: input interventions (neighbours spread x1.5, "
+                "compressed x0.75, rotated; own contour -> first-harmonic ellipse / circle) "
+                "for the eight stable concepts A-H of the k=16 seed-1 L1 SAE on model "
+                "c8f26853, each on the concept's 300 most activated Radboud test nuclei "
+                "(<= 3 per slide) and 300 random active ones; relative change "
+                "sum(d kappa) / sum(kappa). interventions_grid.md is the full table."
+            ),
+        },
+    ) as run:
+        mlflow.log_params(
+            {
+                "post_hoc": True,
+                "n_targets": N_TARGETS,
+                "max_per_slide_top": MAX_PER_SLIDE,
+                "crop_size": CROP_SIZE,
+                "radius_um": RADIUS_UM,
+                "spread": SPREAD,
+                "compress": COMPRESS,
+                "n_boot": N_BOOT,
+                "seed": SEED,
+                "legacy_mask": LEGACY_MASK,
+                "sae_model": SAE_MODEL.name,
+                "checkpoint": str(CHECKPOINT.relative_to(ARTIFACTS)),
+            }
+        )
+        mlflow.log_metrics(
+            {
+                "thesis_cells_reproduced": reproduction["n_reproduced"],
+                "thesis_cells": reproduction["n_cells"],
+            }
+        )
+        for path in paths:
+            mlflow.log_artifact(str(path), "results")
+        for path in figs:
+            mlflow.log_artifact(str(path), "figures")
+        mlflow.log_artifact(__file__, "code")
+        return run.info.run_id
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--stage", choices=("check", "run", "report"), required=True)
+    parser.add_argument(
+        "--stage", choices=("check", "run", "report", "log"), required=True
+    )
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--workers", type=int, default=6)
     args = parser.parse_args()
@@ -1243,6 +1494,10 @@ def main() -> None:
         result["seconds"] = time.time() - start
         (OUT_DIR / "check.json").write_text(json.dumps(result, indent=2))
         print(json.dumps(result, indent=2))
+        return
+
+    if args.stage == "log":
+        print(f"MLflow run {log_mlflow()}")
         return
 
     if args.stage == "run":
@@ -1291,6 +1546,34 @@ def main() -> None:
     }
     FIG.with_name(FIG.stem + "_stats.json").write_text(json.dumps(stats, indent=2))
     print(verdicts.to_string())
+
+    grid = intervention_grid(summary)
+    grid.to_csv(OUT_DIR / "interventions_grid.csv", index=False)
+    (OUT_DIR / "interventions_grid.md").write_text(grid_markdown(grid))
+    (OUT_DIR / "tab_res_interventions_full.tex").write_text(grid_latex(grid))
+    cells = [
+        {
+            "concept": r.concept,
+            "intervention": r.intervention,
+            "group": g,
+            "thesis_pct": getattr(r, f"{g}_thesis_pct"),
+            "now_pct": getattr(r, f"{g}_pct"),
+            "now_rel_change": getattr(r, f"{g}_rel_change"),
+            "reproduces": bool(getattr(r, f"{g}_reproduces")),
+        }
+        for r in grid.itertuples()
+        if r.top_thesis_pct
+        for g in GRID_GROUPS
+    ]
+    reproduction = {
+        "code_commit": code_commit(),
+        "n_cells": len(cells),
+        "n_reproduced": sum(c["reproduces"] for c in cells),
+        "cells": cells,
+    }
+    (OUT_DIR / "reproduction.json").write_text(json.dumps(reproduction, indent=2))
+    print((OUT_DIR / "interventions_grid.md").read_text())
+    print(f"thesis cells reproduced: {reproduction['n_reproduced']}/{len(cells)}")
 
 
 if __name__ == "__main__":

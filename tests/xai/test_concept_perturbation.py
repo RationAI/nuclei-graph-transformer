@@ -7,9 +7,12 @@ import torch
 
 from nuclei_graph.data.datamodules.collator import GraphCollator
 from xai.concept_perturbation import (
+    GRID,
     HYPOTHESES,
     PERTURBATIONS,
     RESORT,
+    STABLE,
+    THESIS_CELLS,
     VARIANTS,
     Crop,
     FixedOrderCollator,
@@ -19,12 +22,16 @@ from xai.concept_perturbation import (
     crop_around,
     ellipse_polygons,
     first_harmonic,
+    grid_latex,
+    intervention_grid,
     judge,
     make_sample,
     make_variants,
     moment_axis_ratio,
     nearest,
+    pct_text,
     polygon_area,
+    reproduces,
     rotate_polygons,
     select_targets,
     slide_bootstrap,
@@ -456,3 +463,41 @@ def test_judge_both_groups():
     top = out[out["group"] == "top"]
     assert (top[top["predicted"] == "drop"]["verdict"] == "holds").all()
     assert (top[top["predicted"] == "rise"]["verdict"] == "opposite").all()
+
+
+def test_pct_text_as_the_thesis_prints():
+    assert pct_text(-0.2649) == "-26"
+    assert pct_text(0.2210) == "+22"
+    assert pct_text(-0.0012) == "-0.1"
+    assert pct_text(-0.0096) == "-1"
+
+
+def test_reproduces_within_half_a_printed_unit():
+    assert reproduces(-0.2649, "-26") and not reproduces(-0.2651, "-26")
+    assert reproduces(-0.00149, "-0.1") and not reproduces(-0.0016, "-0.1")
+
+
+def test_intervention_grid_covers_every_concept_and_intervention():
+    rows = [
+        {
+            "group": g,
+            "concept": c,
+            "perturbation": p,
+            "rel_change": -0.1,
+            "rel_change_lo": -0.2,
+            "rel_change_hi": 0.0,
+            "d_kappa": -0.1,
+            "off_share": 0.0,
+            "n_targets": 300,
+            "n_active_crop": 290,
+        }
+        for g in ("top", "active")
+        for c in STABLE
+        for p in GRID
+    ]
+    grid = intervention_grid(pd.DataFrame(rows))
+    assert len(grid) == len(STABLE) * len(GRID)
+    printed = grid[grid["top_thesis_pct"] != ""]
+    assert len(printed) == len(THESIS_CELLS)
+    assert (grid["top_pct"] == "-10").all()
+    assert grid_latex(grid).count(r"\\") == 1 + len(grid)
