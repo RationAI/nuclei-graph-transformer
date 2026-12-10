@@ -525,8 +525,12 @@ def check_whole(
         ok = np.abs(z) < 12  # the stored logits come from float32 probabilities
         dz = np.abs(z[ok] - stored[m][where][ok])
         out[f"seed{m}_max_abs_dp"] = float(np.abs(p_new - p_old).max())
-        out[f"seed{m}_abs_dlogit_q50_q99_max"] = [
-            float(v) for v in np.quantile(dz, [0.5, 0.99, 1.0])
+        out[f"seed{m}_abs_dlogit_q50_q99_q999_max"] = [
+            float(v) for v in np.quantile(dz, [0.5, 0.99, 0.999, 1.0])
+        ]
+        out[f"seed{m}_share_abs_dlogit_above_0.1_0.5"] = [
+            float((dz > 0.1).mean()),
+            float((dz > 0.5).mean()),
         ]
     return out, stored
 
@@ -929,7 +933,7 @@ def report(
                     "N": g["N"],
                     "regions with near-benign in crop": g[
                         "near_benign_regions_with_nuclei"
-                    ],
+                    ].astype(int),
                     "near-benign median logit crop": [
                         fmt(*r)
                         for r in g[
