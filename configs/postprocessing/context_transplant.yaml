@@ -1,0 +1,137 @@
+# @package _global_
+
+# POST HOC (postprocessing.context_transplant): a causal test of the context effect on small carcinoma
+# foci by counterfactual neighbourhoods ("context transplants"), and four observational checks
+# (O1-O4) from existing predictions. PANDA Radboud test. No training; existing checkpoints, labels
+# and inference code only. Foci, seeds, crops, thresholds and resamples are those of the
+# receptive-field run (postprocessing.receptive_field_radboud, MLflow 98f067f7, Appendix E.5).
+# Definitions fixed here before any result (see ct.run_description).
+#
+#   .venv/bin/python -m postprocessing.context_transplant \
+#       'stages=[prepare,units,build,predict,observe,analyze]'
+
+defaults:
+  - /postprocessing/receptive_field_radboud
+  - _self_
+
+stages: [prepare]
+
+ct:
+  out_dir: ${project_path}/evaluation/radboud_test/context_transplant
+  commit: 96860cec # crop growth, feature cache and the primary model (the evaluation runs' code)
+  shards_cpu: 12 # build / features / pieces processes
+  shards_gpu: 6 # inference processes on the one GPU
+  threads_per_shard: 1
+
+  crop_size: 4096
+  radii_um: [25, 50, 100, 200, 450]
+  knn_radii_um: [200, 450] # secondary model: these radii (and the unmodified crops)
+  donor_share: 0.9 # >= 90 % of the labelled nuclei within R + r_target of the donor core
+  donor_prefilter_share: 0.8 # candidates: share within 450 um >= this (exact rule checked per R)
+  donor_max_draws: 2000 # random candidates checked per target before falling back to the best
+  piece_seed_radius_um: 450
+  piece_seed_share: 0.9
+  piece_grow_sizes: [1024, 4096] # growth of the piece (cut after the m-th carcinoma nucleus)
+  d_min_factor: 0.8 # x median nearest-neighbour distance of the unmodified crop
+  spill_um: 50
+  benign_donor_class: 2 # geometry class: benign epithelium
+  share_radii_um: [200, 450] # carcinoma share among the other nuclei within r (all test nuclei)
+
+  # units: all small foci if the estimated total runtime is <= max_runtime_h, else a random sample
+  # stratified by slide (proportional allocation, largest remainders) of sample_size foci
+  max_runtime_h: 4.0
+  sample_size: 1500
+  use_sample: null # set after the pilot: true / false (the pilot's estimate is in pilot.json)
+  pilot_units: 0 # > 0: the first pilot_units units only, in <out_dir>/pilot (timing)
+  seeds:
+    sample: 20261211
+    pieces: 20261212
+    donors: 20261213
+    examples: 20261214
+  example_candidates: 30 # units whose T1 / T2 crops at 200 um keep every nucleus (examples figure)
+  example_radius_um: 200
+
+  # models: eval runs (seeds in order), commit, configuration source. Checkpoints: main from the
+  # receptive-field run's checkpoints_dir, self / knn from context_probes_extract prepare (context set)
+  models:
+    main:
+      label: proposed (shape, k-NN, RoVE)
+      eval_runs: [a5ee0cd9d08f4e3e92e5e55d71a1d9a7, 98fc505c09ed41348e5b5b200afd465c, 777fb4134250483bab02ba57ce484ea4]
+      commits: ["96860cec", "96860cec", "96860cec"]
+      radii: all
+    knn:
+      label: k-NN (no positions, H3)
+      eval_runs: [28cfe9796d924a3ca31a3922947aca05, be5e23d0adad4c0b8f1e77da8057a7ba, 8eef7874b48c4051aaa86b7b6be4c50f]
+      commits: ["96860cec", "96860cec", "a2f10781"]
+      radii: knn
+    self:
+      label: self-only (H3)
+      eval_runs: [24ef0778c482421ea1776caa0051bf35, 683bc01ddab944919dbc1f53317da338, eaa33dc4279f4c53a001a4754ef144d5]
+      commits: ["99510237", "96860cec", "96860cec"]
+      radii: all
+  context_models_dir: ${project_path}/evaluation/radboud_test/context_probes/models
+  # validation Youden thresholds: main = the receptive-field run's (rf.thresholds, logits);
+  # self / knn = per-seed thresholds logged by the groups run f666d5c2 (probabilities, -> logits)
+  groups_run: f666d5c2a59f4947ad43f2cfddaee407
+  self_check_tolerance: 1.0e-3
+
+  # observational checks
+  o_bins: [0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0] # [lo, hi); the last bin closed
+  o1_slide_share: {low: 0.05, high: 0.5} # carcinoma share of the slide: < low vs > high
+  o2_min_foci: 20
+  logit_clip: 16.0 # stored probabilities -> logits (as small_foci_radboud)
+  hist_bins: 6400 # histogram over [-clip, clip] for bootstrap medians of many nuclei (0.005 per bin)
+  homophily_results: ${project_path}/evaluation/radboud_test/homophily_groups/results
+  homophily_run: 090758eebfc14c999deea62480987209
+  homophily_commit: b02e5f55
+
+  # stated before any result (copied into the report ahead of the results)
+  predictions:
+    - >-
+      Context hypothesis: the content effect T1 - S1 > 0 and grows with R; T2 - S2 < 0 and grows in
+      magnitude with R. At R = 450 um, T2 brings tumour pieces near small-focus scores and T1 brings
+      small foci near tumour-piece scores.
+    - >-
+      Intrinsic hypothesis (grade, morphology, label noise of small foci): T1 - S1 ~ 0 and T2 - S2 ~ 0.
+      The residual gap at R = 450 um measures this part.
+    - >-
+      Pipeline check: the self-only model's logits of the focus / piece nuclei do not change under any
+      transplant (max |Δ logit| <= 1e-3).
+  # reproduction target: the unmodified N = 4,096 row of tab:app-receptive-crops (small foci)
+  rf_run: 98f067f79f1848fcbc8d6f884681baf3
+  rf_results: ${rf.results_dir}/crop_intervention.csv
+  style_dir: /home/jovyan/nuclei-graph-thesis/figures/scripts
+  log_mlflow: true
+  run_name: "Context transplants around small foci (POST HOC; Radboud test)"
+  run_description: >-
+    POST HOC analysis (not pre-registered; no training; existing checkpoints, labels and inference
+    code). Causal test of the context effect on small carcinoma foci of PANDA Radboud test by
+    counterfactual neighbourhoods. Foci as Appendix E.4/E.5 (50 um closing, >= 5 carcinoma nuclei,
+    small < 0.003 mm²). Per unit (a small focus F and a size-matched tumour piece P, grown with
+    the training crop growth from a random carcinoma seed with >= 90 % carcinoma among the
+    nuclei within 450 um on another test slide, cut after as many carcinoma nuclei as F has), the
+    nuclei within R of the target (R = 25, 50, 100, 200, 450 um) are replaced by translated donor
+    tissue from another slide (T1: F with carcinoma donor; S1: F with benign-epithelium donor of a
+    negative slide; T2: P with benign donor; S2: P with carcinoma donor), donor nuclei closer than
+    0.8 x the median nearest-neighbour distance to a target nucleus skipped; then a 4,096-nucleus
+    crop is grown as in training from the target nucleus nearest the target's centroid and
+    predicted. Effects are paired against the unmodified 4,096-nucleus crop of the same target.
+    Logits averaged over three seeds per nucleus; recall at the seed-mean validation Youden
+    threshold; 95 % intervals from the canonical stratified slide resamples (seed 20261108,
+    B = 2000), resampling the slides of the foci (T1, S1) or of the pieces (T2, S2). Models:
+    proposed (shape, k-NN, RoVE; primary), k-NN without positions (H3; R = 200, 450), self-only
+    (H3; pipeline check). Observational checks O1-O4 from the stored test predictions.
+
+# stored test predictions of the H3 k-NN model (O2, O3), read like existing_models.main / self
+existing_models:
+  knn:
+    label: k-NN (no positions, H3)
+    training_runs: [b825727e5eaf4677a95e0aec04582fb6, 5de0289b9ff8496d8974ed656c33b807, 650b1d8df3944e85a801755f3c79b4f2]
+    eval_runs: [28cfe9796d924a3ca31a3922947aca05, be5e23d0adad4c0b8f1e77da8057a7ba, 8eef7874b48c4051aaa86b7b6be4c50f]
+    eval_commits: ["96860cec", "96860cec", "a2f10781"]
+
+# Gleason pattern of each carcinoma nucleus (O2), as the groups analysis (run fa36b112's cache)
+gleason:
+  run: fa36b112e0724fc3a194d3ffdbd18985
+  cache_dir: ${project_path}/evaluation/radboud_test/gleason_concepts_cache/test
+  checks: ${project_path}/evaluation/radboud_test/logit_gap_concepts/cache/gleason_run/checks.json
