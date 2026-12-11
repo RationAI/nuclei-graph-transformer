@@ -2,7 +2,7 @@
 
 One panel per R: median density of the non-target nuclei (nuclei per mm² of ring area, 10 um
 rings) by distance from the nearest focus / piece nucleus, with the interquartile range over
-targets, for T1, S1, T2, S2 and the unmodified crops (small foci, tumour pieces) and the edges of
+targets, for T1, S1, T2, S2 and the unmodified crops (small foci, tumor pieces) and the edges of
 the large foci; vertical lines: R (outer seam) and the median d_min (inner seam).
 Styling: thesis_style.py from ``style_dir`` (as figures/scripts/groups_net.py).
 """
@@ -23,8 +23,8 @@ FOCUS, PIECE, GREY = "#3366aa", "#cc7722", "#777777"
 LINES = {
     "T1": (FOCUS, "-", "T1: small focus, carcinoma context"),
     "S1": (FOCUS, (0, (3, 1.5)), "S1: small focus, benign context (sham)"),
-    "T2": (PIECE, "-", "T2: tumour piece, benign context"),
-    "S2": (PIECE, (0, (3, 1.5)), "S2: tumour piece, carcinoma context (sham)"),
+    "T2": (PIECE, "-", "T2: tumor piece, benign context"),
+    "S2": (PIECE, (0, (3, 1.5)), "S2: tumor piece, carcinoma context (sham)"),
 }
 
 
@@ -103,7 +103,7 @@ def profile_figure(
             color=PIECE,
             ls=(0, (1, 1.2)),
             lw=0.8,
-            label="tumour pieces, unmodified",
+            label="tumor pieces, unmodified",
         ),
         Line2D(
             [],

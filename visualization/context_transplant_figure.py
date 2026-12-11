@@ -3,7 +3,7 @@
 
 main_figure: (a) median logit of the focus / piece nuclei, (b) recall, against the transplant
 radius R, for T1, S1, T2, S2, with 95 % slide-bootstrap bands; dashed: the unmodified small foci
-and tumour pieces; dotted (a): the validation threshold (mean over seeds).
+and tumor pieces; dotted (a): the validation threshold (mean over seeds).
 examples_figure: one T1 crop and one T2 crop at R = 200 um, nuclei as contours coloured by the
 predicted probability (proposed model, seed mean), focus / piece nuclei outlined. No slide ids, no
 coordinates (positions relative to the target's centroid, axes hidden, scale bar).
@@ -29,11 +29,11 @@ FOCUS, PIECE = "#3366aa", "#cc7722"
 LINES = {
     "T1": ("F", FOCUS, "-", "o", "T1: small focus, carcinoma context"),
     "S1": ("F", FOCUS, (0, (3, 1.5)), "o", "S1: small focus, benign context (sham)"),
-    "T2": ("P", PIECE, "-", "s", "T2: tumour piece, benign context"),
-    "S2": ("P", PIECE, (0, (3, 1.5)), "s", "S2: tumour piece, carcinoma context (sham)"),
+    "T2": ("P", PIECE, "-", "s", "T2: tumor piece, benign context"),
+    "S2": ("P", PIECE, (0, (3, 1.5)), "s", "S2: tumor piece, carcinoma context (sham)"),
 }
 MODEL_COLORS = {"self": "#999999", "knn": "#3366aa", "main": "#cc7722"}
-MODEL_LABELS = {"self": "self-only", "knn": "k-NN", "main": "proposed (k-NN + RoVE)"}
+MODEL_LABELS = {"self": "self-only", "knn": "k-NN (no positions)", "main": "proposed (k-NN + RoVE)"}
 
 
 def _style(style_dir: str):
@@ -62,9 +62,11 @@ def main_figure(style_dir: str, scores: pd.DataFrame, threshold: float, out: Pat
                             alpha=0.12 if ls == "-" else 0.07, lw=0)
             ax.plot(x, scale * d[what], color=c, ls=ls, lw=1.1, marker=mk, ms=3.2,
                     mfc=c if ls == "-" else "white", mec=c, mew=0.8)
-        for tgt_name, c in (("small focus", FOCUS), ("tumour piece", PIECE)):
+        # the logged tables label the pieces "tumour piece"; the unmodified-pieces line is drawn
+        # above the curves (it lies on S2 at large R)
+        for tgt_name, c, z in (("small focus", FOCUS, 0.5), ("tumour piece", PIECE, 3.0)):
             b = s[(s["condition"] == "none") & (s["target"] == tgt_name)].iloc[0]
-            ax.axhline(scale * b[what], color=c, lw=0.7, ls=(0, (5, 2.5)), zorder=0.5)
+            ax.axhline(scale * b[what], color=c, lw=0.7, ls=(0, (5, 2.5)), zorder=z)
         if what == "median_logit":
             ax.axhline(threshold, color=ts.MUTED, lw=0.7, ls=(0, (1, 1.5)), zorder=0.5)
         ax.set_xscale("log")
@@ -84,7 +86,7 @@ def main_figure(style_dir: str, scores: pd.DataFrame, threshold: float, out: Pat
     ]
     handles += [
         Line2D([], [], color=FOCUS, lw=0.7, ls=(0, (5, 2.5)), label="small foci, unmodified"),
-        Line2D([], [], color=PIECE, lw=0.7, ls=(0, (5, 2.5)), label="tumour pieces, unmodified"),
+        Line2D([], [], color=PIECE, lw=0.7, ls=(0, (5, 2.5)), label="tumor pieces, unmodified"),
         Line2D([], [], color=ts.MUTED, lw=0.7, ls=(0, (1, 1.5)), label="validation threshold"),
     ]
     fig.legend(handles=handles, loc="outside lower center", ncol=3, handlelength=2.2,
@@ -163,7 +165,7 @@ def examples_figure(config, examples: dict, threshold: float, out: Path) -> None
         ax.text(window - 70, window - 22, r"100 $\mu$m", ha="center", va="bottom", fontsize=6.5)
         title = {
             "T1": rf"(a) T1: small focus, carcinoma context within {R:g} $\mu$m",
-            "T2": rf"(b) T2: tumour piece, benign context within {R:g} $\mu$m",
+            "T2": rf"(b) T2: tumor piece, benign context within {R:g} $\mu$m",
         }[cond]
         ax.set_title(title, fontsize=7, loc="left")
         t_prob = 1 / (1 + np.exp(-threshold))
@@ -205,10 +207,10 @@ def o3_figure(style_dir: str, o3: pd.DataFrame, out: Path, labels: list[str]) ->
         ax2.yaxis.grid(True)
         ax2.set_axisbelow(True)
         if j == 0:
-            ax2.set_ylabel("k-NN $-$ self-only")
+            ax2.set_ylabel("k-NN (no positions)\n$-$ self-only")
         ax2.set_xticks(x)
         ax2.set_xticklabels(centres, rotation=0)
-        ax2.set_xlabel(r"carcinoma share within 200 $\mu$m (bin centre)")
+        ax2.set_xlabel(r"carcinoma share within 200 $\mu$m (bin center)")
     ts.panel_label(axs[0, 0], "a")
     ts.panel_label(axs[0, 1], "b")
     axs[0, 0].legend(loc="upper left", handlelength=1.6)

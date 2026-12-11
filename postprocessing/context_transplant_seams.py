@@ -48,6 +48,9 @@ CODE = (
     "postprocessing/context_transplant_seams_report.py",
     "postprocessing/context_transplant_seams_sham.py",
     "postprocessing/context_transplant_seams_extra.py",
+    "postprocessing/context_transplant_seams_coverage.py",
+    "postprocessing/context_transplant_thesis_numbers.py",
+    "postprocessing/context_transplant_redraw.py",
     "visualization/context_transplant_seams_figure.py",
     *ct_mod.CODE,
 )
@@ -512,6 +515,12 @@ STAGES = {
     "stromal": lambda c: __import__(
         "postprocessing.context_transplant_seams_extra", fromlist=["x"]
     ).stage_stromal(c),
+    "coverage": lambda c: __import__(
+        "postprocessing.context_transplant_seams_coverage", fromlist=["x"]
+    ).stage_coverage(c),
+    "figures": lambda c: __import__(
+        "postprocessing.context_transplant_redraw", fromlist=["x"]
+    ).stage_figures(c),
     "analyze": stage_analyze,
 }
 

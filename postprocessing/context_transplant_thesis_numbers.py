@@ -14,6 +14,21 @@ import pandas as pd
 
 
 RADII = (25.0, 50.0, 100.0, 200.0, 450.0)
+
+
+def FIGURES(main_run: str, seams_run: str) -> list[tuple[str, str, str, str]]:  # noqa: N802
+    return [
+        ("transplant curves (main text)", main_run, "context_transplant",
+         "figures/res_transplant.pdf"),
+        ("score by local carcinoma share, O3 (main text or appendix)", main_run,
+         "context_transplant_o3", "figures/res_transplant_local_share.pdf"),
+        ("example crops (appendix)", main_run, "context_transplant_examples",
+         "figures/res_transplant_examples.pdf"),
+        ("radial density profiles (appendix)", seams_run, "context_transplant_seams_density",
+         "not uploaded"),
+        ("pooled dose-response (appendix)", seams_run, "context_transplant_dose_response",
+         "not uploaded"),
+    ]
 TARGET = {"F": "small focus", "P": "tumour piece"}
 
 
@@ -264,10 +279,19 @@ def build(main: Path, seams: Path, main_run: str, seams_run: str) -> str:
         "",
         "## (g) Figures as logged",
         "",
-        f"- Main transplant figure: run {main_run}, `results/context_transplant.pdf` (and .png).",
         (
-            f"- Density-profile figure (appendix): run {seams_run}, "
-            "`results/context_transplant_seams_density.pdf` (and .png)."
+            "Redrawn on 2026-12-11 from the logged tables (American spelling, k-NN labelled "
+            "\"k-NN (no positions)\", the unmodified-pieces line drawn above S2); same numbers."
+        ),
+        "",
+        md(
+            pd.DataFrame(
+                [
+                    {"figure": f, "MLflow run": run, "logged file": f"results/{name}.pdf (and .png)",
+                     "Overleaf": ov}
+                    for f, run, name, ov in FIGURES(main_run, seams_run)
+                ]
+            )
         ),
         "",
         "## (h) Concept readout on the transplants",
@@ -279,4 +303,82 @@ def build(main: Path, seams: Path, main_run: str, seams_run: str) -> str:
         ),
         "",
     ]
-    return "\n".join(L)
+    if (seams / "coverage.csv").exists():
+        L += coverage_section(seams)
+    # the logged tables label the pieces "tumour piece"; American spelling in the text
+    return "\n".join(L).replace("tumour", "tumor")
+
+
+def coverage_section(seams: Path) -> list[str]:
+    cov = pd.read_csv(seams / "coverage.csv")
+    tab = pd.read_csv(seams / "coverage_well_covered_contrasts.csv")
+    chk = json.loads((seams / "coverage_checks.json").read_text())
+
+    def q(r, k: str, scale: float = 100.0, fmt: str = ".1f") -> str:
+        return (
+            f"{scale * r[f'{k}_median']:{fmt}} [{scale * r[f'{k}_q25']:{fmt}}, "
+            f"{scale * r[f'{k}_q75']:{fmt}}]"
+        )
+
+    rows = [
+        {
+            "donor": r["donor"],
+            "condition": r["condition"],
+            "R (µm)": f"{r['R_um']:g}",
+            "units": int(r["units"]),
+            "tissue before (%)": q(r, "tissue_before"),
+            "tissue after (%)": q(r, "tissue_after"),
+            "after / before": q(r, "ratio", 1.0, ".3f"),
+            "ratio < 0.8 (% units)": f"{100 * r['share_ratio_below_0.8']:.1f}",
+            "ratio > 1.25 (% units)": f"{100 * r['share_ratio_above_1.25']:.1f}",
+            "ratio in [0.8, 1.25] (% units)": f"{100 * r['share_ratio_in_0.8_1.25']:.1f}",
+        }
+        for _, r in cov.iterrows()
+    ]
+    crow = []
+    for _, r in tab.iterrows():
+        paired = r["kind"] == "paired"
+        lk, rk = ("dmedian_logit", "drecall") if paired else ("median_logit_diff", "recall_diff")
+        crow.append(
+            {
+                "contrast": r["contrast"].replace(" - ", " − "),
+                "R (µm)": f"{r['R_um']:g}",
+                "units": r["subset"],
+                "n units (% of all)": f"{int(r['units']):,} ({100 * r['share_of_units']:.1f})",
+                "slides A / B": f"{int(r['slides_A'])} / {int(r['slides_B'])}",
+                "median logit": ("Δ (paired) " if paired else "difference ") + ci(r, lk),
+                "recall (pp)": ("Δ " if paired else "difference ") + ci(r, rk, "+.1f", 100),
+            }
+        )
+    return [
+        "## (i) Coverage of the replaced zone",
+        "",
+        (
+            "POST HOC (definition received 2026-12-11). Zone: the replaced zone of the build (points "
+            "within R of the nearest focus / piece nucleus). Tissue area: the part of the zone within "
+            f"{chk['tissue_um']:g} µm of any nucleus, as a share of the zone's area; before = every "
+            "nucleus of the host slide; after = the nuclei of the modified slide (the target nuclei, "
+            "the host nuclei kept beyond R and the inserted donor nuclei). Whole slides, not the "
+            "4,096-nucleus crops; removed and inserted counts equal the builds' "
+            f"({'yes' if chk['n_removed_equal_build'] and chk['n_inserted_equal_build'] else 'NO'}). "
+            "Median [IQR] over units. Epithelial donor = the transplant run; stromal donor = item 5 "
+            "(S1, T2 at 200 and 450 µm)."
+        ),
+        "",
+        md(pd.DataFrame(rows)),
+        "",
+        (
+            "Well-covered units: after / before in [0.8, 1.25] in both conditions of the contrast "
+            "(per R). Proposed model, seed-mean logits, mean threshold; intervals: slide resamples as "
+            "above. Paired contrasts: Δ median logit (median over units of the unit's median paired "
+            "Δ) and Δ recall vs the unmodified crops, A − B. Matched-context gaps (piece − focus in "
+            "the same donor context): difference of the median logits and of the recalls of the "
+            "piece and focus nuclei. \"all units\" rows: the same computation on every unit (the "
+            "paired ones equal the logged content effects; "
+            f"max |difference| {chk['all_units_reproduce_content_effects_max_abs']:.1e}). The "
+            "stromal T2 − S2 uses the transplant run's S2."
+        ),
+        "",
+        md(pd.DataFrame(crow)),
+        "",
+    ]
