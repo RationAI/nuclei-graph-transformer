@@ -13,6 +13,8 @@ growth, roles and dose) with three options:
 - ``identity``: the donor is the host itself, untranslated: the nuclei removed within R are
   reinserted through the insertion step (within R of the nearest target nucleus, not closer than
   d_min); the target's own nuclei are not donor nuclei (the host's context only);
+- ``hull``: hull rule (host nuclei inside the targets' convex hull kept, the hull excluded
+  from the zone, donor nuclei inside the hull dilated by d_min dropped);
 - ``conditions``: the donor conditions built (default: every condition of the donor table).
 
 Crop ids are only unique within one build (the analysis keys crops by unit, target, condition, R).
@@ -44,7 +46,8 @@ def run_build_variant(job: dict, slides, shard: int) -> None:
     from tqdm import tqdm
 
     geo = Geometry(job, slides)
-    a = arrays(job, ("xy", "y", "starts"))
+    a = arrays(job, ("xy", "y", "starts", "cls"))
+    hull_rule = bool(job.get("hull", False))
     starts = np.asarray(a["starts"])
     targets = pd.read_parquet(job["targets"])
     targets = targets[targets["unit"] % job["n_shards"] == shard]
@@ -93,6 +96,12 @@ def run_build_variant(job: dict, slides, shard: int) -> None:
         is_t = np.zeros(hi - lo, bool)
         is_t[members] = True
         tree_t = cKDTree(xy_h[members])
+        if hull_rule:
+            import shapely
+
+            hull = shapely.MultiPoint(xy_h[members]).convex_hull
+            # host nuclei inside the hull stay (part of the focus; not scored as targets)
+            in_hull = shapely.contains_xy(hull, xy_h[:, 0], xy_h[:, 1]) & ~is_t
         centre = xy_h[members].mean(0)
         d_h, _ = tree_t.query(xy_h, distance_upper_bound=r_max * 1.01 + 1)
         unmod = geo.crop(xy_h, seed, size)
@@ -143,6 +152,7 @@ def run_build_variant(job: dict, slides, shard: int) -> None:
             dlo, dhi = int(starts[sd]), int(starts[sd + 1])
             xy_d = np.asarray(a["xy"][dlo:dhi])
             y_d = np.asarray(a["y"][dlo:dhi])
+            c_d = np.asarray(a["cls"][dlo:dhi])
             xy_d2 = xy_d + offset
             d_d, _ = tree_t.query(xy_d2, distance_upper_bound=r_max * 1.01 + 1)
             own = (
@@ -150,8 +160,15 @@ def run_build_variant(job: dict, slides, shard: int) -> None:
             )  # the host's context only
             for r_i, R in enumerate(radii):
                 remove = (~is_t) & (d_h <= R)
+                drop = np.zeros(dhi - dlo, bool)
+                if hull_rule:
+                    remove &= ~in_hull  # the hull is not part of the replaced zone
+                    dil = hull.buffer(
+                        d_min
+                    )  # donor nuclei inside the dilated hull dropped
+                    drop = shapely.contains_xy(dil, xy_d2[:, 0], xy_d2[:, 1])
                 keep = np.flatnonzero(~remove)
-                ins = np.flatnonzero((d_d <= R) & (d_d >= d_min) & ~own)
+                ins = np.flatnonzero((d_d <= R) & (d_d >= d_min) & ~own & ~drop)
                 match = {}
                 if job.get("density_match"):
                     # thinning: a donor denser than the removed host context is thinned at random
@@ -208,6 +225,16 @@ def run_build_variant(job: dict, slides, shard: int) -> None:
                         "n_inserted": len(ins),
                         "n_inserted_carcinoma": int((y_d[ins] == 1).sum()),
                         "n_inserted_in_crop": int((src[crop] == DONOR).sum()),
+                        "n_inserted_labelled": int((c_d[ins] >= 1).sum()),
+                        "n_inserted_stroma": int((c_d[ins] == 1).sum()),
+                        **(
+                            {
+                                "n_host_in_hull": int(in_hull.sum()),
+                                "n_donor_dropped_hull": int((drop & (d_d <= R)).sum()),
+                            }
+                            if hull_rule
+                            else {}
+                        ),
                         **match,
                     },
                     gid[crop],

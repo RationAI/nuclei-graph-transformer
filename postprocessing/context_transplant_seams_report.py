@@ -632,6 +632,9 @@ def analyze(config: DictConfig) -> None:
     }
     checks = json.loads(json.dumps(checks, default=str))
     (res / "checks.json").write_text(json.dumps(checks, indent=1))
+    from postprocessing.context_transplant_seams_extra import report_parts
+
+    extra = report_parts(config, W, th, res, clear)
     report = write_report(
         config,
         checks,
@@ -645,6 +648,7 @@ def analyze(config: DictConfig) -> None:
         density,
         density_units,
         choice,
+        extra,
     )
     (res / "report.md").write_text(report)
     print(report)
@@ -673,6 +677,7 @@ def write_report(
     density,
     density_units,
     choice,
+    extra,
 ) -> str:
     sc = config.seams
     tr = sc.transplant_run or "(the context-transplant run)"
@@ -740,15 +745,7 @@ def write_report(
             "pre-specified 0.5, 0.8, 1.2 x median NN; the values were calibrated on the geometry of "
             "item 1 (native inner gaps), not on outcomes."
         ),
-        (
-            "- **Item 4, hull rule: skipped.** No definition of the hull rule was received; not "
-            "substituted."
-        ),
-        "- **Item 5, compartments: skipped.** No definition was received; not substituted.",
-        (
-            "- **Item 6, Gleason split: skipped.** No definition was received (what is split by Gleason "
-            "pattern, and how); not substituted."
-        ),
+        *extra["verdicts"],
     ]
     if density is not None:
         dv = density.iloc[0]
@@ -896,6 +893,7 @@ def write_report(
             ),
             "",
         ]
+    L += extra["sections"]
     L += [
         "## Item 1. Seam geometry (no inference)",
         "",

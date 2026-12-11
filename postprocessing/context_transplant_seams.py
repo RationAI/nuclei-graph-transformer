@@ -47,6 +47,7 @@ CODE = (
     "configs/postprocessing/context_transplant_seams.yaml",
     "postprocessing/context_transplant_seams_report.py",
     "postprocessing/context_transplant_seams_sham.py",
+    "postprocessing/context_transplant_seams_extra.py",
     "visualization/context_transplant_seams_figure.py",
     *ct_mod.CODE,
 )
@@ -299,7 +300,10 @@ def run_variant(
             "groups": [
                 {
                     "name": "main",
-                    "radii_um": [0.0, float(config.seams.radius_um)],
+                    "radii_um": [
+                        0.0,
+                        *extra.get("radii_um", [float(config.seams.radius_um)]),
+                    ],
                     "runs": [
                         {"checkpoint": r.checkpoint, "config": r.config, "name": r.name}
                         for r in main.itertuples()
@@ -496,6 +500,18 @@ STAGES = {
     "identity": stage_identity,
     "clearance": stage_clearance,
     "density": stage_density,
+    "gleason": lambda c: __import__(
+        "postprocessing.context_transplant_seams_extra", fromlist=["x"]
+    ).stage_gleason(c),
+    "hull_geometry": lambda c: __import__(
+        "postprocessing.context_transplant_seams_extra", fromlist=["x"]
+    ).stage_hull_geometry(c),
+    "hull": lambda c: __import__(
+        "postprocessing.context_transplant_seams_extra", fromlist=["x"]
+    ).stage_hull(c),
+    "stromal": lambda c: __import__(
+        "postprocessing.context_transplant_seams_extra", fromlist=["x"]
+    ).stage_stromal(c),
     "analyze": stage_analyze,
 }
 
