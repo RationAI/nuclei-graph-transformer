@@ -70,7 +70,12 @@ class Geometry:
         self.ds.full_slide = False  # crops: get_crop_indices grows a component
 
     def crop(self, xy, seed: int, size: int):
-        return self.ds.get_crop_indices(xy, [int(seed)], int(size))
+        """get_crop_indices on float32 centroids, the dtype of PredictionDataset.get_centroids."""
+        import numpy as np
+
+        return self.ds.get_crop_indices(
+            np.asarray(xy, np.float32), [int(seed)], int(size)
+        )
 
 
 def arrays(job: dict, names=("key", "xy", "feat", "y", "starts")) -> dict:
@@ -368,7 +373,8 @@ def run_predict(job: dict, slides, shard: int) -> None:
             sl = slice(int(c.start), int(c.start) + int(c.length))
             gid, src, role = mem["gid"][sl], mem["src"][sl], mem["role"][sl]
             offset = np.array([c.offset_x, c.offset_y])
-            xy = np.asarray(a["xy"][gid]) + src[:, None] * offset
+            # float32 as PredictionDataset.get_centroids (the host rows are exactly its values)
+            xy = (np.asarray(a["xy"][gid]) + src[:, None] * offset).astype(np.float32)
             feat = np.asarray(a["feat"][gid])
             s = {"centroids": xy, "features": feat}
             keep = role > 0
