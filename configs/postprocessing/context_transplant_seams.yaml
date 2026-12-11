@@ -20,6 +20,10 @@ seams:
   workers: 12
   radius_um: 200 # identity check and clearance sensitivity
   d_min_factors: [0.5, 0.8, 1.2]
+  # POST HOC deviation (decided after item 1): fixed clearances calibrated on the native inner
+  # gaps of item 1 (16.0 um foci, 13.3 um pieces), not on outcomes; replace d_min_factors.
+  clearances_um: [7, 10, 13, 16]
+  match_seed: 20261215 # density matching (thinning)
   identity_tolerance: 1.0e-4
   figure_radii_um: [50, 200, 450]
   transplant_run: null # MLflow run of the transplant analysis (filled in when it is logged)

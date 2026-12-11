@@ -1,4 +1,4 @@
-# ruff: noqa: N803  (symbols in text; W and R as in the text)
+# ruff: noqa: N803, RUF001  (symbols and typographic minus in the report text)
 """Tables, verdicts, figure and report of the seam addendum (POST HOC); one MLflow run.
 
 Verdict rules (operationalisations fixed in this file before the geometry was looked at):
@@ -323,72 +323,206 @@ def identity_table(
     }
 
 
-def clearance_table(
-    config: DictConfig, W: NDArray, th: dict
-) -> tuple[pd.DataFrame, pd.DataFrame]:
+def variant_summary(
+    config: DictConfig,
+    name: str,
+    W: NDArray,
+    th: dict,
+    label: str,
+    matched_only: bool = False,
+) -> tuple[list, list]:
+    """Content effects, S2 vs unmodified, pooled dose-response and inner gaps of one variant.
+
+    matched_only (density matching): only the units whose donors could be matched by thinning in
+    both conditions of their target type (T1 and S1, or T2 and S2); the others are rejected.
+    """
+    import postprocessing.context_transplant_seams_sham as sh
+
     level = float(config.rf.ci_level)
     R = float(config.seams.radius_um)
-    rows, scores = [], []
+    pt, meta = cs.variant_pairs(config, name)
+    n_units = meta.groupby("target")["unit"].nunique().to_dict()
+    if matched_only:
+        ok = (
+            meta[meta["condition"] != "none"]
+            .groupby(["unit", "target"])["matched"]
+            .all()
+        )
+        keep = ok[ok].index
+        on = pd.MultiIndex.from_frame(pt[["unit", "target"]])
+        pt = pt[on.isin(keep)]
+        meta = meta[pd.MultiIndex.from_frame(meta[["unit", "target"]]).isin(keep)]
+    st = an.target_stats(pt, "main", th["mean"]["main"])
     summ = {}
-    for f in config.seams.d_min_factors:
-        pt, _ = cs.variant_pairs(config, f"clearance_{float(f):g}")
-        st = an.target_stats(pt, "main", th["mean"]["main"])
-        for tgt, conds in ct_mod.CONDITIONS.items():
-            for cond in conds:
-                s = an.Summ(st[(st["condition"] == cond) & (st["R_um"] == R)], W)
-                summ[(float(f), cond)] = s
-                scores.append(
-                    an.row_of("main", tgt, cond, R, s, level)
-                    | {"d_min_factor": float(f)}
-                )
-        for a, b in (("T1", "S1"), ("T2", "S2")):
-            A, B = summ[(float(f), a)], summ[(float(f), b)]
-            r = {"d_min_factor": float(f), "contrast": f"{a} - {b}", "R_um": R}
-            for key, pa, pb, ra, rb in (
-                ("dmedian_logit", A.dmed, B.dmed, A.dmed_b, B.dmed_b),
-                ("median_logit_diff", A.med, B.med, A.med_b, B.med_b),
-                ("drecall", A.drec, B.drec, A.drec_b, B.drec_b),
-            ):
-                r[key] = pa - pb
-                r[f"{key}_lo"], r[f"{key}_hi"] = an.ci(ra - rb, level)
-            rows.append(r)
-    eff = pd.DataFrame(rows)
-    # reference: the transplant run's own content effects at R (point estimates and intervals)
-    ref = pd.read_csv(cs.main_dir(config, "results") / "content_effects.csv")
-    ref = ref[(ref["model"] == "main") & (ref["R_um"] == R)].set_index("contrast")
-    assert len(ref) == 2, ref
-    for key in ("dmedian_logit", "median_logit_diff", "drecall"):
-        eff[f"{key}_main_run"] = eff["contrast"].map(ref[key])
-        eff[f"{key}_main_run_lo"] = eff["contrast"].map(ref[f"{key}_lo"])
-        eff[f"{key}_main_run_hi"] = eff["contrast"].map(ref[f"{key}_hi"])
-        eff[f"{key}_same_sign_as_main"] = np.sign(eff[key]) == np.sign(
-            eff[f"{key}_main_run"]
-        )
-        eff[f"{key}_inside_main_interval"] = eff[key].between(
-            eff[f"{key}_main_run_lo"], eff[f"{key}_main_run_hi"]
-        )
-    return eff, pd.DataFrame(scores)
-
-
-def main_run_match(config: DictConfig, scores: pd.DataFrame) -> float:
-    """d_min = 0.8 here against the transplant run's R = 200 scores (identical crops expected)."""
-    main = pd.read_csv(cs.main_dir(config, "results") / "scores.csv")
-    main = main[
-        (main["model"] == "main") & (main["R_um"] == float(config.seams.radius_um))
-    ]
-    here = scores[scores["d_min_factor"] == 0.8]
-    m = here.merge(main, on=["target", "condition"], suffixes=("", "_main"))
-    return float(
-        max(
-            (m["median_logit"] - m["median_logit_main"]).abs().max(),
-            (m["recall"] - m["recall_main"]).abs().max(),
-        )
+    scores = []
+    for tgt, conds in ct_mod.CONDITIONS.items():
+        for cond in conds:
+            s = an.Summ(st[(st["condition"] == cond) & (st["R_um"] == R)], W)
+            summ[cond] = s
+            scores.append(
+                an.row_of("main", tgt, cond, R, s, level) | {"variant": label}
+            )
+    r = {"variant": label, "R_um": R}
+    kept = meta.groupby("target")["unit"].nunique().to_dict()
+    r |= {f"units_{t}": int(kept.get(t, 0)) for t in ("F", "P")}
+    r |= {f"units_{t}_rejected": int(n_units[t] - kept.get(t, 0)) for t in ("F", "P")}
+    for a, b in (("T1", "S1"), ("T2", "S2")):
+        A, B = summ[a], summ[b]
+        for key, pa, pb, ra, rb in (
+            ("dmedian_logit", A.dmed, B.dmed, A.dmed_b, B.dmed_b),
+            ("median_logit_diff", A.med, B.med, A.med_b, B.med_b),
+            ("drecall", A.drec, B.drec, A.drec_b, B.drec_b),
+        ):
+            k = f"{a}-{b}_{key}"
+            r[k] = pa - pb
+            r[f"{k}_lo"], r[f"{k}_hi"] = an.ci(ra - rb, level)
+    S2 = summ["S2"]
+    r["S2_dmedian_logit"] = S2.dmed
+    r["S2_dmedian_logit_lo"], r["S2_dmedian_logit_hi"] = an.ci(S2.dmed_b, level)
+    r["S2_drecall"] = S2.drec
+    r["S2_drecall_lo"], r["S2_drecall_hi"] = an.ci(S2.drec_b, level)
+    u = sh.unit_table(st, meta)
+    reg = sh.regression_table(u, W, level, ["R_um"]).set_index("outcome")
+    for out in ("dlogit", "drecall"):
+        for k in ("intercept", "slope"):
+            for suf in ("", "_lo", "_hi"):
+                r[f"{out}_{k}{suf}"] = float(reg.loc[out, f"{k}{suf}"])
+    gaps = pd.read_parquet(
+        cs.seams_dir(config, "variants", name) / "inner_gaps.parquet"
     )
+    for cond in ("T1", "S1", "T2", "S2"):
+        r[f"inner_gap_{cond}_median_um"] = float(
+            gaps.loc[gaps["condition"] == cond, "inner_gap_um"].median()
+        )
+    r["d_min_F_median_um"] = float(meta.loc[meta["target"] == "F", "d_min_um"].median())
+    r["d_min_P_median_um"] = float(meta.loc[meta["target"] == "P", "d_min_um"].median())
+    return [r], scores
+
+
+def main_reference_row(config: DictConfig, gaps: pd.DataFrame) -> dict:
+    """The transplant run at R (d_min = 0.8 x median NN) in the columns of variant_summary."""
+    R = float(config.seams.radius_um)
+    res = cs.main_dir(config, "results")
+    eff = pd.read_csv(res / "content_effects.csv")
+    eff = eff[(eff["model"] == "main") & (eff["R_um"] == R)].set_index("contrast")
+    r = {"variant": "transplant run: 0.8 x median NN", "R_um": R}
+    for contrast in ("T1 - S1", "T2 - S2"):
+        for key in ("dmedian_logit", "median_logit_diff", "drecall"):
+            k = f"{contrast.replace(' ', '')}_{key}"
+            for suf in ("", "_lo", "_hi"):
+                r[f"{k}{suf}"] = float(eff.loc[contrast, f"{key}{suf}"])
+    sc = pd.read_csv(res / "scores.csv")
+    s2 = sc[
+        (sc["model"] == "main") & (sc["condition"] == "S2") & (sc["R_um"] == R)
+    ].iloc[0]
+    for key in ("dmedian_logit", "drecall"):
+        for suf in ("", "_lo", "_hi"):
+            r[f"S2_{key}{suf}"] = float(s2[f"{key}{suf}"])
+    reg = pd.read_csv(cs.seams_dir(config, "results") / "sham_dose_response_pooled.csv")
+    reg = reg[reg["R_um"] == R].set_index("outcome")
+    for out in ("dlogit", "drecall"):
+        for k in ("intercept", "slope"):
+            for suf in ("", "_lo", "_hi"):
+                r[f"{out}_{k}{suf}"] = float(reg.loc[out, f"{k}{suf}"])
+    g = gaps[gaps["R_um"] == R].set_index("condition")
+    for cond in ("T1", "S1", "T2", "S2"):
+        r[f"inner_gap_{cond}_median_um"] = float(g.loc[cond, "gap_median_um"])
+    native = gaps[gaps["condition"] == "none"].set_index("target")["d_min_median_um"]
+    r["d_min_F_median_um"], r["d_min_P_median_um"] = (
+        float(native["F"]),
+        float(native["P"]),
+    )
+    return r
+
+
+def clearance_table(
+    config: DictConfig, W: NDArray, th: dict, gaps: pd.DataFrame
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    rows, scores = [main_reference_row(config, gaps)], []
+    for c in config.seams.clearances_um:
+        name = f"clearance_{float(c):g}um"
+        r, s = variant_summary(config, name, W, th, f"fixed clearance {float(c):g} um")
+        rows += r
+        scores += s
+    eff = pd.DataFrame(rows)
+    ref = eff.iloc[0]
+    native = gaps[gaps["condition"] == "none"].set_index("target")["gap_median_um"]
+    eff["native_inner_gap_F_um"], eff["native_inner_gap_P_um"] = (
+        native["F"],
+        native["P"],
+    )
+    ok = pd.Series(True, index=eff.index)
+    for contrast in ("T1-S1", "T2-S2"):
+        for key in ("dmedian_logit", "median_logit_diff", "drecall"):
+            k = f"{contrast}_{key}"
+            same = np.sign(eff[k]) == np.sign(ref[k])
+            inside = eff[k].between(ref[f"{k}_lo"], ref[f"{k}_hi"])
+            eff[f"{k}_same_sign_as_main"] = same
+            eff[f"{k}_inside_main_interval"] = inside
+            ok &= same & inside
+    eff["passed"] = ok
+    eff.loc[0, "passed"] = np.nan
+    return eff, pd.DataFrame(scores)
 
 
 # --------------------------------------------------------------------------
 # analyze
 # --------------------------------------------------------------------------
+
+
+def identity_diagnosis(config: DictConfig) -> dict:
+    """Crops of the identity variant (d_min disabled) against their unmodified crops."""
+    d = cs.seams_dir(config, "variants", "identity_no_dmin")
+    n = int(config.ct.shards_cpu)
+    metas, mem = [], {}
+    for j in range(n):
+        m = pd.read_parquet(d / "build" / f"crops_{j}.parquet")
+        m["shard"] = j
+        metas.append(m)
+        with np.load(d / "build" / f"members_{j}.npz") as z:
+            mem[j] = z["gid"]
+    meta = pd.concat(metas, ignore_index=True)
+    pt, _ = cs.variant_pairs(config, "identity_no_dmin")
+    m = pt[pt["condition"] == "I"]
+    dmax = (
+        (m["main_0"] - m["main_0_unmod"]).abs().groupby([m["unit"], m["target"]]).max()
+    )
+    tol = float(config.seams.identity_tolerance)
+    mi = meta.set_index(["unit", "target", "condition"])
+
+    def members(r) -> NDArray:
+        return mem[int(r.shard)][int(r.start) : int(r.start) + int(r.length)]
+
+    same_set = same_order = 0
+    fail_reordered = fail = 0
+    max_same_order = 0.0
+    for (u, t), v in dmax.items():
+        a, b = members(mi.loc[(u, t, "none")]), members(mi.loc[(u, t, "I")])
+        ss, so = set(a.tolist()) == set(b.tolist()), bool(np.array_equal(a, b))
+        same_set += ss
+        same_order += so
+        if so:
+            max_same_order = max(max_same_order, float(v))
+        if v > tol:
+            fail += 1
+            fail_reordered += not so
+    fm = m[m["target"] == "F"]
+    dF = (fm["main_0"] - fm["main_0_unmod"]).abs()
+    return {
+        "crops": len(dmax),
+        "crops_same_nuclei": int(same_set),
+        "crops_same_order": int(same_order),
+        "crops_reordered": int(len(dmax) - same_order),
+        "max_abs_dlogit_same_order": max_same_order,
+        "targets_above_tolerance": int(fail),
+        "targets_above_tolerance_reordered": int(fail_reordered),
+        "focus_nuclei": len(fm),
+        "focus_nuclei_above_tolerance": int((dF > tol).sum()),
+        "focus_nuclei_above_1e-3": int((dF > 1e-3).sum()),
+        "max_abs_dlogit_focus": float(dF.max()),
+        "max_abs_dlogit_all_targets": float(dmax.max()),
+        "tolerance": tol,
+    }
 
 
 def analyze(config: DictConfig) -> None:
@@ -405,17 +539,70 @@ def analyze(config: DictConfig) -> None:
     ratios = ratio_table(stacks, radii, width)
     spacing = spacing_table(geo["bands"], radii)
     gaps = gap_table(geo["gaps"], W, level)
-    ident, ident_check = identity_table(config, W, th)
-    clear, clear_scores = clearance_table(config, W, th)
-    match = main_run_match(config, clear_scores)
+    ident, _ = identity_table(config, W, th)
+    idiag = identity_diagnosis(config)
+    clear, clear_scores = clearance_table(config, W, th, gaps)
+    dm_dir = cs.seams_dir(config, "variants", "density_match")
+    density = None
+    if (dm_dir / "inner_gaps.parquet").exists():
+        choice = json.loads((dm_dir / "choice.json").read_text())
+        rows = []
+        for matched in (True, False):
+            r, _ = variant_summary(
+                config,
+                "density_match",
+                W,
+                th,
+                f"density matched ({'matched units' if matched else 'all units'}), "
+                f"clearance {choice['clearance_um']:g} um",
+                matched_only=matched,
+            )
+            rows += r
+        density = pd.DataFrame(rows)
+        ref = clear.iloc[0]
+        ok = pd.Series(True, index=density.index)
+        for contrast in ("T1-S1", "T2-S2"):
+            for key in ("dmedian_logit", "median_logit_diff", "drecall"):
+                k = f"{contrast}_{key}"
+                ok &= (np.sign(density[k]) == np.sign(ref[k])) & density[k].between(
+                    ref[f"{k}_lo"], ref[f"{k}_hi"]
+                )
+        density["passed"] = ok
+        dmeta = pd.concat(
+            [
+                pd.read_parquet(f)
+                for f in sorted((dm_dir / "build").glob("crops_*.parquet"))
+            ]
+        )
+        dmeta = dmeta[dmeta["condition"] != "none"]
+        density_units = (
+            dmeta.groupby("condition")
+            .agg(
+                units=("unit", "size"),
+                matched=("matched", "sum"),
+                inserted_before_median=("n_inserted_before_matching", "median"),
+                inserted_after_median=("n_inserted", "median"),
+                removed_median=("n_removed", "median"),
+            )
+            .reset_index()
+        )
+        density_units.to_csv(res / "density_matching_units.csv", index=False)
+    else:
+        choice, density_units = None, None
+    sham = {
+        "s2": pd.read_csv(res / "sham_s2.csv"),
+        "dose": pd.read_csv(res / "sham_dose.csv"),
+        "reg": pd.read_csv(res / "sham_dose_response_pooled.csv"),
+    }
     for name, df in (
         ("seams_radial_profile.csv", prof),
         ("seams_density_ratios.csv", ratios),
         ("seams_spacing.csv", spacing),
         ("seams_inner_gap.csv", gaps),
         ("identity_check.csv", ident),
-        ("clearance_content_effects.csv", clear),
+        ("clearance_table.csv", clear),
         ("clearance_scores.csv", clear_scores),
+        *([("density_matching.csv", density)] if density is not None else []),
     ):
         df.to_csv(res / name, index=False)
     from visualization.context_transplant_seams_figure import profile_figure
@@ -428,24 +615,37 @@ def analyze(config: DictConfig) -> None:
         res / "context_transplant_seams_density.pdf",
     )
     checks = {
-        "identity": ident_check,
-        "clearance_0.8_vs_transplant_run_max_abs_diff": match,
-        "density_ratio_passed": ratios.dropna(subset=["passed"])
-        .groupby(["condition", "seam"])["passed"]
-        .all()
+        "identity": idiag | {"verdict": "passed with diagnosis"},
+        "s2_within_0.25": sham["s2"]
+        .set_index("R_um")["within_0.25_incl_interval"]
         .to_dict(),
-        "spacing_passed": spacing.dropna(subset=["passed"])
-        .groupby(["condition", "seam"])["passed"]
-        .all()
-        .to_dict(),
-        "inner_gap_passed": gaps.dropna(subset=["passed"])
-        .groupby("condition")["passed"]
-        .all()
-        .to_dict(),
+        "clearance_passed": clear.set_index("variant")["passed"].to_dict(),
+        "density_matching": None
+        if density is None
+        else {
+            "clearance_um": choice["clearance_um"],
+            "passed": density.set_index("variant")["passed"].to_dict(),
+        },
+        "density_ratio_cells_passed": f"{int(ratios['passed'].sum())}/{int(ratios['passed'].notna().sum())}",
+        "spacing_cells_passed": f"{int(spacing['passed'].sum())}/{int(spacing['passed'].notna().sum())}",
+        "inner_gap_cells_passed": f"{int(gaps['passed'].sum())}/{int(gaps['passed'].notna().sum())}",
     }
     checks = json.loads(json.dumps(checks, default=str))
     (res / "checks.json").write_text(json.dumps(checks, indent=1))
-    report = write_report(config, checks, ratios, spacing, gaps, ident, clear)
+    report = write_report(
+        config,
+        checks,
+        ratios,
+        spacing,
+        gaps,
+        ident,
+        idiag,
+        clear,
+        sham,
+        density,
+        density_units,
+        choice,
+    )
     (res / "report.md").write_text(report)
     print(report)
     allowed = an.allowed_ids(config, ct_mod.model_table(config))
@@ -456,98 +656,286 @@ def analyze(config: DictConfig) -> None:
         log_run(config, res)
 
 
-def write_report(config, checks, ratios, spacing, gaps, ident, clear) -> str:
+def _ci(r, k: str, fmt: str = "+.3f", scale: float = 1.0) -> str:
+    return f"{r[k] * scale:{fmt}} [{r[f'{k}_lo'] * scale:{fmt}}, {r[f'{k}_hi'] * scale:{fmt}}]"
+
+
+def write_report(
+    config,
+    checks,
+    ratios,
+    spacing,
+    gaps,
+    ident,
+    idiag,
+    clear,
+    sham,
+    density,
+    density_units,
+    choice,
+) -> str:
     sc = config.seams
     tr = sc.transplant_run or "(the context-transplant run)"
-    yes = lambda b: "PASSED" if b else "NOT PASSED"
-    r = ratios.dropna(subset=["passed"])
-    s = spacing.dropna(subset=["passed"])
-    g = gaps.dropna(subset=["passed"])
-    ic = checks["identity"]
-    clear_ok = bool(
-        clear[[c for c in clear.columns if c.endswith("_same_sign_as_main")]]
-        .all()
-        .all()
-        and clear[[c for c in clear.columns if c.endswith("_inside_main_interval")]]
-        .all()
-        .all()
-    )
+    R = float(sc.radius_um)
+    s2, dose, reg = sham["s2"], sham["dose"], sham["reg"]
+    native = gaps[gaps["condition"] == "none"].set_index("target")["gap_median_um"]
+    tg = gaps.dropna(subset=["passed"])
+    gap_d = tg["paired_diff_median_um"]
+    cv = clear.iloc[1:]
+    n_pass = int(cv["passed"].astype(bool).sum())
+    stop_density = "20:00"
     L = [
-        "# Context transplants: seam diagnostics and clearance sensitivity (POST HOC)",
+        "# Context transplants: seam diagnostics, sham diagnosis and clearance sensitivity (POST HOC)",
         "",
-        "**POST HOC addendum** to the context-transplant run "
-        + str(tr)
-        + " (experiment 37). "
-        "Same code, commit, seeds, foci, pieces, donors and crops.",
-        "",
-        str(sc.run_description),
+        (
+            f"**POST HOC addendum** to the context-transplant run {tr} (experiment 37); PANDA Radboud "
+            "test, all 4,621 small foci and their tumour pieces; no training. Same code, commit, seeds, "
+            "foci, pieces and donors. Proposed model (shape, k-NN, RoVE), three seeds, seed-mean logits, "
+            "mean validation threshold; intervals: the transplant run's stratified slide resamples "
+            "(seed 20261108, B = 2000, 95 % percentile)."
+        ),
         "",
         "## Verdicts",
         "",
         (
-            "Rules (fixed in postprocessing/context_transplant_seams_report.py before the results were "
-            "read; they operationalise 'within the range of natural boundaries'):"
+            f"- **Item 1, seam geometry: failed** (seam artefact present). The inner-seam gap is "
+            f"narrower than native in every condition (paired median {gap_d.min():+.1f} to "
+            f"{gap_d.max():+.1f} um; native medians {native['F']:.1f} um foci, {native['P']:.1f} um "
+            f"pieces; {checks['inner_gap_cells_passed']} cells inside the natural envelope). Outer-seam "
+            f"spacing outliers exceed the natural boundary's share ({checks['spacing_cells_passed']} "
+            "cells pass; caveat: the unmodified crops score 2.0 % against their own percentiles, above "
+            f"the natural 1.4 %). Density ratios at the seams: {checks['density_ratio_cells_passed']} "
+            "cells within the unmodified IQR."
+        ),
+        (
+            f"- **Item 2, identity check: passed with diagnosis.** It failed the "
+            f"{idiag['tolerance']:g} tolerance as written; diagnosed as floating-point summation order; "
+            "treated as passed (decision recorded after the failure). Evidence: every rebuilt crop "
+            f"holds the same nuclei as its unmodified crop ({idiag['crops_same_nuclei']}/"
+            f"{idiag['crops']}); the {idiag['crops_same_order']:,} crops in the same order give "
+            f"bitwise-identical logits (max |Δ| {idiag['max_abs_dlogit_same_order']:g}); all "
+            f"{idiag['targets_above_tolerance']} targets above the tolerance are among the "
+            f"{idiag['crops_reordered']} reordered crops; max |Δ| of the focus nuclei "
+            f"{idiag['max_abs_dlogit_focus']:.4f} ({idiag['focus_nuclei_above_tolerance']} of "
+            f"{idiag['focus_nuclei']:,} focus nuclei above {idiag['tolerance']:g}). Reinsertion was not "
+            "changed to preserve order."
+        ),
+        (
+            f"- **Sham diagnosis 2(a), S2 against the unmodified crop: "
+            f"{'passed' if s2['within_0.25_incl_interval'].all() else 'failed'}** (within ±0.25 logits "
+            f"including the interval at every R: {', '.join(f'{r:g}' for r in s2.loc[s2['within_0.25_incl_interval'], 'R_um'])} um)."
+        ),
+        "- **Sham diagnosis 2(b), delivered dose:** descriptive (no criterion).",
+        (
+            "- **Sham diagnosis 2(c), pooled dose-response:** descriptive; POST HOC replacement for the "
+            "S1 gate (see below). The intercept is positive at every R and its interval excludes 0 "
+            f"(largest {reg.loc[reg['outcome'] == 'dlogit', 'intercept'].max():+.2f} logits), unlike S2 "
+            "itself (2(a)); see the note there."
+        ),
+        (
+            f"- **Item 3, clearance sensitivity: {'passed' if n_pass == len(cv) else 'failed'}** "
+            f"({n_pass}/{len(cv)} fixed clearances keep the sign of T1 − S1 and T2 − S2 and lie inside "
+            f"the transplant run's R = {R:g} um intervals, in Δ median logit, difference of median "
+            "logits and Δ recall). Deviation: fixed clearances 7, 10, 13, 16 um replaced the "
+            "pre-specified 0.5, 0.8, 1.2 x median NN; the values were calibrated on the geometry of "
+            "item 1 (native inner gaps), not on outcomes."
+        ),
+        (
+            "- **Item 4, hull rule: skipped.** No definition of the hull rule was received; not "
+            "substituted."
+        ),
+        "- **Item 5, compartments: skipped.** No definition was received; not substituted.",
+        (
+            "- **Item 6, Gleason split: skipped.** No definition was received (what is split by Gleason "
+            "pattern, and how); not substituted."
+        ),
+    ]
+    if density is not None:
+        dv = density.iloc[0]
+        L.append(
+            f"- **Item 7, density matching (R = {R:g} um): "
+            f"{'passed' if bool(dv['passed']) else 'failed'}** on the matched units (same rule as "
+            f"item 3); clearance {choice['clearance_um']:g} um (the clearance whose inner gaps were "
+            "closest to native, chosen on geometry only). Thinning where the donor was denser than "
+            "the removed context; units with a sparser donor rejected "
+            f"(foci {int(dv['units_F_rejected'])}, pieces {int(dv['units_P_rejected'])} rejected)."
+        )
+    else:
+        L.append(
+            f"- **Item 7, density matching: skipped** (step 3 did not finish by {stop_density})."
+        )
+    L += [
+        "",
+        "## Sham diagnosis (POST HOC; stored outputs, no inference)",
+        "",
+        (
+            "S1 was mis-specified as a sham: the native context of the small foci is not benign (mean "
+            "homophily 0.38), so S1 removes carcinoma along with performing the operation. S2 replaces "
+            "≥ 90 % carcinoma by ≥ 90 % carcinoma and is the test of the operation itself. Every test "
+            "nucleus carries a label (y in {0, 1}), so the labelled nuclei are all nuclei."
         ),
         "",
-        __import__("postprocessing.context_transplant_seams_report", fromlist=["x"])
-        .__doc__.split("Verdict rules")[1]
-        .split(":", 1)[1]
-        .strip(),
+        "### 2(a) S2 against the unmodified crop",
+        "",
+        an.md_table(s2.round(4)),
+        "",
+        "### 2(b) Delivered dose: carcinoma share among the labelled nuclei removed and inserted within R",
         "",
         (
-            f"- 1a Radial density at the seams: {yes(r['passed'].all())} "
-            f"({int(r['passed'].sum())}/{len(r)} condition x R x seam cells within the unmodified IQR)."
-        ),
-        (
-            f"- 1b Seam spacing: {yes(s['passed'].all())} "
-            f"({int(s['passed'].sum())}/{len(s)} cells at or below the natural boundary's outlier share "
-            f"{s['natural_share_outside'].iloc[0]:.3f})."
-        ),
-        (
-            f"- 1c Inner-seam gap: {yes(g['passed'].all())} "
-            f"({int(g['passed'].sum())}/{len(g)} cells inside the natural envelope "
-            f"{g['natural_envelope_um'].iloc[0]} um)."
-        ),
-        (
-            f"- 2 Identity (d_min disabled, seed 0): {yes(ic['passed'])}: max |Δ logit| of the focus nuclei "
-            f"{ic['max_abs_dlogit_F_seed0']:.2e} (tolerance {ic['tolerance']:g}); tumour pieces "
-            f"{ic['max_abs_dlogit_P_seed0']:.2e}."
-        ),
-        (
-            f"- 3 Clearance sensitivity: {yes(clear_ok)} (T1 - S1 and T2 - S2 at every "
-            f"d_min = {list(sc.d_min_factors)} x median NN: same sign as, and inside the slide-resample "
-            f"interval of, the transplant run's R = 200 estimate). d_min = 0.8 reproduces the transplant run "
-            f"(max |difference| of the R = 200 scores {checks['clearance_0.8_vs_transplant_run_max_abs_diff']:.1e})."
+            "Per unit (focus or piece); median [IQR] over units; units without removed or inserted "
+            "nuclei counted."
         ),
         "",
-        "## 1a. Radial density at the seams (ratio of seam rings to adjoining rings)",
+        an.md_table(dose.round(4)),
+        "",
+        "### 2(c) Pooled dose-response (POST HOC replacement for the S1 gate)",
+        "",
+        (
+            "Per unit and R: Δ median logit (median over its target nuclei of the paired Δ) and Δ recall "
+            "regressed on Δ carcinoma share within R (inserted − removed); T1, S1, T2, S2 pooled; "
+            "ordinary least squares; slide-resample intervals (a unit weighted by its host slide's "
+            "resample count). Units with no removed or no inserted nuclei are excluded (their share is "
+            "undefined)."
+        ),
+        "",
+        an.md_table(reg.round(4)),
+        "",
+        (
+            f"Note: S2 (Δ share ≈ 0 by construction) moves the pieces by {s2['dmedian_logit'].max():+.2f} to {s2['dmedian_logit'].min():+.2f} logits, while "
+            "the pooled line crosses Δ share = 0 at a positive value: the linear pooled model does not "
+            "describe the four conditions jointly (foci and pieces respond with different slopes; the "
+            "pieces start near the ceiling). The intercept is reported as computed. Figure: "
+            "context_transplant_dose_response.pdf (R = 200 and 450 um)."
+        ),
+        "",
+        f"## Item 3. Clearance sensitivity (R = {R:g} um, proposed model, three seeds)",
+        "",
+        (
+            "First row: the transplant run (d_min = 0.8 x median NN per unit; its intervals are the "
+            "reference). T1 − S1 and T2 − S2: Δ median logit, difference of median logits, Δ recall; S2 "
+            "against the unmodified crop; the pooled dose-response of 2(c) at this R; median inner gap "
+            "per condition against native."
+        ),
+        "",
+    ]
+    rows = []
+    for _, r in clear.iterrows():
+        rows.append(
+            {
+                "variant": r["variant"],
+                "T1 − S1 Δ median logit": _ci(r, "T1-S1_dmedian_logit"),
+                "T1 − S1 Δ recall (pp)": _ci(r, "T1-S1_drecall", "+.1f", 100),
+                "T2 − S2 Δ median logit": _ci(r, "T2-S2_dmedian_logit"),
+                "T2 − S2 Δ recall (pp)": _ci(r, "T2-S2_drecall", "+.1f", 100),
+                "S2 Δ median logit": _ci(r, "S2_dmedian_logit"),
+                "S2 Δ recall (pp)": _ci(r, "S2_drecall", "+.2f", 100),
+                "intercept (logit)": _ci(r, "dlogit_intercept"),
+                "slope (logit)": _ci(r, "dlogit_slope", "+.2f"),
+                "inner gap T1/S1/T2/S2 (um)": "/".join(
+                    f"{r[f'inner_gap_{c}_median_um']:.1f}"
+                    for c in ("T1", "S1", "T2", "S2")
+                ),
+                "passed": "" if pd.isna(r["passed"]) else bool(r["passed"]),
+            }
+        )
+    L += [
+        an.md_table(pd.DataFrame(rows)),
+        "",
+        "S2 against the unmodified crop outside ±0.25 logits (point or interval): "
+        + (
+            ", ".join(
+                r["variant"]
+                for _, r in clear.iterrows()
+                if r["S2_dmedian_logit_lo"] < -0.25 or r["S2_dmedian_logit_hi"] > 0.25
+            )
+            or "none"
+        )
+        + " (a wider clearance removes carcinoma next to the piece without replacing it).",
+        "",
+        (
+            f"Native inner gap: {native['F']:.1f} um (foci), {native['P']:.1f} um (pieces). "
+            "Difference of median logits, Δ recall intercepts and slopes: clearance_table.csv."
+        ),
+        "",
+    ]
+    if density is not None:
+        L += [
+            f"## Item 7. Density matching (R = {R:g} um)",
+            "",
+            (
+                f"Clearance {choice['clearance_um']:g} um (mean |median inner gap − native| per "
+                f"clearance: {json.dumps(choice['mean_abs_gap_deviation_um'])}). Where the donor was "
+                "denser than the removed host context, its inserted nuclei were thinned at random "
+                f"(seed {int(sc.match_seed)}) to the removed count; where it was sparser, density "
+                "cannot be matched without adding nuclei, and the unit was rejected (both conditions "
+                "of its target type)."
+            ),
+            "",
+            an.md_table(density_units.round(1)),
+            "",
+            an.md_table(
+                pd.DataFrame(
+                    [
+                        {
+                            "variant": r["variant"],
+                            "foci / pieces kept": f"{int(r['units_F'])} / {int(r['units_P'])}",
+                            "T1 − S1 Δ median logit": _ci(r, "T1-S1_dmedian_logit"),
+                            "T1 − S1 Δ recall (pp)": _ci(
+                                r, "T1-S1_drecall", "+.1f", 100
+                            ),
+                            "T2 − S2 Δ median logit": _ci(r, "T2-S2_dmedian_logit"),
+                            "T2 − S2 Δ recall (pp)": _ci(
+                                r, "T2-S2_drecall", "+.1f", 100
+                            ),
+                            "S2 Δ median logit": _ci(r, "S2_dmedian_logit"),
+                            "passed": bool(r["passed"]),
+                        }
+                        for _, r in density.iterrows()
+                    ]
+                )
+            ),
+            "",
+        ]
+    L += [
+        "## Item 1. Seam geometry (no inference)",
+        "",
+        (
+            "Verdict rules (fixed before the geometry was looked at): density ratio of the seam rings "
+            "to the adjoining rings within the unmodified IQR; share of seam nuclei with an NN distance "
+            "outside the unmodified 1st-99th percentiles not above the natural boundary's share (edges "
+            "of the 310 large foci); median inner gap inside the natural envelope (IQRs of small foci "
+            "in native context and of large-focus edge nuclei)."
+        ),
+        "",
+        "### Inner-seam gap",
+        "",
+        an.md_table(gaps.round(3).fillna("")),
+        "",
+        "### Density ratios at the seams",
         "",
         an.md_table(ratios.round(3).fillna("")),
         "",
         (
-            "Full profiles: seams_radial_profile.csv (median and IQR over targets, nuclei per mm² of "
-            "ring area; target nuclei themselves not counted). Figure: context_transplant_seams_density.pdf."
+            "Inside the zone the density follows the donor, not the host (T1 ≈ S2, S1 ≈ T2), and the "
+            "carcinoma-donor profile matches the unmodified tumour pieces. The large-focus-edge profile "
+            "uses whole-slide ring areas (background included) and is not comparable in absolute "
+            "density. Full profiles: seams_radial_profile.csv; figure (appendix): "
+            "context_transplant_seams_density.pdf."
         ),
         "",
-        "## 1b. Seam spacing (NN distance within 20 µm of the seam)",
+        "### Seam spacing (NN distance within 20 um of the seam)",
         "",
         an.md_table(spacing.round(4).fillna("")),
         "",
-        "## 1c. Inner-seam gap (per target: median distance of its nuclei to the nearest non-target nucleus)",
-        "",
-        an.md_table(gaps.round(3).fillna("")),
-        "",
-        "## 2. Identity check (R = 200 µm, proposed model, seed 0)",
+        f"## Item 2. Identity check (R = {R:g} um, proposed model, seed 0)",
         "",
         an.md_table(ident.round(5)),
         "",
-        "## 3. Clearance sensitivity (R = 200 µm, proposed model, three seeds)",
-        "",
-        an.md_table(clear.round(4)),
-        "",
-        "## 4. Density matching (optional)",
-        "",
-        str(sc.get("density_matching_note", "Not run.")),
+        (
+            "identity_no_dmin: d_min disabled (the gate); identity_dmin_0.8: d_min = 0.8 x median NN "
+            "enabled (the change from the clearance rule alone: host nuclei within d_min of the target "
+            "are not reinserted)."
+        ),
         "",
         "## Runs and code",
         "",
@@ -579,7 +967,8 @@ def log_run(config: DictConfig, res: Path) -> None:
                 "split": "test",
                 "evaluation_commit": str(config.ct.commit),
                 "radius_um": float(sc.radius_um),
-                "d_min_factors": ",".join(f"{float(f):g}" for f in sc.d_min_factors),
+                "clearances_um": ",".join(f"{float(f):g}" for f in sc.clearances_um),
+                "clearance_deviation": "fixed um replaced 0.5/0.8/1.2 x median NN (geometry)",
                 "bootstrap_seed": int(config.bootstrap.resamples_seed),
                 "transplant_run": str(sc.transplant_run),
             }

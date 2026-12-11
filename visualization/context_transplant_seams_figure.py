@@ -128,3 +128,73 @@ def profile_figure(
     fig.savefig(out)
     fig.savefig(out.with_suffix(".png"), dpi=300)
     plt.close(fig)
+
+
+SCATTER = {
+    "T1": ("#3366aa", "T1: focus, carcinoma context"),
+    "S1": ("#8fb0de", "S1: focus, benign context"),
+    "T2": ("#cc7722", "T2: piece, benign context"),
+    "S2": ("#e9b77a", "S2: piece, carcinoma context"),
+}
+
+
+def dose_response_figure(
+    style_dir: str,
+    units: pd.DataFrame,
+    reg: pd.DataFrame,
+    radii: list[float],
+    out: Path,
+) -> None:
+    """Per unit: Δ median logit against Δ carcinoma share within R (inserted - removed)."""
+    import numpy as np
+
+    sys.path.insert(0, str(style_dir))
+    import thesis_style as ts
+
+    ts.apply()
+    fig, axs = plt.subplots(1, len(radii), figsize=(ts.TEXTWIDTH_IN, 2.6), sharey=True)
+    for i, (ax, R) in enumerate(zip(axs, radii, strict=True)):
+        g = units[(units["R_um"] == R) & np.isfinite(units["dshare"])]
+        for cond, (c, _) in SCATTER.items():
+            h = g[g["condition"] == cond]
+            ax.scatter(
+                h["dshare"],
+                h["dlogit"],
+                s=1.2,
+                color=c,
+                alpha=0.35,
+                lw=0,
+                rasterized=True,
+            )
+        r = reg[(reg["R_um"] == R) & (reg["outcome"] == "dlogit")].iloc[0]
+        xs = np.array([-1.0, 1.0])
+        ax.plot(xs, r["intercept"] + r["slope"] * xs, color=ts.INK, lw=1.0)
+        ax.axhline(0, color=GREY, lw=0.5)
+        ax.axvline(0, color=GREY, lw=0.5)
+        ax.set_xlim(-1.02, 1.02)
+        ax.set_title(
+            f"({'ab'[i]}) $R$ = {R:g} $\\mu$m: intercept {r['intercept']:+.2f} "
+            f"[{r['intercept_lo']:+.2f}, {r['intercept_hi']:+.2f}], slope {r['slope']:+.2f}",
+            fontsize=7,
+            loc="left",
+        )
+        ax.set_xlabel("$\\Delta$ carcinoma share within $R$ (inserted $-$ removed)")
+    axs[0].set_ylabel("$\\Delta$ median logit of the unit")
+    handles = [
+        Line2D([], [], marker="o", ls="", color=c, ms=3, label=lab)
+        for c, lab in SCATTER.values()
+    ]
+    handles.append(
+        Line2D([], [], color=ts.INK, lw=1.0, label="pooled least-squares fit")
+    )
+    fig.legend(
+        handles=handles,
+        loc="lower center",
+        ncol=5,
+        frameon=False,
+        fontsize=6.5,
+        bbox_to_anchor=(0.5, -0.06),
+    )
+    fig.savefig(out, bbox_inches="tight")
+    fig.savefig(out.with_suffix(".png"), dpi=300, bbox_inches="tight")
+    plt.close(fig)

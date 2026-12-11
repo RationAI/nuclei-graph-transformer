@@ -20,6 +20,7 @@ Stages:
     analyze: tables, figure, report (pass / fail per check); one MLflow run (experiment 37).
 """
 
+import json
 import multiprocessing as mp
 from pathlib import Path
 
@@ -45,6 +46,7 @@ CODE = (
     WORKER,
     "configs/postprocessing/context_transplant_seams.yaml",
     "postprocessing/context_transplant_seams_report.py",
+    "postprocessing/context_transplant_seams_sham.py",
     "visualization/context_transplant_seams_figure.py",
     *ct_mod.CODE,
 )
@@ -167,7 +169,9 @@ def large_foci_geometry(
         s = int(data["slide"][f[0]])
         lo, hi = int(starts[s]), int(starts[s + 1])
         xs = xy[lo:hi]
-        assert (f >= lo).all() and (f < hi).all(), "focus nuclei outside their slide's rows"
+        assert (f >= lo).all() and (f < hi).all(), (
+            "focus nuclei outside their slide's rows"
+        )
         is_t = np.zeros(hi - lo, bool)
         is_t[f - lo] = True
         tree_t = cKDTree(xs[is_t])
@@ -323,8 +327,80 @@ def stage_identity(config: DictConfig) -> None:
 
 
 def stage_clearance(config: DictConfig) -> None:
-    for f in config.seams.d_min_factors:
-        run_variant(config, f"clearance_{float(f):g}", {"d_min_factor": float(f)})
+    """T1, S1, T2, S2 at R = 200 um with fixed clearances (um), three seeds; then the inner gaps.
+
+    POST HOC deviation: the pre-specified multipliers (0.5, 0.8, 1.2 x median NN) were replaced by
+    fixed clearances calibrated on the geometry of item 1 (native inner gaps), not on outcomes.
+    """
+    sc = config.seams
+    for c in sc.clearances_um:
+        name = f"clearance_{float(c):g}um"
+        run_variant(config, name, {"d_min_um": float(c)})
+        variant_gaps(config, name)
+
+
+def variant_gaps(config: DictConfig, name: str) -> None:
+    sc = config.seams
+    out = seams_dir(config, "variants", name) / "inner_gaps.parquet"
+    if out.exists():
+        return
+    R = float(sc.radius_um)
+    jobs = [
+        (
+            str(seams_dir(config, "variants", name, "build")),
+            str(ct_mod.arrays_dir(config)),
+            j,
+            [R],
+            float(sc.ring_um),
+            float(sc.pixel_um),
+            float(sc.band_um),
+            R + 100.0,
+        )
+        for j in range(int(config.ct.shards_cpu))
+    ]
+    with mp.get_context("spawn").Pool(int(sc.workers)) as pool:
+        parts = list(pool.imap_unordered(_geometry_shard, jobs))
+    pd.DataFrame([r for p in parts for r in p[2]]).to_parquet(out)
+
+
+def density_clearance(config: DictConfig) -> tuple[float, dict]:
+    """The fixed clearance whose inner gaps are closest to native (geometry only, no outcomes)."""
+    geo = pd.read_pickle(seams_dir(config, "geometry") / "geometry.pkl")["gaps"]
+    native = geo[geo["condition"] == "none"].groupby("target")["inner_gap_um"].median()
+    dev = {}
+    for c in config.seams.clearances_um:
+        g = pd.read_parquet(
+            seams_dir(config, "variants", f"clearance_{float(c):g}um")
+            / "inner_gaps.parquet"
+        )
+        g = g[g["condition"] != "none"]
+        med = g.groupby(["condition", "target"])["inner_gap_um"].median()
+        dev[float(c)] = float(
+            np.mean([abs(v - native[t]) for (_, t), v in med.items()])
+        )
+    return min(dev, key=dev.get), dev
+
+
+def stage_density(config: DictConfig) -> None:
+    """Density matching at R = 200 um (thinning; sparser donors rejected in the analysis)."""
+    c, dev = density_clearance(config)
+    print(
+        f"density matching at the clearance {c:g} um (mean |gap - native|: {dev})",
+        flush=True,
+    )
+    run_variant(
+        config,
+        "density_match",
+        {
+            "d_min_um": c,
+            "density_match": True,
+            "match_seed": int(config.seams.match_seed),
+        },
+    )
+    variant_gaps(config, "density_match")
+    (seams_dir(config, "variants", "density_match") / "choice.json").write_text(
+        json.dumps({"clearance_um": c, "mean_abs_gap_deviation_um": dev}, indent=1)
+    )
 
 
 def variant_pairs(config: DictConfig, name: str) -> tuple[pd.DataFrame, pd.DataFrame]:
@@ -357,6 +433,57 @@ def variant_pairs(config: DictConfig, name: str) -> tuple[pd.DataFrame, pd.DataF
 # --------------------------------------------------------------------------
 
 
+def stage_sham(config: DictConfig) -> None:
+    """Sham diagnosis from the transplant run's stored outputs (no inference)."""
+    import postprocessing.context_transplant_seams_sham as sh
+    from visualization.context_transplant_seams_figure import dose_response_figure
+
+    level = float(config.rf.ci_level)
+    res = seams_dir(config, "results")
+    data, ix = rf.test_data(config)
+    W = rf.resample_weights(config, data, ix)
+    th = ct_mod.thresholds(config)
+    meta = an.load_crops(config)
+    logits = an.seed_means(an.load_logits(config, ct_mod.model_table(config)))
+    pt = an.paired(logits, meta)
+    del logits
+    st = an.target_stats(pt, "main", th["mean"]["main"])
+    del pt
+    u = sh.unit_table(st, meta)
+    # the regression replicates at the original sample reproduce the point estimate
+    g = u[(u["R_um"] == 200.0) & np.isfinite(u["dshare"])]
+    i1, s1 = sh.wls_reps(
+        g["dshare"].to_numpy(float),
+        g["dlogit"].to_numpy(float),
+        g["row"].to_numpy(),
+        np.ones((1, W.shape[1])),
+    )
+    s0, i0 = np.polyfit(g["dshare"], g["dlogit"], 1)
+    assert abs(i1[0] - i0) < 1e-8 and abs(s1[0] - s0) < 1e-8, (i1, i0, s1, s0)
+    u.to_parquet(
+        seams_dir(config, "cache") / "sham_units.parquet"
+    )  # per unit: not logged
+    dose = sh.dose_summary(u)
+    reg = sh.regression_table(u, W, level, ["R_um"])
+    s2 = sh.s2_table(pd.read_csv(main_dir(config, "results") / "scores.csv"))
+    for name, df in (
+        ("sham_s2.csv", s2),
+        ("sham_dose.csv", dose),
+        ("sham_dose_response_pooled.csv", reg),
+    ):
+        df.to_csv(res / name, index=False)
+    dose_response_figure(
+        str(config.ct.style_dir),
+        u,
+        reg,
+        [200.0, 450.0],
+        res / "context_transplant_dose_response.pdf",
+    )
+    with pd.option_context("display.width", 250, "display.max_columns", 40):
+        for df in (s2, dose, reg):
+            print(df.round(4).to_string())
+
+
 def stage_analyze(config: DictConfig) -> None:
     from postprocessing.context_transplant_seams_report import analyze
 
@@ -365,8 +492,10 @@ def stage_analyze(config: DictConfig) -> None:
 
 STAGES = {
     "geometry": stage_geometry,
+    "sham": stage_sham,
     "identity": stage_identity,
     "clearance": stage_clearance,
+    "density": stage_density,
     "analyze": stage_analyze,
 }
 

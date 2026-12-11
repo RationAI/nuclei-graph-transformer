@@ -7,6 +7,9 @@ growth, roles and dose) with three options:
 
 - ``radii_um``: the radii built (the addendum: 200 um only);
 - ``d_min_factor``: the clearance factor (0 disables the d_min rule);
+- ``d_min_um``: a fixed clearance in um (overrides ``d_min_factor``);
+- ``density_match``: thin the inserted nuclei to the removed count where the donor is denser
+  (seed ``match_seed``); units with a sparser donor are flagged (``matched`` false);
 - ``identity``: the donor is the host itself, untranslated: the nuclei removed within R are
   reinserted through the insertion step (within R of the nearest target nucleus, not closer than
   d_min); the target's own nuclei are not donor nuclei (the host's context only);
@@ -60,7 +63,10 @@ def run_build_variant(job: dict, slides, shard: int) -> None:
     r_max = max(radii)
     size = int(job["crop_size"])
     spill = float(job["spill_um"])
-    factor = float(job["d_min_factor"])
+    factor = float(job.get("d_min_factor", 0.0))
+    d_min_abs = job.get(
+        "d_min_um"
+    )  # a fixed clearance (um) instead of factor x median NN
     out = Path(job["out_dir"])
 
     meta, gids, srcs, roles = [], [], [], []
@@ -92,7 +98,7 @@ def run_build_variant(job: dict, slides, shard: int) -> None:
         unmod = geo.crop(xy_h, seed, size)
         nn = cKDTree(xy_h[unmod]).query(xy_h[unmod], k=2)[0][:, 1]
         median_nn = float(np.median(nn))
-        d_min = factor * median_nn
+        d_min = float(d_min_abs) if d_min_abs is not None else factor * median_nn
         base = {
             "unit": int(t.unit),
             "target": t.target,
@@ -146,6 +152,27 @@ def run_build_variant(job: dict, slides, shard: int) -> None:
                 remove = (~is_t) & (d_h <= R)
                 keep = np.flatnonzero(~remove)
                 ins = np.flatnonzero((d_d <= R) & (d_d >= d_min) & ~own)
+                match = {}
+                if job.get("density_match"):
+                    # thinning: a donor denser than the removed host context is thinned at random
+                    # to the removed count (same zone, so the same density); a sparser donor
+                    # cannot be matched (flagged; rejected in the analysis)
+                    n_rem = int(remove.sum())
+                    match = {
+                        "n_inserted_before_matching": len(ins),
+                        "matched": len(ins) >= n_rem,
+                    }
+                    if len(ins) > n_rem:
+                        rng = np.random.default_rng(
+                            [
+                                int(job["match_seed"]),
+                                int(t.unit),
+                                int(t.target == "P"),
+                                c_i,
+                                r_i,
+                            ]
+                        )
+                        ins = np.sort(rng.choice(ins, n_rem, replace=False))
                 xy_m = np.concatenate([xy_h[keep], xy_d2[ins]])
                 gid = np.concatenate([lo + keep, dlo + ins])
                 src = np.r_[np.zeros(len(keep), np.int8), np.ones(len(ins), np.int8)]
@@ -181,6 +208,7 @@ def run_build_variant(job: dict, slides, shard: int) -> None:
                         "n_inserted": len(ins),
                         "n_inserted_carcinoma": int((y_d[ins] == 1).sum()),
                         "n_inserted_in_crop": int((src[crop] == DONOR).sum()),
+                        **match,
                     },
                     gid[crop],
                     src[crop],
