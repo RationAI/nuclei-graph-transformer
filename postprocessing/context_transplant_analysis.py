@@ -35,6 +35,15 @@ class PipelineCheckError(AssertionError):
     pass
 
 
+def safe_weighted_median(values: NDArray, weights: NDArray) -> NDArray:
+    """weighted_median over the resamples with positive total weight; NaN for the others."""
+    out = np.full(weights.shape[0], np.nan)
+    ok = weights.sum(1) > 0
+    if ok.any():
+        out[ok] = weighted_median(values, weights[ok])
+    return out
+
+
 def ci(reps: NDArray, level: float) -> tuple[float, float]:
     return rf.ci(np.asarray(reps, float), level)
 
@@ -522,8 +531,10 @@ def observe(config: DictConfig) -> None:
                 }
                 if m.sum() >= 1:
                     w = W[:, slide[m]]
-                    r["median_b"] = weighted_median(zz, w)
-                    r["recall_b"] = (w @ (zz >= t).astype(float)) / w.sum(1)
+                    r["median_b"] = safe_weighted_median(zz, w)
+                    with np.errstate(invalid="ignore", divide="ignore"):
+                        r["recall_b"] = (w @ (zz >= t).astype(float)) / w.sum(1)
+                    r["resamples_undefined"] = int((w.sum(1) == 0).sum())
                     r["median_logit_lo"], r["median_logit_hi"] = ci(r["median_b"], level)
                     r["recall_lo"], r["recall_hi"] = ci(r["recall_b"], level)
                 cell[gv] = r
@@ -577,8 +588,8 @@ def observe(config: DictConfig) -> None:
             r["skipped"] = False
             ms = np.median(side["small"][0])
             ml = np.median(side["large"][0])
-            bs = weighted_median(side["small"][0], W[:, side["small"][1]])
-            bl = weighted_median(side["large"][0], W[:, side["large"][1]])
+            bs = safe_weighted_median(side["small"][0], W[:, side["small"][1]])
+            bl = safe_weighted_median(side["large"][0], W[:, side["large"][1]])
             r["median_small"], r["median_large"] = float(ms), float(ml)
             r["gap_large_minus_small"] = float(ml - ms)
             r["gap_lo"], r["gap_hi"] = ci(bl - bs, level)
@@ -915,6 +926,13 @@ def write_report(
             f"- Runtime rule: the pilot ({pe['pilot_units']} foci) took {pe['seconds_per_unit']:.1f} s per "
             f"focus, so all 4,621 foci would take {pe['estimated_hours_all_4621']:.1f} h "
             f"(limit {pe['max_runtime_h']:g} h); sample used: {pe['use_sample']}."
+        )
+    ts = checks.get("timing_s")
+    if ts:
+        L.append(
+            f"- Actual runtime of the full run (build + prediction): {sum(ts.values()) / 3600:.1f} h "
+            f"({', '.join(f'{k} {v / 3600:.2f} h' for k, v in ts.items())}); the pilot underestimated it, "
+            "so the 4 h limit was exceeded after the decision. All foci were kept, as decided before the run."
         )
     L += [
         f"- Piece seeds: {u['piece_seed_pool']} carcinoma nuclei on {u['piece_seed_pool_slides']} slides "
