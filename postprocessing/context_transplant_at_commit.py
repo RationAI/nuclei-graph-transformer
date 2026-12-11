@@ -366,7 +366,8 @@ def run_predict(job: dict, slides, shard: int) -> None:
         meta = pd.read_parquet(build / f"crops_{j}.parquet")
         if job.get("crop_ids") is not None:
             meta = meta[meta["crop_id"].isin(job["crop_ids"])]
-        mem = np.load(build / f"members_{j}.npz")
+        with np.load(build / f"members_{j}.npz") as z:
+            mem = {k: z[k] for k in ("gid", "src", "role")}  # read once: NpzFile re-reads per access
         rows, ex_rows = [], []
         t0 = time.time()
         for c in tqdm(meta.itertuples(), total=len(meta), desc=f"predict {tag} {j}"):
