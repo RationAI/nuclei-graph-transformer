@@ -1,4 +1,4 @@
-# ruff: noqa: RUF001  (mathematical symbols in text are intended)
+
 """Figures of postprocessing.context_transplant (POST HOC), in the style of res_groups_context.
 
 main_figure: (a) median logit of the focus / piece nuclei, (b) recall, against the transplant
@@ -128,7 +128,7 @@ def examples_figure(config, examples: dict, threshold: float, out: Path) -> None
     meta = an.load_crops(config).set_index("crop_id")
     R = float(config.ct.example_radius_um)
     window = R + 160.0
-    fig, axs = plt.subplots(1, 2, figsize=(ts.TEXTWIDTH_IN, 3.25))
+    fig, axs = plt.subplots(1, 2, figsize=(ts.TEXTWIDTH_IN, 2.85))
     cmap = plt.get_cmap("viridis")
     for ax, (cond, ex) in zip(axs, examples.items(), strict=True):
         d = ex["nuclei"]
@@ -162,12 +162,12 @@ def examples_figure(config, examples: dict, threshold: float, out: Path) -> None
         ax.plot([window - 120, window - 20], [window - 15, window - 15], color=ts.INK, lw=1.2)
         ax.text(window - 70, window - 22, r"100 $\mu$m", ha="center", va="bottom", fontsize=6.5)
         title = {
-            "T1": f"(a) T1: small focus, context within {R:g} µm from a carcinoma region",
-            "T2": f"(b) T2: tumour piece, context within {R:g} µm from benign epithelium",
+            "T1": rf"(a) T1: small focus, carcinoma context within {R:g} $\mu$m",
+            "T2": rf"(b) T2: tumour piece, benign context within {R:g} $\mu$m",
         }[cond]
         ax.set_title(title, fontsize=7, loc="left")
         t_prob = 1 / (1 + np.exp(-threshold))
-        ax.text(0.0, -0.02, f"target nuclei outlined (n = {int(tgt.sum())}); median Δ logit of this "
+        ax.text(0.0, -0.02, f"target nuclei outlined (n = {int(tgt.sum())}); median $\\Delta$ logit of this "
                 f"crop {ex['median_dlogit_this_crop']:+.2f} (all targets {ex['median_dlogit_all_targets']:+.2f})",
                 transform=ax.transAxes, fontsize=5.5, color=ts.MUTED, va="top")
     sm = plt.cm.ScalarMappable(cmap=cmap, norm=plt.Normalize(0, 1))
@@ -205,7 +205,7 @@ def o3_figure(style_dir: str, o3: pd.DataFrame, out: Path, labels: list[str]) ->
         ax2.yaxis.grid(True)
         ax2.set_axisbelow(True)
         if j == 0:
-            ax2.set_ylabel("k-NN − self-only")
+            ax2.set_ylabel("k-NN $-$ self-only")
         ax2.set_xticks(x)
         ax2.set_xticklabels(centres, rotation=0)
         ax2.set_xlabel(r"carcinoma share within 200 $\mu$m (bin centre)")

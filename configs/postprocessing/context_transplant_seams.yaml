@@ -1,0 +1,39 @@
+# @package _global_
+
+# POST HOC addendum to the context transplants (postprocessing.context_transplant_seams): seam
+# diagnostics (geometry only) and a clearance sensitivity check. Reuses the transplant run's code,
+# commit, seeds, foci, pieces, donors and crops (<ct.out_dir>/main) exactly.
+#
+#   .venv/bin/python -m postprocessing.context_transplant_seams \
+#       'stages=[geometry,identity,clearance,analyze]'
+
+defaults:
+  - /postprocessing/context_transplant
+  - _self_
+
+stages: [geometry]
+
+seams:
+  ring_um: 10 # radial density rings
+  pixel_um: 1.0 # raster of the ring areas (distance transform), transplant targets
+  band_um: 20 # nuclei within 20 um of a seam
+  workers: 12
+  radius_um: 200 # identity check and clearance sensitivity
+  d_min_factors: [0.5, 0.8, 1.2]
+  identity_tolerance: 1.0e-4
+  figure_radii_um: [50, 200, 450]
+  transplant_run: null # MLflow run of the transplant analysis (filled in when it is logged)
+  log_mlflow: true
+  run_name: "Context transplants: seam diagnostics and clearance sensitivity (POST HOC)"
+  run_description: >-
+    POST HOC addendum to the context-transplant run (PANDA Radboud test; not pre-registered; no
+    training). Same code, commit, seeds, foci, tumour pieces, donors and crops. (1) Geometry only:
+    radial density of the non-target nuclei in 10 um rings by distance from the nearest target
+    nucleus (0 to R + 100 um), nearest-neighbour distances within 20 um of the inner seam (target)
+    and the outer seam (distance R) against the unmodified crops, and the inner-seam gap, with
+    natural references (small foci in their native context; edges of the 310 large foci). (2)
+    Identity check at R = 200 um: the removed context reinserted through the insertion step, d_min
+    disabled (logits must equal the unmodified ones within 1e-4) and enabled (effect of the
+    clearance rule alone). (3) Clearance sensitivity: T1, S1, T2, S2 at R = 200 um with d_min =
+    0.5, 0.8, 1.2 x the median nearest-neighbour distance, proposed model (three seeds), content
+    effects with the main run's slide-resample intervals (seed 20261108, B = 2000).
