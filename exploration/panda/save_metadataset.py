@@ -68,11 +68,13 @@ def get_dataframes(
     slides_dir: Path,
     annots_dir: Path,
     properties_pq_path: Path,
+    data_provider: str,
     exclude_slides: list[str],
     tissue_threshold: float,
     log_file: Path,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     df = pd.read_csv(metadata_csv_path).rename(columns={"image_id": "slide_id"})
+    df = df[df["data_provider"] == data_provider]
 
     if exclude_slides:
         df = df[~df["slide_id"].isin(exclude_slides)]
@@ -126,7 +128,7 @@ def get_dataframes(
         "slide_id",  # 32-character hex string identifier for each slide
         "slide_path",
         "segmentation_id",  # ID of the slide in the parquet dataset with segmented nuclei
-        "data_provider",  # 'radboud' or 'karolinska'
+        "data_provider",
         "isup_grade",
         "gleason_score",
         "has_segmentation",  # True if the segmentation file exists
@@ -161,6 +163,7 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
             slides_dir=Path(config.slides_dir),
             annots_dir=Path(config.label_masks_dir),
             properties_pq_path=Path(config.slides_properties_parquet),
+            data_provider=config.data_provider,
             exclude_slides=exclude_slides,
             tissue_threshold=config.tissue_threshold,
             log_file=Path(output_dir) / "errors.log",

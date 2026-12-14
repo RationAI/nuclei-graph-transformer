@@ -11,7 +11,7 @@ defaults:
   - _self_
 
 # public MLflow (experiment 37); MLFLOW_TRACKING_USERNAME / MLFLOW_TRACKING_PASSWORD from the environment
-mlflow_tracking_uri: https://mlflow.rationai.cloud.e-infra.cz
+mlflow_tracking_uri: ${mlflow_public_uri}
 dataset_label: iCAIRD
 
 metadata_uri: ${dataset.mlflow_uris.metadata.test} # mapping run 8ac7be17: 60 re-annotated positives + 185 negatives

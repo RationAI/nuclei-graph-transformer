@@ -22,7 +22,6 @@ steps use the repo's TF32 matmul precision (`matmul_precision: high`).
 | 6. Session material | `python -m xai.session_material +experiment=xai/radboud` | `session/`: blinded deck, response sheets, key, whole-slide concept overlays |
 | 7. Other training seeds | `bash scripts/xai/cross_model_seeds.sh` | per new model `<project_path>/xai/<run_id>/` (steps 2–4), and `cross_model/` of the analysed model (own `README.md`) |
 | 7b. SAE seed 1, all latents | `python -m xai.cross_model_seed1 +experiment=xai/radboud reference.dir=… "models=[…]"` | `cross_model_seed1/` of the analysed model |
-| Optional | `python -m xai.precision_check` | test logits in full fp32 next to the TF32 ones |
 
 - **Steps 1–2.** Every nucleus of the validation slides (the training run's own split)
   and the test slides is indexed. `h` is stored as float16 and `logits` as float32
@@ -56,4 +55,4 @@ steps use the repo's TF32 matmul precision (`matmul_precision: high`).
   latents, and a decomposition of the changes against step 7 (nuclei vs SAE seed).
 
 Set `XAI_DEVICE=cpu` to run steps 3–5 without a GPU. The jobs in `scripts/xai/` clone
-the `xai-sae` branch, so it must be pushed first.
+the `thesis` branch, so it must be pushed first.

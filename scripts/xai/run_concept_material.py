@@ -10,7 +10,7 @@ submit_job(
     gpu="A40",
     public=False,
     script=[
-        "git clone --branch xai-sae https://github.com/RationAI/nuclei-graph-transformer.git workdir",
+        "git clone --branch thesis https://github.com/RationAI/nuclei-graph-transformer.git workdir",
         "cd workdir",
         "export MLFLOW_TRACKING_USERNAME='...'",
         "export MLFLOW_TRACKING_PASSWORD='...'",

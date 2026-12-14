@@ -12,7 +12,7 @@ defaults:
 
 # lowgrade_job: slide table + inference job of the low-grade test slides (needs a GPU to run)
 # zones: per-nucleus zone and signed distance on the positive test slides (cache, no slide ids)
-# analysis: tables, distance curves, figure, heatmap slide selection
+# analysis: tables, distance curves, heatmap slide selection
 # followup (alone): second threshold + lesion extent vs detection, appended to the zone-inspection run
 stages: [zones, analysis]
 compute_only: false # true: write the outputs without an MLflow run
@@ -55,7 +55,7 @@ followup:
   run_id: null # null: run_id.txt of out_dir (the zone-inspection run, 11869f06)
   bootstrap_seed: 20261108 # fresh within-subcategory resamples for the Spearman CIs
   n_resamples: 2000
-  extent_edges: [1000, 10000, 100000] # figure (b): bins of the nuclei inside the coarse annotation
+  extent_edges: [1000, 10000, 100000] # box_stats.csv: bins of the nuclei inside the coarse annotation
 
 lowgrade:
   inference_dir: ${project_path}/evaluation/icaird_test/inference
@@ -71,7 +71,7 @@ lowgrade:
   n_resamples: 2000
 
 radboud:
-  inputs_path: /mnt/public_projects/nuclei_based_wsi_analysis
+  inputs_path: ${public_project_path}
   slides_uri: ${mlflow_project_pc}/5b9c6f096026425fa2b04c4e74b7a6f3/artifacts/panda/slides_mapping_test.parquet
   predictions_dir: ${project_path}/evaluation/radboud_test/predictions
   eval_runs: [a5ee0cd9d08f4e3e92e5e55d71a1d9a7, 98fc505c09ed41348e5b5b200afd465c, 777fb4134250483bab02ba57ce484ea4] # shape k-NN + RoVE
@@ -88,7 +88,7 @@ distance:
   min_slides: 5 # bins with fewer slides are not drawn
 ci_level: 0.95
 
-heatmaps: # slides of the report_fast page
+heatmaps: # example slides (heatmap_selection.csv)
   n_follow: 1
   n_spread: 3
   min_zone1: 0.9 # the model finds the pathologist's regions
@@ -96,7 +96,6 @@ heatmaps: # slides of the report_fast page
 
 parent_run_id: b973c17b033140f687f8bd93fe22aed6 # iCAIRD test results
 out_dir: ${project_path}/evaluation/icaird_test/zone_inspection
-repo_figures_dir: figures
 
 metadata:
   run_name: "iCAIRD zone inspection: where the nucleus model calls carcinoma (shape + RoVE, seed mean)"

@@ -16,7 +16,7 @@ datasets:
     label: MMCI
     macro: \dMMCI{}
     experiment: nuclei_level/prostate_cancer_mmci_tl
-    tracking_uri: http://mlflow.rationai-mlflow:5000 # experiment 97
+    tracking_uri: ${mlflow_sensitive_uri} # experiment 97
     path_remap: {}
     # slides per split of the thesis tables (negatives where the table states them); the script
     # stops when the slide tables differ
@@ -25,7 +25,7 @@ datasets:
     label: PANDA Radboud
     macro: \dRadboud{}
     experiment: nuclei_level/radboud
-    tracking_uri: https://mlflow.rationai.cloud.e-infra.cz/ # experiment 37
+    tracking_uri: ${mlflow_public_uri} # experiment 37
     # the public cluster's /mnt/projects is mounted read-only at /mnt/public_projects here
     path_remap:
       /mnt/projects/nuclei_based_wsi_analysis/: /mnt/public_projects/nuclei_based_wsi_analysis/
@@ -35,7 +35,7 @@ datasets:
     label: iCAIRD
     macro: \dICAIRD{}
     experiment: nuclei_level/icaird_cervix
-    tracking_uri: https://mlflow.rationai.cloud.e-infra.cz/ # experiment 37
+    tracking_uri: ${mlflow_public_uri} # experiment 37
     path_remap: {}
     expected_slides: {train: 792, valid: 392, test: 245}
 

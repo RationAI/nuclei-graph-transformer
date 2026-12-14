@@ -7,7 +7,7 @@ defaults:
 
 seed: ${random_seed:}
 mode: ???
-checkpoint: null
+checkpoint: ??? # training sets null (from scratch); evaluation must name a checkpoint
 dataset: ???
 
 trainer:

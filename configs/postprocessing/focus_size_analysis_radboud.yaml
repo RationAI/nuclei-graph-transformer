@@ -10,7 +10,7 @@ defaults:
   - _self_
 
 # public MLflow (experiment 37); MLFLOW_TRACKING_USERNAME / MLFLOW_TRACKING_PASSWORD from the environment
-mlflow_tracking_uri: https://mlflow.rationai.cloud.e-infra.cz
+mlflow_tracking_uri: ${mlflow_public_uri}
 dataset_label: PANDA Radboud
 
 # stages to run: validation (thresholds), geometry (per-nucleus annotations), analysis (D1-D3)
@@ -55,7 +55,7 @@ sensitivity_models:
 # The public cluster's project folder is mounted read-only here; paths under `remote_project_path`
 # (slide tables, run configs) are remapped. Outputs and caches go to `write_path`.
 remote_project_path: /mnt/projects/nuclei_based_wsi_analysis
-local_project_path: /mnt/public_projects/nuclei_based_wsi_analysis
+local_project_path: ${public_project_path}
 write_path: ${project_path}/evaluation/radboud_test
 
 metadata_uri: ${dataset.providers.radboud.metadata.test}

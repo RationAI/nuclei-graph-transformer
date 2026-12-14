@@ -5,14 +5,14 @@ defaults:
   - _self_
 
 metadata_uri: ${dataset.providers.radboud.metadata.test}
-predictions_uri: mlflow-artifacts:/37/24ef0778c482421ea1776caa0051bf35/artifacts/predictions
+predictions_uri: ??? # mlflow-artifacts:/<experiment>/<prediction run>/artifacts/predictions
 supervision_dir: ${dataset.providers.radboud.supervision.annotation}
 label_column: annot_label
 graph_threshold: null
-nuclei_threshold: 0.3270
+nuclei_threshold: null # validation threshold of the model; null skips the thresholded metrics
 
-mlflow_run_id: 24ef0778c482421ea1776caa0051bf35
-mlflow_parent_run_id: 5dbc2c074d434e90a16e0038ef0a2860
+mlflow_run_id: null
+mlflow_parent_run_id: null # training run id
 
 metadata:
   run_name: "NL Test (Radboud) Evaluation: Annotation"

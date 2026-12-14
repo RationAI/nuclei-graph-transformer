@@ -3,7 +3,7 @@
 defaults:
   - /data/sources/panda
   - /data/datasets/tile@data.dataset: classification
-  - /data/supervision@data.supervision.eval_strategy: agreement
+  - /data/supervision@data.supervision.eval_strategy: annotation
   - /model/meta_archs@model: nuclei
   - /model/models@model.net: self_attn_transformer
   - _self_
@@ -54,6 +54,6 @@ model:
       embedding_mode: ${data.dataset.embedding_mode}
 
 mlflow_run_id: null
-mlflow_parent_run_id: 0ef3b54920e3428a9933dae1e0eeeac9
+mlflow_parent_run_id: null # training run id
 
-checkpoint: mlflow-artifacts:/37/0ef3b54920e3428a9933dae1e0eeeac9/artifacts/checkpoints/epoch=121-step=13298/checkpoint.ckpt
+checkpoint: ??? # mlflow-artifacts:/<experiment>/<training run>/artifacts/checkpoints/<epoch-step>/checkpoint.ckpt

@@ -1,4 +1,4 @@
-r"""Q2 (information sources) and Q3 (context, positions): comparisons, figure and table.
+r"""Q2 (information sources) and Q3 (context, positions): comparisons and table.
 
 PANDA Radboud test set, nucleus level. Inference outputs only: the test predictions stored in
 the evaluation runs (`<run>/artifacts/predictions/<slide_id>.parquet`) of the configurations
@@ -31,12 +31,10 @@ past T_max raises the learning rate again), "unknown" if a checkpoint could not 
 
 Precision-recall curves: from each run's full-test-set logit histogram, one operating point per
 bin with nuclei (nuclei in a bin are tied); per distinct recall the last operating point is
-kept, and precision is interpolated linearly onto a common recall grid. The figure shows the
-seed mean and shades the seeds' min-max.
+kept, and precision is interpolated linearly onto a common recall grid.
 
 Outputs in `out_dir`: `configurations.csv`, `comparisons.csv`, `checks.csv`, `counts.csv`,
-`checks.json`, `pr_curves.npz`, `replicates.npz`, `tab_res_sources.tex` and
-`figures/res_sources_{a,b}.{pdf,png}`. All are logged to one MLflow run, with the code and the
+`checks.json`, `pr_curves.npz`, `replicates.npz` and `tab_res_sources.tex`. All are logged to one MLflow run, with the code and the
 resolved config.
 """
 
@@ -77,7 +75,6 @@ from postprocessing.bootstrap_sources import (
     slide_histograms,
     to_logits,
 )
-from visualization.thesis_results_figures import save_sources_figures
 
 
 CHECKPOINT = re.compile(r"epoch=(\d+)-step=(\d+)")
@@ -388,7 +385,7 @@ def positions_table(conf: pd.DataFrame, comp: pd.DataFrame, config: DictConfig) 
 
 def compute(config: DictConfig, client: MlflowClient) -> tuple[Path, dict]:
     out = Path(config.out_dir)
-    (out / "figures").mkdir(parents=True, exist_ok=True)
+    out.mkdir(parents=True, exist_ok=True)
     cache = Path(config.cache_dir)
     q2_dir = Path(config.q2_dir)
     b = config.bootstrap
@@ -509,9 +506,9 @@ def compute(config: DictConfig, client: MlflowClient) -> tuple[Path, dict]:
     for row, err in zip(run_rows, errors, strict=True):
         row.update({f"{m}_hist_minus_exact": err[m] for m in METRICS})
 
-    grid = np.linspace(0, 1, int(config.figure.recall_grid))
+    grid = np.linspace(0, 1, int(config.pr_curves.recall_grid))
     rep = {m: np.empty((len(runs), n_resamples)) for m in METRICS}
-    curves: dict[str, list[NDArray]] = {n: [] for n in config.figure.configurations}
+    curves: dict[str, list[NDArray]] = {n: [] for n in config.pr_curves.configurations}
     for i, p in enumerate(tqdm(probs, desc="bootstrap replicates")):
         bins = bin_logits(to_logits(p), lo, hi, n_bins)
         pos, neg = slide_histograms(slide, bins, y, n_slides, n_bins)
@@ -645,9 +642,6 @@ def compute(config: DictConfig, client: MlflowClient) -> tuple[Path, dict]:
         comp[comp["family"] == "positions"].to_csv(
             out / "positions_comparisons.csv", index=False
         )
-    save_sources_figures(
-        conf, curve_arrays, grid, counts["prevalence"], out / "figures"
-    )
 
     # 7. checks summary ---------------------------------------------------------
     previous = pd.read_csv(q2_dir / "configurations.csv")
@@ -815,13 +809,6 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
         "pr_curves.npz",
     ):
         logger.log_artifact(str(out / name))
-    for name in (
-        "res_sources_a.pdf",
-        "res_sources_a.png",
-        "res_sources_b.pdf",
-        "res_sources_b.png",
-    ):
-        logger.log_artifact(str(out / "figures" / name), "figures")
     for source in (
         __file__,
         "postprocessing/bootstrap_sources.py",

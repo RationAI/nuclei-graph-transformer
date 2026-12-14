@@ -8,7 +8,7 @@ defaults:
   - /data/sources/prostate_cancer_mmci_tl
   - _self_
 
-mlflow_tracking_uri: http://mlflow.rationai-mlflow:5000/
+mlflow_tracking_uri: ${mlflow_sensitive_uri}
 dataset_label: MMCI TL
 
 # slide-supervised nuclei model: evaluation runs (experiment 97) of its three seeds; the threshold of each

@@ -35,7 +35,7 @@ dataset:
       reannotation: ${project_path}/nuclei_supervision/iCAIRD/reannotation
 
   mlflow_uris:
-    # preprocessing/exploration/icaird_cervix/save_metadataset.py
+    # exploration/icaird_cervix/save_metadataset.py
     exploration: ${mlflow_project_pc}/93f193ea5d9a4e3fb5e94c8b5df4bbd0/artifacts/icaird_cervix/slides_metadata.csv
 
     # scripts/preprocessing/quality_control/blur_exclusion_icaird_cervix.py: slides with

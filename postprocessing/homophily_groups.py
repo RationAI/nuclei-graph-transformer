@@ -20,7 +20,7 @@ Stages:
     test_h: h and h^(2) of every test nucleus.
     train_crops: B, the crops of 5 epochs of the control's (and A1's) training pipeline and the
         homophily of every training nucleus (homophily_train_crops_at_commit, at 8aabc982).
-    analyze: A1-A7, B1-B5 tables, figures, report; one MLflow run (experiment 37).
+    analyze: A1-A7, B1-B5 tables, report; one MLflow run (experiment 37).
 No slide ids leave the work folder.
 """
 
@@ -47,7 +47,7 @@ from tqdm import tqdm
 
 import postprocessing.disagreement_groups as dg
 from nuclei_graph.meta_archs import nuclei as losses
-from postprocessing.disagreement_analysis import configurations
+from postprocessing.disagreement_groups import configurations
 from postprocessing.small_foci_radboud import HEX32, weighted_median
 from postprocessing.tile.bootstrap_pixel_vs_nuclei import git_info
 
@@ -57,7 +57,6 @@ CODE = (
     "postprocessing/homophily_groups.py",
     "postprocessing/homophily_foci_export.py",
     "postprocessing/homophily_train_crops_at_commit.py",
-    "visualization/homophily_figure.py",
     "configs/postprocessing/homophily_groups.yaml",
     *dg.SOURCES,
 )
@@ -949,15 +948,6 @@ def stage_analyze(config: DictConfig) -> None:
     (out / "checks.json").write_text(json.dumps(checks, indent=1, default=str))
     (out / "report.md").write_text(
         report(config, deltas, sizes, medians, rho, b_dist, recall, checks)
-    )
-
-    from visualization.homophily_figure import figure_a, figure_b
-
-    figure_a(config.hom.style_dir, deltas, out / "figures", bin_labels(config))
-    figure_b(
-        config.hom.style_dir,
-        pd.read_csv(out / "train_homophily_ecdf.csv"),
-        out / "figures",
     )
 
     allowed = {

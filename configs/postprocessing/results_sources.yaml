@@ -1,6 +1,6 @@
 # @package _global_
 
-# Q2 (information sources) figure and table, Q3 (context, positions) comparisons:
+# Q2 (information sources) table, Q3 (context, positions) comparisons:
 # nucleus level, PANDA Radboud test set. Paired slide-level bootstrap over the stored test
 # predictions of the evaluation runs (postprocessing.results_sources), reusing the resamples
 # saved by the Q2 run (postprocessing.bootstrap_sources). No training, no inference.
@@ -50,7 +50,7 @@ configurations:
     # attention_variant vrope and use_rope false: without RoPE, rotate_v does nothing, so the model
     # is standard attention without positions (same parameters; evaluated as standard).
     # Seed 3 (8eef7874) was evaluated at commit a2f10781; its checkpoint re-predicted at 96860cec
-    # (scripts/reporting/positions_commit_check.py) is compared with its stored predictions.
+    # is compared with its stored predictions.
     # fc1c02b4... is not a seed of this configuration: its model (9c8c04fe...) was trained with
     # data.context = none.
     eval_runs: [28cfe9796d924a3ca31a3922947aca05, be5e23d0adad4c0b8f1e77da8057a7ba, 8eef7874b48c4051aaa86b7b6be4c50f]
@@ -136,16 +136,15 @@ histogram:
   tolerance: 1.0e-4 # |histogram − exact| for every run's full-test-set AUROC and AUPRC; the grid is the Q2 run's
   max_bins: 160000
 
-figure: # drawn by visualization.thesis_results_figures
+pr_curves: # saved to pr_curves.npz
   recall_grid: 1001
   configurations: [shape_knn, texture_knn, position_knn]
 
 block_mask_fix_date: "2026-10-30" # knn/dense flex BlockMask double count fixed
 
-# Checks of the positions configurations made outside this script, logged with the run:
-# scripts/reporting/positions_ablation_preflight.py (runs, configs, checkpoints, commits) and
-# scripts/reporting/positions_commit_check.py (runs evaluated at another commit than 96860cec,
-# re-predicted on the 24-slide test sample at 96860cec and at their own commit).
+# Saved checks of the positions configurations, logged with the run: runs, configs, checkpoints
+# and commits (preflight_runs.csv), and runs evaluated at another commit than 96860cec,
+# re-predicted on the 24-slide test sample at 96860cec and at their own commit (commit_check.csv).
 run_checks:
   - ${project_path}/evaluation/radboud_test/positions_ablation/preflight_runs.csv
   - ${project_path}/evaluation/radboud_test/positions_ablation/commit_check.csv

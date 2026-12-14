@@ -6,7 +6,7 @@
 # patient resamples of the pooled tile-level bootstrap (run e97db5a5, NB-A-64 pooling).
 
 # Experiment 97 and run e97db5a5 live on this server.
-mlflow_tracking_uri: http://mlflow.rationai-mlflow:5000/
+mlflow_tracking_uri: ${mlflow_sensitive_uri}
 
 source_run: e97db5a51cf4470e8febbf6805938894 # MMCI TL Test: Pixel vs Nuclei Paired Bootstrap
 aligned_artifact: aligned_tiles.parquet

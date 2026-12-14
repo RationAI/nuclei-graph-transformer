@@ -5,6 +5,10 @@ defaults:
 
 data_path: /mnt/data
 project_path: /mnt/projects/nuclei_based_wsi_analysis
+public_project_path: /mnt/public_projects/nuclei_based_wsi_analysis # the public project as mounted (read-only) on the sensitive cluster
+
+mlflow_public_uri: https://mlflow.rationai.cloud.e-infra.cz
+mlflow_sensitive_uri: http://mlflow.rationai-mlflow:5000/ # in-cluster address
 mlflow_project_sc: mlflow-artifacts:/97 # sensitive cloud
 mlflow_project_pc: mlflow-artifacts:/37 # public cloud
 

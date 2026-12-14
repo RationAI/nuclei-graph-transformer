@@ -15,9 +15,9 @@ defaults:
   - _self_
 
 # this pod: the public project is mounted at /mnt/projects (the groups run read /mnt/public_projects)
-inputs_path: /mnt/projects/nuclei_based_wsi_analysis
+inputs_path: ${project_path}
 # public MLflow (experiment 37); credentials from the environment
-mlflow_tracking_uri: https://mlflow.rationai.cloud.e-infra.cz
+mlflow_tracking_uri: ${mlflow_public_uri}
 
 stages: [export]
 
@@ -86,7 +86,6 @@ hom:
     wave2_test: bd891ca02ed44c97add5b81eea721c16 # A4
   wave2_test_table: ${project_path}/evaluation/radboud_small_foci_w2/results/test/bootstrap_vs_control.csv
 
-  style_dir: /home/jovyan/nuclei-graph-thesis/figures/scripts # thesis_style.py (groups_net.py styling)
   run_name: "Local homophily and small foci (POST HOC, exploratory; Radboud test)"
   run_description: >-
     POST HOC, EXPLORATORY analysis for the thesis appendix (not pre-registered; no training, no

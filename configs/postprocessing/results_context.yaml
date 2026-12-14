@@ -12,7 +12,7 @@ defaults:
   - _self_
 
 # The public project, mounted read-only on the sensitive cluster's notebook (/mnt/projects there).
-inputs_path: /mnt/public_projects/nuclei_based_wsi_analysis
+inputs_path: ${public_project_path}
 metadata_uri: ${dataset.providers.radboud.metadata.test}
 supervision_dir: ${inputs_path}/nuclei_supervision/PANDA/Radboud/annotation
 label_column: annot_label
@@ -79,7 +79,7 @@ bootstrap:
 histogram:
   tolerance: 1.0e-4 # |histogram − exact|, every run, both subsets; grid of run 4081f97a, doubled if needed
   max_bins: 160000
-figure:
+pr_curves:
   recall_grid: 1001
 
 block_mask_fix_commit: 752565f2 # "fix: block mask" (k-NN / dense flex BlockMask double count)
@@ -87,7 +87,6 @@ thesis_reference: {AUPRC: 0.904, AUROC: 0.942} # tab:res-nucleus, three decimals
 
 cache_dir: ${project_path}/evaluation/radboud_test/predictions # aligned predictions, one parquet per run
 out_dir: ${project_path}/evaluation/radboud_test/q3_context
-repo_figures_dir: null # optional copy of res_context.{pdf,png}
 
 metadata:
   run_name: "Q3 context: self-only vs k-NN vs dense (Radboud test, all and epithelial nuclei)"

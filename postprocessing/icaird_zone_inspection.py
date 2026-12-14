@@ -17,9 +17,8 @@ separately when the predictions exist.
 
 Outputs in `out_dir` (slides named by subcategory and index, no slide ids): zone_counts.csv,
 score_distribution.csv, positive_share.csv, negative_slides.csv, lowgrade_slides.csv,
-per_slide.csv, distance_curve.csv, heatmap_selection.csv, report.md, checks.json,
-figures/icaird_zone_distance.{pdf,png}. Not logged: cache/ (per nucleus) and private/ (index ->
-slide id, for the heatmap report).
+per_slide.csv, distance_curve.csv, heatmap_selection.csv, report.md, checks.json. Not logged:
+cache/ (per nucleus) and private/ (index -> slide id, for the heatmap selection).
 
 Bootstrap: slide resampling with the saved resamples of b973c17b (B = 2,000, seed 20261108,
 stratified positive / negative) for iCAIRD test, those of the Radboud Q2 run for Radboud, and
@@ -34,8 +33,8 @@ Follow-up (stages=[followup], appended to the zone-inspection run under followup
 Youden threshold recomputed; a second threshold t2 = 95th percentile of the validation negative-slide
 nuclei, with the zone shares at both thresholds; per positive slide the lesion extent (nuclei in the
 coarse annotation, their share of the slide) against zone-1 detection, Spearman ρ with slide-bootstrap
-CIs (all 60 and per subcategory); figure figures/icaird_scores.{pdf,png} (lesional scores by subcategory
-and extent bin, negative slides).
+CIs (all 60 and per subcategory); box_stats.csv (lesional scores by subcategory and extent bin,
+negative slides).
 
 Usage: uv run -m postprocessing.icaird_zone_inspection [stages=[lowgrade_job]] [compute_only=true]
        uv run -m postprocessing.icaird_zone_inspection "stages=[followup]"
@@ -71,7 +70,6 @@ REPO = Path(__file__).resolve().parents[1]
 SOURCES = (
     "postprocessing/icaird_zone_inspection.py",
     "configs/postprocessing/icaird_zone_inspection.yaml",
-    "visualization/icaird_zone_distance_figure.py",
 )
 SUBTYPES = {  # subcategory -> display name, page order
     "cin2": "CIN 2",
@@ -621,11 +619,6 @@ def analysis(config: DictConfig, slides: pd.DataFrame, zone_checks: pd.DataFrame
     }
     (out / "checks.json").write_text(json.dumps(counts, indent=1, default=float))
 
-    from visualization.icaird_zone_distance_figure import save_distance_figure
-
-    dirs = [out / "figures"] + ([REPO / config.repo_figures_dir] if config.get("repo_figures_dir") else [])
-    for d in dirs:
-        save_distance_figure(curve, d, int(config.distance.min_slides))
     (out / "report.md").write_text(markdown(config, dist, shares, pd.DataFrame(share_summary), per, curve, chosen, counts))
     return counts
 
@@ -701,7 +694,7 @@ def markdown(config, dist, shares, summary, per, curve, chosen, counts) -> str:
               "Pooled median per 25 µm bin; band = 95 % slide-bootstrap interval. iCAIRD: the "
               "pathologist's regions (60 slides). PANDA Radboud: G3–5 of the gland masks after a 50 µm "
               f"closing ({counts['radboud']['slides_with_carcinoma']} slides with carcinoma), shape k-NN + RoVE, "
-              "seed mean. Figure: figures/icaird_zone_distance.pdf.", ""]
+              "seed mean.", ""]
     c = curve[curve["slides"] >= config.distance.min_slides].copy()
     c = c[(c["bin_lo_um"] % 100 == 0) | (c["bin_lo_um"].abs() <= 100)]
     c["bin (µm)"] = [f"[{a:.0f}, {b:.0f})" for a, b in zip(c["bin_lo_um"], c["bin_hi_um"], strict=True)]
@@ -927,10 +920,6 @@ def followup(config: DictConfig) -> dict:
     boxes = box_stats(slides, slide, p, zone, coarse_row, list(config.followup.extent_edges))
     boxes.to_csv(fdir / "box_stats.csv", index=False)
 
-    from visualization.icaird_scores_figure import save_scores_figure
-
-    for dd in [fdir / "figures"] + ([REPO / config.repo_figures_dir] if config.get("repo_figures_dir") else []):
-        save_scores_figure(boxes, dd)
     (fdir / "report_followup.md").write_text(followup_markdown(vt, t, both, per, rho))
     return {"t": t, "t2": t2, "validation": vt, "shares": both, "rho": rho}
 
@@ -1023,10 +1012,9 @@ def followup_markdown(vt: dict, t: float, both: pd.DataFrame, per: pd.DataFrame,
                             "nuclei_z1": "zone-1 nuclei", "share_z1_t": "zone 1 called at t (%)",
                             "share_z1_t2": "zone 1 called at t2 (%)", "median_z1": "zone-1 median"})
     lines += ["## Per slide", "",
-              "Figure: figures/icaird_scores.pdf: predicted probability (logit axis) of the lesional nuclei "
-              "(zone 1) per subcategory (a) and per extent bin (b), and of the nuclei of the negative slides "
-              "(b); box = quartiles, whiskers = 5th–95th percentile, every slide weighted equally "
-              "(box_stats.csv; its zone-3 rows are not plotted).", "",
+              "box_stats.csv: predicted probability of the lesional nuclei (zone 1) per subcategory and per "
+              "extent bin, and of the nuclei of the negative slides; quartiles and 5th–95th percentile, every "
+              "slide weighted equally.", "",
               md_table(p_.drop(columns=["subcategory", "nuclei"])), ""]
     return "\n".join(lines)
 
@@ -1061,9 +1049,7 @@ def append_followup(config: DictConfig) -> None:
     for name in ("validation_thresholds.json", "positive_share_two_thresholds.csv", "extent_detection.csv",
                  "extent_detection_spearman.csv", "box_stats.csv", "report_followup.md"):
         client.log_artifact(run_id, str(fdir / name), "followup")
-    for ext in ("pdf", "png"):
-        client.log_artifact(run_id, str(fdir / "figures" / f"icaird_scores.{ext}"), "followup/figures")
-    for source in (*SOURCES, "visualization/icaird_scores_figure.py"):
+    for source in SOURCES:
         client.log_artifact(run_id, str(REPO / source), "followup/code")
     client.set_tag(run_id, "code_commit_followup", code_commit())
     client.log_metric(run_id, "threshold_negative_p95", res["t2"])
@@ -1108,7 +1094,7 @@ def run_note(out: Path, counts: dict) -> str:
         "2 coarse annotation only, 3 outside the coarse annotation (tissue), N negative slides. "
         f"Share called carcinoma at the validation Youden t = {counts['threshold']:.3f}: {share}. "
         "Median score vs signed distance to the regions' boundary against PANDA Radboud (gland masks, "
-        "50 um closing): figures/icaird_zone_distance. Heatmaps of 4 slides: report/report.html. "
+        "50 um closing): distance_curve.csv. "
         f"Low grade: {counts['lowgrade']['status']}. No slide ids in the artifacts; tables in report.md."
     )
 
@@ -1131,8 +1117,6 @@ def logged(config: DictConfig, logger: MLFlowLogger) -> None:
                  "report.md", "checks.json", "lowgrade_slides.csv"):
         if (out / name).exists():
             logger.log_artifact(str(out / name))
-    for ext in ("pdf", "png"):
-        logger.log_artifact(str(out / "figures" / f"icaird_zone_distance.{ext}"), "figures")
     for source in SOURCES:
         logger.log_artifact(str(REPO / source), "code")
     (out / "config-resolved.yaml").write_text(OmegaConf.to_yaml(config, resolve=True))

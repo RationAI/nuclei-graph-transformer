@@ -12,7 +12,7 @@ defaults:
   - _self_
 
 # The public project, mounted read-only on the sensitive cluster's notebook (/mnt/projects there).
-inputs_path: /mnt/public_projects/nuclei_based_wsi_analysis
+inputs_path: ${public_project_path}
 metadata_uri: ${dataset.providers.radboud.metadata.test}
 supervision_dir: ${inputs_path}/nuclei_supervision/PANDA/Radboud/annotation
 label_column: annot_label

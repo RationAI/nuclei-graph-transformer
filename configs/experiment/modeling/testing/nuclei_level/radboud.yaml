@@ -7,13 +7,12 @@ defaults:
   - /model/models@model.net: self_attn_transformer
   - /data/datasets/crop@data.dataset: nuclei_classification
   - /data/supervision@data.supervision.eval_strategy: annotation
-  - /callbacks@trainer.callbacks.feature_importances: feature_importances
   - _self_
 
-checkpoint: mlflow-artifacts:/97/77aac2970ef54a2b9fab6d3238585d4f/artifacts/checkpoints/epoch=321-step=7084/checkpoint.ckpt
+checkpoint: ??? # mlflow-artifacts:/<experiment>/<training run>/artifacts/checkpoints/<epoch-step>/checkpoint.ckpt
 
 mlflow_run_id: null
-mlflow_parent_run_id: null
+mlflow_parent_run_id: null # training run id
 
 data:
   _target_: nuclei_graph.data.datamodules.crop.CropDataModule
@@ -40,4 +39,4 @@ model:
       embedding_mode: ${data.dataset.embedding_mode}
 
 metadata:
-  run_name: "📊 Evaluation (MMCI)"
+  run_name: "📊 Evaluation (Radboud)"

@@ -11,13 +11,13 @@ defaults:
   - /data/sources/panda
   - _self_
 
-inputs_path: /mnt/public_projects/nuclei_based_wsi_analysis # public project, read-only here
+inputs_path: ${public_project_path} # public project, read-only here
 label_masks_dir: ${dataset.paths.masks.annotation} # 0 bg, 1 stroma, 2 benign, 3-5 Gleason; level 0
 overlap_threshold: 0.5 # vertex rule of the thesis labels (checked against the stored labels)
 workers: 24
 
 # Nuclei, slides and the h of the self-only models: the extraction of tab:res-context-probes
-# (postprocessing.context_probes, run 03d76ec7; scripts/reporting/context_probes_extract.py).
+# (run 03d76ec7; scripts/reporting/context_probes_extract.py).
 probe_inputs_dir: ${project_path}/evaluation/radboud_test/context_probes
 
 xai_dir: ${inputs_path}/xai/c8f268536be8416f9fe395eea95c458e

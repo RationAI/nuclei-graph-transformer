@@ -10,14 +10,14 @@ defaults:
   - /callbacks/plot_curves@trainer.callbacks.thresholds: nuclei
   - _self_
 
-checkpoint: ???
+checkpoint: ??? # mlflow-artifacts:/<experiment>/<training run>/artifacts/checkpoints/<epoch-step>/checkpoint.ckpt
 mlflow_run_id: null
-mlflow_parent_run_id: ??? 
+mlflow_parent_run_id: ??? # training run id
 
 data:
   _target_: nuclei_graph.data.datamodules.crop.CropDataModule
   batch_size: 1
-  k: 24 
+  k: 24
   context: knn # none, dense, knn
 
   metadata: ${dataset.mlflow_uris.metadata} # train, valid, test

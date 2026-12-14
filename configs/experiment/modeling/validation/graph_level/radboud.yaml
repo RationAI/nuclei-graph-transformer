@@ -10,10 +10,10 @@ defaults:
   - /callbacks/plot_curves@trainer.callbacks.thresholds: crop
   - _self_
 
-checkpoint: # TODO
+checkpoint: ??? # mlflow-artifacts:/<experiment>/<training run>/artifacts/checkpoints/<epoch-step>/checkpoint.ckpt
 
 mlflow_run_id: null
-mlflow_parent_run_id: null
+mlflow_parent_run_id: null # training run id
 
 data:
   _target_: nuclei_graph.data.datamodules.crop.CropDataModule

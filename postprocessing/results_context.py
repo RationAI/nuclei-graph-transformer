@@ -32,7 +32,7 @@ training commit of each run is read and both commits are checked for the block-m
 
 Outputs in `out_dir` (no slide ids): `configurations.csv`, `comparisons.csv`, `counts.csv`,
 `runs.csv`, `checks.json`, `replicates.npz`, `pr_curves.npz`, `tab_res_context.tex`,
-`tab_res_context_epithelium.tex`, `figures/res_context.{pdf,png}`.
+`tab_res_context_epithelium.tex`.
 """
 
 import json
@@ -66,7 +66,6 @@ from postprocessing.bootstrap_sources import (
     to_logits,
 )
 from postprocessing.results_sources import COMMIT_TAGS, plain, pr_curve
-from visualization.context_figure import save_context_figure
 
 
 REPO = Path(__file__).parents[1]
@@ -236,7 +235,7 @@ def table_rows(
 
 def compute(config: DictConfig, client: MlflowClient | None) -> tuple[Path, dict]:
     out = Path(config.out_dir)
-    (out / "figures").mkdir(parents=True, exist_ok=True)
+    out.mkdir(parents=True, exist_ok=True)
     ref_dir = Path(config.reference_dir)
     b = config.bootstrap
 
@@ -292,7 +291,7 @@ def compute(config: DictConfig, client: MlflowClient | None) -> tuple[Path, dict
     # 4. per subset: histograms, replicates, curves -------------------------------
     ref_checks = json.loads((ref_dir / "checks.json").read_text())
     lo, hi = ref_checks["histogram"]["logit_range_q2"]
-    grid = np.linspace(0, 1, int(config.figure.recall_grid))
+    grid = np.linspace(0, 1, int(config.pr_curves.recall_grid))
     rep = {s: {m: np.empty((len(runs), n_resamples)) for m in METRICS} for s in SUBSETS}
     exact: dict[str, list[dict[str, float]]] = {}
     curves: dict[str, NDArray] = {}
@@ -495,15 +494,11 @@ def compute(config: DictConfig, client: MlflowClient | None) -> tuple[Path, dict
         }
     runs_df.to_csv(out / "runs.csv", index=False)
 
-    # 9. tables, figure, checks ---------------------------------------------------------
+    # 9. tables, checks -----------------------------------------------------------------
     (out / "tab_res_context.tex").write_text(table_rows(conf, comp, config, "all"))
     (out / "tab_res_context_epithelium.tex").write_text(
         table_rows(conf, comp, config, "epithelium")
     )
-    figure_dirs = [out / "figures"]
-    if config.get("repo_figures_dir"):
-        figure_dirs.append(Path(config.repo_figures_dir))
-    save_context_figure(out, figure_dirs)
 
     thesis = conf[(conf["subset"] == "all") & (conf["configuration"] == "thesis")]
     thesis = thesis.set_index("metric")["point"]
@@ -603,8 +598,6 @@ def code_commit() -> str:
             "postprocessing/results_context.py",
             "postprocessing/results_sources.py",
             "postprocessing/bootstrap_sources.py",
-            "visualization/context_figure.py",
-            "visualization/thesis_results_figures.py",
             "configs/postprocessing/results_context.yaml",
         ],
         cwd=REPO,
@@ -661,14 +654,10 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
         "pr_curves.npz",
     ):
         logger.log_artifact(str(out / name))
-    for name in ("res_context.pdf", "res_context.png"):
-        logger.log_artifact(str(out / "figures" / name), "figures")
     for source in (
         "postprocessing/results_context.py",
         "postprocessing/results_sources.py",
         "postprocessing/bootstrap_sources.py",
-        "visualization/context_figure.py",
-        "visualization/thesis_results_figures.py",
         "configs/postprocessing/results_context.yaml",
     ):
         logger.log_artifact(str(REPO / source), "code")

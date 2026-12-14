@@ -9,7 +9,7 @@ defaults:
   - /data/sources/prostate_cancer_mmci_tl
   - _self_
 
-mlflow_tracking_uri: http://mlflow.rationai-mlflow:5000/
+mlflow_tracking_uri: ${mlflow_sensitive_uri}
 dataset_label: MMCI TL
 
 # tab:res-nucleus MMCI run with Another pathology ignored (experiment 97): its eval/training runs,

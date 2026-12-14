@@ -4,7 +4,6 @@ r"""Recall and specificity differences between configurations in model-independe
 PANDA Radboud test set, all 14.7 M nuclei; stored test predictions (seed mean of three seeds) of
 the with-context models of tab:res-sources (Q4: position only, shape, texture; k-NN + RoVE) and
 of the context models of tab:res-context (Q3: self-only, k-NN, dense; no positions in attention).
-Replaces the dominant-concept columns of `postprocessing.disagreement_net` (run cdaf1247).
 
 Operating point. Each configuration is classified at its OWN Youden threshold: the score t
 maximising TPR − FPR of p ≥ t (highest t on ties) for the seed-mean probability of every
@@ -33,9 +32,8 @@ recall / specificity per group get CIs the same way.
 
 Outputs in `out_dir` (no slide ids): `thresholds.csv`, `groups.csv` (sizes), `metrics.csv`
 (per-model recall / specificity), `deltas.csv` (full precision), `groups_table.csv` (rounded, one
-row per pair and group: the table to paste), `report.md`, `checks.json`,
-`figures/res_groups_{sources,context}.{pdf,png}`. `cache/` (per-nucleus distance; no slide ids)
-is not logged.
+row per pair and group: the table to paste), `report.md`, `checks.json`. `cache/` (per-nucleus
+distance; no slide ids) is not logged.
 """
 
 import json
@@ -62,23 +60,48 @@ from postprocessing.bootstrap_sources import (
     load_run,
     nucleus_keys,
 )
-from postprocessing.disagreement_analysis import configurations, test_slides
 from postprocessing.patient_score_quantiles_mmci import youden_threshold
 from postprocessing.results_context import REPO, epithelium_classes
-from visualization.disagreement_groups_figure import save_group_figures
 
 
 SOURCES = (
     "postprocessing/disagreement_groups.py",
-    "visualization/disagreement_groups_figure.py",
     "configs/postprocessing/disagreement_groups.yaml",
-    "postprocessing/disagreement_analysis.py",
     "postprocessing/bootstrap_sources.py",
     "postprocessing/results_context.py",
     "configs/postprocessing/results_context.yaml",
 )
 STROMA, BENIGN_EPI = 1, 2
 METRIC = {"carcinoma": "recall", "benign": "specificity"}
+
+
+def configurations(config: DictConfig) -> dict[str, list[str]]:
+    """Eval runs of every configuration in a pair; Q4 runs checked against tab:res-sources."""
+    reference = OmegaConf.load(REPO / config.sources_config).configurations
+    runs = {}
+    for name, c in config.q4_configurations.items():
+        assert list(c.eval_runs) == list(reference[name].eval_runs), f"{name}: runs differ"
+        runs[name] = list(c.eval_runs)
+    for name in ("self", "knn", "dense"):
+        runs[name] = list(config.configurations[name].eval_runs)
+    for pair in config.pairs:
+        assert pair.x in runs and pair.y in runs, pair.name
+    assert all(len(r) == 3 for r in runs.values()), "three seeds each"
+    return runs
+
+
+def test_slides(config: DictConfig) -> pd.DataFrame:
+    """Test slides sorted by id (the predictions' slide index), from the XAI slide table.
+
+    The slide list must equal that of the saved resamples (which fixes the order); the
+    carcinoma flags and nucleus counts are checked against the predictions and the grouping.
+    """
+    slides = pd.read_parquet(config.epithelium.slides)
+    slides = slides[slides["split"] == "test"][["slide_id", "is_carcinoma"]]
+    slides = slides.sort_values("slide_id", ignore_index=True)
+    saved = np.load(config.resamples)
+    assert saved["slide_ids"].tolist() == slides["slide_id"].tolist(), "slides differ"
+    return slides
 
 
 def code_commit() -> str:
@@ -625,7 +648,7 @@ def markdown(
 
 def compute(config: DictConfig) -> tuple[Path, dict]:
     out = Path(config.out_dir)
-    (out / "figures").mkdir(parents=True, exist_ok=True)
+    out.mkdir(parents=True, exist_ok=True)
     runs = configurations(config)
     runs.pop("thesis", None)
     for pair in config.pairs:
@@ -666,11 +689,6 @@ def compute(config: DictConfig) -> tuple[Path, dict]:
     }
     (out / "checks.json").write_text(json.dumps(checks, indent=1, default=str))
     (out / "report.md").write_text(markdown(config, th, sizes, metrics, deltas, checks))
-
-    dirs = [out / "figures"]
-    if config.get("repo_figures_dir"):
-        dirs.append(Path(config.repo_figures_dir))
-    save_group_figures(out, dirs, OmegaConf.to_container(config.figures))
     return out, checks
 
 
@@ -715,9 +733,6 @@ def logged(config: DictConfig, logger: MLFlowLogger) -> None:
         "checks.json",
     ):
         logger.log_artifact(str(out / name))
-    for stem in config.figures:
-        for ext in ("pdf", "png"):
-            logger.log_artifact(str(out / "figures" / f"{stem}.{ext}"), "figures")
     for source in SOURCES:
         logger.log_artifact(str(REPO / source), "code")
     (out / "config-resolved.yaml").write_text(OmegaConf.to_yaml(config, resolve=True))
@@ -875,7 +890,7 @@ def append_contrasts(config: DictConfig, cdir: Path) -> None:
             client.log_metric(run, f"{stem}/p_holm", float(r.p_holm))
     for name in ("contrasts.csv", "report_contrasts.md"):
         client.log_artifact(run, str(cdir / name), "contrasts")
-    for source in SOURCES[:1] + SOURCES[2:3]:
+    for source in SOURCES[:2]:
         client.log_artifact(run, str(REPO / source), "contrasts/code")
     print("appended to run", run)
 

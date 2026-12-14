@@ -1,6 +1,7 @@
 # @package _global_
 
 metadata_csv: ${dataset.paths.wsi_data.metadata}
+data_provider: radboud # only the slides of this provider are kept
 slides_dir: ${dataset.paths.wsi_data.slides}
 label_masks_dir: ${dataset.paths.masks.annotation}
 exclude_slides: ${dataset.paths.wsi_data.exclude_qc}

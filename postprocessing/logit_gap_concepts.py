@@ -29,7 +29,7 @@ C3: the readout ablation φ_ij := 0 of each stable concept at the validation You
 95% percentile intervals over the shared stratified slide resamples (seed 20261108, B = 2,000),
 the same resamples for every term.
 
-Stages: export (focus ids), encode (validation ẑ), analyze (tables, figure, report, MLflow).
+Stages: export (focus ids), encode (validation ẑ), analyze (tables, report, MLflow).
 No slide ids leave the work folder.
 """
 
@@ -64,7 +64,6 @@ REPO = Path(__file__).parents[1]
 CODE = (
     "postprocessing/logit_gap_concepts.py",
     "postprocessing/logit_gap_foci_export.py",
-    "visualization/logit_gap_figure.py",
     "configs/postprocessing/logit_gap_concepts.yaml",
 )
 UNSTABLE, RESID = "unstable (8)", "residual"
@@ -795,7 +794,7 @@ def version_text(g: DictConfig, d: dict) -> str:
             f"{c['refit_active_entries_set_to_zero']:,} active test entries set to 0; active = κ̃ > 0); "
             f"φ_ij = κ̃_ij wᵀu_j. Test shares of |φ̃|: {c['refit_shares_pct']} (reproduce the refit "
             f"run's importance.csv to {c['refit_shares_vs_refit_run_importance_max_abs_diff']:.0e}). "
-            "C1-C3 and the figure all use the refit; the C3 threshold is the validation Youden "
+            "C1-C3 all use the refit; the C3 threshold is the validation Youden "
             "threshold of the refitted ẑ."
         )
     return (
@@ -1155,9 +1154,6 @@ def stage_analyze(config: DictConfig) -> None:
     }
     (out / "checks.json").write_text(json.dumps(checks, indent=2, default=float))
 
-    from visualization.logit_gap_figure import save_figures
-
-    save_figures(config, out / "c2_by_homophily.csv", out / "figures")
     text = report(config, d, gap, act, info, sizes, c2t, c3t, c3i, enc, commit)
     if version != "l1":
         text += "\n" + "\n".join(l1_sensitivity_line(config, gap))

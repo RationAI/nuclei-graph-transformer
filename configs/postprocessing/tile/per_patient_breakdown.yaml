@@ -4,7 +4,7 @@
 # (postprocessing/tile/per_patient_breakdown.py). Reads the outputs of the bootstrap run only;
 # no retraining, no re-pooling.
 
-mlflow_tracking_uri: http://mlflow.rationai-mlflow:5000/
+mlflow_tracking_uri: ${mlflow_sensitive_uri}
 bootstrap_run: e97db5a51cf4470e8febbf6805938894 # postprocessing/tile/bootstrap_pixel_vs_nuclei.py
 
 pixel_models: [vgg16, virchow2]

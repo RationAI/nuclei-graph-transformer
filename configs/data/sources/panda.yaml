@@ -19,7 +19,6 @@ dataset:
       # slides to exclude based on QC masks (see prostate cancer repository)
       exclude_qc:
         - "/mnt/projects/prostate_cancer/cancer/qc_masks/PANDA - Radboud/to_exclude_based_on_qc.csv"
-        - "/mnt/projects/prostate_cancer/cancer/qc_masks/PANDA - Karolinska/to_exclude_based_on_qc.csv"
 
     nuclei:
       raw: /mnt/projects/nuclei_foundation_model/nuclei/PANDA/dataset=PANDA
@@ -38,7 +37,7 @@ dataset:
       tissue: /mnt/projects/prostate_cancer/cancer/tissue_masks/tissue_mask
 
   mlflow_uris:
-    # preprocessing/exploration/panda/save_metadataset.py
+    # exploration/panda/save_metadataset.py
     exploration: ${mlflow_project_pc}/520a6e160a034073b5a03858840d4df2/artifacts/panda/slides_metadata.csv
 
   providers:
@@ -69,17 +68,3 @@ dataset:
             - mlflow-artifacts:/38/b38ca47d6fd4422a9f8d5a32fcae221c/artifacts/PANDA - Radboud val_224
           test:
             - mlflow-artifacts:/38/0525b745d0954fb6ace98ead20042faf/artifacts/PANDA - Radboud test_224
-
-    karolinska:
-      # preprocessing/data_split.py
-      split: ${mlflow_project_pc}/3ad1d1e08f9e498bb9c63477d4e673ea/artifacts/karolinska_split/split.csv
-
-      # preprocessing/metadata_mapping/panda.py
-      metadata:
-        train: ${mlflow_project_pc}/53cf24a94202486ca063607d5a588b34/artifacts/panda/slides_mapping_train.parquet
-        test: ${mlflow_project_pc}/53cf24a94202486ca063607d5a588b34/artifacts/panda/slides_mapping_test.parquet
-        predict: null
-
-      supervision:
-        # preprocessing/unipolar_heatmap_labels.py
-        annotation: ${project_path}/nuclei_supervision/PANDA/Karolinska/annotation

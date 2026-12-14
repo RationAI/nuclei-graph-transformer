@@ -3,9 +3,9 @@
 Model sets (`--set`):
 - context (tab:res-context-probes): the self-only, k-NN (no position encoding) and dense models of
   tab:res-context, three seeds each;
-- sources (postprocessing/source_probes.py): the k-NN + RoVE models (k = 24) of tab:res-sources
+- sources: the k-NN + RoVE models (k = 24) of tab:res-sources
   with position only, shape and texture input, three seeds each (q4_configurations of
-  configs/postprocessing/disagreement_analysis.yaml); shape seed 3 (777fb413) is the evaluation
+  configs/postprocessing/disagreement_groups.yaml); shape seed 3 (777fb413) is the evaluation
   of the analysed model c8f26853. The texture models load their nucleus patches (bbox) with
   their commit's dataset, as evaluated.
 For each, `h` = the output of `net.final_norm` with each evaluation run's own code and mask: the

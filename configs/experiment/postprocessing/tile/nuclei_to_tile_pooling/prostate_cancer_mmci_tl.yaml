@@ -6,9 +6,9 @@ defaults:
   - _self_
 
 metadata_uri: ${dataset.mlflow_uris.metadata.test}
-nuclei_predictions_uri: mlflow-artifacts:/97/0e68b8ddf4234d3aa44edde646713fee/artifacts/predictions
-pooling_mode: 
-pooling_k: 
+nuclei_predictions_uri: ??? # mlflow-artifacts:/<experiment>/<prediction run>/artifacts/predictions
+pooling_mode:
+pooling_k:
 
 data:
   dataset:
@@ -27,5 +27,5 @@ data:
       folding_t: 0.25
       carcinoma_roi_t: 0.5
 
-mlflow_run_id: 0ed1d0c8badb46de87a9b74ed1a9d6b4
-mlflow_parent_run_id: e72faffc03ff49519ad9842d972690dd
+mlflow_run_id: null
+mlflow_parent_run_id: null # training run id

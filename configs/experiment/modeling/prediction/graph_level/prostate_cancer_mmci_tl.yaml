@@ -12,9 +12,9 @@ defaults:
   - /callbacks/masks@trainer.callbacks.attn_masks: attention
   - _self_
 
-checkpoint: mlflow-artifacts:/97/1b2afce430364e8b942ef75fb6dacc9b/artifacts/checkpoints/epoch=86-step=3828/checkpoint.ckpt
+checkpoint: ??? # mlflow-artifacts:/<experiment>/<training run>/artifacts/checkpoints/<epoch-step>/checkpoint.ckpt
 mlflow_run_id: null
-mlflow_parent_run_id: 1b2afce430364e8b942ef75fb6dacc9b
+mlflow_parent_run_id: null # training run id
 
 data:
   _target_: nuclei_graph.data.datamodules.crop.CropDataModule

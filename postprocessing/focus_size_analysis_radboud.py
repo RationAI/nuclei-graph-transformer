@@ -81,7 +81,6 @@ CODE = (
     "postprocessing/focus_size_analysis_radboud.py",
     "postprocessing/focus_geometry_radboud.py",
     "postprocessing/nucleus_inference_at_commit.py",
-    "visualization/focus_size_figures.py",
     "configs/postprocessing/focus_size_analysis_radboud.yaml",
 )
 CKPT_EPOCH = re.compile(r"epoch=(\d+)")
@@ -1329,8 +1328,6 @@ def sensitivity_text(config: DictConfig, t: dict[str, pd.DataFrame]) -> str:
 
 
 def stage_analysis(config: DictConfig) -> tuple[Path, dict, dict[str, pd.DataFrame]]:
-    from visualization.focus_size_figures import save_figures
-
     out = Path(config.out_dir)
     thresholds = json.loads((out / "thresholds.json").read_text())
     assert set(all_models(config)) <= set(thresholds), "run the validation stage first"
@@ -1405,7 +1402,6 @@ def stage_analysis(config: DictConfig) -> tuple[Path, dict, dict[str, pd.DataFra
     }
     (out / "checks.json").write_text(json.dumps(checks, indent=1, default=str))
     (out / "report.md").write_text(report(config, checks, tables))
-    save_figures(config, tables, per_focus, out / "figures", data["thresholds"])
     return out, checks, tables
 
 
@@ -1453,7 +1449,6 @@ def log_run(config: DictConfig, client: MlflowClient, out: Path, checks: dict) -
     for path in sorted(out.glob("*.*")):
         client.log_artifact(run_id, str(path))
     client.log_artifacts(run_id, str(out / "per_model"), "per_model")
-    client.log_artifacts(run_id, str(out / "figures"), "figures")
     for source in CODE:
         client.log_artifact(run_id, str(REPO / source), "code")
     r = client.get_run(run_id)
