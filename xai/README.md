@@ -54,5 +54,4 @@ steps use the repo's TF32 matmul precision (`matmul_precision: high`).
   recomputed and checked against the stored table), multiple R of each concept on all new
   latents, and a decomposition of the changes against step 7 (nuclei vs SAE seed).
 
-Set `XAI_DEVICE=cpu` to run steps 3–5 without a GPU. The jobs in `scripts/xai/` clone
-the `thesis` branch, so it must be pushed first.
+Set `XAI_DEVICE=cpu` to run steps 3–5 without a GPU. 

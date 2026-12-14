@@ -88,7 +88,6 @@ Output formats: [`exploration/README.md`](exploration/README.md).
 | Nuclei | `nuclei_segmentation.py` (segmentation), `nuclei_standardization.py` (conversion of existing segmentations), `nuclei_patches.py` (image patches of nuclei) |
 | Masks | `annotation_masks/` (pathologists' annotations), `merge_cam_masks.py` (class activation maps) |
 | Nucleus labels | `unipolar_heatmap_labels.py` (from any mask), `cam_labels.py`, `ignore_labels_mmci.py`, `reannotation_labels_icaird_cervix.py` |
-| Re-annotation | `roi_sampling/` (regions for the pathologist) |
 | Splits and slide tables | `data_split.py`, `metadata_mapping/` (links each slide to its nuclei; the input of training) |
 
 The order of the steps for each dataset and the output formats: [`preprocessing/README.md`](preprocessing/README.md).
