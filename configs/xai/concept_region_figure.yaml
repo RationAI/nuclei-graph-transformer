@@ -1,0 +1,111 @@
+# @package _global_
+
+# Thesis figure: one test region, H&E and one panel per stable concept with the nuclei
+# filled by the concept's activation (xai.concept_region_figure). Run with
+# +experiment=xai/radboud (PANDA sources). Stages: select (contact sheet, no logging),
+# then render with `choice` = the contact-sheet number the author picked.
+
+stage: select # select | render
+choice: null # render: rank (1-based) of the chosen window in the contact sheet
+
+# inputs: the review's activations and scales (xai.concept_masks), only read
+source_dir: ${out_dir} # remapped by path_remap when the project is mounted elsewhere
+activations_dir: ${source_dir}/activations
+slides: ${source_dir}/slides.parquet
+concept_dir: ${source_dir}/concepts/k16_seed1
+codes: ${concept_dir}/codes_test.npy # encoder codes c (as xai.concept_masks), not the NNLS refit
+deck_key: ${source_dir}/session/key.csv # letter -> SAE index; read in memory only
+review_letters: [A, B, C, D, E, F, G, H] # s_j is checked for all of them
+scale_quantile: 0.99 # s_j: quantile of the positive c_j over all test nuclei
+reference_scales: # scales.json of the review runs (copied locally), checked against s_j
+  concept_masks_ec91e372: ${project_path}/xai/${parent_run_id}/concept_region_figure/reference/scales_ec91e372.json
+  display_layers_dbafcdb6: ${project_path}/xai/${parent_run_id}/concept_region_figure/reference/scales_dbafcdb6.json
+
+label_masks_dir: ${dataset.paths.masks.annotation} # PANDA Radboud: 0 bg, 1 stroma, 2 benign epithelium, 3-5 Gleason
+tissue_masks_dir: ${dataset.paths.masks.tissue}
+qc_masks_dir: /mnt/projects/prostate_cancer/cancer/qc_masks_radboud/qc_masks
+qc_masks: [blur_per_pixel, folding_per_pixel, residual_per_pixel]
+qc_threshold: 128 # QC pixel flagged when its value (0-255) is at least this
+path_remap: null # {from: <prefix>, to: <prefix>} for input paths when /mnt/projects is mounted elsewhere
+
+# outputs
+work_dir: ${project_path}/xai/${parent_run_id}/concept_region_figure # private: ids, coordinates, contact sheet
+figure_dir: figures/concept_region # final panels (letters only)
+
+# concepts in the figure, in panel order; `required` enter the score
+concepts:
+  G: {compartment: stroma, required: true}
+  B: {compartment: epithelium, required: true}
+  H: {compartment: stroma, required: true}
+  A: {compartment: carcinoma, required: true}
+  # E (carcinoma, 2.0 % of the contribution) was dropped from the figure (2026-12-03)
+
+selection:
+  window_um: 750.0 # 500 in the original spec: no window had A and benign epithelium (relaxed 2026-12-03)
+  stride_um: 125.0
+  min_nuclei: 300
+  tissue_um_per_px: 4.0 # tissue-mask page (holes filled: lumens are not background)
+  min_tissue_fraction: 0.8 # of the hole-filled tissue mask (cheap pre-filter)
+  max_glass_fraction: 0.2 # glass in the H&E (blobs >= glass_min_blob_um²); spec: none (relaxed)
+  glass_level: 1 # WSI level (4x, 1.94 µm/px)
+  glass_min_brightness: 215 # mean RGB above this (as xai.concept_display_layers)
+  glass_max_saturation: 25 # and max - min RGB below this
+  glass_min_blob_um: 50.0 # smaller bright blobs (lumens) are not background
+  max_qc_fraction: 0.05 # union of the QC masks
+  label_level: 1 # label-mask page (4x downsample) for areas and nucleus compartments
+  min_carcinoma_fraction: 0.10 # carcinoma (>= 3) of the annotated tissue (> 0)
+  min_benign_fraction: 0.05 # benign epithelium (2) of the annotated tissue; spec 0.10 (relaxed)
+  strong: 0.5 # strongly active: c > strong · s_j
+  min_strong: 20 # per required concept (hard constraint)
+  num_windows: 6
+  max_per_slide: 2 # non-overlapping windows
+  min_slides: 3
+  workers: 24
+
+render:
+  # print layout: 3 x 2 grid of ~48 mm panels (H&E, G, B / H, A, colour bar); v3 (2026-12-03)
+  panel_px: 1100 # every panel, area-downsampled from the native 750 µm read (~23 px/mm at 48 mm)
+  gray_weight: 0.4 # concept panels: gray_weight · gray + (1 - gray_weight) · white (0.6 until v2)
+  color: "#0b3d91" # concept fill and colour bar (#0072B2 in v1, run 6e3229f7)
+  ramp_start: 0.25 # alpha 0 at v = c / s_j <= ramp_start
+  max_alpha: 0.9 # alpha at v = 1
+  supersample: 2 # nucleus polygons drawn at this factor, then box-downsampled (antialiasing)
+  carcinoma_color: "#FFD700" # solid
+  # benign epithelium: solid since v5 (dashed in v3/v4); closing_um > 0 closes the mask first
+  # (10 µm in v4; 0 = the mask as stored)
+  benign: {color: "#00DC50", dashed: false, dash_px: 16, gap_px: 10, closing_um: 0.0}
+  outline:
+    px: 6 # at panel_px (spec 5; 7 in v3, the author asked for a tiny bit thinner)
+    supersample: 4
+    min_area_um2: 300.0 # contours (islands, holes) enclosing less are not drawn, both classes
+    halo: {extra_px: 1, color: "#000000", alpha: 0.5} # dark stroke under every line
+  font_dir: ${oc.env:HOME}/.local/share/fonts/lmodern
+  label_px: 70 # Latin Modern Roman bold, px size (cap height ~2.2 mm at 48 mm; 90 until v5)
+  label_pad_px: 11 # white box, flush in the top-left corner (14 until v5)
+  scale_bar_um: 100.0
+  scale_bar_px_height: 7
+  scale_label_px: 55 # Latin Modern Roman regular
+  margin_fraction: 0.04 # scale bar margin, of the panel width
+  jpeg_quality: 92
+  contact_panel_px: 320
+  colorbar: # vector PDF
+    width_mm: 45
+    height_mm: 15
+    bar_mm: 4
+    top_mm: 1.0 # space above the bar
+    side_mm: 2.5 # space left and right of the bar (end tick labels)
+    steps: 300 # rectangles from ramp_start to 1
+    ticks: [0.25, 0.5, 0.75, 1.0]
+    font_pt: 9
+  preview: {width_mm: 150, height_mm: 100, panel_mm: 48, gap_mm: 3} # true print size
+
+mlflow:
+  log: true
+  tracking_uri: https://mlflow.rationai.cloud.e-infra.cz/
+  experiment_id: "37"
+  run_name: "XAI: concept region figure (k16 seed 1) v6 print" # v1 6e3229f7, v2 6dd1db95, v3 6e2c2797, v4 0b69a21f, v5 3230e864
+  links: # recorded as tags
+    sae_training_run_id: 4cf1db8f2cff4fef844426e57a387b99
+    refit_magnitudes_run_id: 6532785defde40c7a9669fa4ff6c5774
+    concept_masks_run_id: ec91e372bb4643da8b8257e562fad06b
+    display_layers_run_id: dbafcdb63e8846e8872019f0c6206614
