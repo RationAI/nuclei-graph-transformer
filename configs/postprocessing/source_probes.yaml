@@ -78,14 +78,22 @@ sources:
     label: texture
     runs: [750915eae4e54d9493667ab27a1c5398, c34590a148594bb08814b4f7220bebbe, 06b0580706da4afdb7641cb3a18eff77]
 # The analysed model c8f26853 = shape seed 3 (its evaluation run 777fb413; asserted from MLflow
-# when the run is logged). It is a reference only: the source comparison uses the other two shape
-# seeds. Its probes use the stored XAI h (as context_probes / gleason_concepts); the re-extracted
-# h of 777fb413 is probed too, as a check.
+# when the run is logged). The reference row uses its stored XAI h (as context_probes /
+# gleason_concepts); the re-extracted h of 777fb413 is probed too. Whether seed 3 also enters the
+# source comparison: comparison_shape_seeds.
 analysed:
   model_run: c8f268536be8416f9fe395eea95c458e
   eval_run: 777fb4134250483bab02ba57ce484ea4
   label: shape (analysed model, reference)
-# Paired differences of the seed-mean scores (x − y); shape = the two non-analysed seeds
+# Shape seeds of the source comparison. non_analysed: seeds 1-2 for every target (run d45c5c0a).
+# all: seeds 1-3 for epithelium and Gleason, seed 3 from its re-extracted h; log area, H-OD and the
+# concepts stay on seeds 1-2 (the concepts are defined on the h of seed 3).
+comparison_shape_seeds: non_analysed
+# Logged run whose per-seed scores and bootstrap replicates are recombined without refitting any
+# probe (d45c5c0a57764a51bf6c72ca5c11fcd1); null: fit the probes.
+source_run_id: null
+seed_3_tolerance: 1.0e-3 # recombination: |AUROC from re-extracted h − AUROC from stored h|
+# Paired differences of the seed-mean scores (x − y)
 contrasts:
   - [shape, position]
   - [texture, shape]
@@ -108,3 +116,5 @@ metadata:
     resamples: ${resamples}
     probe_seed: ${probe.seed}
     od_folds: ${od_probe.folds}
+    comparison_shape_seeds: ${comparison_shape_seeds}
+    source_run_id: ${source_run_id}

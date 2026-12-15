@@ -6,9 +6,21 @@ input, three seeds each (evaluation runs of q4_configurations). h = the output o
 (256 dims, float16), extracted with each evaluation run's code and mask
 (scripts/reporting/context_probes_extract.py --set sources; `check_sources.csv` compares the
 re-predicted test probabilities with the stored ones). The analysed model of the concept analysis
-(c8f26853) is shape seed 3: a reference row only, from its stored XAI h (as context_probes and
-gleason_concepts); the source comparison uses shape seeds 1-2, because the concepts are defined on
-the analysed model's h. Its re-extracted h is probed as well, as a check.
+(c8f26853) is shape seed 3: a reference row from its stored XAI h (as context_probes and
+gleason_concepts); its re-extracted h is probed as well.
+
+Shape seeds in the source comparison (`comparison_shape_seeds`): the concepts are defined on the
+analysed model's h, so seed 3 has to stay out of the comparison for target 2 only. That reason does
+not apply to the label targets 1a and 1b.
+- `non_analysed` (default; the reported run d45c5c0a): shape = seeds 1-2 for every target.
+- `all`: shape = seeds 1-3 for 1a and 1b, seed 3 from its re-extracted h (the extraction of every
+  other seed, not the stored XAI h); 1c, 1d and 2 stay on seeds 1-2.
+
+Recombination (`source_run_id`): the per-seed test scores (`probes.csv`) and bootstrap replicates
+(`replicates.npz`) of a logged run are summarised again, without refitting a probe or reading any
+nucleus. The run's own `sources.csv`, `contrasts.csv` and difference replicates are reproduced
+first (asserted). Written to `out_dir`/recombined_<comparison_shape_seeds>:
+  python -m postprocessing.source_probes comparison_shape_seeds=all source_run_id=<run id>
 
 Nuclei: fitted on the fixed sample of 2,000,000 validation nuclei of tab:res-context-probes (seed
 20261119, at most 1 % of it from any slide), evaluated on every test nucleus (14,730,504), except
@@ -44,9 +56,11 @@ per seed, CI), `contrasts.csv`, `tab_source_probes.tex`, `report.md`, `checks.js
 
 import json
 import subprocess
+import tempfile
 from pathlib import Path
 
 import hydra
+import mlflow
 import numpy as np
 import pandas as pd
 import torch
@@ -85,6 +99,8 @@ BINARY = ("epithelium", "gleason")
 TARGETS = ("epithelium", "gleason", "area", "od", "concepts_mean")
 REFERENCE = "shape_analysed"
 REEXTRACTED = "shape_analysed_reextracted"
+GROUPS = ("position", "shape", "texture", REFERENCE, REEXTRACTED)
+SHAPE_SEEDS = ("non_analysed", "all")
 
 
 def code_commit() -> str:
@@ -323,6 +339,160 @@ def targets(config: DictConfig) -> tuple[dict, dict, dict]:
     )
 
 
+def percentile_ci(config: DictConfig, reps: NDArray) -> tuple[float, float]:
+    """As gleason_concepts.Resamples.ci."""
+    pct = (1 - float(config.bootstrap.ci_level)) / 2 * 100
+    lo, hi = np.nanpercentile(reps, [pct, 100 - pct])
+    return float(lo), float(hi)
+
+
+def concept_means(concepts: pd.DataFrame) -> pd.DataFrame:
+    return (
+        concepts.groupby(["group", "concept"])["r2_test"]
+        .agg(["mean", "std", "count"])
+        .reset_index()
+    )
+
+
+def members(probes: pd.DataFrame, group: str, target: str, shape_seeds: str):
+    """Probe rows of a group; with `all`, shape includes seed 3 (re-extracted h) for 1a, 1b."""
+    groups = [group]
+    if shape_seeds == "all" and group == "shape" and target in BINARY:
+        groups.append(REEXTRACTED)
+    q = probes[probes.group.isin(groups) & (probes.target == target)]
+    assert q["seed"].is_unique, (group, target)
+    return q.sort_values("seed")
+
+
+def summarise(
+    config: DictConfig, probes: pd.DataFrame, reps: dict, shape_seeds: str
+) -> tuple[pd.DataFrame, pd.DataFrame, dict]:
+    """Per source: seed mean, SD, per seed, bootstrap CI of the seed mean; paired contrasts."""
+    assert shape_seeds in SHAPE_SEEDS, shape_seeds
+    summ, mean_reps = [], {}
+    for g in GROUPS:
+        for t in TARGETS:
+            q = members(probes, g, t, shape_seeds)
+            r = {
+                "group": g,
+                "target": t,
+                "metric": q["metric"].iloc[0],
+                "n_seeds": len(q),
+                "seeds": " ".join(map(str, q["seed"])),
+                "mean": float(q["test"].mean()),
+                "sd": float(q["test"].std(ddof=1)) if len(q) > 1 else np.nan,
+                **{f"seed_{s}": v for s, v in zip(q["seed"], q["test"], strict=True)},
+            }
+            if t in BINARY:
+                mean_reps[(g, t)] = np.mean(
+                    [
+                        reps[f"{t}/{m}/{s}"]
+                        for m, s in zip(q["group"], q["seed"], strict=True)
+                    ],
+                    axis=0,
+                )
+                r["ci_lo"], r["ci_hi"] = percentile_ci(config, mean_reps[(g, t)])
+            summ.append(r)
+    sources = pd.DataFrame(summ)
+    con, diffs = [], {}
+    for x, y in config.contrasts:
+        for t in BINARY:
+            diff = mean_reps[(x, t)] - mean_reps[(y, t)]
+            diffs[f"difference/{t}/{x}-{y}"] = diff
+            lo, hi = percentile_ci(config, diff)
+            point = float(
+                sources.query("group == @x and target == @t")["mean"].iloc[0]
+                - sources.query("group == @y and target == @t")["mean"].iloc[0]
+            )
+            con.append(
+                {
+                    "target": t,
+                    "contrast": f"{x} − {y}",
+                    "difference": point,
+                    "ci_lo": lo,
+                    "ci_hi": hi,
+                    "p": bootstrap_p(diff),
+                }
+            )
+    return sources, pd.DataFrame(con), diffs
+
+
+def recombine(config: DictConfig) -> tuple[Path, dict]:
+    """The summaries of a logged run with the shape seeds of `comparison_shape_seeds`."""
+    mode = config.comparison_shape_seeds
+    out = Path(config.out_dir) / f"recombined_{mode}"
+    out.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory() as tmp:
+
+        def fetch(name: str) -> str:
+            return mlflow.artifacts.download_artifacts(
+                run_id=config.source_run_id, artifact_path=name, dst_path=tmp
+            )
+
+        def table(name: str) -> pd.DataFrame:
+            return pd.read_csv(fetch(name), float_precision="round_trip")
+
+        probes, concepts = table("probes.csv"), table("concepts.csv")
+        logged_sources, logged_contrasts = table("sources.csv"), table("contrasts.csv")
+        with np.load(fetch("replicates.npz")) as z:
+            reps = {k: z[k] for k in z.files}
+        checks = json.loads(Path(fetch("checks.json")).read_text())
+
+    entries = {(e["group"], e["seed"], e["run"], e["h"]) for e in model_entries(config)}
+    keys = probes[["group", "seed", "run", "h"]].drop_duplicates()
+    assert set(keys.itertuples(index=False, name=None)) == entries, "models"
+    n = checks["resamples"]["n"]
+    for g, seed, _, _ in entries:
+        for t in BINARY:
+            r = reps[f"{t}/{g}/{seed}"]
+            assert r.shape == (n,), (t, g, seed)
+            assert np.isfinite(r).all(), (t, g, seed)
+
+    # the logged run (shape = seeds 1-2) from its own probes and replicates
+    base, base_con, base_diffs = summarise(config, probes, reps, "non_analysed")
+    pd.testing.assert_frame_equal(
+        base[logged_sources.columns], logged_sources, rtol=0, atol=1e-12
+    )
+    pd.testing.assert_frame_equal(base_con, logged_contrasts, rtol=0, atol=1e-12)
+    for key, diff in base_diffs.items():
+        assert np.abs(diff - reps[key]).max() <= 1e-12, key
+
+    sources, contrasts, _ = summarise(config, probes, reps, mode)
+    changed = (sources.group == "shape") & sources.target.isin(BINARY)
+    pd.testing.assert_frame_equal(sources[~changed], base[~changed], check_exact=True)
+    score = sources.set_index(["group", "target"])["mean"]
+    checks["recombination"] = {
+        "source_run_id": config.source_run_id,
+        "comparison_shape_seeds": mode,
+        "probes_refitted": 0,
+        "logged_sources_contrasts_replicates_reproduced_atol": 1e-12,
+        "rows_other_than_shape_epithelium_gleason_identical": True,
+        "seed_3_test_auroc": {
+            t: {
+                "stored_h": float(score[(REFERENCE, t)]),
+                "reextracted_h": float(score[(REEXTRACTED, t)]),
+                "reextracted_minus_stored": float(
+                    score[(REEXTRACTED, t)] - score[(REFERENCE, t)]
+                ),
+            }
+            for t in BINARY
+        },
+    }
+    for t, r in checks["recombination"]["seed_3_test_auroc"].items():
+        assert abs(r["reextracted_minus_stored"]) <= config.seed_3_tolerance, t
+
+    per_concept = concept_means(concepts)
+    sources.to_csv(out / "sources.csv", index=False)
+    contrasts.to_csv(out / "contrasts.csv", index=False)
+    (out / "checks.json").write_text(json.dumps(checks, indent=1, default=str))
+    (out / "tab_source_probes.tex").write_text(latex(config, sources, checks))
+    (out / "report.md").write_text(
+        report(config, sources, contrasts, per_concept, checks["concepts"], checks)
+        + comparison_report(config, base, base_con, sources, contrasts, checks)
+    )
+    return out, checks
+
+
 def compute(config: DictConfig) -> tuple[Path, dict]:
     out = Path(config.out_dir)
     out.mkdir(parents=True, exist_ok=True)
@@ -434,55 +604,11 @@ def compute(config: DictConfig) -> tuple[Path, dict]:
     concepts = pd.DataFrame(concept_rows)
     sel = pd.DataFrame(sel_rows)
 
-    # per source: seed mean, SD, per seed, bootstrap CI of the seed mean (1a, 1b)
-    groups = ["position", "shape", "texture", REFERENCE, REEXTRACTED]
-    summ, mean_reps = [], {}
-    for g in groups:
-        for t in TARGETS:
-            q = probes[(probes.group == g) & (probes.target == t)].sort_values("seed")
-            r = {
-                "group": g,
-                "target": t,
-                "metric": q["metric"].iloc[0],
-                "n_seeds": len(q),
-                "seeds": " ".join(map(str, q["seed"])),
-                "mean": float(q["test"].mean()),
-                "sd": float(q["test"].std(ddof=1)) if len(q) > 1 else np.nan,
-                **{f"seed_{s}": v for s, v in zip(q["seed"], q["test"], strict=True)},
-            }
-            if t in BINARY:
-                mean_reps[(g, t)] = np.mean(
-                    [reps[f"{t}/{g}/{s}"] for s in q["seed"]], axis=0
-                )
-                r["ci_lo"], r["ci_hi"] = boot.ci(mean_reps[(g, t)])
-            summ.append(r)
-    sources = pd.DataFrame(summ)
-    per_concept = (
-        concepts.groupby(["group", "concept"])["r2_test"]
-        .agg(["mean", "std", "count"])
-        .reset_index()
+    sources, contrasts, diffs = summarise(
+        config, probes, reps, config.comparison_shape_seeds
     )
-    con = []
-    for x, y in config.contrasts:
-        for t in BINARY:
-            diff = mean_reps[(x, t)] - mean_reps[(y, t)]
-            reps[f"difference/{t}/{x}-{y}"] = diff
-            lo, hi = boot.ci(diff)
-            point = float(
-                sources.query("group == @x and target == @t")["mean"].iloc[0]
-                - sources.query("group == @y and target == @t")["mean"].iloc[0]
-            )
-            con.append(
-                {
-                    "target": t,
-                    "contrast": f"{x} − {y}",
-                    "difference": point,
-                    "ci_lo": lo,
-                    "ci_hi": hi,
-                    "p": bootstrap_p(diff),
-                }
-            )
-    contrasts = pd.DataFrame(con)
+    reps |= diffs
+    per_concept = concept_means(concepts)
 
     checks["extraction"] = {
         "models": len(extraction),
@@ -511,6 +637,12 @@ def compute(config: DictConfig) -> tuple[Path, dict]:
     return out, checks
 
 
+def row_labels(shape_seeds: str) -> dict[str, str]:
+    if shape_seeds == "non_analysed":
+        return ROW_LABELS
+    return ROW_LABELS | {"shape": "shape (seeds 1--3; $R^2$: seeds 1--2)"}
+
+
 ROW_LABELS = {
     "position": "position only",
     "shape": "shape (seeds 1--2)",
@@ -528,7 +660,23 @@ def cell(s: pd.DataFrame, g: str, t: str) -> str:
     )
 
 
+SHAPE_CAPTION = {
+    "non_analysed": [
+        "    the shape row omits the analysed model, whose $h$ defines the concepts and which is",
+        "    shown separately. A probe shows that information is linearly decodable, not that the",
+        "    classifier uses it.}",
+    ],
+    "all": [
+        "    the shape row uses all three seeds for the two AUROCs and omits the analysed model",
+        "    (seed 3), whose $h$ defines the concepts, from the $R^2$ columns; the analysed model is",
+        "    also shown separately. A probe shows that information is linearly decodable, not that",
+        "    the classifier uses it.}",
+    ],
+}
+
+
 def latex(config: DictConfig, s: pd.DataFrame, checks: dict) -> str:
+    labels = row_labels(config.comparison_shape_seeds)
     lines = [
         "% Generated by postprocessing/source_probes.py (PANDA Radboud). Linear probes from the final",
         "% representation h of the k-NN + RoVE models (k = 24); mean $\\pm$ SD over seeds.",
@@ -542,9 +690,7 @@ def latex(config: DictConfig, s: pd.DataFrame, checks: dict) -> str:
         "    vs stroma and Gleason pattern 4--5 vs 3 (among carcinoma nuclei): AUROC of an L2",
         "    logistic regression on standardised $h$; log nuclear area, normalised hematoxylin OD and",
         "    the concept activations A--H: $R^2$ of ordinary least squares. Mean $\\pm$ SD over seeds;",
-        "    the shape row omits the analysed model, whose $h$ defines the concepts and which is",
-        "    shown separately. A probe shows that information is linearly decodable, not that the",
-        "    classifier uses it.}",
+        *SHAPE_CAPTION[config.comparison_shape_seeds],
         "  \\label{tab:app-source-probes}",
         "  \\begin{tabular}{lccccc}",
         "    \\toprule",
@@ -554,12 +700,76 @@ def latex(config: DictConfig, s: pd.DataFrame, checks: dict) -> str:
     ]
     for g in ("position", "shape", REFERENCE, "texture"):
         lines.append(
-            f"    {ROW_LABELS[g]} & "
-            + " & ".join(cell(s, g, t) for t in TARGETS)
-            + " \\\\"
+            f"    {labels[g]} & " + " & ".join(cell(s, g, t) for t in TARGETS) + " \\\\"
         )
     lines += ["    \\bottomrule", "  \\end{tabular}", "\\end{table}", ""]
     return "\n".join(lines)
+
+
+def interval(r) -> str:
+    return f"{r.difference:+.4f} [{r.ci_lo:+.4f}, {r.ci_hi:+.4f}]"
+
+
+def p_text(p: float, b: int) -> str:
+    return f"< {2 / b:.4f}" if p == 0 else f"{p:.4f}"
+
+
+def comparison_report(
+    config: DictConfig,
+    base: pd.DataFrame,
+    base_con: pd.DataFrame,
+    s: pd.DataFrame,
+    con: pd.DataFrame,
+    checks: dict,
+) -> str:
+    """Recombination: the logged comparison next to the new one, and seed 3 from both h."""
+    mode, b = config.comparison_shape_seeds, checks["resamples"]["n"]
+    lines = [
+        "",
+        f"## Recombination of run {config.source_run_id}",
+        "",
+        (
+            f"No probe was refitted; same {b:,} bootstrap resamples (seed"
+            f" {checks['resamples']['seed']}). The logged sources, contrasts and difference"
+            " replicates are reproduced from the per-seed values (tolerance 1e-12). Every row"
+            " except shape for epithelium and Gleason is identical to the logged run."
+        ),
+        "",
+        "| target | shape seeds | mean ± SD [95 % CI] | seed 1 | seed 2 | seed 3 |",
+        "|---|---|---|---|---|---|",
+    ]
+    for t in BINARY:
+        for name, table in (("non_analysed", base), (mode, s)):
+            r = table[(table.group == "shape") & (table.target == t)].iloc[0]
+            seeds = [r.get(f"seed_{i}", np.nan) for i in (1, 2, 3)]
+            lines.append(
+                f"| {t} | {name} ({r['seeds']}) | {r['mean']:.4f} ± {r['sd']:.4f}"
+                f" [{r['ci_lo']:.4f}, {r['ci_hi']:.4f}] | "
+                + " | ".join("–" if np.isnan(v) else f"{v:.4f}" for v in seeds)
+                + " |"
+            )
+    lines += [
+        "",
+        f"| target | contrast | non_analysed (logged) | p | {mode} | p |",
+        "|---|---|---|---|---|---|",
+    ]
+    for o, r in zip(base_con.itertuples(), con.itertuples(), strict=True):
+        assert (o.target, o.contrast) == (r.target, r.contrast)
+        lines.append(
+            f"| {r.target} | {r.contrast} | {interval(o)} | {p_text(o.p, b)}"
+            f" | {interval(r)} | {p_text(r.p, b)} |"
+        )
+    lines += [
+        "",
+        "| shape seed 3, test AUROC | stored h | re-extracted h | difference |",
+        "|---|---|---|---|",
+    ]
+    for t, r in checks["recombination"]["seed_3_test_auroc"].items():
+        lines.append(
+            f"| {t} | {r['stored_h']:.5f} | {r['reextracted_h']:.5f}"
+            f" | {r['reextracted_minus_stored']:+.1e} |"
+        )
+    return "\n".join(lines) + "\n"
 
 
 def report(
@@ -570,11 +780,17 @@ def report(
     names: list[str],
     checks: dict,
 ) -> str:
+    labels = row_labels(config.comparison_shape_seeds)
+    shape = (
+        "seeds 1-2"
+        if config.comparison_shape_seeds == "non_analysed"
+        else "seeds 1-3 for the AUROCs, seed 3 from its re-extracted h; seeds 1-2 for every R²"
+    )
     lines = [
         "# Q4 sources: linear probes of h (PANDA Radboud test)",
         "",
         (
-            "Mean ± SD over seeds (shape: seeds 1-2; the analysed model c8f26853 = shape seed 3 is"
+            f"Mean ± SD over seeds (shape: {shape}; the analysed model c8f26853 = shape seed 3 is"
             " a reference row from its stored h). Brackets: 95 % slide-bootstrap interval of the"
             " seed mean."
         ),
@@ -590,7 +806,7 @@ def report(
             if t in BINARY:
                 c += f" [{r['ci_lo']:.3f}, {r['ci_hi']:.3f}]"
             cells.append(c)
-        label = ROW_LABELS.get(g, "check: analysed model, re-extracted h")
+        label = labels.get(g, "check: analysed model, re-extracted h")
         lines.append(f"| {label} | " + " | ".join(cells) + " |")
     lines += [
         "",
@@ -600,11 +816,10 @@ def report(
         "|---|---|---|---|",
     ]
     b = checks["resamples"]["n"]
-    for r in con.itertuples():
-        p = f"< {2 / b:.4f}" if r.p == 0 else f"{r.p:.4f}"
-        lines.append(
-            f"| {r.target} | {r.contrast} | {r.difference:+.4f} [{r.ci_lo:+.4f}, {r.ci_hi:+.4f}] | {p} |"
-        )
+    lines += [
+        f"| {r.target} | {r.contrast} | {interval(r)} | {p_text(r.p, b)} |"
+        for r in con.itertuples()
+    ]
     pc = per_concept.pivot(index="group", columns="concept", values="mean")[names]
     lines += [
         "",
@@ -636,27 +851,43 @@ OUTPUTS = (
 )
 
 
+RECOMBINED = (
+    "sources.csv",
+    "contrasts.csv",
+    "tab_source_probes.tex",
+    "report.md",
+    "checks.json",
+)
+
+
+def run(config: DictConfig) -> tuple[Path, dict]:
+    return recombine(config) if config.source_run_id else compute(config)
+
+
 @autolog
 def logged(config: DictConfig, logger: MLFlowLogger) -> None:
     tag_parent_run(logger.run_id, config.parent_run_id)
     client = logger.experiment
     parent = client.get_run(config.analysed.eval_run).data.tags["mlflow.parentRunId"]
     assert parent == config.analysed.model_run, parent
-    client.set_tag(logger.run_id, "code_commit", code_commit())
+    commit = code_commit()
+    client.set_tag(logger.run_id, "code_commit", commit)
+    client.log_param(logger.run_id, "code_commit", commit)
     for key, value in config.links.items():
         client.set_tag(logger.run_id, key, value)
-    out, _ = compute(config)
+    out, _ = run(config)
     s = pd.read_csv(out / "sources.csv")
     metrics = {f"{r.target}/{r.group}": r.mean for r in s.itertuples()}
     for r in pd.read_csv(out / "contrasts.csv").itertuples():
         name = r.contrast.replace(" − ", "_minus_")
         metrics[f"difference/{r.target}/{name}"] = r.difference
     logger.log_metrics(metrics)
-    for name in OUTPUTS:
+    for name in RECOMBINED if config.source_run_id else OUTPUTS:
         logger.log_artifact(str(out / name))
-    work = Path(config.probe_inputs_dir)
-    for name in ("models_sources.csv", "check_sources.csv", "sample.json"):
-        logger.log_artifact(str(work / name), "extraction")
+    if not config.source_run_id:
+        work = Path(config.probe_inputs_dir)
+        for name in ("models_sources.csv", "check_sources.csv", "sample.json"):
+            logger.log_artifact(str(work / name), "extraction")
     for source in SOURCES:
         logger.log_artifact(str(REPO / source), "code")
     (out / "config-resolved.yaml").write_text(OmegaConf.to_yaml(config, resolve=True))
@@ -667,7 +898,7 @@ def logged(config: DictConfig, logger: MLFlowLogger) -> None:
 @hydra.main(config_path="../configs", config_name="postprocessing", version_base=None)
 def main(config: DictConfig) -> None:
     if config.compute_only:
-        compute(config)
+        run(config)
     else:
         logged(config)
 
