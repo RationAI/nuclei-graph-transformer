@@ -31,7 +31,7 @@ import postprocessing.disagreement_groups as dg
 import postprocessing.logit_gap_concepts as lg
 from nuclei_graph.xai.metrics import LinearHead, baseline, concept_logit_weights
 from nuclei_graph.xai.sae import encode, load_autoencoder
-from postprocessing.small_foci_radboud import HEX32
+from postprocessing.foci_radboud import HEX32
 from postprocessing.tile.bootstrap_pixel_vs_nuclei import git_info
 
 

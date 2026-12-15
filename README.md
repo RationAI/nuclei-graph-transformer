@@ -113,7 +113,7 @@ The main options of a model:
 | Positions (`use_rope`, `attention_variant`) | rotary encoding on or off; `standard`, `vrope` (values rotated as well) or `rel_value` |
 | Training labels (`data/supervision`) | `annotation`, `annotation_sparse` (non-exhaustive annotations), `cam`, `agreement` (annotation and CAM agree), `prediction` (another model), `slide_label` |
 
-Experiments are grouped by level: `nuclei_level`, `graph_level` (whole slides) and `tile_level`. The folder `nuclei_level/small_foci` holds the training variants aimed at small carcinoma foci.
+Experiments are grouped by level: `nuclei_level`, `graph_level` (whole slides) and `tile_level`.
 
 ## Postprocessing
 
@@ -126,7 +126,7 @@ Evaluates predictions stored by the prediction runs. Most modules do not run the
 | Comparison with pixel-based models | `tile/bootstrap_pixel_vs_nuclei.py`, `tile/per_patient_breakdown.py`, `tile/case_balanced_tile.py` |
 | Shape, texture, position and context | `bootstrap_sources.py`, `results_sources.py`, `results_sources_epithelium.py`, `results_context.py`, `disagreement_groups.py` |
 | Error analyses | `slide_error_analysis_*.py`, `patient_*_mmci.py`, `icaird_zone_inspection.py` |
-| Small carcinoma foci | `focus_*_radboud.py`, `small_foci_*.py`, `receptive_field_*.py`, `homophily_*.py`, `appendix_e_additions.py` |
+| Small carcinoma foci | `focus_*_radboud.py`, `foci_radboud.py`, `receptive_field_*.py` |
 | Concepts and predictions | `gleason_concepts.py`, `logit_gap_*.py`, `share_discrepancy.py` |
 
 The config of each analysis in [`configs/postprocessing/`](configs/postprocessing) lists the runs it evaluates, and the docstring of each module describes its method and outputs.
@@ -153,7 +153,6 @@ Creates pyramidal TIFF masks that can be opened over the slide in a viewer.
 - `polygons2raster.py` – nuclei outlines, labels or predictions
 - `prediction_mask.py` – predictions of one model
 - `prediction_diff_mask.py`, `prediction_diff_stats.py` – disagreement between two models
-- `small_foci_figures.py` – plots used by `postprocessing/small_foci_radboud.py`
 
 ## Configuration
 

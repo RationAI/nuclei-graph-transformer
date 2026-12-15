@@ -618,7 +618,6 @@ def load_model(device: str) -> tuple[torch.nn.Module, dict]:
     model = instantiate(config["model"])
     state = torch.load(CHECKPOINT, map_location="cpu", weights_only=False)
     model.load_state_dict(state["state_dict"])
-    assert model.net.self_head is None
     return model.eval().to(device), data
 
 

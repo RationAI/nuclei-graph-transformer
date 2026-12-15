@@ -54,8 +54,9 @@ PATHS = {
     "refit": K16 / "refit_nnls" / "codes_refit_test.npy",
     "importance": K16 / "refit_nnls" / "importance.csv",
     "deck_key": XAI / "session" / "key.csv",
-    # mask classes (export order) and the export-row -> XAI-row map of the logit-gap run
-    "foci": ROOT / "evaluation/radboud_test/homophily_groups/cache/foci_test.npz",
+    # mask classes (export order) and the export-row -> XAI-row map of the logit-gap analysis
+    # (postprocessing.logit_gap_concepts, stage export)
+    "foci": ROOT / "evaluation/radboud_test/logit_gap_concepts/cache/foci_test.npz",
     "xai_order": ROOT
     / "evaluation/radboud_test/logit_gap_concepts/cache/xai_order.npy",
 }

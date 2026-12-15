@@ -39,7 +39,7 @@ from pathlib import Path
 DATA_KEYS = ("block_size", "k", "context")
 
 
-def nucleus_keys(ids):  # as nuclei_graph.data.foci.nucleus_keys
+def nucleus_keys(ids):  # as postprocessing.bootstrap_sources.nucleus_keys
     import numpy as np
 
     ids = np.asarray(ids).astype(str)

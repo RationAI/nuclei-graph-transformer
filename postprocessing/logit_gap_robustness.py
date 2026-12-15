@@ -27,7 +27,7 @@ from rationai.mlkit import with_cli_args
 
 import postprocessing.disagreement_groups as dg
 import postprocessing.logit_gap_concepts as lg
-import postprocessing.small_foci_radboud as w1
+from postprocessing.foci_radboud import preflight
 from postprocessing.patient_score_quantiles_mmci import youden_threshold
 from postprocessing.tile.bootstrap_pixel_vs_nuclei import git_info
 
@@ -506,7 +506,7 @@ def main(config: DictConfig) -> None:
 
     def finish(run_id: str) -> None:
         (out / "report.md").write_text(report(config, run_id, git["code_commit"], res))
-        w1.preflight(out, allowed | {run_id})  # no slide ids (32-hex) in any output
+        preflight(out, allowed | {run_id})  # no slide ids (32-hex) in any output
 
     finish("(not logged)")
     if not bool(r.log_mlflow):
