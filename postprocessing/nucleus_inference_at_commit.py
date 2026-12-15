@@ -1,23 +1,13 @@
-"""Per-nucleus probabilities of several checkpoints, with the model code of a given checkout.
+"""Nucleus probabilities of several checkpoints, with the code of a given commit.
 
-Run as a script by ``postprocessing.slide_error_analysis_radboud`` in a subprocess whose
-``PYTHONPATH`` starts with a git worktree of the evaluation runs' commit, so that the
-``nuclei_graph`` imported here is that commit's (asserted with ``--code-root``). It mirrors
-the evaluation runs' prediction (``configs/experiment/modeling/prediction``): the crop
-``PredictionDataset`` on whole slides, ``GraphCollator(predict=True)``, sigmoid of the nucleus
-logits, TF32 matmuls (``torch.set_float32_matmul_precision("high")`` as ``nuclei_graph/__main__``).
+Run in a subprocess whose `PYTHONPATH` starts with a git worktree of the evaluation runs' commit,
+so that its `nuclei_graph` is imported (checked with `--code-root`). Only standard-library and
+third-party modules are imported at module level. The prediction is that of the evaluation runs on
+whole slides.
 
-Inputs (``--job``, JSON): ``slides`` (parquet with the dataset's metadata columns), ``runs``
-(list of {"checkpoint", "config"}: a checkpoint file and the training run's resolved config,
-YAML), ``outputs`` (one parquet per run) and ``device``. Each output holds (slide, key, p) of
-every nucleus, slide = row in ``slides``, key = the 64-bit prefix of the nucleus id, sorted.
-
-Representations (optional, ``h_sample`` and ``h_outputs`` in the job): ``h_sample`` is a parquet
-of (slide, key) rows sorted like the outputs; for each run, the output of ``net.final_norm``
-(the input of ``class_head``) at those nuclei is written to its ``h_outputs`` path (.npy,
-float16, rows in ``h_sample`` order). class_head(h) is checked against the logits on every
-slide before the cast; the largest difference per run goes to ``<h_output>.json``.
-Only standard-library and third-party modules are imported at module level.
+The job file (`--job`, JSON) names the slides, the runs (checkpoint and resolved config), the
+device and one output parquet per run (slide, key = 64-bit prefix of the nucleus id, probability).
+With `h_sample` and `h_outputs`, the final representations of the listed nuclei are saved as well.
 """
 
 import argparse

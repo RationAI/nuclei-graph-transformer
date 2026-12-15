@@ -51,13 +51,13 @@ The steps of each dataset, in order. The job scripts are in `scripts/preprocessi
    Converts iSyntax slides to pyramidal OpenSlide-compatible TIFF.
 
 2. **Quality Control** (`qc_analysis.py`)  
-   Computes masks and statistics of artifacts such as blur and folds. Blurred slides are then selected for exclusion by `scripts/preprocessing/quality_control/blur_exclusion_icaird_cervix.py`.
+   Computes masks and statistics of artifacts such as blur and folds. Blurred slides are then selected for exclusion by `blur_exclusion_icaird_cervix.py`, after step 4, since its rule also uses the nuclei.
 
 3. **Tissue Masks** (`tissue_masks/icaird_cervix.py`)  
    Generates tissue masks with a fixed saturation threshold suited to the lightly stained slides.
 
 4. **Nuclei Segmentation** (`nuclei_segmentation.py`, [output structure](#nuclei-segmentation-output))  
-   Segments nuclei. The Cellpose output is then cleaned of red blood cells by the scripts in `scripts/preprocessing/nuclei_segmentation/`.
+   Segments nuclei. The Cellpose output is then cleaned of red blood cells by `icaird_cervix_cellpose/` (the modules and their order are listed in `configs/preprocessing/icaird_cervix_cellpose.yaml`).
 
 5. **Annotation Masks** (`annotation_masks/icaird_cervix_carcinoma.py`, `annotation_masks/icaird_cervix_per_class.py`, [output structure](#icaird-annotation-masks-output))  
    Generates binary masks from the QuPath GeoJSON annotations: one carcinoma mask (high grade and malignant merged), and one mask per annotation class.

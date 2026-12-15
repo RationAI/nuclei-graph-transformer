@@ -1,36 +1,13 @@
-# ruff: noqa: RUF002, RUF003  (Greek letters in text are intended)
-r"""Which concepts separate carcinoma from benign epithelium (not from stroma)?
+# ruff: noqa: RUF003  (Greek letters in text are intended)
+"""Which concepts separate carcinoma from benign epithelium, rather than from stroma?
 
-The k = 16 seed-1 SAE, for the encoder's codes κ (L1) and the NNLS refit κ̃ of
-`xai.refit_magnitudes` separately; stored codes only, nothing is retrained.
+Nuclei are classed as carcinoma, benign epithelium or stroma from the Radboud label masks. For
+the original and the refitted codes, the difference of the class means of the reconstructed
+logit is split over the concepts (with slide-bootstrap intervals). On test, each concept is also
+removed in turn and the drop in AUROC / AUPRC is measured, within the epithelium and overall.
 
-Nucleus classes. From the Radboud label mask at level 0 (0 background, 1 stroma, 2 benign
-epithelium, 3–5 Gleason pattern) by the thesis vertex rule
-(`postprocessing.focus_geometry_radboud.vertex_classes`): carcinoma = the nucleus label
-(≥ `overlap_threshold` of the polygon vertices in pattern ≥ 3; checked to equal the rule on
-every nucleus), benign epithelium / stroma = ≥ `overlap_threshold` of the vertices with value
-2 / 1, other = the rest (background, mixed, no mask). Epithelial nuclei = carcinoma ∪ benign
-epithelium.
-
-With φ_ij = κ_ij wᵀu_j, b₀ = wᵀb_D + β, ẑ_i = b₀ + Σ_j φ_ij (the SAE's reconstructed logit)
-and z = class_head(h) (the model's logit), per split (validation, test):
-
-1. Δ_j = mean φ_ij over carcinoma − mean φ_ij over benign epithelium; Σ_j Δ_j equals the
-   difference of the class means of ẑ (b₀ cancels; checked). Share Δ_j / Σ_k |Δ_k|.
-2. Δ_j over all nuclei: carcinoma − all non-carcinoma nuclei.
-3. Activation frequency (κ_ij > 0) and mean κ_ij per class.
-   1–2 get percentile 95 % CIs from a slide-level bootstrap (`bootstrap` resamples of the
-   split's slides with replacement; class means = ratios of the resampled sums).
-4. Test only: single-concept removal ẑ^(−j) = ẑ − φ_j + φ̄_j, φ̄_j the mean over all validation
-   nuclei (no refit); AUROC / AUPRC within the epithelial nuclei and over all nuclei, and
-   their drops from ẑ. (A constant shift does not change the ranking, so the choice of φ̄_j
-   does not matter for these metrics.)
-5. Test only: AUROC / AUPRC of ẑ and z within the epithelial nuclei and over all nuclei.
-
-Outputs in `out_epithelium_dir` (no slide ids): `concepts.csv` (per variant, split and
-concept), `class_means.csv` (ẑ and z per class), `baselines.csv` (5), `counts.csv`,
-`checks.json`; the per-slide class cache
-`classes/<split>/` (local only, named by slide id) and `classes_<split>.npy` (index row order).
+Writes `concepts.csv`, `class_means.csv`, `baselines.csv`, `counts.csv` and `checks.json` to
+`out_epithelium_dir`, and the nucleus classes used by other analyses (`classes_<split>.npy`).
 """
 
 import json

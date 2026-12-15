@@ -1,36 +1,13 @@
-r"""Concept subsets of the k = 16 seed-1 SAE: how much of the model do some concepts carry?
+"""Concept subsets: how much of the model do some of the concepts carry?
 
-Done separately for the encoder's codes κ (L1) and the NNLS refit κ̃ of
-`xai.refit_magnitudes` (same support, unpenalised magnitudes); everything below is
-computed for each variant with its own codes. No retraining.
+For subsets of the SAE concepts (stable, unstable, the most important ones, and insertion and
+deletion curves) two questions are answered on the test nuclei:
+- faithfulness: the model's logit against its reconstruction, with the contributions of the
+  other concepts replaced by their validation mean;
+- information: a logistic regression of the nucleus label on the activations of the subset.
 
-Faithfulness (mean replacement). With φ_ij = κ_ij wᵀu_j and b₀ = wᵀb_D + β,
-
-    ẑ_i^(S) = b₀ + Σ_{j∈S} φ_ij + Σ_{j∉S} φ̄_j,
-
-φ̄_j the mean of φ_ij over all validation nuclei. ẑ^(all) is the SAE's reconstructed
-logit f_A, ẑ^(∅) a constant. Reported on all test nuclei against the model's logit f
-(= class_head(h), the z of the spec): FE = RMSE(f, ẑ), FE / std(f), R² = 1 − SSE / SST
-of f, Spearman(f, ẑ), class flips sign(f) ≠ sign(ẑ) on all nuclei and among
-|f| < `flip_margin`, AUROC / AUPRC of ẑ against the nucleus labels; slide level, the mean
-of ẑ over each test slide against `is_carcinoma`: AUROC and ΔAUROC = AUROC(mean ẑ) −
-AUROC(mean f).
-
-Information (refit head). An unpenalised logistic regression of the nucleus label on the
-activations (κ_j or κ̃_j) of S, fitted on all validation nuclei (Newton's method on the
-standardised features, float64, step halving; checked against scikit-learn on a sample),
-evaluated on test: AUROC / AUPRC. ∅ is the intercept-only head (AUROC 0.5).
-
-Subsets: all 16; the stable eight (A–H); the unstable eight; top-m by the importance share
-mean |φ_j| / Σ_k mean |φ_k| on validation for m in `top_m`; insertion (top-m kept) and
-deletion (top-m mean-replaced) for m = 0…16. One ranking for both variants, that of
-`ranking_variant` (the L1 codes); each variant's own ranking is reported in `ranking.csv`
-only. Concepts are named by their review letter if stable, by their SAE index (#j)
-otherwise.
-
-Outputs in `out_dir`: `subsets.csv` (the named subsets), `curves.csv` (insertion and
-deletion), `ranking.csv` (validation shares and ranks per variant), `checks.json`,
-`figures/insertion_deletion.{pdf,png}` (nucleus AUROC and FE; AUPRC in the CSVs only).
+Done for the original and the refitted codes (`xai.refit_magnitudes`). Writes `subsets.csv`,
+`curves.csv`, `ranking.csv`, `checks.json` and a figure to `out_dir`.
 """
 
 import json

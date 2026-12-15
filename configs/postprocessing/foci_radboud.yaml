@@ -13,7 +13,6 @@ defaults:
 mlflow_tracking_uri: ${mlflow_public_uri}
 dataset_label: PANDA Radboud
 
-remote_project_path: /mnt/projects/nuclei_based_wsi_analysis # as in the slide tables
 local_project_path: ${project_path} # the same folder, as mounted here
 
 test_metadata_uri: ${dataset.providers.radboud.metadata.test}
@@ -47,4 +46,4 @@ bootstrap: # canonical stratified slide resamples of Radboud test
   resamples_seed: 20261108
 
 metadata:
-  experiment_id: "37"
+  experiment_id: ${mlflow_public_experiment_id}

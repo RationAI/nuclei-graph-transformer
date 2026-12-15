@@ -1,21 +1,22 @@
 """xai.concept_perturbation: geometry of the perturbations, crops, order, statistics."""
 
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 import pytest
 import torch
+from omegaconf import OmegaConf
 
 from nuclei_graph.data.datamodules.collator import GraphCollator
 from xai.concept_perturbation import (
     GRID,
-    HYPOTHESES,
     PERTURBATIONS,
     RESORT,
-    STABLE,
-    THESIS_CELLS,
     VARIANTS,
     Crop,
     FixedOrderCollator,
+    Perturbation,
     SlideNuclei,
     circle_polygons,
     collate,
@@ -31,7 +32,7 @@ from xai.concept_perturbation import (
     nearest,
     pct_text,
     polygon_area,
-    reproduces,
+    predicted_signs,
     rotate_polygons,
     select_targets,
     slide_bootstrap,
@@ -43,6 +44,12 @@ from xai.concept_perturbation import (
 
 
 V = 64  # vertices per polygon, as the nuclei tables
+CONFIG = OmegaConf.load(
+    Path(__file__).parents[2] / "configs" / "xai" / "concept_perturbation.yaml"
+)
+SETTINGS = Perturbation(**CONFIG.perturbation)
+PREDICTED = predicted_signs(CONFIG.hypotheses)
+LETTERS = list(CONFIG.stable_concepts)
 
 
 def irregular_polygons(n: int, rng: np.random.Generator) -> np.ndarray:
@@ -202,7 +209,7 @@ def grid_crop(
 def test_variants(rng):
     crop = grid_crop(rng)
     t, c = crop.target, crop.centroids_um.astype(np.float64)
-    variants = make_variants(crop, np.random.default_rng(1))
+    variants = make_variants(crop, np.random.default_rng(1), SETTINGS)
     assert set(variants) == set(VARIANTS)
     near = within_radius(c, t, 50.0)
     far = np.setdiff1d(np.arange(len(c)), np.append(near, t))
@@ -236,7 +243,7 @@ def test_variants(rng):
 
 def test_variant_inputs_order_and_features(rng):
     crop = grid_crop(rng)
-    variants = make_variants(crop, np.random.default_rng(1))
+    variants = make_variants(crop, np.random.default_rng(1), SETTINGS)
     collator = FixedOrderCollator(block_size=128, k=24, predict=True)
     centre = crop.centroids_um.mean(0)
     base_pos = (crop.centroids_um - centre).astype(np.float32)
@@ -407,7 +414,7 @@ def test_summarise():
 
 
 def test_hypotheses_name_known_perturbations():
-    assert {p for _, p, _ in HYPOTHESES} <= set(PERTURBATIONS)
+    assert {p for _, p in PREDICTED} <= set(PERTURBATIONS)
 
 
 def test_legacy_mask_counts_pure_pairs_twice(rng):
@@ -441,7 +448,7 @@ def test_legacy_mask_counts_pure_pairs_twice(rng):
 def test_judge_both_groups():
     rows = []
     for group in ("top", "active", "inactive"):
-        for letter, pert, sign in HYPOTHESES:
+        for (letter, pert), sign in PREDICTED.items():
             # top: everything drops; active: as predicted
             d = -1.0 if group == "top" else float(sign)
             rows.append(
@@ -457,7 +464,7 @@ def test_judge_both_groups():
                     },
                 }
             )
-    out = judge(pd.DataFrame(rows))
+    out = judge(pd.DataFrame(rows), PREDICTED)
     assert set(out["group"]) == {"top", "active"}
     assert (out[out["group"] == "active"]["verdict"] == "holds").all()
     top = out[out["group"] == "top"]
@@ -470,11 +477,6 @@ def test_pct_text_as_the_thesis_prints():
     assert pct_text(0.2210) == "+22"
     assert pct_text(-0.0012) == "-0.1"
     assert pct_text(-0.0096) == "-1"
-
-
-def test_reproduces_within_half_a_printed_unit():
-    assert reproduces(-0.2649, "-26") and not reproduces(-0.2651, "-26")
-    assert reproduces(-0.00149, "-0.1") and not reproduces(-0.0016, "-0.1")
 
 
 def test_intervention_grid_covers_every_concept_and_intervention():
@@ -492,12 +494,10 @@ def test_intervention_grid_covers_every_concept_and_intervention():
             "n_active_crop": 290,
         }
         for g in ("top", "active")
-        for c in STABLE
+        for c in LETTERS
         for p in GRID
     ]
-    grid = intervention_grid(pd.DataFrame(rows))
-    assert len(grid) == len(STABLE) * len(GRID)
-    printed = grid[grid["top_thesis_pct"] != ""]
-    assert len(printed) == len(THESIS_CELLS)
+    grid = intervention_grid(pd.DataFrame(rows), LETTERS)
+    assert len(grid) == len(LETTERS) * len(GRID)
     assert (grid["top_pct"] == "-10").all()
-    assert grid_latex(grid).count(r"\\") == 1 + len(grid)
+    assert grid_latex(grid, 300).count(r"\\") == 1 + len(grid)

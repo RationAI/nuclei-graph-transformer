@@ -1,49 +1,15 @@
 # ruff: noqa: RUF001, RUF002  (Greek letters / minus signs in report text are intended)
-r"""Case-balanced nucleus-level evaluation: pooled vs per-case weights.
+"""Case-balanced nucleus-level evaluation: pooled against per-case weights.
 
-Pooled metrics let a case (slide; MMCI patient) count in proportion to its number of labelled
-nuclei. Here every case contributes equally within its class: nucleus i of class c on case s has
-weight w_i = 1 / n(s, c), n(s, c) = labelled nuclei of class c on case s (a case without nuclei of a
-class contributes nothing to it). With these weights:
+Pooled metrics weight a case (a slide, or a patient for MMCI) by its number of nuclei. Here each
+case contributes equally within its class. AUROC, AUPRC and calibrated AUPRC are computed under
+both weightings for iCAIRD, PANDA Radboud and MMCI, with the bootstrap resamples of the pooled
+runs, and the pooled values are checked against those runs. `auroc_drivers.csv` attributes the
+change of the AUROC to small and large cases.
 
-- AUROC = Σ_{i∈pos, j∈neg} w_i w_j ([s_i > s_j] + ½[s_i = s_j]) / (W_pos W_neg);
-- AUPRC = average precision with weighted TP / FP (Σ ΔTP_w / W_pos · TP_w / (TP_w + FP_w) over the
-  distinct scores, as sklearn's ``average_precision_score`` with ``sample_weight``); W_pos and W_neg
-  are the numbers of cases with nuclei of each class, so its prevalence is W_pos / (W_pos + W_neg);
-- calibrated AUPRC (Siblini et al. 2020), π₀ = 0.5 and the prevalence of the weighted classes:
-  precision TP_w / (TP_w + c·FP_w), c = W_pos / W_neg · (1 − π₀) / π₀, i.e. TPR / (TPR + FPR).
+Outputs go to `out_dir` and a new MLflow run, without slide, patient or case ids.
 
-Point estimates are the seed means of the exact metrics. The bootstrap reuses the resamples of the
-pooled versions (not redrawn): slides stratified by slide label (iCAIRD b973c17b and PANDA Radboud,
-B = 2,000, seed 20261108) and MMCI patients (the tile-level resamples of e8682243, seed 20261114).
-Each drawn copy of a case is a separate case with the weights above, so a replicate's class
-histogram is Σ_s m_s / n(s, c) · h_s,c (m_s = multiplicity) and the weighted prevalence follows the
-drawn cases. Per resample the seeds are averaged; percentile CIs; paired differences within a
-resample, p = 2·min(P(Δ* ≤ 0), P(Δ* ≥ 0)); Holm per family over the AUPRC rows, as the pooled
-versions (AUROC rows are supporting: raw p). Pooled values are recomputed by the same code and
-compared with the reference runs (checks.json).
-
-Replicates come from per-case logit histograms on each reference run's grid, doubled until every
-run's full-test-set AUROC, AUPRC and calibrated AUPRC from the histograms match the exact values
-within ``histogram.tolerance`` under both weightings.
-
-Why values move (anonymous, ``auroc_drivers.csv``): ΔAUROC (balanced − pooled) is split exactly into
-(1) balancing the positive cases (negatives pooled): Σ_s (1/K_pos − n_s/N_pos)·A_s, A_s = AUROC of
-case s's carcinoma nuclei against the pooled negatives; (2) then balancing the negative cases:
-−Σ_j (1/K_neg − n_j/N_neg)·U_j, U_j = P(a benign nucleus of case j outranks a carcinoma nucleus of
-the balanced positives). Cases are grouped by size thirds within their class. The four weightings
-(pooled, positives only, negatives only, both) are reported for every metric.
-
-Sets: (a) iCAIRD test (sparse labels of b973c17b), Shape + RoVE and Position only + RoVE, shape −
-position only; (b) PANDA Radboud test, main model, all and epithelial nuclei (as 027eeaee);
-(c) MMCI TL test, Another pathology and Exclude ignored (e8682243 rule), patient = case;
-(d) PANDA Radboud comparison families: sources (all: 4081f97a; epithelial: 44ffd165), context
-(4081f97a / 027eeaee), positions (4081f97a).
-
-Outputs (``out_dir``, logged to a new run in experiment 37): ``metrics.csv``, ``movement.csv``,
-``comparisons.csv``, ``comparisons_side_by_side.csv``, ``case_counts.csv``, ``auroc_drivers.csv``,
-``weighting_variants.csv``, ``checks.json``, ``report.md``, ``replicates.npz``. No slide, patient or
-case ids in any output (checked before logging); the MMCI resamples are never logged.
+    python -m postprocessing.case_balanced
 """
 
 import json

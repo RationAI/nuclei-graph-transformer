@@ -1,38 +1,12 @@
-# ruff: noqa: RUF001, RUF002  (Greek letters / minus signs in report text are intended)
-r"""Per-slide error analysis of the nucleus-level shape model on PANDA Radboud test.
+# ruff: noqa: RUF001  (Greek letters / minus signs in report text are intended)
+"""Per-slide error analysis of the nucleus-level shape model on the PANDA Radboud test set.
 
-Question: on MMCI, patients with little carcinoma had carcinoma scores shifted down (low recall at
-the validation operating point) while their ranking (calibrated AUPRC) stayed good. Does the same
-shift with the amount of carcinoma appear per slide on Radboud, and within grade groups?
+Tests whether the scores of carcinoma nuclei shift down on slides with little carcinoma, as seen
+per patient on MMCI, also within grade groups. Thresholds are chosen on the validation nuclei,
+predicted with the code of the evaluation runs if not stored. Per slide: AUPRC, calibrated AUPRC,
+AUROC, recall and false positive rate; then summaries by prevalence and their correlation.
 
-Model, test predictions and labels of run ``results_run`` (6aa01c04, tab:res-nucleus Radboud row):
-shape embedding (efd), rotated values, k-NN attention (k = 24), three seeds; the stored per-nucleus
-test predictions of its evaluation runs; labels ``annot_label``, missing -> 0, nuclei of
-``is_carcinoma = False`` slides -> 0 (dense, nothing ignored). Positive slide = at least one
-carcinoma nucleus (776), negative = none (202).
-
-1. Thresholds, on the seed-mean probability of the validation nuclei (the training runs' fixed split
-   of the training slides, ``split_train_val``, random_state = 42, same labels rule): Youden (the
-   score t maximising TPR − FPR of s ≥ t over the distinct scores, the highest t on ties) and recall
-   0.90 (the highest t with recall ≥ 0.90). Validation predictions: reused if stored by a child run
-   of every training run, otherwise predicted with the evaluation runs' commit (git worktree,
-   ``postprocessing/nucleus_inference_at_commit.py``); the reproduction is measured by re-predicting
-   the test set and comparing with the stored predictions.
-2. Per positive slide: nuclei, carcinoma nuclei, prevalence, ISUP grade and Gleason score (public
-   PANDA ``train.csv``); AUPRC (torchmetrics, exact), calibrated AUPRC (Siblini et al., IDA 2020:
-   precision TP / (TP + c·FP), c = π(1 − π₀) / (π₀(1 − π)), π the slide's prevalence; π₀ = 0.385 and
-   0.275) and AUROC, per seed then the mean; recall and FPR of the seed-mean probability at both
-   thresholds (as MMCI). AUPRC values of slides with fewer than ``min_carcinoma_nuclei`` carcinoma
-   nuclei are flagged unreliable and left out of the AUPRC summaries. Per negative slide: FPR.
-3. Summaries: (a) prevalence bins × {all, ISUP 1, ISUP ≥ 2}: slides and median [IQR] of calibrated
-   AUPRC, recall and FPR (Youden); (b) Spearman ρ of prevalence with recall and with calibrated
-   AUPRC, percentile bootstrap CIs over slides; (c) 5/25/50/75/95th percentiles of the seed-mean
-   scores of carcinoma and benign nuclei per prevalence bin (and of the negative slides).
-
-Outputs (``out_dir``; logged to a new run in experiment 37 tagged with ``results_run``):
-``per_slide_radboud.csv``, ``prevalence_bins_radboud.csv``, ``spearman_radboud.csv``,
-``score_quantiles_radboud.csv``, ``thresholds.json``, ``report.md``. Slide ids are public PANDA
-image ids; every 32-hex token of the text outputs is checked to be one of them or a run id.
+Outputs go to `out_dir` and a new MLflow run. Slide ids are public PANDA image ids.
 """
 
 import json

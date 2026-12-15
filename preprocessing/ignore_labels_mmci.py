@@ -1,23 +1,11 @@
-"""Ignore labels of the MMCI TL slides: Another pathology and Exclude nuclei, in every split.
+"""Ignore labels of the MMCI slides: nuclei of Another pathology and Exclude regions.
 
-Nuclei of Another pathology and Exclude regions are left out of the supervision of training,
-validation and test (`ignore_dir`), matching the tile level, where the filtered tiles drop every
-tile touching either. They stay in the model input as context; only their own loss and metrics
-are dropped.
+These nuclei are left out of the loss and the metrics in every split (`ignore_dir`), as their
+tiles are at the tile level, but stay in the model input as context. Another pathology comes
+from the pipeline's ignore files, Exclude from the annotation polygons (by nucleus centroid).
 
-Per slide of the `metadata_uris` tables (train, which holds the validation split, and test), over
-all its nuclei (sorted by id, as `get_nuclei` and `get_slide_data`):
-    - `another_pathology`: `ignore_label = 1` in the pipeline's Another pathology ignore files;
-    - `exclude`: centroid inside the slide's "Exclude" annotation polygons (ASAP XML next to the
-      slide), the rule of `region_counts` in postprocessing/nucleus_results_mmci.py;
-    - `ignore_label` = either.
-
-A file `<output_path>/<slide_id>.parquet` (slide_id, id, another_pathology, exclude,
-ignore_label) is written for every slide with at least one ignored nucleus. `_summary.csv`
-holds the per-slide counts, with the ignored nuclei the annotation labels mark 1. Exclude nuclei
-must have none (the carcinoma annotation excludes the region), nor may the test set. A few
-Another pathology nuclei of training slides do (25 in 5 slides, at the region border where the
-pipeline's ignore files and the annotation labels disagree); they were already ignored by training.
+Writes `<output_path>/<slide_id>.parquet` for every slide with an ignored nucleus and counts
+per slide in `_summary.csv`.
 """
 
 from pathlib import Path

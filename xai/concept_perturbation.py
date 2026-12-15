@@ -1,101 +1,46 @@
-r"""Input perturbations of the stable concepts (causal test of their morphometry).
+"""Input perturbations of the stable concepts (tab:res-interventions).
 
-Does changing one geometric property of the input change the concept activations as the
-morphometric interpretation predicts?
+Tests whether changing one geometric property of the input changes the concept activations
+as their morphometry predicts. Targets are the most activated test nuclei of each stable
+concept, with random active and inactive nuclei as controls. The model runs on a crop of the
+nuclei nearest to the target, before and after each perturbation: spreading or compressing the
+neighbourhood, rounding or rotating nuclei, and removing the nearest neighbours.
 
-Objects: model run c8f26853 (frozen; PANDA Radboud, polygons + positions, RoVE, k-NN
-attention, k = 24), the k = 16 seed-1 L1 SAE (SAE training run 4cf1db8f; deck key: A = #0,
-B = #1, C = #8, D = #12, E = #3, F = #6, G = #2, H = #4) and the PANDA Radboud test slides.
+Perturbed crops keep the block partition of the unperturbed crop, since moving nuclei would
+otherwise re-sort the k-NN attention blocks; the `*_resort` variants check this choice.
 
-Targets, per stable concept j (κ_j = the stored whole-slide codes `codes_test.npy`):
-"top" = its `N_TARGETS` most activated test nuclei, at most `MAX_PER_SLIDE` per slide (as
-`xai.concept_material.top_nuclei`); controls "active" = `N_TARGETS` random nuclei with
-κ_j > 0 and "inactive" = `N_TARGETS` random nuclei with κ_j = 0. A nucleus chosen for
-several (concept, group) pairs is run once.
+Stages: `check` (crop against whole-slide codes), `run` (resumable, one file per slide),
+`report` (tables and figures). Settings and hypotheses: configs/xai/concept_perturbation.yaml.
 
-Context: the model runs on a crop of the `CROP_SIZE` nuclei nearest to the target (the
-target included; centroid distance), the same nuclei for the unperturbed and every perturbed
-run, built as the prediction dataset builds a slide (`PredictionDataset`: centroids of the
-nuclei table in µm, EFD features of the polygons by `NucleiFeatureExtractor.
-get_efd_features`, positions centred, `GraphCollator(predict=True)` with the training
-k = 24 and block size 128, k-NN block mask built on the GPU, TF32 matmuls; all runs of a
-target are centred on its unperturbed crop's mean, as RoPE only sees differences). h of the target
-(output of `final_norm`) is encoded by the SAE (float32, on the GPU); z = class_head(h).
-
-Perturbations (each alone, `RADIUS_UM` = 50 µm around the target, "neighbours" exclude the
-target; centroid distances in the unperturbed crop):
-  spread / compress   (P1) offsets of all nuclei within 50 µm from the target × 1.5 / × 0.75
-                      (centroids and polygons translated, shapes kept)
-  nbr_ellipse         (P2) neighbours' contours → their first-harmonic ellipse
-  own_ellipse / own_circle (P3) the target's contour → its first-harmonic ellipse / a circle
-  nbr_rotate          (P4) each neighbour rotated about its centroid by a uniform random angle
-  remove_8nn          (P5) the 8 nearest neighbours deleted
-The ellipse has the first EFD harmonic's axis ratio and orientation, the polygon's area and is
-centred on the nucleus centroid; the circle has the polygon's area. Both have the polygon's
-vertex count and winding. Two properties of the model's features matter here (see the tests):
-the EFD is arc-length based, so the first harmonic of an elongated nucleus is rounder than its
-second-moment ellipse (a 2:1 ellipse's major axis shrinks by ~8 %) — "→ ellipse" also makes
-elongated nuclei a little rounder; the target's moment axis ratio before and after is
-recorded (`target_axis_ratio`). And the EFD normalisation leaves a 180° ambiguity that
-depends on the absolute orientation, so rotating a nucleus (P4) can flip the sign of its even
-harmonics besides changing (cos 2ψ, sin 2ψ). Features of every changed nucleus are recomputed from its new
-polygon with `get_efd_features` (the features are per-nucleus, see the tests).
-
-Block partition. The k-NN block mask lets a block of 128 nuclei attend to every block that
-holds a k-NN of one of its members, and the blocks come from a spatial sort of the positions.
-Moving or deleting nuclei could re-sort the whole crop, so the perturbed runs reuse the
-unperturbed crop's order (P5: without the deleted nuclei); the k-NN graph is recomputed from
-the perturbed positions. As a check, P1 and P5 are also run with the crop re-sorted
-(`*_resort`).
-
-Statistics per (concept, group, perturbation), over targets, with 95 % percentile intervals
-from a bootstrap over slides (`N_BOOT` resamples): mean Δκ_j = κ_j(perturbed) − κ_j(unperturbed
-crop); relative change = Σ Δκ_j / Σ κ_j (ratio of means; undefined for "inactive"); mean Δz;
-switch-off share = share of the targets with κ_j > 0 in the unperturbed crop that have κ_j = 0
-after the perturbation; switch-on share likewise for κ_j = 0 before. Hypotheses (from the
-thesis signature, fixed before the run) are judged by the interval of the mean Δκ_j: "holds"
-if it lies entirely on the predicted side, "opposite" if entirely on the other, else "not
-supported". The judgement on the "top" targets was specified before the run; the one on the
-"active" controls was added after it: nearly every perturbation lowers the top targets (they
-were selected at the maximum of κ_j), so a predicted drop there is weak evidence and a
-predicted rise can hardly be seen.
-
-Check: on `N_CHECK` random targets the unperturbed crop's codes are compared with the stored
-whole-slide ones (Pearson r over all 16 codes and of the logits; same for all targets).
-
-Outputs (no slide IDs; slides are numbered by their position among the test slides):
-`OUT_DIR/{targets.parquet, raw/, raw.parquet, perturbation_summary.csv, hypotheses.{csv,md},
-check.json, tab_res_concept_perturbation_{top,active}.tex}`, `figures/res_concept_perturbation
-.{pdf,png}` and `figures/res_concept_perturbation_stats.json`.
-
-Intervention grid (Dec 2026, post hoc, inference only): every stable concept A-H x `GRID`
-(spread, compress, rotated, own → ellipse, own → circle) on the top and active targets, from
-the same summary: `OUT_DIR/{interventions_grid.{csv,md}, tab_res_interventions_full.tex,
-reproduction.json}`; `reproduction.json` checks the cells printed in tab:res-interventions
-before (`THESIS_CELLS`). `--stage log` logs the outputs (no slide IDs: slides are positions
-among the test slides, rows test-index rows) as one new run in MLflow experiment 37.
-
-    PYTHONPATH=. python xai/concept_perturbation.py --stage check   # 50 targets, gate
-    PYTHONPATH=. python xai/concept_perturbation.py --stage run     # all targets (resumable)
-    PYTHONPATH=. python xai/concept_perturbation.py --stage report  # tables, figure, note
-    PYTHONPATH=. python xai/concept_perturbation.py --stage log     # one new MLflow run
+    python -m xai.concept_perturbation +experiment=xai/radboud
 """
 
-import argparse
 import json
 import math
-import re
-import subprocess
+import tempfile
 import time
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import hydra
+import matplotlib
+
+
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+import mlflow
 import numpy as np
 import pandas as pd
 import torch
 from einops import rearrange
+from hydra.utils import instantiate
+from lightning.fabric.utilities.apply_func import move_data_to_device
 from numpy.typing import NDArray
+from omegaconf import DictConfig, OmegaConf
+from rationai.mlkit import autolog, with_cli_args
+from rationai.mlkit.lightning.loggers import MLFlowLogger
+from tqdm import tqdm
 
 from nuclei_graph.data.block_mask import (
     BlockMask,
@@ -104,59 +49,18 @@ from nuclei_graph.data.block_mask import (
 )
 from nuclei_graph.data.datamodules.collator import GraphCollator
 from nuclei_graph.data.datasets.crop.base import BaseCropDataset
+from nuclei_graph.data.efd import elliptic_fourier_descriptors
+from nuclei_graph.mlflow_utils import tag_parent_run
 from nuclei_graph.nuclei_graph_typing import Sample
+from nuclei_graph.xai.runtime import setup_precision
+from nuclei_graph.xai.sae import load_autoencoder
+from xai.concept_masks import code_commit
+from xai.concept_morphometry import FIG_W_CM, THESIS_RC, concept_letters
 
 
-# --- inputs ---
-
-MODEL_RUN = "c8f268536be8416f9fe395eea95c458e"
-SAE_TRAINING_RUN = "4cf1db8f2cff4fef844426e57a387b99"
-# the project mount: /mnt/public_projects where the module was first run, /mnt/projects on
-# the pod of the intervention grid (Dec 2026); the first that holds the XAI folder is used
-PROJECT_ROOTS = (
-    Path("/mnt/public_projects/nuclei_based_wsi_analysis"),
-    Path("/mnt/projects/nuclei_based_wsi_analysis"),
-)
-PROJECT = next(
-    (r for r in PROJECT_ROOTS if (r / "xai" / MODEL_RUN).exists()), PROJECT_ROOTS[-1]
-)
-XAI_DIR = PROJECT / "xai" / MODEL_RUN
-CONCEPT_DIR = XAI_DIR / "concepts" / "k16_seed1"
-SAE_MODEL = XAI_DIR / "sae" / "sae_k16_seed1_l13.pt"
-DECK_KEY = XAI_DIR / "session" / "key.csv"
-# downloaded from the public MLflow (experiment 37) into the gitignored mlflow_artifacts/
-ARTIFACTS = Path("mlflow_artifacts/c8f26853")
-CHECKPOINT = ARTIFACTS / "checkpoints" / "epoch=179-step=39240" / "checkpoint.ckpt"
-MODEL_CONFIG = ARTIFACTS / "configs" / "config-resolved.yaml"
-# the slide table holds the paths under /mnt/projects/; remapped to the mount in use
-PATH_REMAP = ("/mnt/projects/", f"{PROJECT.parent}/")
-
-OUT_DIR = Path(
-    "/mnt/projects/nuclei_based_wsi_analysis/evaluation/radboud_test/concepts/perturbation"
-)
-FIG = Path("figures/res_concept_perturbation.pdf")
-
-STABLE = {"A": 0, "B": 1, "C": 8, "D": 12, "E": 3, "F": 6, "G": 2, "H": 4}
+NUM_CONCEPTS = 16
 GROUPS = ("top", "active", "inactive")
 JUDGED_GROUPS = ("top", "active")  # hypotheses: top (pre-specified), active (added)
-
-# as the activations (configs/experiment/modeling/prediction/nuclei_level/radboud_activations)
-EXPECTED_DATA = {"k": 24, "block_size": 128, "context": "knn"}
-EXPECTED_DATASET = {"embedding_mode": "efd", "efd_order": 16}
-
-# run the model with the k-NN block mask it was trained and extracted with (see
-# `legacy_knn_block_mask`); False = the current (fixed) mask
-LEGACY_MASK = True
-
-N_TARGETS = 300
-MAX_PER_SLIDE = 3
-CROP_SIZE = 2000
-RADIUS_UM = 50.0
-SPREAD, COMPRESS = 1.5, 0.75
-N_REMOVE = 8
-N_CHECK = 50
-N_BOOT = 2000
-SEED = 42
 
 PERTURBATIONS = (
     "spread",
@@ -190,21 +94,26 @@ SHORT = {
     "nbr_rotate": "nbrs\nrotated",
     "remove_8nn": "8-NN\nremoved",
 }
-# (concept, perturbation, predicted sign of Δκ) — the thesis signature; tested, not tuned
-HYPOTHESES = (
-    ("A", "spread", -1),
-    ("A", "nbr_rotate", -1),
-    ("C", "own_ellipse", -1),
-    ("C", "own_circle", -1),
-    ("D", "own_ellipse", -1),
-    ("D", "own_circle", -1),
-    ("F", "spread", 1),
-    ("F", "compress", -1),
-    ("G", "spread", 1),
-    ("G", "compress", -1),
-    ("H", "spread", 1),
-    ("H", "compress", -1),
-)
+
+
+@dataclass(frozen=True)
+class Perturbation:
+    """Settings `perturbation` of configs/xai/concept_perturbation.yaml."""
+
+    crop_size: int
+    radius_um: float
+    spread: float
+    compress: float
+    num_removed: int
+
+
+def predicted_signs(hypotheses: Mapping[str, Mapping[str, int]]) -> dict:
+    """(concept, perturbation) -> predicted sign of Δκ."""
+    return {
+        (letter, name): sign
+        for letter, signs in hypotheses.items()
+        for name, sign in signs.items()
+    }
 
 
 # --- targets ---
@@ -281,8 +190,6 @@ def first_harmonic(polygons: NDArray) -> NDArray:
     Computed by `nuclei_graph.data.efd.elliptic_fourier_descriptors`, as the model's
     features: (a, c) is the semi-major axis, (b, d) the semi-minor one.
     """
-    from nuclei_graph.data.efd import elliptic_fourier_descriptors
-
     return elliptic_fourier_descriptors(np.asarray(polygons, np.float64), order=1)[:, 0]
 
 
@@ -400,14 +307,17 @@ class Variant:
     n_changed: int = 0
 
 
-def make_variants(crop: Crop, rng: np.random.Generator) -> dict[str, Variant]:
+def make_variants(
+    crop: Crop, rng: np.random.Generator, settings: Perturbation
+) -> dict[str, Variant]:
     t, c_um, c_px, mpp = crop.target, crop.centroids_um, crop.centroids_px, crop.mpp
     n = len(c_um)
     all_idx = np.arange(n)
-    near = within_radius(c_um.astype(np.float64), t, RADIUS_UM)
+    near = within_radius(c_um.astype(np.float64), t, settings.radius_um)
     out: dict[str, Variant] = {"none": Variant(all_idx, c_um)}
 
-    for name, factor in (("spread", SPREAD), ("compress", COMPRESS)):
+    for name in ("spread", "compress"):
+        factor = getattr(settings, name)
         new_um = c_um.astype(np.float64).copy()
         new_um[near] = c_um[t] + factor * (c_um[near] - c_um[t].astype(np.float64))
         shift_px = (new_um[near] - c_um[near]) / mpp
@@ -448,7 +358,7 @@ def make_variants(crop: Crop, rng: np.random.Generator) -> dict[str, Variant]:
         all_idx, c_um, {t: circle_polygons(own, c_px[[t]])[0]}, n_changed=1
     )
 
-    removed = nearest(c_um.astype(np.float64), t, N_REMOVE)
+    removed = nearest(c_um.astype(np.float64), t, settings.num_removed)
     keep = np.setdiff1d(all_idx, removed)
     out["remove_8nn"] = Variant(keep, c_um, n_changed=len(removed))
     out["remove_8nn_resort"] = Variant(keep, c_um, resort=True, n_changed=len(removed))
@@ -605,39 +515,38 @@ def collate(
     return {k: v for k, v in batch.items() if k != "metadata"}, used
 
 
-def load_model(device: str) -> tuple[torch.nn.Module, dict]:
-    import yaml
-    from hydra.utils import instantiate
-
-    config = yaml.safe_load(MODEL_CONFIG.read_text())
-    data = config["data"]
-    for key, value in EXPECTED_DATA.items():
-        assert data[key] == value, f"data.{key} = {data[key]}, expected {value}"
-    for key, value in EXPECTED_DATASET.items():
-        assert data["dataset"][key] == value, f"dataset.{key} = {data['dataset'][key]}"
-    model = instantiate(config["model"])
-    state = torch.load(CHECKPOINT, map_location="cpu", weights_only=False)
-    model.load_state_dict(state["state_dict"])
-    return model.eval().to(device), data
+def load_model(config: DictConfig) -> tuple[torch.nn.Module, DictConfig]:
+    """The frozen model and the `data` section of its training config."""
+    with tempfile.TemporaryDirectory() as tmp:
+        path = mlflow.artifacts.download_artifacts(config.model_config, dst_path=tmp)
+        model_config = OmegaConf.load(path)
+        path = mlflow.artifacts.download_artifacts(config.checkpoint, dst_path=tmp)
+        state = torch.load(path, map_location="cpu", weights_only=False)["state_dict"]
+    data = model_config.data
+    merged = OmegaConf.merge(data, config.expected_data)
+    assert merged == data, (
+        f"data of {config.model_config} is not {config.expected_data}"
+    )
+    model = instantiate(model_config.model)
+    model.load_state_dict(state)
+    return model.eval().to(config.device), data
 
 
 class Runner:
     """Runs crops through the frozen model and reads h, z and κ of the target."""
 
-    def __init__(self, device: str) -> None:
-        from nuclei_graph.xai.sae import load_autoencoder
-
-        self.device = device
-        self.model, data = load_model(device)
-        self.sae = load_autoencoder(str(SAE_MODEL))[0].to(device)
+    def __init__(self, config: DictConfig) -> None:
+        self.device, self.legacy_mask = config.device, config.legacy_mask
+        self.model, data = load_model(config)
+        self.sae = load_autoencoder(config.sae_model)[0].to(self.device)
         self.captured: torch.Tensor | None = None
         self.model.net.final_norm.register_forward_hook(self._hook)
         self.block_size, self.k, self.context = (
-            data["block_size"],
-            data["k"],
-            data["context"],
+            data.block_size,
+            data.k,
+            data.context,
         )
-        self.efd_order = data["dataset"]["efd_order"]
+        self.efd_order = data.dataset.efd_order
 
     def collator(self) -> FixedOrderCollator:
         return FixedOrderCollator(
@@ -656,10 +565,8 @@ class Runner:
     @torch.inference_mode()
     def __call__(self, inputs: dict, position: int) -> tuple[NDArray, float]:
         """κ (16,) and z of the row at `position` of the sorted sequence."""
-        from lightning.fabric.utilities.apply_func import move_data_to_device
-
         inputs = move_data_to_device(inputs, self.device)
-        if LEGACY_MASK:
+        if self.legacy_mask:
             inputs["block_mask"] = legacy_knn_block_mask(
                 inputs["all_knns"],
                 inputs["block_size"],
@@ -677,13 +584,9 @@ class Runner:
 # --- slides ---
 
 
-def test_slides() -> pd.DataFrame:
-    slides = pd.read_parquet(XAI_DIR / "slides.parquet")
-    test = (
-        slides[slides["split"] == "test"].sort_values("offset").reset_index(drop=True)
-    )
-    test["slide_nuclei_path"] = test["slide_nuclei_path"].str.replace(*PATH_REMAP, n=1)
-    return test
+def test_slides(path: str) -> pd.DataFrame:
+    slides = pd.read_parquet(path)
+    return slides[slides["split"] == "test"].sort_values("offset", ignore_index=True)
 
 
 @dataclass
@@ -694,9 +597,9 @@ class SlideJob:
 
 
 def slide_crops(
-    job: SlideJob, slide: pd.Series, extractor: SlideNuclei
+    job: SlideJob, slide: pd.Series, extractor: SlideNuclei, settings: Perturbation
 ) -> Iterator[tuple[int, Crop, int]]:
-    """(row, crop, number of nuclei within `RADIUS_UM`) of each target of the slide."""
+    """(row, crop, number of nuclei within `radius_um`) of each target of the slide."""
     assert np.isclose(slide.mpp_x, slide.mpp_y)
     mpp = float(slide.mpp_x)
     nuclei = extractor.get_nuclei(
@@ -709,7 +612,7 @@ def slide_crops(
     for row, nucleus_id in zip(job.rows.tolist(), job.nucleus_ids, strict=True):
         t = row - int(slide.offset)
         assert str(nuclei["id"].iloc[t]) == str(nucleus_id), "nucleus id mismatch"
-        idx = crop_around(centroids_um, t, CROP_SIZE)
+        idx = crop_around(centroids_um, t, settings.crop_size)
         local_t = int(np.searchsorted(idx, t))
         polys = polygons[idx]
         crop = Crop(
@@ -721,7 +624,9 @@ def slide_crops(
             mpp=mpp,
         )
         n_near = len(
-            within_radius(crop.centroids_um.astype(np.float64), local_t, RADIUS_UM)
+            within_radius(
+                crop.centroids_um.astype(np.float64), local_t, settings.radius_um
+            )
         )
         yield row, crop, n_near
 
@@ -732,13 +637,14 @@ def prepared_runs(
     variants: tuple[str, ...],
     collator: FixedOrderCollator,
     extractor: SlideNuclei,
+    settings: Perturbation,
     seed: int,
 ) -> list[dict]:
     """All runs of a slide's targets, collated (CPU; a DataLoader worker calls it)."""
     runs = []
-    for row, crop, n_near in slide_crops(job, slide, extractor):
+    for row, crop, n_near in slide_crops(job, slide, extractor, settings):
         rng = np.random.default_rng([seed, row])
-        built = make_variants(crop, rng)
+        built = make_variants(crop, rng, settings)
         centre = crop.centroids_um.mean(0)
         base_pos = (crop.centroids_um - centre).astype(np.float32)
         base_order = collator.sort_order(make_sample(crop.features, base_pos), 0)
@@ -781,10 +687,12 @@ class SlideRuns(torch.utils.data.Dataset):
         variants: tuple[str, ...],
         collator_args: dict,
         efd_order: int,
+        settings: Perturbation,
         seed: int,
     ) -> None:
         self.jobs, self.slides, self.variants = jobs, slides, variants
-        self.collator_args, self.efd_order, self.seed = collator_args, efd_order, seed
+        self.collator_args, self.efd_order = collator_args, efd_order
+        self.settings, self.seed = settings, seed
 
     def __len__(self) -> int:
         return len(self.jobs)
@@ -801,6 +709,7 @@ class SlideRuns(torch.utils.data.Dataset):
             self.variants,
             collator,
             SlideNuclei(self.efd_order),
+            self.settings,
             self.seed,
         )
 
@@ -809,15 +718,12 @@ def run_targets(
     rows: NDArray[np.int64],
     variants: tuple[str, ...],
     out_dir: Path,
-    device: str,
-    num_workers: int,
+    config: DictConfig,
 ) -> pd.DataFrame:
     """κ and z of every (row, variant); one parquet per slide in `out_dir` (resumable)."""
-    from tqdm import tqdm
-
     out_dir.mkdir(parents=True, exist_ok=True)
-    slides = test_slides()
-    index = pd.read_parquet(XAI_DIR / "activations" / "test" / "index.parquet")
+    slides = test_slides(config.slides)
+    index = pd.read_parquet(Path(config.activations_dir) / "test" / "index.parquet")
     slide_of_row = np.searchsorted(slides["offset"].to_numpy(), rows, side="right") - 1
     jobs = []
     for s in np.unique(slide_of_row):
@@ -826,17 +732,19 @@ def run_targets(
         r = np.sort(rows[slide_of_row == s])
         jobs.append(SlideJob(int(s), r, index["nucleus_id"].to_numpy()[r]))
 
-    torch.set_float32_matmul_precision("high")  # as nuclei_graph.__main__
-    runner = Runner(device)
+    runner = Runner(config)
     args = {"block_size": runner.block_size, "k": runner.k, "context": runner.context}
-    dataset = SlideRuns(jobs, slides, variants, args, runner.efd_order, SEED)
+    settings = Perturbation(**config.perturbation)
+    dataset = SlideRuns(
+        jobs, slides, variants, args, runner.efd_order, settings, config.seed
+    )
     loader = torch.utils.data.DataLoader(
         dataset,
         batch_size=None,
         shuffle=False,
-        num_workers=num_workers,
+        num_workers=config.num_workers,
         collate_fn=lambda x: x,
-        prefetch_factor=2 if num_workers else None,
+        prefetch_factor=2 if config.num_workers else None,
         persistent_workers=False,
     )
     for job, runs in tqdm(
@@ -845,7 +753,9 @@ def run_targets(
         records = []
         for run in runs:
             kappa, z = runner(run.pop("inputs"), run["position"])
-            records.append({**run, "z": z, **{f"k{j}": kappa[j] for j in range(16)}})
+            records.append(
+                {**run, "z": z, **{f"k{j}": kappa[j] for j in range(NUM_CONCEPTS)}}
+            )
         frame = pd.DataFrame(records)
         tmp = out_dir / f".slide_{job.slide:04d}.parquet"
         frame.to_parquet(tmp, index=False)
@@ -953,12 +863,12 @@ def verdict(lo: float, hi: float, sign: int) -> str:
     return "not supported"
 
 
-def judge(summary: pd.DataFrame) -> pd.DataFrame:
+def judge(summary: pd.DataFrame, predicted: dict) -> pd.DataFrame:
     """Verdict of each hypothesis on the top targets and on the random active controls."""
     by = summary.set_index(["group", "concept", "perturbation"])
     rows = []
     for group in JUDGED_GROUPS:
-        for letter, pert, sign in HYPOTHESES:
+        for (letter, pert), sign in predicted.items():
             s = by.loc[(group, letter, pert)]
             rows.append(
                 {
@@ -978,17 +888,19 @@ def judge(summary: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-def check_crops(raw: pd.DataFrame, codes: NDArray, logits: NDArray) -> dict:
+def check_crops(
+    raw: pd.DataFrame, codes: NDArray, logits: NDArray, concepts: dict[str, int]
+) -> dict:
     """Unperturbed crop vs. whole slide: Pearson r of all 16 codes and of the logits."""
     base = raw[raw["variant"] == "none"]
     rows = base["row"].to_numpy()
-    crop_k = base[[f"k{j}" for j in range(16)]].to_numpy(np.float64)
+    crop_k = base[[f"k{j}" for j in range(NUM_CONCEPTS)]].to_numpy(np.float64)
     slide_k = np.asarray(codes[rows], np.float64)
     crop_z, slide_z = (
         base["z"].to_numpy(np.float64),
         np.asarray(logits[rows], np.float64),
     )
-    stable = list(STABLE.values())
+    stable = list(concepts.values())
     active_agree = ((crop_k > 0) == (slide_k > 0))[:, stable].mean()
     return {
         "n_targets": len(rows),
@@ -1000,7 +912,7 @@ def check_crops(raw: pd.DataFrame, codes: NDArray, logits: NDArray) -> dict:
         ),
         "pearson_kappa_per_concept": {
             letter: float(np.corrcoef(crop_k[:, j], slide_k[:, j])[0, 1])
-            for letter, j in STABLE.items()
+            for letter, j in concepts.items()
         },
         "mean_abs_diff_kappa": float(np.abs(crop_k - slide_k).mean()),
         "active_state_agreement_stable8": float(active_agree),
@@ -1024,7 +936,9 @@ def tex_pct(value: float) -> str:
     return f"{value * 100:+.0f}".replace("-", "$-$")
 
 
-def latex_table(summary: pd.DataFrame, verdicts: pd.DataFrame, group: str) -> str:
+def latex_table(
+    summary: pd.DataFrame, verdicts: pd.DataFrame, group: str, letters: list[str]
+) -> str:
     """Relative change of κ_j of a target group (%), CI below; hypotheses marked.
 
     Hypothesis cells carry the predicted direction (arrow), bold when the hypothesis holds.
@@ -1041,7 +955,7 @@ def latex_table(summary: pd.DataFrame, verdicts: pd.DataFrame, group: str) -> st
         r"Concept & " + head + r" \\",
         r"\midrule",
     ]
-    for letter in STABLE:
+    for letter in letters:
         cells = []
         for p in PERTURBATIONS:
             s = top.loc[(letter, p)]
@@ -1057,7 +971,7 @@ def latex_table(summary: pd.DataFrame, verdicts: pd.DataFrame, group: str) -> st
     return "\n".join(lines)
 
 
-# --- the intervention grid of the thesis (tab:res-interventions, Dec 2026) ---
+# --- the intervention grid of the thesis (tab:res-interventions) ---
 
 GRID = ("spread", "compress", "nbr_rotate", "own_ellipse", "own_circle")
 GRID_GROUPS = ("top", "active")
@@ -1068,22 +982,6 @@ GRID_LABELS = {
     "own_ellipse": r"own contour $\to$ ellipse",
     "own_circle": r"own contour $\to$ circle",
 }
-# the cells of tab:res-interventions before the grid was completed (run of commit 82b684fe),
-# relative change in % as printed there: (top 300, random active)
-THESIS_CELLS = {
-    ("A", "spread"): ("-26", "-53"),
-    ("A", "nbr_rotate"): ("-7", "-12"),
-    ("C", "own_ellipse"): ("-9", "-52"),
-    ("C", "own_circle"): ("-95", "-94"),
-    ("D", "own_ellipse"): ("-10", "-34"),
-    ("D", "own_circle"): ("-87", "-69"),
-    ("F", "spread"): ("-3", "+22"),
-    ("F", "compress"): ("-5", "-17"),
-    ("G", "spread"): ("-0.1", "+24"),
-    ("G", "compress"): ("-1", "-27"),
-    ("H", "spread"): ("-4", "+40"),
-    ("H", "compress"): ("-15", "-45"),
-}
 
 
 def pct_text(value: float) -> str:
@@ -1092,25 +990,18 @@ def pct_text(value: float) -> str:
     return f"{v:+.1f}" if abs(round(v)) < 1 else f"{v:+.0f}"
 
 
-def reproduces(value: float, printed: str) -> bool:
-    """Whether `value` (a fraction) rounds to the printed % (half a unit of its last digit)."""
-    decimals = len(printed.split(".")[1]) if "." in printed else 0
-    return abs(value * 100 - float(printed)) <= 0.5 * 10**-decimals + 1e-9
-
-
-def intervention_grid(summary: pd.DataFrame) -> pd.DataFrame:
+def intervention_grid(summary: pd.DataFrame, letters: list[str]) -> pd.DataFrame:
     """One row per (concept, intervention) of `GRID`: relative change of the top / active."""
     by = summary.set_index(["group", "concept", "perturbation"])
     rows = []
-    for letter in STABLE:
+    for letter in letters:
         for p in GRID:
             row: dict = {
                 "concept": letter,
                 "intervention": p,
                 "label": GRID_LABELS[p],
             }
-            printed = THESIS_CELLS.get((letter, p))
-            for k, group in enumerate(GRID_GROUPS):
+            for group in GRID_GROUPS:
                 s = by.loc[(group, letter, p)]
                 row |= {
                     f"{group}_rel_change": s["rel_change"],
@@ -1121,16 +1012,12 @@ def intervention_grid(summary: pd.DataFrame) -> pd.DataFrame:
                     f"{group}_off_share": s["off_share"],
                     f"{group}_n_targets": int(s["n_targets"]),
                     f"{group}_n_active_crop": int(s["n_active_crop"]),
-                    f"{group}_thesis_pct": printed[k] if printed else "",
-                    f"{group}_reproduces": (
-                        reproduces(s["rel_change"], printed[k]) if printed else None
-                    ),
                 }
             rows.append(row)
     return pd.DataFrame(rows)
 
 
-def grid_latex(grid: pd.DataFrame) -> str:
+def grid_latex(grid: pd.DataFrame, num_targets: int) -> str:
     """tab:res-interventions with every stable concept and intervention (thesis style)."""
 
     def cell(text: str) -> str:
@@ -1139,7 +1026,7 @@ def grid_latex(grid: pd.DataFrame) -> str:
     lines = [
         r"\begin{tabular}{@{}llcc@{}}",
         r"\toprule",
-        r"Concept & Change of the input & Top 300 & Random active \\",
+        rf"Concept & Change of the input & Top {num_targets} & Random active \\",
     ]
     for letter, sub in grid.groupby("concept", sort=False):
         lines.append(r"\midrule")
@@ -1151,35 +1038,30 @@ def grid_latex(grid: pd.DataFrame) -> str:
     return "\n".join(lines)
 
 
-def grid_markdown(grid: pd.DataFrame) -> str:
+def grid_markdown(grid: pd.DataFrame, config: DictConfig) -> str:
+    num = config.targets.num
     lines = [
         "# Interventions on the input: relative change Σ Δκ_j / Σ κ_j",
         "",
         (
-            f"Targets per concept: top = its {N_TARGETS} most activated test nuclei (at most "
-            f"{MAX_PER_SLIDE} per slide); active = {N_TARGETS} random test nuclei with "
-            f"κ_j > 0. Model run on the {CROP_SIZE} nuclei nearest to the target; 95 % "
-            f"percentile intervals from {N_BOOT} slide-bootstrap resamples. 'thesis' = the "
-            "value printed in tab:res-interventions before the grid was completed."
+            f"Targets per concept: top = its {num} most activated test nuclei (at most "
+            f"{config.targets.max_per_slide} per slide); active = {num} random test nuclei "
+            f"with κ_j > 0. Model run on the {config.perturbation.crop_size} nuclei nearest "
+            f"to the target; 95 % percentile intervals from {config.n_boot} slide-bootstrap "
+            "resamples."
         ),
         "",
-        "| Concept | Change of the input | Top 300 | Random active | thesis (top / active) |",
-        "|---|---|---|---|---|",
+        f"| Concept | Change of the input | Top {num} | Random active |",
+        "|---|---|---|---|",
     ]
     for r in grid.itertuples():
-        thesis = (
-            f"{r.top_thesis_pct} / {r.active_thesis_pct}"
-            + (" ✓" if r.top_reproduces and r.active_reproduces else " ✗")
-            if r.top_thesis_pct
-            else ""
-        )
         cells = [
             f"{getattr(r, g + '_pct')} % [{getattr(r, g + '_rel_change_lo') * 100:+.0f}, "
             f"{getattr(r, g + '_rel_change_hi') * 100:+.0f}]"
             for g in GRID_GROUPS
         ]
         label = r.label.replace(r"$\to$", "→")
-        lines.append(f"| {r.concept} | {label} | {cells[0]} | {cells[1]} | {thesis} |")
+        lines.append(f"| {r.concept} | {label} | {cells[0]} | {cells[1]} |")
     return "\n".join(lines) + "\n"
 
 
@@ -1190,25 +1072,25 @@ VERDICT_SYMBOL = {
 }
 
 
-def figure(summary: pd.DataFrame, verdicts: pd.DataFrame, path: Path) -> None:
+def figure(
+    summary: pd.DataFrame,
+    verdicts: pd.DataFrame,
+    letters: list[str],
+    predicted: dict,
+    config: DictConfig,
+    path: Path,
+) -> None:
     """Relative change of κ_j (Σ Δκ_j / Σ κ_j, %) of the top targets and active controls.
 
     Hypothesis cells are shaded; above them the predicted direction and the verdicts on
     the top targets and on the active controls (✓ holds, × opposite, ∘ not supported).
     """
-    import matplotlib
-
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
-
-    from xai.concept_morphometry import FIG_W_CM, THESIS_RC
-
+    num, cap = config.targets.num, config.targets.max_per_slide
     style = {  # identity: colour and marker shape
-        "top": ("#2a78d6", "o", "full", r"top 300 ($\leq$3 per slide)"),
-        "active": ("#eb6834", "^", "none", "300 random active"),
+        "top": ("#2a78d6", "o", "full", rf"top {num} ($\leq${cap} per slide)"),
+        "active": ("#eb6834", "^", "none", f"{num} random active"),
     }
     offsets = {"top": -0.14, "active": 0.14}
-    predicted = {(c, p): s for c, p, s in HYPOTHESES}
     held = {
         (r.group, r.concept, r.perturbation): r.verdict for r in verdicts.itertuples()
     }
@@ -1221,7 +1103,7 @@ def figure(summary: pd.DataFrame, verdicts: pd.DataFrame, path: Path) -> None:
             layout="constrained",
         )
         x = np.arange(len(PERTURBATIONS))
-        for ax, letter in zip(axes.ravel(), STABLE, strict=True):
+        for ax, letter in zip(axes.ravel(), letters, strict=True):
             sub = summary[(summary["concept"] == letter)].set_index(
                 ["group", "perturbation"]
             )
@@ -1344,235 +1226,140 @@ def hypotheses_markdown(verdicts: pd.DataFrame, check: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
-def code_commit() -> str:
-    return subprocess.run(
-        ["git", "rev-parse", "HEAD"], capture_output=True, text=True, check=True
-    ).stdout.strip()
+# --- stages ---
 
 
-MLFLOW_EXPERIMENT = "37"
-LOGGED = (
-    "targets.parquet",
-    "raw.parquet",
-    "check.json",
-    "perturbation_summary.csv",
-    "hypotheses.csv",
-    "hypotheses.md",
-    "tab_res_concept_perturbation_top.tex",
-    "tab_res_concept_perturbation_active.tex",
-    "interventions_grid.csv",
-    "interventions_grid.md",
-    "tab_res_interventions_full.tex",
-    "reproduction.json",
-)
-# the only string values the logged tables may hold (no slide or nucleus IDs)
-STRING_VALUES = {
-    "concept": set(STABLE),
-    "group": set(GROUPS),
-    "variant": set(VARIANTS),
-}
-HEX32 = re.compile(r"(?<![0-9a-f])[0-9a-f]{32}(?![0-9a-f])")
-
-
-def assert_no_ids(path: Path) -> None:
-    """No slide or nucleus IDs: parquet strings only from `STRING_VALUES`, no foreign hashes."""
-    if path.suffix == ".parquet":
-        frame = pd.read_parquet(path)
-        for col in frame.columns:
-            if frame[col].dtype == object:
-                assert col in STRING_VALUES, f"{path.name}: string column {col}"
-                assert set(frame[col]) <= STRING_VALUES[col], f"{path.name}: {col}"
-        return
-    found = set(HEX32.findall(path.read_text())) - {MODEL_RUN, SAE_TRAINING_RUN}
-    assert not found, f"{path.name}: unexpected 32-hex tokens {found}"
-
-
-def log_mlflow() -> str:
-    """One new run in experiment 37 with the outputs, the figure and the code."""
-    import mlflow
-
-    commit = code_commit()
-    dirty = subprocess.run(
-        ["git", "status", "--porcelain", "--", __file__],
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.strip()
-    assert not dirty, "commit the module before logging"
-    paths = [OUT_DIR / name for name in LOGGED]
-    figs = [FIG, FIG.with_suffix(".png"), FIG.with_name(FIG.stem + "_stats.json")]
-    for path in paths + figs[2:]:
-        assert_no_ids(path)
-    reproduction = json.loads((OUT_DIR / "reproduction.json").read_text())
-    with mlflow.start_run(
-        experiment_id=MLFLOW_EXPERIMENT,
-        run_name="XAI: concept interventions on the input (A-H grid)",
-        tags={
-            "study": "concept_interventions",
-            "post_hoc": "true",
-            "role": "post_hoc_exploratory",
-            "thesis_table": "tab:res-interventions",
-            "model_run": MODEL_RUN,
-            "sae_training_run": SAE_TRAINING_RUN,
-            "code_commit": commit,
-            "mlflow.note.content": (
-                "Post hoc, inference only: input interventions (neighbours spread x1.5, "
-                "compressed x0.75, rotated; own contour -> first-harmonic ellipse / circle) "
-                "for the eight stable concepts A-H of the k=16 seed-1 L1 SAE on model "
-                "c8f26853, each on the concept's 300 most activated Radboud test nuclei "
-                "(<= 3 per slide) and 300 random active ones; relative change "
-                "sum(d kappa) / sum(kappa). interventions_grid.md is the full table."
-            ),
-        },
-    ) as run:
-        mlflow.log_params(
-            {
-                "post_hoc": True,
-                "n_targets": N_TARGETS,
-                "max_per_slide_top": MAX_PER_SLIDE,
-                "crop_size": CROP_SIZE,
-                "radius_um": RADIUS_UM,
-                "spread": SPREAD,
-                "compress": COMPRESS,
-                "n_boot": N_BOOT,
-                "seed": SEED,
-                "legacy_mask": LEGACY_MASK,
-                "sae_model": SAE_MODEL.name,
-                "checkpoint": str(CHECKPOINT.relative_to(ARTIFACTS)),
-            }
-        )
-        mlflow.log_metrics(
-            {
-                "thesis_cells_reproduced": reproduction["n_reproduced"],
-                "thesis_cells": reproduction["n_cells"],
-            }
-        )
-        for path in paths:
-            mlflow.log_artifact(str(path), "results")
-        for path in figs:
-            mlflow.log_artifact(str(path), "figures")
-        mlflow.log_artifact(__file__, "code")
-        return run.info.run_id
-
-
-def main() -> None:
-    parser = argparse.ArgumentParser()
-    parser.add_argument(
-        "--stage", choices=("check", "run", "report", "log"), required=True
+def load_targets(
+    config: DictConfig, codes: NDArray, concepts: dict[str, int]
+) -> pd.DataFrame:
+    """The targets of `output_dir`, selected on the first call."""
+    path = Path(config.output_dir) / "targets.parquet"
+    if path.exists():
+        return pd.read_parquet(path)
+    slides = test_slides(config.slides)
+    assert int(slides["n_nuclei"].sum()) == len(codes)
+    slide_codes = np.repeat(np.arange(len(slides)), slides["n_nuclei"].to_numpy())
+    targets = select_targets(
+        np.asarray(codes),
+        slide_codes,
+        concepts,
+        config.targets.num,
+        config.targets.max_per_slide,
+        config.seed,
     )
-    parser.add_argument("--device", default="cuda")
-    parser.add_argument("--workers", type=int, default=6)
-    args = parser.parse_args()
+    targets.to_parquet(path, index=False)
+    return targets
 
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
-    codes = np.load(CONCEPT_DIR / "codes_test.npy", mmap_mode="r")
-    logits = np.load(XAI_DIR / "activations" / "test" / "logits.npy", mmap_mode="r")
-    key = pd.read_csv(DECK_KEY).set_index("letter")["concept"].astype(int)
-    assert all(key[letter] == j for letter, j in STABLE.items()), "deck key changed"
 
-    targets_path = OUT_DIR / "targets.parquet"
-    if targets_path.exists():
-        targets = pd.read_parquet(targets_path)
-    else:
-        slides = test_slides()
-        n = int(slides["n_nuclei"].sum())
-        assert n == len(codes)
-        slide_codes = np.repeat(np.arange(len(slides)), slides["n_nuclei"].to_numpy())
-        targets = select_targets(
-            np.asarray(codes), slide_codes, STABLE, N_TARGETS, MAX_PER_SLIDE, SEED
-        )
-        targets.to_parquet(targets_path, index=False)
-    unique_rows = np.unique(targets["row"].to_numpy())
+def check(
+    config: DictConfig,
+    rows: NDArray[np.int64],
+    codes: NDArray,
+    logits: NDArray,
+    concepts: dict[str, int],
+) -> None:
+    out_dir = Path(config.output_dir)
+    rng = np.random.default_rng(config.seed)
+    rows = np.sort(rng.choice(rows, config.n_check, replace=False))
+    start = time.time()
+    raw = run_targets(rows, ("none",), out_dir / "check", config)
+    result = check_crops(raw, codes, logits, concepts)
+    result["seconds"] = time.time() - start
+    (out_dir / "check.json").write_text(json.dumps(result, indent=2))
+    print(json.dumps(result, indent=2))
 
-    if args.stage == "check":
-        rng = np.random.default_rng(SEED)
-        rows = np.sort(rng.choice(unique_rows, N_CHECK, replace=False))
-        start = time.time()
-        raw = run_targets(rows, ("none",), OUT_DIR / "check", args.device, args.workers)
-        result = check_crops(raw, codes, logits)
-        result["seconds"] = time.time() - start
-        (OUT_DIR / "check.json").write_text(json.dumps(result, indent=2))
-        print(json.dumps(result, indent=2))
-        return
 
-    if args.stage == "log":
-        print(f"MLflow run {log_mlflow()}")
-        return
-
-    if args.stage == "run":
-        start = time.time()
-        run_targets(unique_rows, VARIANTS, OUT_DIR / "raw", args.device, args.workers)
-        print(f"done in {(time.time() - start) / 60:.1f} min")
-        return
-
+def report(
+    config: DictConfig,
+    targets: pd.DataFrame,
+    codes: NDArray,
+    logits: NDArray,
+    concepts: dict[str, int],
+) -> None:
+    out_dir, figure_dir = Path(config.output_dir), Path(config.figure_dir)
+    figure_dir.mkdir(parents=True, exist_ok=True)
+    letters, predicted = list(concepts), predicted_signs(config.hypotheses)
     raw = pd.concat(
-        [pd.read_parquet(p) for p in sorted((OUT_DIR / "raw").glob("slide_*.parquet"))],
+        [pd.read_parquet(p) for p in sorted((out_dir / "raw").glob("slide_*.parquet"))],
         ignore_index=True,
     )
-    assert set(raw["row"]) == set(unique_rows), "run incomplete"
+    assert set(raw["row"]) == set(targets["row"]), "run incomplete"
     assert raw.groupby("row")["variant"].nunique().eq(len(VARIANTS)).all()
-    raw.to_parquet(OUT_DIR / "raw.parquet", index=False)
-    summary = summarise(raw, targets, N_BOOT, SEED)
-    verdicts = judge(summary)
-    summary.to_csv(OUT_DIR / "perturbation_summary.csv", index=False)
-    verdicts.to_csv(OUT_DIR / "hypotheses.csv", index=False)
-    check = json.loads((OUT_DIR / "check.json").read_text())
-    check_all = check_crops(raw, codes, logits)
+    raw.to_parquet(out_dir / "raw.parquet", index=False)
+
+    summary = summarise(raw, targets, config.n_boot, config.seed)
+    verdicts = judge(summary, predicted)
+    crop_check = json.loads((out_dir / "check.json").read_text())
+    summary.to_csv(out_dir / "perturbation_summary.csv", index=False)
+    verdicts.to_csv(out_dir / "hypotheses.csv", index=False)
+    (out_dir / "hypotheses.md").write_text(hypotheses_markdown(verdicts, crop_check))
     for group in JUDGED_GROUPS:
-        (OUT_DIR / f"tab_res_concept_perturbation_{group}.tex").write_text(
-            latex_table(summary, verdicts, group)
+        (out_dir / f"tab_res_concept_perturbation_{group}.tex").write_text(
+            latex_table(summary, verdicts, group, letters)
         )
-    (OUT_DIR / "hypotheses.md").write_text(hypotheses_markdown(verdicts, check))
-    figure(summary, verdicts, FIG)
-    stats = {
-        "runs": {"model_training": MODEL_RUN, "sae_training": SAE_TRAINING_RUN},
-        "sae_model": SAE_MODEL.name,
-        "checkpoint": str(CHECKPOINT.relative_to(ARTIFACTS)),
-        "code_commit": code_commit(),
-        "n_targets_per_group": N_TARGETS,
-        "max_per_slide_top": MAX_PER_SLIDE,
-        "crop_size": CROP_SIZE,
-        "radius_um": RADIUS_UM,
-        "n_unique_targets": len(unique_rows),
-        "n_boot": N_BOOT,
-        "seed": SEED,
-        "crop_check_50": check,
-        "crop_check_all_targets": check_all,
-        "neighbours_within_radius": raw[raw["variant"] == "none"]["n_within_radius"]
-        .describe()
-        .to_dict(),
-        "hypotheses": verdicts.to_dict(orient="records"),
-    }
-    FIG.with_name(FIG.stem + "_stats.json").write_text(json.dumps(stats, indent=2))
     print(verdicts.to_string())
 
-    grid = intervention_grid(summary)
-    grid.to_csv(OUT_DIR / "interventions_grid.csv", index=False)
-    (OUT_DIR / "interventions_grid.md").write_text(grid_markdown(grid))
-    (OUT_DIR / "tab_res_interventions_full.tex").write_text(grid_latex(grid))
-    cells = [
-        {
-            "concept": r.concept,
-            "intervention": r.intervention,
-            "group": g,
-            "thesis_pct": getattr(r, f"{g}_thesis_pct"),
-            "now_pct": getattr(r, f"{g}_pct"),
-            "now_rel_change": getattr(r, f"{g}_rel_change"),
-            "reproduces": bool(getattr(r, f"{g}_reproduces")),
-        }
-        for r in grid.itertuples()
-        if r.top_thesis_pct
-        for g in GRID_GROUPS
-    ]
-    reproduction = {
-        "code_commit": code_commit(),
-        "n_cells": len(cells),
-        "n_reproduced": sum(c["reproduces"] for c in cells),
-        "cells": cells,
+    grid = intervention_grid(summary, letters)
+    grid.to_csv(out_dir / "interventions_grid.csv", index=False)
+    (out_dir / "interventions_grid.md").write_text(grid_markdown(grid, config))
+    (out_dir / "tab_res_interventions_full.tex").write_text(
+        grid_latex(grid, config.targets.num)
+    )
+    print((out_dir / "interventions_grid.md").read_text())
+
+    path = figure_dir / "res_concept_perturbation.pdf"
+    figure(summary, verdicts, letters, predicted, config, path)
+    unperturbed = raw[raw["variant"] == "none"]
+    stats = {
+        "model_run": config.parent_run_id,
+        "sae_model": Path(config.sae_model).name,
+        "checkpoint": config.checkpoint,
+        "code_commit": code_commit()[0],
+        "targets": OmegaConf.to_container(config.targets),
+        "perturbation": OmegaConf.to_container(config.perturbation),
+        "n_unique_targets": targets["row"].nunique(),
+        "n_boot": config.n_boot,
+        "seed": config.seed,
+        "crop_check": crop_check,
+        "crop_check_all_targets": check_crops(raw, codes, logits, concepts),
+        "neighbours_within_radius": unperturbed["n_within_radius"].describe().to_dict(),
+        "hypotheses": verdicts.to_dict(orient="records"),
     }
-    (OUT_DIR / "reproduction.json").write_text(json.dumps(reproduction, indent=2))
-    print((OUT_DIR / "interventions_grid.md").read_text())
-    print(f"thesis cells reproduced: {reproduction['n_reproduced']}/{len(cells)}")
+    (figure_dir / f"{path.stem}_stats.json").write_text(json.dumps(stats, indent=2))
+
+
+def run_stages(config: DictConfig) -> None:
+    out_dir = Path(config.output_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    codes = np.load(config.codes, mmap_mode="r")
+    logits = np.load(
+        Path(config.activations_dir) / "test" / "logits.npy", mmap_mode="r"
+    )
+    index_of = {letter: j for j, letter in concept_letters(config.deck_key)}
+    concepts = {letter: index_of[letter] for letter in config.stable_concepts}
+    targets = load_targets(config, codes, concepts)
+    rows = np.unique(targets["row"].to_numpy())
+    if "check" in config.stages:
+        check(config, rows, codes, logits, concepts)
+    if "run" in config.stages:
+        run_targets(rows, VARIANTS, out_dir / "raw", config)
+    if "report" in config.stages:
+        report(config, targets, codes, logits, concepts)
+
+
+@with_cli_args(["+xai=concept_perturbation"])
+@hydra.main(config_path="../configs", config_name="xai", version_base=None)
+@autolog
+def main(config: DictConfig, logger: MLFlowLogger) -> None:
+    tag_parent_run(logger.run_id, config.parent_run_id)
+    for key, value in setup_precision(config.matmul_precision).items():
+        logger.experiment.set_tag(logger.run_id, key, value)
+    run_stages(config)
+    if "report" in config.stages:
+        for path in sorted(Path(config.output_dir).iterdir()):
+            if path.is_file():
+                logger.log_artifact(str(path), "concept_perturbation")
+        logger.log_artifacts(config.figure_dir, "concept_perturbation/figures")
 
 
 if __name__ == "__main__":

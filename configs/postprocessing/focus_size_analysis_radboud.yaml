@@ -54,7 +54,6 @@ sensitivity_models:
 
 # The public cluster's project folder is mounted read-only here; paths under `remote_project_path`
 # (slide tables, run configs) are remapped. Outputs and caches go to `write_path`.
-remote_project_path: /mnt/projects/nuclei_based_wsi_analysis
 local_project_path: ${public_project_path}
 write_path: ${project_path}/evaluation/radboud_test
 
@@ -107,7 +106,7 @@ out_dir: ${write_path}/focus_size_analysis
 log_mlflow: true
 
 metadata:
-  experiment_id: "37"
+  experiment_id: ${mlflow_public_experiment_id}
   run_name: "Focus size, boundary profile and Gleason pattern (Radboud test)"
   description: >-
     Diagnosis of the score shift with the amount of carcinoma for six nucleus-level models (3 seeds,

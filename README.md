@@ -26,7 +26,7 @@ exploration ──> preprocessing ──> nuclei_graph ──> postprocessing
 | [`xai/`](xai) | Concept-based explanations with sparse autoencoders |
 | [`visualization/`](visualization) | Rasterization of nuclei and predictions into slide-level masks |
 | [`configs/`](configs) | Hydra configuration of everything above |
-| [`scripts/`](scripts) | Kubernetes jobs and helper scripts |
+| [`scripts/`](scripts) | Kubernetes jobs |
 | [`tests/`](tests) | Unit tests |
 
 ## Datasets
@@ -84,8 +84,8 @@ Output formats: [`exploration/README.md`](exploration/README.md).
 
 | Purpose | Modules |
 |---|---|
-| Slide conversion and quality control | `isyntax2tif.py`, `qc_analysis.py`, `tissue_masks/` |
-| Nuclei | `nuclei_segmentation.py` (segmentation), `nuclei_standardization.py` (conversion of existing segmentations), `nuclei_patches.py` (image patches of nuclei) |
+| Slide conversion and quality control | `isyntax2tif.py`, `qc_analysis.py`, `blur_exclusion_icaird_cervix.py`, `tissue_masks/` |
+| Nuclei | `nuclei_segmentation.py` (segmentation), `icaird_cervix_cellpose/` (clean-up of the iCAIRD segmentation), `nuclei_standardization.py` (conversion of existing segmentations), `nuclei_patches.py` (image patches of nuclei) |
 | Masks | `annotation_masks/` (pathologists' annotations), `merge_cam_masks.py` (class activation maps) |
 | Nucleus labels | `unipolar_heatmap_labels.py` (from any mask), `cam_labels.py`, `ignore_labels_mmci.py`, `reannotation_labels_icaird_cervix.py` |
 | Splits and slide tables | `data_split.py`, `metadata_mapping/` (links each slide to its nuclei; the input of training) |
@@ -127,7 +127,7 @@ Evaluates predictions stored by the prediction runs. Most modules do not run the
 | Shape, texture, position and context | `bootstrap_sources.py`, `results_sources.py`, `results_sources_epithelium.py`, `results_context.py`, `disagreement_groups.py` |
 | Error analyses | `slide_error_analysis_*.py`, `patient_*_mmci.py`, `icaird_zone_inspection.py` |
 | Small carcinoma foci | `focus_*_radboud.py`, `foci_radboud.py`, `receptive_field_*.py` |
-| Concepts and predictions | `gleason_concepts.py`, `logit_gap_*.py`, `share_discrepancy.py` |
+| Concepts and predictions | `gleason_concepts.py`, `context_probes_extract.py`, `logit_gap_*.py` |
 
 The config of each analysis in [`configs/postprocessing/`](configs/postprocessing) lists the runs it evaluates, and the docstring of each module describes its method and outputs.
 
@@ -169,12 +169,7 @@ The files directly in [`configs/`](configs) are the entry points, one per part o
 
 ## Scripts
 
-Files named `run_*.py` submit a pipeline step as a job to the RationAI Kubernetes cluster; `...` marks values to fill in. They follow the folder structure of the modules they run. The remaining scripts are helpers:
-
-- `scripts/preprocessing/nuclei_segmentation/` – cleaning and review of the iCAIRD nuclei segmentation
-- `scripts/preprocessing/quality_control/` – exclusion of blurred iCAIRD slides
-- `scripts/reporting/` – inputs of some postprocessing analyses
-- `scripts/xai/cross_model_seeds.sh` – the concept analysis repeated for other model seeds
+Files named `run_*.py` submit a pipeline step as a job to the RationAI Kubernetes cluster; `...` marks values to fill in. They follow the folder structure of the modules they run.
 
 ## Tests
 

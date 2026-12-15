@@ -1,39 +1,13 @@
 # ruff: noqa: RUF001, RUF002, RUF003, ISC004  (mathematical symbols in text are intended)
-r"""Recall and specificity differences between configurations in model-independent groups.
+"""Recall and specificity differences between configurations in groups of nuclei.
 
-PANDA Radboud test set, all 14.7 M nuclei; stored test predictions (seed mean of three seeds) of
-the with-context models of tab:res-sources (Q4: position only, shape, texture; k-NN + RoVE) and
-of the context models of tab:res-context (Q3: self-only, k-NN, dense; no positions in attention).
+Compares the source models (position, shape, texture) and the context models (self-only, k-NN,
+dense) on the PANDA Radboud test set, each at its own validation Youden threshold. Carcinoma nuclei
+are grouped by Gleason pattern and by the share of carcinoma in the slide, benign nuclei by tissue
+compartment and by distance to the nearest carcinoma nucleus.
 
-Operating point. Each configuration is classified at its OWN Youden threshold: the score t
-maximising TPR − FPR of p ≥ t (highest t on ties) for the seed-mean probability of every
-validation nucleus (392 slides). Validation predictions were made with each evaluation run's code
-(see the config); per seed, the Youden threshold is compared with the evaluation run's logged
-`thresholds/val_nuclei_j`, and the seed-mean thresholds with those of focus_size_analysis_radboud.
-
-Groups (one true class each):
-- carcinoma nuclei by Gleason pattern G3 / G4 / G5: label-mask value at the centroid, vertex
-  majority (ties → higher) if the centroid lies outside G3-5 (cache of run fa36b112);
-- carcinoma nuclei by the share of carcinoma nuclei in their slide: < 5 %, 5–20 %, 20–50 %,
-  > 50 % (lower edge inclusive; 50 % exactly falls in the last bin);
-- benign nuclei by compartment: benign epithelium and stroma (vertex rule on the PANDA label
-  masks, ≥ 50 % of the vertices; class cache of xai.epithelium_separation, as tab:res-context);
-  benign nuclei in neither (background, mixed) are counted in checks.json only;
-- benign nuclei on slides with at least one carcinoma nucleus, by the centroid distance to the
-  nearest carcinoma nucleus: ≤ 50 µm, > 50 µm (level-0 centroids, 0.4862 µm/px);
-- overall: every carcinoma nucleus, every benign nucleus.
-
-Per group and pair X vs Y: Δ = share(X correct, Y wrong) − share(Y correct, X wrong) = metric_X −
-metric_Y in percentage points; metric = recall (carcinoma groups) or specificity (benign groups).
-95 % percentile CIs from the shared stratified slide bootstrap (seed 20261108, B = 2,000; saved
-resamples, not redrawn): in each resample the per-slide counts are weighted by the slide's
-multiplicity. p = 2 × the smaller tail fraction of Δ, unadjusted (descriptive). The per-model
-recall / specificity per group get CIs the same way.
-
-Outputs in `out_dir` (no slide ids): `thresholds.csv`, `groups.csv` (sizes), `metrics.csv`
-(per-model recall / specificity), `deltas.csv` (full precision), `groups_table.csv` (rounded, one
-row per pair and group: the table to paste), `report.md`, `checks.json`. `cache/` (per-nucleus
-distance; no slide ids) is not logged.
+Uses stored predictions and the shared slide resamples. Writes `metrics.csv`, `deltas.csv`,
+`groups_table.csv`, `report.md` and others to `out_dir`, without slide ids.
 """
 
 import json

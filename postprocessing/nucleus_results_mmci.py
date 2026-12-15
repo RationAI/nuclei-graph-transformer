@@ -1,41 +1,13 @@
 # ruff: noqa: RUF001  (Greek letters / minus signs in report text are intended)
-r"""tab:res-nucleus, MMCI row: nucleus-level test results of the model on the MMCI TL test set.
+"""Nucleus-level test results on MMCI (tab:res-nucleus, MMCI row).
 
-The model: shape embedding (efd), rotated values (``attention_variant: vrope``), k-NN
-block-sparse attention with k = 44, agreement supervision; three seeds (NB-A-65). Inference
-outputs only: the per-nucleus test predictions stored in the three evaluation runs
-(``<run>/artifacts/predictions``). No training, no inference.
+Same method as the Radboud row (`nucleus_results.py`), on the stored test predictions of three
+seeds, with two differences: the bootstrap resamples patients (those of the tile-level
+comparison), and the predictions are checked against the pooled tile scores of that comparison.
+Also reports the metrics per patient (P1-P10).
 
-Same method as the Radboud row (``postprocessing/nucleus_results.py`` at cb07dc8c, run
-6aa01c04 on the public MLflow): the same label rule, exact torchmetrics metrics per seed, seed
-mean and SD (ddof = 1), percentile CIs of the seed-averaged metric over B = 2,000 resamples, and
-replicates from per-slide logit histograms on a uniform grid refined until every seed's
-full-test-set metrics match the exact values within ``histogram.tolerance``. MMCI differences:
-
-0. Runs. As the reference, plus: the expected training runs and the agreement supervision are
-   asserted; the checkpoint path is parsed for any experiment. When the evaluation's saved config
-   no longer holds the checkpoint (overwritten by a later postprocessing step on the same run),
-   it is inferred, and marked as such, only if the training run holds a single checkpoint and the
-   evaluation's re-validation metrics are closest to that checkpoint's epoch in the training
-   history. The NB-A-64 (tile-level) evaluations of the same training runs are checked to rest on
-   the same predictions: re-pooling the NB-A-65 predictions with each seed's pooling must
-   reproduce their tile scores (``tile_check``).
-1. Labels: the rule of ``postprocessing/crop/metrics`` (``annot_label`` left-joined on (slide,
-   nucleus), missing -> 0, every nucleus of an ``is_carcinoma = False`` slide -> 0). The carcinoma
-   annotation already excludes "Exclude" and "Another pathology" regions, so their nuclei are
-   labelled 0; the ``another_pathology`` ignore labels are used by training supervision only and
-   not by the test evaluation. Both are counted (ignore files; centroids in the annotation
-   polygons), and no nucleus is ignored.
-3. Bootstrap: the patient resamples of the tile-level bootstrap (run ``resamples_run``), reused
-   unchanged; each nucleus is weighted by its patient's multiplicity. They hold real patient ids,
-   so they are referenced by run id and sha256 and not re-logged.
-4. Per patient (descriptive): P1-P10 from the private mapping of the tile-level breakdown.
-
-Outputs (``out_dir``; all but the private inputs logged to one MLflow run in experiment 97):
-``nucleus_results_mmci.csv`` (the columns of the Radboud ``nucleus_results.csv``),
-``nucleus_per_patient_mmci.csv``, ``runs.csv``, ``checks.json``, ``report.md`` and
-``replicates.npz``. Before logging every text output is checked for credential URLs and for
-slide, patient and case ids; after logging, the run's tags and params are checked.
+Outputs go to `out_dir` and one MLflow run. They are checked for slide, patient and case ids
+before logging; the resamples contain patient ids and are only referenced.
 """
 
 import hashlib
@@ -1062,8 +1034,8 @@ def main(config: DictConfig) -> None:
         "ci_level": config.ci_level,
         "histogram_tolerance": config.histogram.tolerance,
         "n_eval_runs": len(runs),
-        "reference_run": "6aa01c0448ec42a49ae5137ceaf4f12e (public MLflow, exp 37)",
-        "reference_code_commit": "cb07dc8c5f15e57658081e8e53d236a2fd7ee869",
+        "reference_run": config.reference.run,
+        "reference_code_commit": config.reference.code_commit,
         "ignore_another_pathology": bool(config.ignore_another_pathology),
         "ignore_exclude": bool(config.ignore_exclude),
     }

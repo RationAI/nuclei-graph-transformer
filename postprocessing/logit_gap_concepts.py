@@ -1,34 +1,17 @@
 # ruff: noqa: RUF001, RUF002  (mathematical symbols in text are intended)
-r"""Which concepts account for the lower logits of carcinoma nuclei in small foci (POST HOC, exploratory).
+"""Which concepts account for the lower logits of carcinoma nuclei in small foci?
 
-No training, no forward pass of the model, no new autoencoder. The analysed model of Section 6.4
-(thesis model c8f26853, k-NN + RoVE) and its analysed SAE (k = 16, L1, seed 1; training run
-4cf1db8f) with the L1 magnitudes of tab:res-concepts (the table's shares are reproduced from them,
-asserted; the NNLS refit 6532785d is not used):
+Post hoc analysis of stored activations and codes (PANDA Radboud test). The logit of a nucleus is
+the sum of the concept contributions and a residual, so the difference of its mean between small
+and large foci splits exactly over the concepts.
 
-    φ_ij = κ_ij wᵀu_j,   ẑ_i = b_0 + Σ_j φ_ij,   r_i = z_i − ẑ_i,
+C1: the difference and its terms, overall and within Gleason patterns 3 and 4, each split into how
+    often and how strongly the concept is active.
+C3: the effect of removing each stable concept from the reconstructed logit, at the validation
+    Youden threshold.
 
-z_i the class head on the stored h (thesis notation; checked against the stored logits). Terms:
-the eight stable concepts A-H, the eight unstable ones pooled, the residual. Means decompose
-exactly: mean z(S) − mean z(L) = Σ_j Δφ_j + Δφ_unstable + Δr (b_0 cancels; asserted per resample).
-
-Nuclei: PANDA Radboud test, in the order of the focus export (logit_gap_foci_export).
-Foci as Appendix E.4 (foci_radboud: 50 µm closing, closed area, ≥ 5 carcinoma nuclei):
-small = area < 0.003 mm² (the two smallest bins), large = the 1-3 mm² bin, medium = every other
-binned focus; carcinoma nuclei of foci with < 5 carcinoma nuclei are not binned (reported).
-
-C1: the gap and its terms; per stable concept the share of active nuclei (κ > 0) and the mean
-    contribution when active, and an exact split of Δφ_j into frequency and strength parts
-    (Δp·(m_S + m_L)/2 + Δm·(p_S + p_L)/2). Overall and within Gleason pattern 3 and 4 (the
-    pattern of each carcinoma nucleus as the groups analysis, run fa36b112).
-C3: the readout ablation φ_ij := 0 of each stable concept at the validation Youden threshold of ẑ
-    (validation nuclei of the model, encoded by the SAE as the stored test codes; the test
-    re-encoding is compared with the stored codes).
-95% percentile intervals over the shared stratified slide resamples (seed 20261108, B = 2,000),
-the same resamples for every term.
-
-Stages: export (foci and focus-size bins), encode (validation ẑ), analyze (tables, report, MLflow).
-No slide ids leave the work folder.
+Stages: export (foci and their size bins), encode (validation codes), analyze (tables, report and
+MLflow run), c1_refit (C1 with the refitted codes). `gap.version` chooses the codes.
 """
 
 import json
@@ -118,7 +101,7 @@ def stage_export(config: DictConfig) -> None:
             sys.executable,
             "-m",
             "postprocessing.logit_gap_foci_export",
-            str(foci_path(config)),
+            f"output_path={foci_path(config)}",
         ],
         cwd=REPO,
         check=True,
@@ -1079,7 +1062,7 @@ def stage_analyze(config: DictConfig) -> None:
         print(f"logged to MLflow run {run_id} under {version}_primary/")
         return
     with mlflow.start_run(
-        experiment_id="37",
+        experiment_id=config.mlflow_public_experiment_id,
         run_name=str(config.gap.run_name),
         tags={
             "study": "logit_gap_concepts",

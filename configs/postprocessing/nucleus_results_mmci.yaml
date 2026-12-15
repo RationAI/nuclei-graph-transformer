@@ -75,6 +75,11 @@ resamples_artifact: bootstrap_resamples.npz
 resamples_seed: 20261114
 ci_level: 0.95
 
+# the Radboud run whose protocol this analysis follows (public MLflow)
+reference:
+  run: 6aa01c0448ec42a49ae5137ceaf4f12e
+  code_commit: cb07dc8c5f15e57658081e8e53d236a2fd7ee869
+
 histogram:
   n_bins: 100000
   max_bins: 400000

@@ -1,26 +1,12 @@
 # ruff: noqa: RUF001  (Greek letters in the report text are intended)
-r"""Per-patient breakdown of the MMCI TL pixel vs nucleus comparison (NB-A-64 follow-up).
+"""Per-patient breakdown of the comparison of pixel-based and nuclei-based models on MMCI.
 
-Reads only the outputs of the paired bootstrap run (`bootstrap_run`,
-`postprocessing/tile/bootstrap_pixel_vs_nuclei.py`): `aligned_tiles.parquet` (tiles, labels,
-scores, empty-ROI flags and ROI nucleus counts behind the bootstrap), `replicates.npz` (every
-score column's AUPRC/AUROC per resample) and `comparisons.csv`. No retraining, no re-pooling.
+From the outputs of `bootstrap_pixel_vs_nuclei.py` (`bootstrap_run`): metrics and differences per
+patient and with one patient left out, their correlation with the number of positive, empty and
+sparse tiles, and details of the bootstrap intervals.
 
-Metrics: `tm_metrics` of the bootstrap script (torchmetrics BinaryAveragePrecision and
-BinaryAUROC). Nucleus models are computed per seed and averaged over the seeds; the
-`*_mean_of_seeds` score columns are not used.
-
-1. Per patient: counts, prevalence, empty-ROI and few-nuclei tiles, the metrics of every model
-   and seed, and the differences A - B (descriptive; no CIs, no tests).
-2. Leave one patient out: pooled metrics and differences on the remaining patients.
-3. Spearman correlations across patients of ΔAUPRC (Shape - pixel models) with the number of
-   positive tiles, the share of empty-ROI tiles and the share of few-nuclei tiles.
-4. Bootstrap detail from the stored replicates: the CI of each comparison to 4 decimals and the
-   number of resamples with Δ >= 0 and Δ <= 0 (re-deriving the raw p of the bootstrap run).
-
-Patients are labelled P1..Pn by number of positive tiles (descending; ties by fewer tiles
-first, then id). The mapping to the real patient and case ids is written only to
-`private_mapping_file`, never to `out_dir` or MLflow; every output is checked for real ids.
+Patients are labelled P1..Pn. The mapping to the real ids is written only to
+`private_mapping_file`, never to `out_dir` or MLflow.
 """
 
 import re

@@ -1,41 +1,12 @@
-r"""Q2 (information sources) and Q3 (context, positions): comparisons and table.
+"""Information sources, context and positions: comparisons and table (PANDA Radboud test).
 
-PANDA Radboud test set, nucleus level. Inference outputs only: the test predictions stored in
-the evaluation runs (`<run>/artifacts/predictions/<slide_id>.parquet`) of the configurations
-in the config, three seeds each. A configuration with fewer than `bootstrap.min_seeds` evaluation
-runs is not used at all. No training, no inference; the evaluation code is not changed.
+Extends `postprocessing.bootstrap_sources` to all compared configurations, with the same labels,
+slide resamples and histogram grid. Comparisons are grouped into families; Holm is applied to
+the AUPRC comparisons of a family, and the AUROC is supporting.
 
-Everything follows `postprocessing.bootstrap_sources` (the Q2 run) and reuses its helpers: the
-same labels, nucleus keys and metrics, the slide resamples read from the Q2 run's file (not
-redrawn; its slides and strata must equal the ones recomputed here), and the Q2 run's logit grid,
-so that the shared configurations reproduce the Q2 run exactly. Replicates average the seeds of
-a configuration within each resample; the point estimate is the seed-averaged exact metric.
-
-Comparisons: weighted sums of seed-averaged metrics within each replicate, p = 2 x the smaller
-fraction of replicates on either side of 0. Each family with `holm: true` gets Holm on its
-AUPRC comparisons only (the primary metric). AUROC rows are supporting evidence (`status`
-"supporting"): CI and raw p, with p_holm and `significant` empty. Holm needs the whole family: while
-a comparison waits for a configuration ("not computed"), the family's other AUPRC rows are
-"preliminary", with p_holm empty and `significant` saying the family is incomplete.
-
-Checks, per evaluation run (`checks.csv`): the nuclei covered; test AUROC/AUPRC recomputed from
-the predictions and compared with the logged ones, where logged; and the checkpoint used,
-compared with the best epoch of the metric the training run's ModelCheckpoint monitored
-(`monitor`, `checkpoint_mode` of its resolved config). Old evaluation configs do not record the
-checkpoint; the training run's only checkpoint artifact (`save_top_k: 1`) is then taken as it,
-and `checkpoint_source` says so. Also per training run, across its chain of resumes
-(`config.checkpoint`): `max_epochs` of each run and the scheduler's T_max stored in each
-checkpoint. `schedule_check` is "flagged" if either changes along the chain or if a T_max differs
-from the one its run's `max_epochs` implies (a resume restores the old T_max, and cosine annealing
-past T_max raises the learning rate again), "unknown" if a checkpoint could not be read.
-
-Precision-recall curves: from each run's full-test-set logit histogram, one operating point per
-bin with nuclei (nuclei in a bin are tied); per distinct recall the last operating point is
-kept, and precision is interpolated linearly onto a common recall grid.
-
-Outputs in `out_dir`: `configurations.csv`, `comparisons.csv`, `checks.csv`, `counts.csv`,
-`checks.json`, `pr_curves.npz`, `replicates.npz` and `tab_res_sources.tex`. All are logged to one MLflow run, with the code and the
-resolved config.
+Every evaluation run is checked: the nuclei covered, the logged metrics, the checkpoint used and
+the learning rate schedule across resumed trainings (`checks.csv`). Also writes precision-recall
+curves and `tab_res_sources.tex`. Outputs go to `out_dir` and one MLflow run.
 """
 
 import json
@@ -717,7 +688,7 @@ def compute(config: DictConfig, client: MlflowClient) -> tuple[Path, dict]:
             "max_abs_error": max_err,
         },
         "q2_reproduced": {
-            "third_shape_model_run_q2": "777fb4134250483bab02ba57ce484ea4",
+            "third_shape_model_run_q2": config.q2_third_shape_model_run,
             "max_abs_configuration_difference": float(
                 np.abs(
                     merged[["point", "ci_lo", "ci_hi"]].to_numpy()

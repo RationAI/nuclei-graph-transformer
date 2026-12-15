@@ -15,6 +15,7 @@ label_column: annot_label # as postprocessing/crop/metrics (configs/experiment/p
 predictions_artifact: predictions
 
 # Saved by the Q2 run (MLflow run 205c2bea1a104839b258ac89a93cef2d); not redrawn.
+q2_third_shape_model_run: 777fb4134250483bab02ba57ce484ea4 # shape seed 3 of that analysis
 q2_dir: ${project_path}/evaluation/radboud_test/q2_sources_bootstrap
 resamples: ${q2_dir}/bootstrap_resamples_radboud_test.npz
 

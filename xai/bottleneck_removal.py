@@ -1,26 +1,11 @@
-# ruff: noqa: RUF002  (Greek letters in text are intended)
-r"""Single-concept removal from the concept bottleneck, within the epithelium and overall.
+"""Single-concept removal from the concept bottleneck, within the epithelium and overall.
 
-The k = 16 seed-1 SAE, for the encoder's codes κ (L1) and the NNLS refit κ̃ of
-`xai.refit_magnitudes` separately; stored codes only.
+Fits a logistic regression of the nucleus label on all concept activations and one without each
+concept, on the validation nuclei, and reports the drop in test AUROC / AUPRC with paired
+slide-bootstrap intervals. Done for the original and the refitted codes.
 
-Bottleneck: an unpenalised logistic regression of the nucleus label on the concept
-activations (`xai.concept_subsets.fit_logistic`), fitted on all validation nuclei and
-evaluated on the test nuclei, as the information curves of `xai.concept_subsets`. Per
-concept j, one bottleneck on all 16 concepts and one on the 15 without j (refitted, not
-mean-replaced). AUROC / AUPRC of both on the epithelial test nuclei (carcinoma vs benign
-epithelium, the classes of `xai.epithelium_separation`) and on all test nuclei; the drop
-= all 16 − without j.
-
-95 % CIs: percentiles of a slide-level bootstrap (`bootstrap` resamples of the test slides
-with replacement, the fits fixed). A resample weights every nucleus by its slide's
-multiplicity; the metrics are the weighted AUROC / AUPRC (sklearn's definitions with
-`sample_weight`, ties grouped), computed from one descending sort per score. The same
-resamples are used for every score and variant, so the drops are paired.
-
-Outputs in `out_dir_removal` (no slide ids): `removal.csv` (per variant and concept),
-`bottleneck_all16.csv` (the all-16 metrics with CIs), `stable_epithelium_l1.tex` (the
-drops for the stable concepts, κ, epithelium), `checks.json`.
+Writes `removal.csv`, `bottleneck_all16.csv`, `stable_epithelium_l1.tex` and `checks.json` to
+`out_dir_removal`.
 """
 
 import json

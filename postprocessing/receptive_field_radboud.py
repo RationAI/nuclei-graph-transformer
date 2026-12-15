@@ -1,23 +1,14 @@
-"""Receptive field of the proposed model around small carcinoma foci (PANDA Radboud test, post hoc).
-
-Exploratory, not pre-registered: inference only. The proposed model is ``proposed_model`` of
-foci_radboud (shape, k-NN, rotated values; three seeds), run with the code of its evaluation runs
-(``rf.commit``). Foci, focus-size bins and labels are those of ``postprocessing.foci_radboud``.
+"""Receptive field of the model around small carcinoma foci (PANDA Radboud test, post hoc).
 
 Stages:
-    regions: small foci (< 0.003 mm²), large foci (1-3 mm²) and benign-epithelium controls on the
-        negative slides; per region its nuclei, the benign nuclei within 50 um and the crop seed
-        (the region nucleus nearest the region's centroid). Also the nuclei centroids (um).
-    predict: per region and crop size, the logits of the region's nuclei and of the nearby benign
-        nuclei inside a crop grown with the training procedure; the whole-slide logits of every
-        nucleus (``receptive_field_inference_at_commit.py``, sharded on the GPU).
-    radius: per carcinoma nucleus the carcinoma share (by label) within each radius and on the
-        slide, itself excluded.
-    probe: attention distances per layer and input gradients by distance (2,000 nuclei per group).
-    analyze: the tables, seed means with 95% intervals over the canonical slide resamples of
-        Radboud test; one MLflow run (experiment 37) marked post hoc.
+    regions  small foci, large foci and benign epithelium controls, with their nuclei
+    predict  logits in crops of increasing size and on the whole slide
+             (`receptive_field_inference_at_commit.py`, with the evaluation runs' code)
+    radius   share of carcinoma nuclei around each carcinoma nucleus
+    probe    attention and input gradients by distance
+    analyze  tables with slide-bootstrap intervals, logged to one MLflow run
 
-No slide ids leave the work folder: results hold slide counts, region counts and statistics only.
+Foci and size bins are those of `postprocessing.foci_radboud`. Results hold no slide ids.
 """
 
 import hashlib

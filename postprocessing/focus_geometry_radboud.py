@@ -1,24 +1,12 @@
-# ruff: noqa: RUF002  (µ, ², minus signs in text are intended)
-"""Per-nucleus annotations and carcinoma-focus geometry of the PANDA Radboud test slides.
+"""Class and focus geometry of the nuclei of a PANDA Radboud test slide, from its label mask.
 
-Used by ``postprocessing.focus_size_analysis_radboud`` (stage ``geometry``); one worker per slide.
+Used by `postprocessing.focus_size_analysis_radboud`, one worker per slide.
 
-From the Radboud label mask at level 0 (0 background, 1 stroma, 2 benign epithelium, 3–5 Gleason
-pattern), channel 0:
-
-- Vertex rule of the thesis labels (``preprocessing/unipolar_heatmap_labels.py``): the polygon
-  vertices, scaled by mask / slide extent and rounded, sample the mask; carcinoma = ≥
-  ``overlap_threshold`` of the vertices with value ≥ 3. It must reproduce ``annot_label``.
-- Class (``cls``): carcinoma nuclei 3 / 4 / 5 = the pattern with most vertices (ties → higher);
-  others 2 (benign epithelium) / 1 (stroma) when ≥ ``overlap_threshold`` of the vertices have that
-  value, else 0 (other: background or mixed).
-- Geometry on the carcinoma mask (value ≥ 3) subsampled by ``stride`` (pixel = stride × mpp µm):
-  for each closing diameter d (disk of radius d / 2; d = 0: no closing), foci = 8-connected
-  components of the closed mask (the slide border counts as outside). Per nucleus (centroid
-  pixel): ``sd_<d>`` signed distance in µm to the closed mask's boundary (+ inside, − outside;
-  (EDT − ½ pixel) × pixel size), ``focus_<d>`` the focus it lies in or, outside, the nearest one
-  (−1 without carcinoma). Per focus: closed area, carcinoma (pattern ≥ 3) area and the area of each
-  pattern, mm².
+- Class: the mask value of most polygon vertices (Gleason pattern, benign epithelium or stroma),
+  by the rule of the thesis labels, which must be reproduced.
+- Geometry: the carcinoma mask is closed with several diameters and its connected components are
+  the foci. Per nucleus: its focus and the signed distance to the focus boundary (µm, positive
+  inside); per focus: its area, also by pattern.
 """
 
 import json

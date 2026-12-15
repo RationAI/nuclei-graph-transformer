@@ -1,26 +1,9 @@
-"""Classic nuclear morphometry of every nucleus of a split (step 1 of the concept morphometry).
+"""Morphometry of every nucleus of a split.
 
-Writes `morphometry_<split>.parquet` to `output_dir`, one row per nucleus in the order of
-`activations/<split>/index.parquet` (so row i matches row i of `codes_<split>.npy`):
-
-- polygon features of all nuclei, from the segmentation polygons (64 vertices, level-0
-  px, converted to µm with the slide's mpp): area (shoelace), perimeter, long and short
-  axis (2 x the semi-axes of the polygon's moment ellipse, i.e. 4 sqrt of the eigenvalues
-  of its area covariance), axis ratio (long / short) and circularity (4 pi area /
-  perimeter^2);
-- (if `od.enabled`, test only) hematoxylin optical density on a subsample (`od.max_per_slide` random nuclei per slide
-  plus each concept's `od.top_per_concept` most strongly activated test nuclei): the
-  slide is read at level 0, colour-deconvolved (`skimage.color.rgb2hed`, Ruifrok-Johnston)
-  and the hematoxylin channel averaged over the pixels whose centres lie in the polygon
-  (`h_od_mean`, in rgb2hed units: ln-OD / -ln(1e-6)); `h_od_integrated` = mean x area.
-  Per slide, both are divided by the median `h_od_mean` of the slide's random-sample
-  nuclei (`*_norm`; the top-activated nuclei are left out of the reference so that they
-  cannot shift it). NaN where not measured.
-
-The polygons of a slide are its nuclei parquet sorted by `id` (as in the datasets); their
-id checksum must equal `ids_crc32` of `slides.parquet`, and the written nucleus ids must
-equal the index's. Nothing here names or orders concepts (`od_top_lists` only counts the
-concepts' top lists a nucleus is in).
+Writes `morphometry_<split>.parquet`, one row per nucleus in the order of
+`activations/<split>/index.parquet`: area, perimeter, axes, axis ratio and circularity of the
+polygon. With `od.enabled`, also the hematoxylin optical density of a subsample (random nuclei
+per slide and the most activated nuclei of each concept), normalised by the slide's median.
 """
 
 import json

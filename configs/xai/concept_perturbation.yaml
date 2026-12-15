@@ -1,0 +1,56 @@
+# @package _global_
+
+# Causal test of the concepts' morphometry: input perturbations around single nuclei
+# (tab:res-interventions), see xai/concept_perturbation.py.
+stages: [check, run, report]
+
+activations_dir: ${out_dir}/activations
+slides: ${out_dir}/slides.parquet
+codes: ${out_dir}/concepts/k16_seed1/codes_test.npy # κ on the whole slides
+sae_model: ${out_dir}/sae/sae_k16_seed1_l13.pt
+deck_key: ${out_dir}/session/key.csv # letter <-> SAE index
+output_dir: ${project_path}/evaluation/radboud_test/concepts/perturbation
+figure_dir: ${output_dir}/figures
+
+# the explained model, with the attention mask it was trained and its activations extracted with
+checkpoint: ${mlflow_project_pc}/${parent_run_id}/artifacts/checkpoints/epoch=179-step=39240/checkpoint.ckpt
+model_config: ${mlflow_project_pc}/${parent_run_id}/artifacts/configs/config-resolved.yaml
+legacy_mask: true # the k-NN block mask before the fix 752565f2 (see `legacy_knn_block_mask`)
+expected_data: # asserted in model_config: as in the activation extraction
+  k: 24
+  block_size: 128
+  context: knn
+  dataset: {embedding_mode: efd, efd_order: 16}
+
+stable_concepts: [A, B, C, D, E, F, G, H]
+targets: # per concept and group (top, active, inactive)
+  num: 300
+  max_per_slide: 3 # of the group "top"
+perturbation:
+  crop_size: 2000 # nuclei nearest to the target
+  radius_um: 50.0 # perturbed neighbourhood
+  spread: 1.5
+  compress: 0.75
+  num_removed: 8 # nearest neighbours
+n_check: 50 # targets of stage `check`
+n_boot: 2000 # slide resamples
+num_workers: 6
+device: ${oc.env:XAI_DEVICE,cuda}
+
+# predicted sign of Δκ per concept and perturbation, fixed before the run
+hypotheses:
+  A: {spread: -1, nbr_rotate: -1}
+  C: {own_ellipse: -1, own_circle: -1}
+  D: {own_ellipse: -1, own_circle: -1}
+  F: {spread: 1, compress: -1}
+  G: {spread: 1, compress: -1}
+  H: {spread: 1, compress: -1}
+
+metadata:
+  run_name: "XAI: Concept Interventions on the Input"
+  hyperparams:
+    targets: ${targets}
+    perturbation: ${perturbation}
+    n_boot: ${n_boot}
+    seed: ${seed}
+    legacy_mask: ${legacy_mask}

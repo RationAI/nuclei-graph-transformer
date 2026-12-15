@@ -1,40 +1,12 @@
-"""Completeness of the overcomplete TopK SAEs on all test nuclei, next to the k = 16 SAE.
+"""Completeness of the TopK SAEs on all test nuclei, next to the analysed SAE.
 
-The same metrics and code as `xai.evaluate_sae` (`CompletenessAccumulator`): RE, FE,
-MCE (OLS head from codes to logits, fitted on all validation nuclei), L_g·RE = ‖w‖·RE,
-ATE, explained variance of h (holdout and test), FE / std(f), R²_FE, R²_MCE, logit
-agreement (Pearson, Spearman, std(f_A) / std(f)), recalibrated fidelity, AUROC and
-AUPRC of f_A next to f, L0 and dead fraction. All in the units of h: the TopK models
-undo their input normalization in `decoder_weight` / `decoder_bias`. Added here:
+Uses the metrics of `xai.evaluate_sae` and adds latent frequencies, class flips and slide-level
+metrics of the aggregated nucleus logits. `slide_attention_untrained.csv` is not reported: the
+attention head of a nucleus-level model is never trained.
 
-- latent frequencies on test (share of nuclei where a latent is active, z_l > 0):
-  quantiles per model, every latent in `latent_frequency_test.csv`;
-- class flips: share of nuclei with sign(f) != sign(f_A), overall and among |f| <
-  `flip_margin`;
-- slide level, two fixed aggregators of the nucleus logits of each test slide: the mean
-  (`slide_mean_*`) and the mean of the top `slide_top_share` (1 %, at least one nucleus;
-  `slide_top1pct_*`), F from f and F_A from f_A (its own top nuclei). AUROC / AUPRC against
-  the slide label (`is_carcinoma`) of F and F_A, their differences F_A - F (`dAUROC`,
-  `dAUPRC`) and Spearman of F with F_A. No slide-level sign flips (no fixed threshold).
-- not reported: the model's attention pooling Σ_i softmax(s_i) f_i, with the attention
-  head of `checkpoint` and the scores of h or of ĥ, in `slide_attention_untrained.csv`.
-  The nucleus-level model was trained on nucleus labels only, so its attention head never
-  received a gradient (still at initialization; near-uniform weights).
-
-The OLS head is fitted from sparse sufficient statistics (`RidgeStatistics` with
-alpha = 0, as `metrics.fit_ols`); the ridge head of `xai.evaluate_sae` is left out.
-Every row is checked for MCE ≤ FE ≤ L_g·RE and |ATE - FE| < `ate_atol`; the run fails
-after all outputs are saved if a check fails. The k = 16 SAE is re-evaluated here on the
-CPU (fp32) and compared with its row of `completeness.csv` (GPU, TF32).
-
-Codes of the main configuration are stored sparsely (latent indices and values of
-the K active latents per nucleus, rows = `activations/test/index.parquet`) in
-`codes/<model>/codes_test_{indices,values}.npy`.
-
-Seeds: `completeness_summary.csv` gives mean, min, max and range over seeds per
-configuration; `comparisons.csv` the differences of `comparisons` with `within_spread`
-= |difference| ≤ the larger seed range of the two (single-seed pairs: the main
-configuration's range).
+Writes one row per model, summaries over seeds and comparisons; the codes of the main
+configuration are stored sparsely in `codes/<model>/`. The run fails after saving if a bound
+between the completeness metrics is violated.
 """
 
 import json

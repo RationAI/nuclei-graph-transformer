@@ -41,7 +41,7 @@ log_mlflow: true
 recompute: true # false: log the outputs already in out_dir (e.g. after log_mlflow=false)
 
 metadata:
-  experiment_id: "97"
+  experiment_id: ${mlflow_sensitive_experiment_id}
   run_name: "MMCI TL Test: case-balanced tile-level metrics (1 / n(patient, class))"
   description: >-
     Tile level, MMCI TL test (tab:res-tile): VGG-16, Virchow2 (frozen + linear head), the nuclei

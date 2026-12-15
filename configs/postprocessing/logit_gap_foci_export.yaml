@@ -1,0 +1,9 @@
+# @package _global_
+
+# Foci of the PANDA Radboud test nuclei for the logit-gap analyses
+# (postprocessing.logit_gap_foci_export); run by stage `export` of postprocessing.logit_gap_concepts.
+defaults:
+  - /postprocessing/receptive_field_radboud
+  - _self_
+
+output_path: ${project_path}/evaluation/radboud_test/logit_gap_concepts/cache/foci_test.npz

@@ -1,36 +1,14 @@
 """Do the concepts reappear in independently trained models?
 
-The l1 SAE of the thesis (k = 16, the analysed model's seed with the lowest holdout RE) is
-trained on the representations of other training seeds of the same model (`xai.train_sae`,
-`xai.evaluate_sae` in each model's own `out_dir`); this step matches their concepts to the
-analysed model's stable concepts A-H.
+The SAE is trained on the representations of other training seeds of the model (`xai.train_sae`
+in each model's own `out_dir`); this step matches their concepts to the stable concepts A-H of
+the analysed model. The representation spaces are not aligned, so concepts are matched by the
+correlation of their activations on the same test nuclei. Each match is compared by the sign of
+its logit weight and by its morphometric signature.
 
-The representation spaces of different models are not aligned, so decoder directions are
-not compared across models. Concepts are matched by the Pearson correlation of their
-activations κ on the same `subsample` fixed random test nuclei (seed `seed`, as
-`xai.compare_topk_concepts`): Hungarian matching on the correlation (all 16 x 16) and,
-per concept, its best partner. Per match: the sign of wᵀu_j in both models and the
-correlation of their morphometric signatures (fig:res-signature: the `top_n` most active
-test nuclei vs. the inactive ones, κ_j = 0; differences of medians, % for the nucleus and
-neighbourhood measures, plain difference for orientation coherence, µm for the boundary
-distance, percentage points for the stroma share). The attributes have different units,
-so the signature correlation is the Pearson correlation of the 10 values after dividing
-each attribute by its root mean square over all concepts of all models (`signature_r`);
-the raw Pearson (`signature_r_raw`) and Spearman (`signature_rho`) are kept as well.
-A concept is matched if its Hungarian partner has κ correlation ≥ `match.min_correlation`
-and the same sign of wᵀu.
+Also reports the faithfulness, the stable concepts and the contribution shares of each model.
 
-Per new model: the chosen seed (lowest holdout RE among the selected k = 16 SAEs, the rule
-of the analysed model), its stable concepts (Hungarian decoder cosine ≥
-`stability_threshold` to both other seeds of the same model), the faithfulness row of
-tab:res-faithfulness (RE, explained variance and AUPRC of f_A = g(ẑ) on test, from
-`completeness.csv`) and the contribution shares share_abs_phi = mean|φ_j| / Σ_k mean|φ_k|
-on all test nuclei, φ_j = (wᵀu_j) c_j.
-
-The per-nucleus morphometry and tissue context are properties of the nuclei, not of the
-model, and are read from the analysed model's `concepts/k16_seed1/morphometry/` (same test
-nuclei, same row order); the reference signature is recomputed and checked against its
-`concept_signature.csv`.
+    python -m xai.cross_model_concepts +experiment=xai/radboud_seeds
 """
 
 from pathlib import Path

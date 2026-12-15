@@ -84,8 +84,8 @@ gleason:
   cache_dir: ${project_path}/evaluation/radboud_test/gleason_concepts_cache/test
   checks: ${project_path}/evaluation/radboud_test/gleason_concepts/checks.json
 
-# Nucleus centroids (level 0, x/y) of every test slide; slide table paths are those of the public cluster.
-remote_project_path: /mnt/projects/nuclei_based_wsi_analysis
+# Nucleus centroids (level 0, x/y) of every test slide; slide table paths are those of the public cluster
+# (`remote_project_path`).
 
 parent_run_id: c8f268536be8416f9fe395eea95c458e
 links:

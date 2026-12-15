@@ -1,25 +1,11 @@
-"""Display layers of the blinded review's concepts for xOpat: nucleus and regions masks.
+"""Display layers of the reviewed concepts for the slide viewer.
 
-For each concept in `letters` (`concept_<letter>`, as in `xai.concept_masks`) and each
-slide in `slides_csv` (all test slides if null):
+- `display_masks/`: the masks of `xai.concept_masks` with weak activations cut off and the rest
+  stretched, because the viewer cannot apply such a ramp itself.
+- `regions_masks/`: smoothed local mean activation over the tissue, to find regions of a concept.
+- `scales.json`: the activation that maps to the maximum of each layer.
 
-- `display_masks/<label>/<slide_id>.tiff` (level 0): the nucleus masks of
-  `xai.concept_masks` (v = max(1, round(255 · min(c / s_j, 1))), 0 if c = 0) remapped to
-  0 for v ≤ `cutoff`, else round(255 · (v - cutoff) / (255 - cutoff)). Shown as an xOpat
-  `heatmap` (alpha ∝ value), this is alpha 0 at the cutoff rising linearly to the layer
-  opacity at 255. The heatmap can hide values below a threshold, but its alpha at the
-  threshold is the threshold itself, so the ramp has to be in the pixels.
-- `regions_masks/<label>/<slide_id>.tiff` (level `regions.level`): the shrunk local
-  mean activation m_j = Σ_i c_ij G(x - p_i) / (Σ_i G(x - p_i) + κ) over the nucleus
-  centroids p_i, with G a Gaussian of `regions.sigma_um` (discrete, sum 1, cut at 4 sigma) and
-  κ the kernel mass of `regions.kappa_nuclei` nuclei within sigma (kappa_nuclei / (π sigma²) per
-  µm²), 0 outside the tissue mask and on glass (`regions.background`). As u = round(255 · min(m_j / Q_j, 1)), where Q_j is the
-  `regions.scale_quantile` quantile of m_j over the tissue pixels of all test slides,
-  remapped like the nucleus masks with `regions.cutoff` (0 for u ≤ cutoff, then linear
-  to 255).
-- `scales.json`: label -> s_j and Q_j.
-
-As in `xai.concept_masks`, nothing logged tells a concept's SAE index.
+Concepts are named only by their review letter; nothing logged tells a concept's SAE index.
 """
 
 import json

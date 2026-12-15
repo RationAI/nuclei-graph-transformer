@@ -1,46 +1,15 @@
 # ruff: noqa: RUF001, RUF002, RUF003  (Greek letters / minus signs in report text are intended)
-r"""Why do nucleus-level scores fall with the amount of carcinoma? Focus size, boundary, pattern.
+"""Why do nucleus-level scores fall with the amount of carcinoma (PANDA Radboud test)?
 
-PANDA Radboud test set (same slides, labels and QC as tab:res-nucleus, run 6aa01c04): labels
-``annot_label`` (a nucleus is carcinoma when ≥ 50 % of its polygon vertices lie in the G3–5 mask),
-missing → 0, nuclei of ``is_carcinoma = False`` slides → 0. Six models (``models``), three seeds
-each, stored test predictions of their evaluation runs; score = seed-mean probability. Existing
-checkpoints only, no training.
+Relates the stored predictions of several models to the size of the carcinoma focus, the distance
+to its boundary and the Gleason pattern. Stages:
+    validation  validation predictions (with each evaluation run's own code) and their Youden
+                thresholds
+    geometry    class, focus and boundary distance of every nucleus, from the label masks; foci
+                are the components of the closed carcinoma mask (`focus_geometry_radboud`)
+    analysis    recall by focus size, by boundary distance and by pattern, tables and figures
 
-Stages (``stages``):
-
-``validation``
-    Each model's Youden threshold (max TPR − FPR over the distinct scores, highest t on ties) on the
-    seed-mean probability of the validation nuclei (the training runs' fixed split of the training
-    slides, ``split_train_val``, random_state = 42; same label rule). Validation predictions are made
-    with each evaluation run's own commit (git worktree, ``nucleus_inference_at_commit.py``) and the
-    training run's checkpoint used by that evaluation run; the reproduction is checked by also
-    re-predicting ``inference.test_sample_slides`` test slides and comparing with the stored ones.
-``geometry``
-    Per test slide, from the Radboud label mask at level 0 (0 background, 1 stroma, 2 benign
-    epithelium, 3–5 Gleason pattern): per nucleus, the mask values under its polygon vertices
-    (the vertex rule of the thesis labels, which must reproduce ``annot_label``) give the class:
-    carcinoma nuclei the Gleason pattern with most vertices (ties → higher), the others benign
-    epithelium / stroma when ≥ 50 % of the vertices are 2 / 1, else other. The carcinoma mask
-    (pattern ≥ 3) subsampled by ``geometry.stride`` is closed with a disk of each diameter in
-    ``geometry.closings_um`` (0 = none); foci = 8-connected components of the closed mask. Radboud
-    masks are epithelium-level (stroma between carcinoma glands is 1), so without a closing a focus
-    is a gland. Per nucleus and closing: the focus of its centroid (nearest focus when outside) and
-    the signed distance (µm; + inside, − outside) from its centroid to the boundary of the closed
-    mask. µm per pixel: the slide table's ``mpp_x`` × stride.
-``analysis``
-    D1 per focus (carcinoma nuclei assigned by centroid): area (closed region and carcinoma
-    epithelium, mm²), carcinoma nuclei, dominant pattern, median score and recall at the threshold;
-    Spearman ρ of area with median score / recall (foci with ≥ ``min_focus_nuclei`` carcinoma
-    nuclei), percentile CI from a bootstrap over slides. D2 signed-distance profile (10 µm bins,
-    −200…+200 µm): median score, recall (carcinoma nuclei) and FPR (non-carcinoma nuclei) per bin,
-    all foci and foci < ``small_focus_mm2`` / > ``large_focus_mm2``. D3 recall per pattern,
-    within-slide AUROC of each pattern vs the slide's non-carcinoma nuclei, D1 within G3- (and G4-)
-    dominant foci, and the partial Spearman of per-slide recall vs carcinoma share given the slide's
-    G3 fraction.
-
-Outputs in ``out_dir`` (tables without slide ids; slides are referred to by their row in the sorted
-test table): CSVs, PDFs and ``report.md``; logged to a new MLflow run in experiment 37.
+Outputs go to `out_dir` and a new MLflow run, without slide ids.
 """
 
 import json

@@ -1,45 +1,13 @@
-# ruff: noqa: RUF002  (Greek letters / minus signs in report text are intended)
-r"""Per-patient analysis of the nucleus-level shape model on the MMCI TL test set.
+"""Per-patient analysis of the nucleus-level shape model on the MMCI test set.
 
-Model: Shape + RoVE + k-NN attention (k = 44, agreement supervision), three seeds; training is
-unchanged (Another pathology nuclei ignored by the training and validation supervision). Test labels:
-``annot_label`` left-joined on (slide, nucleus), missing -> 0, benign slides -> 0 (the carcinoma
-annotation excludes Exclude and Another pathology regions, so their nuclei are 0), then the test rule:
+From the stored test predictions, per patient and pooled: prevalence, AUPRC, calibrated AUPRC
+and AUROC, recall and false positive rate at the validation thresholds, and score quantiles. Another
+pathology and Exclude nuclei are ignored, as at the tile level; the config also allows counting
+them as benign. The labels and metrics are checked against `results_run`
+(`nucleus_results_mmci.py`).
 
-- default (final rule): Another pathology and Exclude nuclei ignored (``test_ignore_dir``), matching the
-  tile level, which drops every tile touching either;
-- variants: Another pathology ignored, Exclude 0 (``ignore_exclude: false``, run dc419c48), or both 0
-  (``another_negative``, runs 19c2ef40 / aaa7004e).
-
-The rule must be that of run ``results_run`` (tab:res-nucleus MMCI row of nucleus_results_mmci.py).
-Nothing is predicted: the stored per-nucleus test predictions of its evaluation runs.
-
-Per patient (thesis labels P1-P10) and pooled:
-
-1. Labelled and carcinoma nuclei, prevalence π; per seed, then the mean of the seeds: AUPRC and AUROC
-   (torchmetrics, exact) and the calibrated AUPRC (Siblini et al., IDA 2020): average precision with
-   precision TP / (TP + c·FP), c = π(1 − π₀) / (π₀(1 − π)), π₀ = the pooled test prevalence and 0.5.
-   Check: c = 1 reproduces the torchmetrics AUPRC.
-2. Recall, FPR, TP, FP, FN of the seed-mean test probability at the Youden threshold (and the
-   recall-0.90 threshold) of runs ``quantiles_run`` / ``error_analysis_run``, chosen on the seed-mean
-   validation scores (Another pathology ignored, as in training); the thresholds are taken as they
-   are and checked against those runs' params.
-3. Quantiles (``np.quantile``, linear) of the seed-mean test score per patient and class, in the format
-   of ``patient_score_quantiles_mmci.csv``.
-4. Hard negatives (only when Another pathology is labelled 0): on the test slides with Another
-   pathology nuclei, the FPR and median seed-mean score at the Youden threshold of those nuclei and of
-   the other benign nuclei of the same slides.
-5. Thesis order: whether P1-P10 still follow the descending share of carcinoma nuclei (prevalence).
-
-Checks against ``results_run``: the ignore rule and counts, per-patient counts, prevalence, AUPRC and
-AUROC (old labels mapped to the thesis labels), pooled per-seed AUPRC / AUROC, and the
-patient-bootstrap replicates (same patient resamples, same logit histogram grid) and CIs.
-
-Outputs (``out_dir``): ``patient_analysis_mmci.csv``, ``patient_operating_points_mmci.csv``,
-``patient_score_quantiles_mmci.csv``, ``thesis_order_mmci.csv``, (``hard_negatives_mmci.csv``),
-``checks.json``, ``report.md``. With ``attach_to_results_run`` they are logged into ``results_run``
-(under ``patient_analysis/``, params ``patients.*``, metrics ``patients/*``), so that one run holds
-the nucleus-level row and the per-patient analysis; otherwise to a new run in experiment 97.
+Patients are named P1-P10. With `attach_to_results_run` the outputs are logged into
+`results_run`, otherwise to a new run.
 """
 
 import json

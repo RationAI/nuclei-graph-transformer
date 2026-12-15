@@ -1,42 +1,12 @@
-r"""NB-A-64: pixel vs nucleus tile-level carcinoma models, paired patient-level bootstrap (MMCI TL test).
+"""Pixel-based against nuclei-based tile classification on MMCI: paired patient-level bootstrap.
 
-Inputs, all stored outputs of existing runs (no training, no inference):
-- pixel models (experiment 65, one model each): `tables/carcinoma_prediction_table.json`
-  (columns slide, x, y, prediction, target);
-- nucleus models (experiment 97, three seeds each): the pooled tile predictions written by
-  `postprocessing/tile/nuclei_to_tile_pooling.py` (`tile_predictions/<stem>.parquet`: x, y,
-  tile_prediction), pooled with the mode and k that `sweep_pooling` in
-  `postprocessing/tile/thresholds.py` selected on the validation patients
-  (`pooling_mode_statistics.csv`, argmax of roc_auc). The selection is re-derived from that
-  table and must equal the run's `pooling_mode`/`pooling_k` params; nothing is selected here.
+Aligns the stored test predictions of the pixel models with the pooled tile predictions of the
+nucleus models (`nuclei_to_tile_pooling.py`), checks the tiles, labels, quality-control exclusions
+and empty tiles of every source, and compares AUPRC and AUROC over resampled patients. Nucleus
+models are averaged over the metrics of three seeds, never over their scores.
 
-Step 1, alignment (any failed check raises before metrics are computed):
-- keys (slide stem, x, y): level-1 top-left tile coordinates in every source;
-- labels: one source, `carcinoma_roi_percentage > carcinoma_roi_t` of the QC-filtered tiling
-  (as `load_tile_predictions`); the pixel tables' `target` must agree on every joined tile;
-- tile set: every model is evaluated on the intersection of all sources; the QC exclusions
-  (`BaseTileDataset.filter_tiles_by_thresholds`) are recomputed from the unfiltered tiling,
-  must reproduce the filtered tiling exactly, and are counted per patient and class;
-- empty ROIs: tiles whose central ROI holds no nucleus centroid, recomputed from the nuclei
-  with the `BaseTileDataset` geometry (`get_scaled_props`, `get_tile_indices`, `get_roi_mask`);
-  they must be exactly the tiles every nucleus seed scores 0.0;
-- the pixel models' full-test-set AUPRC/AUROC must reproduce NB-A-64.
-
-Metrics: torchmetrics `BinaryAveragePrecision` (AUPRC) and `BinaryAUROC` over all tiles, as
-`postprocessing/tile/metrics.py`. Nucleus models: the mean of the three seeds' metrics (scores
-are never averaged across seeds for a metric).
-
-Bootstrap: `n_resamples` resamples of the test patients with replacement (each drawn patient
-contributes all its tiles, with multiplicity), one fixed seed, identical for all models and both
-metrics; a resample without positive or without negative tiles is redrawn. Replicate metrics
-use the same definitions as torchmetrics with integer tile weights (= patient multiplicity),
-which equals evaluating the replicated tiles; this is checked against torchmetrics on
-physically replicated tiles for the first `n_torchmetrics_checks` resamples. Per replicate the
-nucleus metric is the mean over seeds. CIs: percentiles of the replicates. Differences A - B
-within replicates; p = 2 min(P(Δ <= 0), P(Δ >= 0)), capped at 1; Holm on `holm_metric` only.
-
-The MLflow run is created with `MlflowClient` rather than `autolog`, because the autolog logger
-copies the git remote URL (which may embed credentials) into the run tags.
+The run is logged with `MlflowClient` instead of `autolog`, which would copy the Git remote URL,
+possibly with credentials, into the tags.
 """
 
 import json
@@ -1071,10 +1041,7 @@ def write_report(
             f"- The level-1 pixel size is {', '.join(str(v) for v in t['mpp_level'])} µm/px, not 0.5; "
             "tiles therefore span about 105 µm, the ROI about 52 µm."
         ),
-        (
-            "- Experiments 65 and 97 are on `http://mlflow.rationai-mlflow:5000/`, not on the default "
-            "`MLFLOW_TRACKING_URI` of the notebook environment."
-        ),
+        (f"- The runs are on `{config.mlflow_tracking_uri}`."),
         "",
     ]
     (out / "report.md").write_text("\n".join(lines))

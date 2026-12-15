@@ -1,21 +1,11 @@
-"""Trains sparse autoencoders (and PCA baselines) on all validation nucleus representations.
+"""Trains sparse autoencoders and PCA baselines on the validation nucleus representations.
 
-Holdout: `holdout_size` of the validation slides, stratified by Gleason score, drawn
-once with `seed` and shared by every k, seed and λ (`sae/holdout_slides.csv`).
+Minibatches are balanced between carcinoma and benign nuclei and limit the share of a slide.
+Early stopping and the choice of λ use held-out validation slides: among the λ with acceptable
+sparsity and few dead latents (`selection`), the one with the lowest reconstruction error. If no
+λ qualifies, nothing is selected. The test set is never used.
 
-Training: minibatches are drawn with replacement so that carcinoma and benign nuclei
-are balanced 1:1 and no slide contributes more than about `max_slide_share` of the
-samples; early stopping uses the loss on the holdout under the same weighting.
-
-λ selection, per k and seed, on the holdout slides only (unweighted, i.e. the natural
-distribution as in the test evaluation): among the λ of the grid with L0 within
-`selection.l0_range` and dead fraction ≤ `selection.max_dead_fraction`, the one with
-the lowest holdout RE. If no λ qualifies, nothing is selected for that (k, seed) and
-this is reported; the conditions are not relaxed. The test set is never used.
-
-PCA baselines with the same k are fitted on the same (non-holdout) validation
-nuclei with the same sampling weights. Outputs: `sae/*.pt`, `sae/lambda_grid.csv`
-(every trained model and its holdout metrics), `sae/models.csv` (selected models).
+Writes `sae/*.pt`, `sae/lambda_grid.csv` (all models) and `sae/models.csv` (selected models).
 """
 
 from pathlib import Path

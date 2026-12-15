@@ -11,7 +11,7 @@ defaults:
   - /callbacks@trainer.callbacks.activations: activations
   - _self_
 
-checkpoint: mlflow-artifacts:/37/c8f268536be8416f9fe395eea95c458e/artifacts/checkpoints/epoch=179-step=39240/checkpoint.ckpt
+checkpoint: ${mlflow_project_pc}/c8f268536be8416f9fe395eea95c458e/artifacts/checkpoints/epoch=179-step=39240/checkpoint.ckpt
 mlflow_run_id: null
 mlflow_parent_run_id: c8f268536be8416f9fe395eea95c458e
 xai_out_dir: ${project_path}/xai/${mlflow_parent_run_id}

@@ -1,35 +1,12 @@
-"""Completeness evaluation of the selected concept autoencoders on all test nuclei.
+"""Completeness of the selected concept autoencoders and PCA baselines on all test nuclei.
 
-For every selected SAE (one λ per k and seed, see `xai.train_sae`) and every PCA
-baseline: RE, FE, MCE, L_g·RE, ATE, the relative L1 reconstruction error of h mean|z - ẑ| / mean|z|, L0
-and dead fraction, and AUROC/AUPRC of f_A next to those of f, on all test nuclei,
-unweighted (the natural distribution).
+Reports the reconstruction, functional and minimum completeness errors with their bounds,
+explained variance, agreement of the original and reconstructed logits, recalibrated fidelity,
+sparsity, and AUROC / AUPRC of both logits. The head of the minimum completeness error is
+fitted on the validation codes. The run fails after saving if a bound is violated.
 
-f is the head applied to the stored representations, f = g(z); its maximal deviation
-from the model's own logits (float16 storage of z) is reported separately.
-
-MCE uses a head η from codes to logits fitted on all validation codes and evaluated
-on test: `MCE` with ordinary least squares, `MCE_ridge` with ridge regression (alpha from
-`RIDGE_ALPHAS`, selected on the holdout validation slides). MCE estimates the
-infimum over heads; unlike FE ≤ L_g·RE, MCE ≤ FE is not guaranteed on test. Every
-row is checked for MCE ≤ FE (both heads) ≤ L_g·RE and |ATE - FE| < `ate_atol`;
-violations are written to the table and reported, and the run fails after all
-outputs are saved.
-
-Definitions (test, unweighted; z = h the representation, f the logit):
-- relative L1 reconstruction error of h = Σ_i Σ_d |z_id - ẑ_id| / Σ_i Σ_d |z_id| (all nuclei i, dims d);
-- explained variance of h = 1 - RE² / E‖z - mean(z)‖², on the holdout and on test;
-- logit variance explained R²_FE = 1 - FE² / var(f), R²_MCE = 1 - MCE² / var(f);
-- Pearson and Spearman correlation of f with f_A;
-- shrinkage: f ≈ intercept + slope · f_A (least squares), and std(f_A) / std(f);
-- recalibrated fidelity: f ≈ a · f_A + b fitted by least squares on all validation
-  nuclei and applied on test, `FE_recalibrated` = RMSE(f, a · f_A + b) and
-  `FE2_share_recalibration` = (FE² - FE_recalibrated²) / FE², the share of FE²
-  removed by the recalibration.
-
-Also: `completeness_summary.csv` (mean ± std over seeds), `stability.csv`
-(Hungarian matching of seed-0 decoder directions to seeds 1 and 2, by cosine) and
-`pca_spectrum.csv` (cumulative explained variance of validation h).
+Writes `completeness.csv`, `completeness_summary.csv` (over seeds), `stability.csv` (concepts
+matched across seeds) and `pca_spectrum.csv`.
 """
 
 from pathlib import Path

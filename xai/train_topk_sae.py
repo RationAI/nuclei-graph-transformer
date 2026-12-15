@@ -1,20 +1,11 @@
-"""Trains overcomplete TopK SAEs (Gao et al. 2024) on the validation representations.
+"""Trains TopK SAEs (Gao et al. 2024) on the validation representations.
 
-Data exactly as for the k = 16 SAE (`xai.train_sae`): the validation slides without the
-40 holdout slides of `sae/holdout_slides.csv` (recomputed here and compared), minibatches
-drawn with the same balanced, slide-capped sampler; the holdout slides are used for
-early stopping (sampler-weighted MSE, as the k = 16 SAE) and reported unweighted. The
-test set is not touched except for the data check of the stored k = 16 codes.
+Same data, sampling and held-out slides as `xai.train_sae`. The config lists the grid of
+overcomplete models, the main configuration with several seeds, and controls that match the
+sparsity or the number of latents of the analysed SAE.
 
-Grid: `grid.num_latents` x `grid.k` with `grid.seed`, the main configuration
-(`main`, fixed in advance) with `main.seeds`, and `controls` (m = 1024, K = 4: L0
-matched to the k = 16 SAE) and `undercomplete` (m = 16, K = 4: the k = 16 SAE's
-dictionary size, to separate it from the L1 vs. TopK objective). The k = 16 SAE is only read (data check
-and its holdout row of `training_grid.csv`).
-
-Outputs in `topk_dir`: `models/topk_m<m>_k<K>_seed<s>.pt`, `training_grid.csv` (holdout
-metrics), `training_history.csv`, `latent_frequency_holdout.csv`, `data_check.json`,
-`figures/training_curves.png`.
+Writes the models, `training_grid.csv`, `training_history.csv`, `latent_frequency_holdout.csv`
+and the training curves to `topk_dir`.
 """
 
 import hashlib

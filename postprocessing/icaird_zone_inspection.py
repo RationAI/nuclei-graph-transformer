@@ -1,43 +1,16 @@
 # ruff: noqa: RUF001, RUF002, RUF003, ISC004  (µ, ≥, × and dashes in text are intended)
-"""Where does the iCAIRD nucleus model call carcinoma? Zones, operating point and boundary distance.
+"""Where does the nucleus-level model call carcinoma on iCAIRD cervix?
 
-Model: Shape + RoVE + k-NN (k = 24), the seed mean of the three seeds' probabilities (stored test
-predictions of tab:res-nucleus, run b973c17b; seed 2 at epoch 687). Operating point: the Youden
-threshold of the seed-mean probability on the validation nuclei (checks.json of b973c17b).
+Compares the scores of the nuclei inside the pathologist's regions (zone 1), in the rest of the
+coarse dataset annotation (zone 2) and in the remaining tissue (zone 3), and on the negative and
+low-grade slides, at the validation Youden threshold. Also reports the score by distance to the
+boundary of the regions, next to PANDA Radboud.
 
-Zones per positive test slide (the 60 re-annotated slides), with the inside rule of the
-re-annotation labels (≥ `inside_fraction` of the 64 polygon vertices inside a region):
-    zone 1 = inside the pathologist's regions (must reproduce annot_label = 1 exactly);
-    zone 2 = inside the coarse dataset annotation (high grade ∪ malignant, the regions the training
-             labels come from), not zone 1;
-    zone 3 = neither, and the centroid inside the tissue mask (others are counted, not used).
-Negative test slides (normal / inflammation): zone N, every nucleus. Low-grade test slides (CIN 1,
-HPV; no table holds them): predicted with the three checkpoints by `lowgrade_job` + a GPU; analysed
-separately when the predictions exist.
+Stages: the zone analysis by default; `lowgrade_job` writes the prediction job of the low-grade
+slides (not part of any split); `followup` adds a stricter threshold and detection by lesion size.
+Slides are named by subcategory and index; the mapping stays in `private/`.
 
-Outputs in `out_dir` (slides named by subcategory and index, no slide ids): zone_counts.csv,
-score_distribution.csv, positive_share.csv, negative_slides.csv, lowgrade_slides.csv,
-per_slide.csv, distance_curve.csv, heatmap_selection.csv, report.md, checks.json. Not logged:
-cache/ (per nucleus) and private/ (index -> slide id, for the heatmap selection).
-
-Bootstrap: slide resampling with the saved resamples of b973c17b (B = 2,000, seed 20261108,
-stratified positive / negative) for iCAIRD test, those of the Radboud Q2 run for Radboud, and
-fresh resamples (same seed) for the low-grade slides; percentile CIs. Distance curve: median of the
-pooled nucleus scores per 25 µm bin of the signed centroid distance to the regions' boundary
-(negative inside); the band is the bootstrap percentile interval of that median, computed on a
-score grid. Radboud reference: the same model type (shape k-NN + RoVE, seed mean of three seeds)
-around the carcinoma regions of the PANDA gland masks (G3–5 after a 50 µm closing; signed distances
-of focus_size_analysis_radboud).
-
-Follow-up (stages=[followup], appended to the zone-inspection run under followup/): the validation
-Youden threshold recomputed; a second threshold t2 = 95th percentile of the validation negative-slide
-nuclei, with the zone shares at both thresholds; per positive slide the lesion extent (nuclei in the
-coarse annotation, their share of the slide) against zone-1 detection, Spearman ρ with slide-bootstrap
-CIs (all 60 and per subcategory); box_stats.csv (lesional scores by subcategory and extent bin,
-negative slides).
-
-Usage: uv run -m postprocessing.icaird_zone_inspection [stages=[lowgrade_job]] [compute_only=true]
-       uv run -m postprocessing.icaird_zone_inspection "stages=[followup]"
+    python -m postprocessing.icaird_zone_inspection ['stages=[followup]']
 """
 
 import hashlib

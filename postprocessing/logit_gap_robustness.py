@@ -514,7 +514,7 @@ def main(config: DictConfig) -> None:
         return
     assert "dirty" not in git["code_commit"], "commit the code first"
     with mlflow.start_run(
-        experiment_id="37",
+        experiment_id=config.mlflow_public_experiment_id,
         run_name=str(r.run_name),
         tags={
             "study": "logit_gap_robustness",

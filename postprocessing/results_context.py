@@ -1,38 +1,11 @@
-# ruff: noqa: RUF002  (mathematical symbols in text are intended)
-r"""Q3 "How important is tissue context?": tab:res-context, fig:res-context, epithelial nuclei.
+"""Importance of tissue context (tab:res-context), on all and on epithelial nuclei.
 
-PANDA Radboud test set, nucleus level; shape embedding without position encoding, three seeds
-each: self-only, k-NN attention (k = 24) and dense attention, plus the thesis model (k-NN + RoVE)
-as a reference line. Inference outputs only: the test predictions stored in existing evaluation
-runs (experiment 37), via the aligned per-run cache of `postprocessing.bootstrap_sources`. No
-training, no inference.
+Compares self-only, k-NN and dense attention (shape input, no position encoding, three seeds
+each) on the PANDA Radboud test set, from stored predictions and with the statistics and slide
+resamples of `postprocessing.results_sources`. The epithelial subset holds the carcinoma and benign
+epithelium nuclei (classes of `xai.epithelium_separation`) and is its own comparison family.
 
-Statistics as `postprocessing.results_sources` (run 4081f97a, the Q2/Q3 positions run), whose
-helpers, slide resamples (seed 20261108, 2,000, stratified by positive slide; read, not
-redrawn) and logit grid are reused: the point estimate is the mean of the seeds' exact metrics;
-replicates average the seeds within each resample (histogram metrics, nuclei weighted by their
-slide's multiplicity); paired differences are weighted sums within a resample with percentile
-CIs and p = 2 x the smaller tail fraction; Holm over the AUPRC comparisons of a family.
-
-Two subsets, the same resamples:
-- all: every test nucleus (labels as the evaluation: annot_label, missing -> 0). Family = run
-  4081f97a's "context" family: k-NN − self-only, dense − k-NN, dense − self-only (AUPRC). The
-  replicates, configurations and comparisons are compared with 4081f97a's (checks.json).
-- epithelium: carcinoma ∪ benign epithelium by the vertex rule, as `xai.epithelium_separation`
-  (run 0b24e5db): carcinoma = the nucleus label, benign epithelium = ≥ 50 % of the polygon
-  vertices in mask value 2. Its per-slide class cache (id order) is read; the label must equal
-  "class ≥ 3" on every nucleus. A separate family with the same three comparisons. A resample
-  keeps the slide multiplicities of the all-nuclei resample (strata = slides with carcinoma
-  nuclei), so slides without epithelial nuclei contribute nothing.
-
-Per-run checks (checkpoint, schedule, logged metrics) are those of run 4081f97a, copied into
-`runs.csv` with the training runs compared with the config. With an MLflow client, the
-training commit of each run is read and both commits are checked for the block-mask fix
-(`block_mask_fix_commit`, git ancestry).
-
-Outputs in `out_dir` (no slide ids): `configurations.csv`, `comparisons.csv`, `counts.csv`,
-`runs.csv`, `checks.json`, `replicates.npz`, `pr_curves.npz`, `tab_res_context.tex`,
-`tab_res_context_epithelium.tex`.
+Writes the comparisons, precision-recall curves and LaTeX tables to `out_dir`, without slide ids.
 """
 
 import json

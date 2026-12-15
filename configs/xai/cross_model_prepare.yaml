@@ -1,0 +1,13 @@
+# @package _global_
+
+# Sets up the XAI folder of another training seed of the analysed model (parent_run_id), see
+# xai/cross_model_prepare.py.
+run_id: ??? # the training run of the other seed
+inputs_path: ${project_path} # where the nuclei tables and the analysed model's outputs are mounted
+reference:
+  dir: ${inputs_path}/xai/${parent_run_id} # the analysed model
+prepared_dir: ${project_path}/xai/${run_id}
+checked_sections: [model, data, trainer] # of the resolved training configs: must be equal
+
+metadata:
+  run_name: "XAI: Cross-Model Preparation"

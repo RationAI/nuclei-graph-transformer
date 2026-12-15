@@ -1,21 +1,8 @@
-"""Script for mapping the slide-level metadata of iCAIRD cervix to its nuclei.
+"""Maps the slide-level metadata of iCAIRD cervix to the nuclei, one table per split.
 
-One table per split of the dataset's index (train, valid, test), logged as
-`icaird_cervix/slides_mapping_<split>.parquet` and as MLflow dataset inputs. A slide is
-positive (`is_carcinoma`) when its category is high grade or malignant, the classes merged
-into the carcinoma annotation masks the nuclei labels come from.
-
-Train, valid and test hold only the slides of `categories`: low grade is used nowhere (no
-training, validation or evaluation), and no table holds it. The test table is the slides
-re-annotated by a pathologist (positive) plus every test slide of `test_slides.categories`
-(negative); every positive test slide must be re-annotated.
-
-Left out, and listed with the reasons in `excluded_slides.csv`:
-    - slides whose category is not in `categories` (low grade);
-    - slides listed in `exclude_slides_uris` (the blur exclusion of the QC);
-    - slides with no nuclei;
-    - test slides that are neither in `test_slides.slides_uri` (the slides re-annotated by a
-      pathologist) nor of a category in `test_slides.categories` (the negatives kept whole).
+High grade and malignant slides are positive. The test table holds the slides re-annotated by a
+pathologist and the negative test slides. Low grade slides, slides excluded for blur and slides
+without nuclei are left out and listed with the reason in `excluded_slides.csv`.
 """
 
 from concurrent.futures import ThreadPoolExecutor

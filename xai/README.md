@@ -18,10 +18,12 @@ steps use the repo's TF32 matmul precision (`matmul_precision: high`).
 | 2b. Checks | `python -m xai.check_activations +experiment=xai/radboud` | `activations/check.json` |
 | 3. Autoencoders (GPU) | `python -m xai.train_sae +experiment=xai/radboud` | `sae/*.pt`, `sae/lambda_grid.csv`, `sae/models.csv`, `sae/holdout_slides.csv` |
 | 4. Completeness (GPU) | `python -m xai.evaluate_sae +experiment=xai/radboud` | `completeness.csv`, `completeness_summary.csv`, `stability.csv`, `pca_spectrum.csv` |
+| 4b. Decision flips (CPU) | `python -m xai.faithfulness_flips +experiment=xai/radboud` | `<project_path>/evaluation/radboud_test/faithfulness/flips/` (needs the refit of `xai.refit_magnitudes`) |
 | 5. Concept material | `python -m xai.concept_material +experiment=xai/radboud num_concepts=16` | `concepts/k<k>_seed<s>/…` (own `README.md`) |
 | 6. Session material | `python -m xai.session_material +experiment=xai/radboud` | `session/`: blinded deck, response sheets, key, whole-slide concept overlays |
-| 7. Other training seeds | `bash scripts/xai/cross_model_seeds.sh` | per new model `<project_path>/xai/<run_id>/` (steps 2–4), and `cross_model/` of the analysed model (own `README.md`) |
-| 7b. SAE seed 1, all latents | `python -m xai.cross_model_seed1 +experiment=xai/radboud reference.dir=… "models=[…]"` | `cross_model_seed1/` of the analysed model |
+| 7. Other training seeds | see [below](#other-training-seeds-step-7) | per new model `<project_path>/xai/<run_id>/` (steps 2–4), and `cross_model/` of the analysed model (own `README.md`) |
+| 7b. SAE seed 1, all latents | `python -m xai.cross_model_seed1 +experiment=xai/radboud_seeds` | `cross_model_seed1/` of the analysed model |
+| 8. Input perturbations (GPU) | `python -m xai.concept_perturbation +experiment=xai/radboud` | `<project_path>/evaluation/radboud_test/concepts/perturbation/` |
 
 - **Steps 1–2.** Every nucleus of the validation slides (the training run's own split)
   and the test slides is indexed. `h` is stored as float16 and `logits` as float32
@@ -54,4 +56,29 @@ steps use the repo's TF32 matmul precision (`matmul_precision: high`).
   recomputed and checked against the stored table), multiple R of each concept on all new
   latents, and a decomposition of the changes against step 7 (nuclei vs SAE seed).
 
-Set `XAI_DEVICE=cpu` to run steps 3–5 without a GPU. 
+Set `XAI_DEVICE=cpu` to run steps 3–5 without a GPU.
+
+## Other training seeds (step 7)
+
+`configs/experiment/xai/radboud_seeds.yaml` lists the other training seeds. For each of their
+run ids:
+
+```bash
+python -m xai.cross_model_prepare +experiment=xai/radboud_seeds run_id=<run_id>
+python -m nuclei_graph '~experiment/modeling/training' \
+    '+experiment/modeling/prediction=nuclei_level/radboud_activations' \
+    mlflow_parent_run_id=<run_id> \
+    "checkpoint='<checkpoint of source.json>'" \
+    'data.metadata.predict=${xai_out_dir}/slides_predict.parquet'
+python -m xai.check_activations +experiment=xai/radboud parent_run_id=<run_id>
+python -m xai.train_sae +experiment=xai/radboud parent_run_id=<run_id> 'num_concepts=[16]'
+python -m xai.evaluate_sae +experiment=xai/radboud parent_run_id=<run_id>
+```
+
+`source.json` is written by the first command to `${project_path}/xai/<run_id>/`. The concepts
+are then matched to those of the analysed model:
+
+```bash
+python -m xai.cross_model_concepts +experiment=xai/radboud_seeds
+python -m xai.cross_model_seed1 +experiment=xai/radboud_seeds
+``` 

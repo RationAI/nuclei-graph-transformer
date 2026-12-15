@@ -1,7 +1,6 @@
 r"""Re-extracted test activations h of the other two training seeds (for postprocessing.logit_gap_seeds).
 
-The h of the recurrence analysis (scripts/xai/cross_model_seeds.sh) lie only on the notebook that
-ran it, which MLflow cannot identify (no host tags). They are extracted again here, test nuclei
+The h of the recurrence analysis (xai.cross_model_seed1) were not kept. They are extracted again here, test nuclei
 only, with the same pipeline: `xai.cross_model_prepare` (identical model/data/trainer configs, the
 single checkpoint, the analysed model's slide table and index), then the activations callback
 (`+experiment/modeling/prediction=nuclei_level/radboud_activations`). A forward pass, no training.
@@ -11,48 +10,37 @@ tab:res-model-seeds): the Pearson correlation over all test nuclei between the a
 activation of A and B (stored codes) and that of its partner in the other model's SAE seed 1
 (encoded from the re-extracted h) must reproduce the logged r.
 
-    python -m postprocessing.logit_gap_seed_activations <stage> <run_id>   # stage: prepare | extract | verify
+    python -m postprocessing.logit_gap_seed_activations ['stages=[prepare,extract,verify]']
 """
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
 
+import hydra
 import mlflow
 import numpy as np
 import pandas as pd
 import torch
-from hydra import compose, initialize_config_dir
-from omegaconf import OmegaConf
+from omegaconf import DictConfig, OmegaConf
+from rationai.mlkit import with_cli_args
 
 from nuclei_graph.xai.sae import encode, load_autoencoder
+from postprocessing.logit_gap_seeds import fetch
+from xai.concept_morphometry import concept_letters
+from xai.cross_model_prepare import prepare as prepare_model
 
 
 REPO = Path(__file__).parents[1]
-TOL = 2e-3  # |r re-extracted - r logged|
 
 
-def config():
-    with initialize_config_dir(str(REPO / "configs"), version_base=None, job_name="ml"):
-        c = compose("postprocessing", overrides=["+postprocessing=logit_gap_seeds"])
-    OmegaConf.resolve(c)
-    return c
-
-
-def model_cfg(c, run: str):
-    (m,) = [m for m in c.seeds.models if m.run == run]
-    return m
-
-
-def prepare(c, run: str) -> None:
-    out = Path(str(c.seeds.other_root)) / run
-    ref = Path(str(c.gap.xai_dir))
+def prepare(c: DictConfig, model: DictConfig) -> None:
+    out = Path(c.seeds.other_root) / model.run
     if not (out / "source.json").exists():
-        subprocess.run(
-            [sys.executable, "-m", "xai.cross_model_prepare", run, str(ref), str(out)],
-            cwd=REPO,
-            check=True,
+        prepare_model(
+            model.run, Path(c.gap.xai_dir), out, list(c.seeds.checked_sections)
         )
     # test nuclei only: the callback sizes its arrays per split from slides.parquet
     for name in ("slides.parquet", "slides_predict.parquet"):
@@ -63,8 +51,9 @@ def prepare(c, run: str) -> None:
     print(json.loads((out / "source.json").read_text()))
 
 
-def extract(c, run: str) -> None:
-    out = Path(str(c.seeds.other_root)) / run
+def extract(c: DictConfig, model: DictConfig) -> None:
+    run = model.run
+    out = Path(c.seeds.other_root) / run
     source = json.loads((out / "source.json").read_text())
     cmd = [
         sys.executable,
@@ -81,13 +70,10 @@ def extract(c, run: str) -> None:
     subprocess.run(cmd, cwd=REPO, check=True)
 
 
-def verify(c, run: str) -> dict:
-    m = model_cfg(c, run)
-    out = Path(str(c.seeds.other_root)) / run
+def verify(c: DictConfig, m: DictConfig) -> None:
+    out = Path(c.seeds.other_root) / m.run
     s = c.seeds
     cache = Path(str(s.cache_dir))
-    from postprocessing.logit_gap_seeds import fetch
-
     match = pd.read_csv(fetch(str(s.matching_run), str(s.matching_artifact), cache))
     match = match[match.model == m.name].set_index("letter")
     sae_path = cache / m.name / "sae" / s.sae_file
@@ -105,8 +91,6 @@ def verify(c, run: str) -> dict:
     h = np.load(out / "activations" / "test" / "h.npy", mmap_mode="r")
     ref = np.load(str(c.gap.codes), mmap_mode="r")
     assert len(h) == len(ref)
-    from xai.concept_morphometry import concept_letters
-
     idx = {letter: j for j, letter in concept_letters(str(c.gap.deck_key))}
     pairs = {L: (idx[L], int(match.loc[L, "partner"])) for L in ("A", "B")}
     acc = {L: np.zeros(5) for L in pairs}  # n, Σx, Σy, Σxx, Σyy ... and Σxy below
@@ -138,18 +122,31 @@ def verify(c, run: str) -> dict:
         "model": m.name,
         "correlations": result,
         "activations_summary": summary,
-        "tolerance": TOL,
+        "tolerance": s.max_r_difference,
     }
     (out / "verify.json").write_text(json.dumps(report, indent=2))
     print(json.dumps(report, indent=2))
-    assert all(v["abs_diff"] < TOL for v in result.values()), (
+    assert all(v["abs_diff"] < s.max_r_difference for v in result.values()), (
         "re-extracted h do not reproduce the logged r"
     )
-    return report
+
+
+STAGES = {"prepare": prepare, "extract": extract, "verify": verify}
+
+
+@with_cli_args(["+postprocessing=logit_gap_seed_activations"])
+@hydra.main(config_path="../configs", config_name="postprocessing", version_base=None)
+def main(config: DictConfig) -> None:
+    OmegaConf.resolve(config)
+    os.environ["MLFLOW_TRACKING_URI"] = config.mlflow_tracking_uri  # also for `extract`
+    mlflow.set_tracking_uri(config.mlflow_tracking_uri)
+    for model in config.seeds.models:
+        if model.role != "other":
+            continue
+        for stage in config.stages:
+            print(f"== {model.name} {stage}")
+            STAGES[stage](config, model)
 
 
 if __name__ == "__main__":
-    stage, run_id = sys.argv[1], sys.argv[2]
-    cfg = config()
-    mlflow.set_tracking_uri(cfg.mlflow_tracking_uri)
-    {"prepare": prepare, "extract": extract, "verify": verify}[stage](cfg, run_id)
+    main()
