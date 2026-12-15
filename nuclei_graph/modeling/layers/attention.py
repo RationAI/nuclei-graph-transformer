@@ -1,5 +1,3 @@
-"""Source: Nuclei Foundational Model repository."""
-
 import torch
 import torch.nn.functional as F
 from einops import rearrange, repeat
@@ -78,7 +76,11 @@ class RotarySparseAttention(nn.Module):
 
 
 class RelativePositionValueAttention(nn.Module):
-    """Vector attention with relative-position info routed into V."""
+    """Vector attention with relative-position info routed into V.
+
+    Reference:
+        "RoVE: Rotary Value Embeddings Attention for Relative Position-dependent Value Pathways" (https://arxiv.org/pdf/2606.11275)
+    """
 
     def __init__(self, dim: int, num_heads: int, mlp_hidden: int = 64) -> None:
         super().__init__()
