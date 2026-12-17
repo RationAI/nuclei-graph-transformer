@@ -21,6 +21,8 @@ from omegaconf import DictConfig, OmegaConf
 from rationai.mlkit import with_cli_args
 from scipy.stats import fisher_exact, wilcoxon
 
+from postprocessing.common import markdown_table
+
 
 BASIS = ("basis_interior", "basis_geometry", "basis_arrangement")
 
@@ -177,25 +179,10 @@ def analyse(
     }
 
 
-def md_table(df: pd.DataFrame) -> str:
-    def cell(v: object) -> str:
-        return f"{v:.3f}" if isinstance(v, float) else str(v)
-
-    lines = [
-        "| " + " | ".join(map(str, df.columns)) + " |",
-        "|" + "---|" * len(df.columns),
-    ]
-    lines += [
-        "| " + " | ".join(cell(v) for v in row) + " |"
-        for row in df.itertuples(index=False)
-    ]
-    return "\n".join(lines)
-
-
 def markdown(res: dict[str, pd.DataFrame]) -> str:
     out = ["# Blinded review: texture vs shape disagreements", ""]
     for name in ("basis_interior", "agreement", "repeats"):
-        out += [f"## {name}", "", md_table(res[name]), ""]
+        out += [f"## {name}", "", markdown_table(res[name], ".3f"), ""]
     rep = res["repeats"]
     if len(rep):
         out.append(
@@ -206,7 +193,7 @@ def markdown(res: dict[str, pd.DataFrame]) -> str:
         "",
         "## All items",
         "",
-        md_table(res["items"].drop(columns=["slide_id", "x", "y"])),
+        markdown_table(res["items"].drop(columns=["slide_id", "x", "y"]), ".3f"),
         "",
     ]
     return "\n".join(out)

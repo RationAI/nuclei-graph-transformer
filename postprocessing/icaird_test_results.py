@@ -12,7 +12,6 @@ of the PANDA Radboud model. Outputs go to `out_dir` and a new MLflow run, withou
     python -m postprocessing.icaird_test_results
 """
 
-import hashlib
 import json
 import os
 import re
@@ -41,13 +40,13 @@ from postprocessing.bootstrap_sources import (
     stratified_resamples,
     to_logits,
 )
+from postprocessing.common import REPO, sha256
 from postprocessing.nucleus_results_mmci import CREDENTIAL_URL, exact_metrics
 from postprocessing.patient_error_analysis_mmci import calibrated_ap
 from postprocessing.patient_score_quantiles_mmci import youden_threshold
 from postprocessing.tile.bootstrap_pixel_vs_nuclei import git_info
 
 
-REPO = Path(__file__).parents[1]
 CODE = (
     "postprocessing/icaird_test_results.py",
     "configs/postprocessing/icaird_test_results.yaml",
@@ -403,14 +402,6 @@ def settings(client: MlflowClient, runs: pd.DataFrame, radboud_run: str, tmp: Pa
 # --------------------------------------------------------------------------
 # Main computation
 # --------------------------------------------------------------------------
-
-
-def sha256(path: Path) -> str:
-    h = hashlib.sha256()
-    with open(path, "rb") as f:
-        for chunk in iter(lambda: f.read(1 << 24), b""):
-            h.update(chunk)
-    return h.hexdigest()
 
 
 def load_predictions(config: DictConfig, slide_ids: list[str]) -> dict[str, list[pd.DataFrame]]:

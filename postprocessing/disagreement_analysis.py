@@ -21,7 +21,6 @@ Writes contrasts, hypotheses, profiles of the sets and `contrasts.md` to `out_di
 import json
 import multiprocessing as mp
 import os
-import subprocess
 from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from concurrent.futures.process import BrokenProcessPool
@@ -45,8 +44,10 @@ from postprocessing.bootstrap_sources import (
     load_run,
     nucleus_keys,
 )
+from postprocessing.common import REPO, code_commit
 from postprocessing.context_concepts import xai_order
-from postprocessing.results_context import REPO, epithelium_classes
+from postprocessing.disagreement_groups import configurations, test_slides
+from postprocessing.results_context import epithelium_classes
 
 
 CLASSES = (("carcinoma", 1), ("benign", 0))
@@ -63,16 +64,6 @@ SOURCES = (
     "configs/postprocessing/results_context.yaml",
     "configs/postprocessing/results_sources.yaml",
 )
-
-
-def code_commit() -> str:
-    def git(*args: str) -> str:
-        return subprocess.run(
-            ["git", *args], cwd=REPO, capture_output=True, text=True, check=True
-        ).stdout.strip()
-
-    dirty = git("status", "--porcelain", "--untracked-files=no", "--", *SOURCES)
-    return f"{git('rev-parse', 'HEAD')}{' (dirty)' if dirty else ''}"
 
 
 THREAD_VARS = ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS", "NUMEXPR_NUM_THREADS")
@@ -116,35 +107,6 @@ def run_jobs(func: Callable, jobs: list[dict], workers: int, desc: str, rounds: 
 # --------------------------------------------------------------------------
 # Inputs
 # --------------------------------------------------------------------------
-
-
-def configurations(config: DictConfig) -> dict[str, list[str]]:
-    """Eval runs of every configuration in a pair; Q4 runs checked against tab:res-sources."""
-    reference = OmegaConf.load(REPO / config.sources_config).configurations
-    runs = {}
-    for name, c in config.q4_configurations.items():
-        assert list(c.eval_runs) == list(reference[name].eval_runs), f"{name}: runs differ"
-        runs[name] = list(c.eval_runs)
-    for name in ("self", "knn", "dense"):
-        runs[name] = list(config.configurations[name].eval_runs)
-    for pair in config.pairs:
-        assert pair.x in runs and pair.y in runs, pair.name
-    assert all(len(r) == 3 for r in runs.values()), "three seeds each"
-    return runs
-
-
-def test_slides(config: DictConfig) -> pd.DataFrame:
-    """Test slides sorted by id (the predictions' slide index), from the XAI slide table.
-
-    The slide list must equal that of the saved resamples (which fixes the order); the
-    carcinoma flags and nucleus counts are checked against the predictions and the grouping.
-    """
-    slides = pd.read_parquet(config.epithelium.slides)
-    slides = slides[slides["split"] == "test"][["slide_id", "is_carcinoma"]]
-    slides = slides.sort_values("slide_id", ignore_index=True)
-    saved = np.load(config.resamples)
-    assert saved["slide_ids"].tolist() == slides["slide_id"].tolist(), "slides differ"
-    return slides
 
 
 def fetch_references(config: DictConfig) -> None:
@@ -1203,7 +1165,7 @@ OUTPUTS = ("contrast_sets.csv", "contrasts.csv", "hypotheses.csv", "contrasts.md
 def logged(config: DictConfig, logger: MLFlowLogger) -> None:
     tag_parent_run(logger.run_id, config.parent_run_id)
     client = logger.experiment
-    client.set_tag(logger.run_id, "code_commit", code_commit())
+    client.set_tag(logger.run_id, "code_commit", code_commit(*SOURCES))
     for key, value in config.links.items():
         client.set_tag(logger.run_id, key, value)
     out, _ = compute(config)

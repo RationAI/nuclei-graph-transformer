@@ -39,12 +39,12 @@ from tqdm import tqdm
 
 import postprocessing.disagreement_groups as dg
 from nuclei_graph.meta_archs import nuclei as losses
+from postprocessing.common import REPO, markdown_table
 from postprocessing.disagreement_analysis import configurations
 from postprocessing.foci_radboud import HEX32, weighted_median
 from postprocessing.tile.bootstrap_pixel_vs_nuclei import git_info
 
 
-REPO = Path(__file__).parents[1]
 CODE = (
     "postprocessing/homophily_groups.py",
     "postprocessing/foci_export.py",
@@ -669,21 +669,6 @@ def fmt(v: float, lo: float, hi: float, d: int = 1, sign: bool = True) -> str:
     return f"{v:{s}.{d}f} [{lo:{s}.{d}f}, {hi:{s}.{d}f}]"
 
 
-def md(df: pd.DataFrame) -> str:
-    head = "| " + " | ".join(map(str, df.columns)) + " |"
-    sep = "|" + "---|" * len(df.columns)
-    return "\n".join(
-        [
-            head,
-            sep,
-            *(
-                "| " + " | ".join(map(str, r)) + " |"
-                for r in df.itertuples(index=False)
-            ),
-        ]
-    )
-
-
 def report(
     config: DictConfig,
     deltas: pd.DataFrame,
@@ -717,7 +702,7 @@ def report(
                 fmt(r.delta_pp, r.ci_lo, r.ci_hi)
                 for r in dp.loc[out.index].itertuples()
             ]
-        return md(out.reset_index())
+        return markdown_table(out.reset_index())
 
     pairs = [p.name for p in config.pairs]
     sections = [
@@ -763,13 +748,13 @@ def report(
         )
     )
     diff.columns = [f"Δ {c} − self" for c in diff.columns]
-    lines.append(md(pd.concat([tab.round(2), diff], axis=1).reset_index()))
+    lines.append(markdown_table(pd.concat([tab.round(2), diff], axis=1).reset_index()))
     lines += [
         "",
         "## A4. Within-slide Spearman(h, logit), carcinoma nuclei, slides with ≥ 50",
         "",
     ]
-    lines.append(md(rho.round(3)))
+    lines.append(markdown_table(rho.round(3)))
     lines += ["", "## A7. Two-hop homophily h^(2) (compact)", ""]
     rows = []
     for section in (
@@ -796,7 +781,7 @@ def report(
                     k.diff_vs_self, k.diff_ci_lo, k.diff_ci_hi, 2
                 )
             rows.append(r)
-    lines.append(md(pd.DataFrame(rows)))
+    lines.append(markdown_table(pd.DataFrame(rows)))
     lines += [
         "",
         "## B. Homophily of the training nuclei, weighted by each arm's loss",
@@ -828,10 +813,10 @@ def report(
     carc["source"] = [
         rec.loc[n, "source"] if n in rec.index else "" for n in carc.index
     ]
-    lines.append(md(carc.reset_index()))
+    lines.append(markdown_table(carc.reset_index()))
     ben = b_dist[b_dist["class"] == "benign"].set_index("distribution")
     ben = ben[[c for c in share_cols if "test small foci" not in c]].round(3)
-    lines += ["", "### Benign nuclei (control only)", "", md(ben.reset_index())]
+    lines += ["", "### Benign nuclei (control only)", "", markdown_table(ben.reset_index())]
     return "\n".join(lines) + "\n"
 
 

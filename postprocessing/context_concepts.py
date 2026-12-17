@@ -13,7 +13,6 @@ Writes `groups.csv`, `replicates.npz` and `checks.json` to `out_dir`, without sl
 """
 
 import json
-import subprocess
 from pathlib import Path
 
 import hydra
@@ -34,7 +33,8 @@ from postprocessing.bootstrap_sources import (
     load_run,
     nucleus_keys,
 )
-from postprocessing.results_context import REPO, load_slides
+from postprocessing.common import REPO, code_commit
+from postprocessing.results_context import load_slides
 from xai.concept_morphometry import concept_letters
 
 
@@ -47,16 +47,6 @@ SOURCES = (
     "configs/postprocessing/context_concepts.yaml",
     "configs/postprocessing/results_context.yaml",
 )
-
-
-def code_commit() -> str:
-    def git(*args: str) -> str:
-        return subprocess.run(
-            ["git", *args], cwd=REPO, capture_output=True, text=True, check=True
-        ).stdout.strip()
-
-    dirty = git("status", "--porcelain", "--untracked-files=no", "--", *SOURCES)
-    return f"{git('rev-parse', 'HEAD')}{' (dirty)' if dirty else ''}"
 
 
 # --------------------------------------------------------------------------
@@ -296,7 +286,7 @@ def compute(config: DictConfig) -> tuple[Path, dict]:
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
     tag_parent_run(logger.run_id, config.parent_run_id)
     client = logger.experiment
-    client.set_tag(logger.run_id, "code_commit", code_commit())
+    client.set_tag(logger.run_id, "code_commit", code_commit(*SOURCES))
     for key, value in config.links.items():
         client.set_tag(logger.run_id, key, value)
     out, _ = compute(config)

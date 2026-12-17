@@ -23,6 +23,7 @@ from rationai.mlkit import with_cli_args
 from sklearn.metrics import average_precision_score, roc_auc_score
 
 from postprocessing.case_balanced import metrics_from_steps
+from postprocessing.common import markdown_table
 from postprocessing.nucleus_results_mmci import CREDENTIAL_URL
 from postprocessing.tile.bootstrap_pixel_vs_nuclei import (
     bootstrap_p,
@@ -305,13 +306,6 @@ def _p(p: float, n: int) -> str:
     return f"< {1 / n:.4f}" if p == 0 else f"{p:.3f}"
 
 
-def _md(df: pd.DataFrame) -> str:
-    head = "| " + " | ".join(df.columns) + " |"
-    sep = "| " + " | ".join("---" for _ in df.columns) + " |"
-    body = ["| " + " | ".join(map(str, r)) + " |" for r in df.itertuples(index=False)]
-    return "\n".join([head, sep, *body])
-
-
 TABLE_COLS = [
     ("pooled", "AUPRC", "pooled AUPRC"),
     ("pooled", "AUPRC_cal", "pooled cal. AUPRC"),
@@ -374,11 +368,11 @@ def write_report(out, config, models, comps, pat, checks) -> None:
         "",
         "## Models",
         "",
-        _md(pd.DataFrame(t1)),
+        markdown_table(pd.DataFrame(t1)),
         "",
         "Per seed (seeds 1, 2, 3):",
         "",
-        _md(pd.DataFrame(t1b)),
+        markdown_table(pd.DataFrame(t1b)),
         "",
         "## Paired differences (A − B)",
         "",
@@ -386,13 +380,13 @@ def write_report(out, config, models, comps, pat, checks) -> None:
         "vs VGG-16 and Virchow2, nuclei model vs position only), separately for every metric and "
         f"weighting. p = 0 in the replicates is shown as < 1/B = {1 / n:.4f}.",
         "",
-        _md(pd.DataFrame(t2)),
+        markdown_table(pd.DataFrame(t2)),
         "",
         "## Patients (thesis labels)",
         "",
         "AUROC columns: the patient's carcinoma tiles against all benign tiles (seed mean).",
         "",
-        _md(pt),
+        markdown_table(pt),
         "",
         "## Checks",
         "",

@@ -10,7 +10,6 @@ them, as well as the labels, per-run cache and metric helpers of this module. Ou
 """
 
 import json
-import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -33,6 +32,13 @@ from sklearn.metrics import average_precision_score, roc_auc_score
 from tqdm import tqdm
 
 from nuclei_graph.data.supervision import SPARSE_ONLY_MARKER
+from postprocessing.common import code_commit
+
+
+SOURCES = (
+    "postprocessing/bootstrap_sources.py",
+    "configs/postprocessing/bootstrap_sources.yaml",
+)
 
 
 METRICS = ("AUPRC", "AUROC")
@@ -745,39 +751,12 @@ def compute(config: DictConfig, client: MlflowClient) -> tuple[Path, dict]:
     return out, checks
 
 
-def code_commit() -> str:
-    repo = Path(__file__).parents[1]
-    commit = subprocess.run(
-        ["git", "rev-parse", "HEAD"],
-        cwd=repo,
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.strip()
-    dirty = subprocess.run(
-        [
-            "git",
-            "status",
-            "--porcelain",
-            "--untracked-files=no",
-            "--",
-            "postprocessing/bootstrap_sources.py",
-            "configs/postprocessing/bootstrap_sources.yaml",
-        ],
-        cwd=repo,
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.strip()
-    return f"{commit}{' (dirty)' if dirty else ''}"
-
-
 @with_cli_args(["+postprocessing=bootstrap_sources"])
 @hydra.main(config_path="../configs", config_name="postprocessing", version_base=None)
 @autolog
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
     client = logger.experiment
-    client.set_tag(logger.run_id, "code_commit", code_commit())
+    client.set_tag(logger.run_id, "code_commit", code_commit(*SOURCES))
     for name in config.configurations:
         client.set_tag(
             logger.run_id,

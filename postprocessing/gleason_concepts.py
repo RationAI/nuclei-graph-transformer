@@ -12,7 +12,6 @@ Intervals use the shared slide resamples. Outputs go to `out_dir`, without slide
 
 import json
 import multiprocessing as mp
-import subprocess
 from pathlib import Path
 
 import hydra
@@ -31,6 +30,7 @@ from tqdm import tqdm
 from nuclei_graph.mlflow_utils import tag_parent_run
 from nuclei_graph.xai.sae import encode, load_autoencoder
 from postprocessing.bootstrap_sources import bootstrap_p, hist_metrics
+from postprocessing.common import REPO, code_commit
 from postprocessing.focus_geometry_radboud import (
     nucleus_keys,
     read_mask,
@@ -40,7 +40,6 @@ from postprocessing.results_context import epithelium_classes
 from xai.concept_morphometry import concept_letters
 
 
-REPO = Path(__file__).parents[1]
 SOURCES = (
     "postprocessing/gleason_concepts.py",
     "postprocessing/focus_geometry_radboud.py",
@@ -55,16 +54,6 @@ H_TAG = {
 }  # context_probes_extract outputs
 GROUPS = ("G3", "G4", "G5", "G4+5", "benign epithelium")
 BENIGN = 2
-
-
-def code_commit() -> str:
-    def git(*args: str) -> str:
-        return subprocess.run(
-            ["git", *args], cwd=REPO, capture_output=True, text=True, check=True
-        ).stdout.strip()
-
-    dirty = git("status", "--porcelain", "--untracked-files=no", "--", *SOURCES)
-    return f"{git('rev-parse', 'HEAD')}{' (dirty)' if dirty else ''}"
 
 
 # --------------------------------------------------------------------------
@@ -844,7 +833,7 @@ OUTPUTS = (
 def logged(config: DictConfig, logger: MLFlowLogger) -> None:
     tag_parent_run(logger.run_id, config.parent_run_id)
     client = logger.experiment
-    client.set_tag(logger.run_id, "code_commit", code_commit())
+    client.set_tag(logger.run_id, "code_commit", code_commit(*SOURCES))
     for key, value in config.links.items():
         client.set_tag(logger.run_id, key, value)
     out, _ = compute(config)

@@ -38,10 +38,18 @@ from postprocessing.bootstrap_sources import (
     slide_histograms,
     to_logits,
 )
+from postprocessing.common import REPO, code_commit
 from postprocessing.results_sources import COMMIT_TAGS, plain, pr_curve
 
 
-REPO = Path(__file__).parents[1]
+SOURCES = (
+    "postprocessing/results_context.py",
+    "postprocessing/results_sources.py",
+    "postprocessing/bootstrap_sources.py",
+    "configs/postprocessing/results_context.yaml",
+)
+
+
 SUBSETS = ("all", "epithelium")
 PRIMARY_METRIC = "AUPRC"
 TABLE_ROWS = (("self", None), ("knn", "knn_vs_self"), ("dense", "dense_vs_knn"))
@@ -553,40 +561,12 @@ def compute(config: DictConfig, client: MlflowClient | None) -> tuple[Path, dict
     return out, checks
 
 
-def code_commit() -> str:
-    commit = subprocess.run(
-        ["git", "rev-parse", "HEAD"],
-        cwd=REPO,
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.strip()
-    dirty = subprocess.run(
-        [
-            "git",
-            "status",
-            "--porcelain",
-            "--untracked-files=no",
-            "--",
-            "postprocessing/results_context.py",
-            "postprocessing/results_sources.py",
-            "postprocessing/bootstrap_sources.py",
-            "configs/postprocessing/results_context.yaml",
-        ],
-        cwd=REPO,
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.strip()
-    return f"{commit}{' (dirty)' if dirty else ''}"
-
-
 @with_cli_args(["+postprocessing=results_context"])
 @hydra.main(config_path="../configs", config_name="postprocessing", version_base=None)
 @autolog
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
     client = logger.experiment
-    client.set_tag(logger.run_id, "code_commit", code_commit())
+    client.set_tag(logger.run_id, "code_commit", code_commit(*SOURCES))
     client.set_tag(logger.run_id, "reference_run", config.reference_run)
     for name, c in config.configurations.items():
         client.set_tag(logger.run_id, f"eval_runs.{name}", ",".join(c.eval_runs))

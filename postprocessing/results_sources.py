@@ -11,7 +11,6 @@ curves and `tab_res_sources.tex`. Outputs go to `out_dir` and one MLflow run.
 
 import json
 import re
-import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -45,6 +44,14 @@ from postprocessing.bootstrap_sources import (
     replicate_metrics,
     slide_histograms,
     to_logits,
+)
+from postprocessing.common import code_commit
+
+
+SOURCES = (
+    "postprocessing/results_sources.py",
+    "postprocessing/bootstrap_sources.py",
+    "configs/postprocessing/results_sources.yaml",
 )
 
 
@@ -709,40 +716,12 @@ def compute(config: DictConfig, client: MlflowClient) -> tuple[Path, dict]:
     return out, checks
 
 
-def code_commit() -> str:
-    repo = Path(__file__).parents[1]
-    commit = subprocess.run(
-        ["git", "rev-parse", "HEAD"],
-        cwd=repo,
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.strip()
-    dirty = subprocess.run(
-        [
-            "git",
-            "status",
-            "--porcelain",
-            "--untracked-files=no",
-            "--",
-            "postprocessing/results_sources.py",
-            "postprocessing/bootstrap_sources.py",
-            "configs/postprocessing/results_sources.yaml",
-        ],
-        cwd=repo,
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.strip()
-    return f"{commit}{' (dirty)' if dirty else ''}"
-
-
 @with_cli_args(["+postprocessing=results_sources"])
 @hydra.main(config_path="../configs", config_name="postprocessing", version_base=None)
 @autolog
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
     client = logger.experiment
-    client.set_tag(logger.run_id, "code_commit", code_commit())
+    client.set_tag(logger.run_id, "code_commit", code_commit(*SOURCES))
     for name in config.configurations:
         client.set_tag(
             logger.run_id,

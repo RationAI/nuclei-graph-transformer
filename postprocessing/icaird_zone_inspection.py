@@ -15,7 +15,6 @@ Slides are named by subcategory and index; the mapping stays in `private/`.
 
 import hashlib
 import json
-import subprocess
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from pathlib import Path
 
@@ -36,10 +35,10 @@ from tqdm import tqdm
 
 from nuclei_graph.mlflow_utils import tag_parent_run
 from postprocessing.bootstrap_sources import nucleus_keys
+from postprocessing.common import REPO, code_commit, markdown_table, sha256
 from preprocessing.reannotation_labels_icaird_cervix import load_regions
 
 
-REPO = Path(__file__).resolve().parents[1]
 SOURCES = (
     "postprocessing/icaird_zone_inspection.py",
     "configs/postprocessing/icaird_zone_inspection.yaml",
@@ -60,16 +59,6 @@ ZONES = {
     4: "N: negative slides",
 }
 EXCLUDED = 0  # zone-3 candidate outside the tissue mask
-
-
-def code_commit() -> str:
-    return subprocess.run(
-        ["git", "rev-parse", "HEAD"], capture_output=True, text=True, check=True, cwd=REPO
-    ).stdout.strip()
-
-
-def sha256(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 # --------------------------------------------------------------------------
@@ -609,12 +598,6 @@ def f3(v: float) -> str:
     return "–" if not np.isfinite(v) else f"{v:.3f}"
 
 
-def md_table(df: pd.DataFrame) -> str:
-    head = "| " + " | ".join(df.columns) + " |"
-    sep = "|" + "|".join("---" for _ in df.columns) + "|"
-    return "\n".join([head, sep, *("| " + " | ".join(str(v) for v in r) + " |" for r in df.itertuples(index=False))])
-
-
 def markdown(config, dist, shares, summary, per, curve, chosen, counts) -> str:
     t = counts["threshold"]
     zn = counts["zone_nuclei"]
@@ -630,7 +613,7 @@ def markdown(config, dist, shares, summary, per, curve, chosen, counts) -> str:
         "",
         "## Nucleus counts per zone",
         "",
-        md_table(pd.DataFrame({"zone": list(zn), "nuclei": [f"{v:,}" for v in zn.values()]})),
+        markdown_table(pd.DataFrame({"zone": list(zn), "nuclei": [f"{v:,}" for v in zn.values()]})),
         "",
         f"Zone-1 nuclei outside the coarse annotation: {counts['zone1_outside_coarse']:,}. "
         f"Zone-3 candidates outside the tissue mask (not used): {counts['zone3_candidates_outside_tissue']:,}.",
@@ -643,12 +626,12 @@ def markdown(config, dist, shares, summary, per, curve, chosen, counts) -> str:
     for c in ("p05", "q25", "median", "q75", "p95"):
         d[c] = d[c].map(f3)
     d = d.rename(columns={"p05": "5 %", "q25": "25 %", "q75": "75 %", "p95": "95 %"})
-    lines += [md_table(d), ""]
+    lines += [markdown_table(d), ""]
     lines += [f"## 2. Share of nuclei called carcinoma at t = {t:.3f} (95 % slide-bootstrap CI)", ""]
     s = shares.copy()
     s["share (%)"] = [f"{pct(a)} [{pct(b)}, {pct(c)}]" for a, b, c in zip(s["share"], s["ci_lo"], s["ci_hi"], strict=True)]
     s["nuclei"] = s["nuclei"].map(lambda v: f"{v:,}")
-    lines += [md_table(s[["group", "zone", "slides", "nuclei", "share (%)"]]), ""]
+    lines += [markdown_table(s[["group", "zone", "slides", "nuclei", "share (%)"]]), ""]
     lines += ["Per-slide share called carcinoma, negative and low-grade slides (pooled share with CI; "
               "per-slide quantiles):", ""]
     m = summary.copy()
@@ -659,7 +642,7 @@ def markdown(config, dist, shares, summary, per, curve, chosen, counts) -> str:
     m = m.rename(columns={"median_slide": "median (%)", "q25_slide": "25 %", "q75_slide": "75 %",
                           "p90_slide": "90 %", "max_slide": "max (%)", "slides_gt_5pct": "slides > 5 %",
                           "slides_gt_20pct": "slides > 20 %"})
-    lines += [md_table(m[["group", "slides", "nuclei", "pooled (%)", "median (%)", "25 %", "75 %", "90 %",
+    lines += [markdown_table(m[["group", "slides", "nuclei", "pooled (%)", "median (%)", "25 %", "75 %", "90 %",
                           "max (%)", "slides > 5 %", "slides > 20 %"]]), ""]
     if counts["lowgrade"]["status"] != "done":
         lines += [f"Low-grade test slides: {counts['lowgrade']['status']}.", ""]
@@ -675,15 +658,15 @@ def markdown(config, dist, shares, summary, per, curve, chosen, counts) -> str:
     piv = c.pivot(index="bin (µm)", columns="dataset", values="median [CI]")
     piv = piv.loc[sorted(piv.index, key=lambda x: float(x[1:].split(",")[0]))].reset_index()
     lines += ["Selected bins (every 100 µm, and every bin within ±100 µm; full table distance_curve.csv):", "",
-              md_table(piv.fillna("–")), ""]
+              markdown_table(piv.fillna("–")), ""]
     lines += ["## Per positive slide", "",
               "Share called carcinoma (%) and nuclei per zone; slides by subcategory and index.", ""]
     p_ = per.copy()
     for z in (1, 2, 3):
         p_[f"zone {z} (%)"] = p_[f"share_z{z}"].map(pct)
         p_[f"n{z}"] = p_[f"nuclei_z{z}"].map(lambda v: f"{v:,}")
-    lines += [md_table(p_[["name", "zone 1 (%)", "n1", "zone 2 (%)", "n2", "zone 3 (%)", "n3"]]), ""]
-    lines += ["## Heatmap slides", "", md_table(chosen.assign(
+    lines += [markdown_table(p_[["name", "zone 1 (%)", "n1", "zone 2 (%)", "n2", "zone 3 (%)", "n3"]]), ""]
+    lines += ["## Heatmap slides", "", markdown_table(chosen.assign(
         **{f"share_z{z}": chosen[f"share_z{z}"].map(pct) for z in (1, 2, 3)})[
         ["name", "kind", "share_z1", "share_z2", "share_z3"]]), ""]
     return "\n".join(lines)
@@ -937,7 +920,7 @@ def followup_markdown(vt: dict, t: float, both: pd.DataFrame, per: pd.DataFrame,
     s["nuclei"] = s["nuclei"].map(lambda v: f"{v:,}")
     s[f"t = {t:.3f}"] = [ci_cell(a, b, c) for a, b, c in zip(s["share_t"], s["ci_lo_t"], s["ci_hi_t"], strict=True)]
     s[f"t2 = {t2:.3f}"] = [ci_cell(a, b, c) for a, b, c in zip(s["share_t2"], s["ci_lo_t2"], s["ci_hi_t2"], strict=True)]
-    lines += [md_table(s[["group", "zone", "slides", "nuclei", f"t = {t:.3f}", f"t2 = {t2:.3f}"]]), "",
+    lines += [markdown_table(s[["group", "zone", "slides", "nuclei", f"t = {t:.3f}", f"t2 = {t2:.3f}"]]), "",
               "Same resamples as the main tables (b973c17b, B = 2,000, stratified positive / negative).", ""]
 
     lines += [
@@ -972,7 +955,7 @@ def followup_markdown(vt: dict, t: float, both: pd.DataFrame, per: pd.DataFrame,
                     ci_cell(x["rho"], x["ci_lo"], x["ci_hi"], rho_fmt) + f" ({x['valid_resamples']})"
                 )
             rows.append(row)
-        lines += [f"### ρ with the extent = {elabel} (valid resamples in brackets)", "", md_table(pd.DataFrame(rows)), ""]
+        lines += [f"### ρ with the extent = {elabel} (valid resamples in brackets)", "", markdown_table(pd.DataFrame(rows)), ""]
 
     p_ = per.copy()
     p_["coarse_nuclei"] = p_["coarse_nuclei"].map(lambda v: f"{v:,}")
@@ -988,7 +971,7 @@ def followup_markdown(vt: dict, t: float, both: pd.DataFrame, per: pd.DataFrame,
               "box_stats.csv: predicted probability of the lesional nuclei (zone 1) per subcategory and per "
               "extent bin, and of the nuclei of the negative slides; quartiles and 5th–95th percentile, every "
               "slide weighted equally.", "",
-              md_table(p_.drop(columns=["subcategory", "nuclei"])), ""]
+              markdown_table(p_.drop(columns=["subcategory", "nuclei"])), ""]
     return "\n".join(lines)
 
 

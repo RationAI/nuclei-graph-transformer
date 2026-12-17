@@ -9,11 +9,9 @@ Writes `nucleus_results.csv`, `runs.csv`, `checks.json`, `report.md` and `replic
 `out_dir`, all logged to one MLflow run.
 """
 
-import hashlib
 import json
 import re
 import shutil
-import subprocess
 from pathlib import Path
 
 import hydra
@@ -42,6 +40,7 @@ from postprocessing.bootstrap_sources import (
     slide_histograms,
     to_logits,
 )
+from postprocessing.common import code_commit, sha256
 
 
 METRICS = ("AUPRC", "AUROC")
@@ -168,10 +167,6 @@ def exact_metrics(y: NDArray, p: NDArray) -> dict[str, float]:
         "AUPRC": float(binary_average_precision(preds, target, thresholds=None)),
         "AUROC": float(binary_auroc(preds, target, thresholds=None)),
     }
-
-
-def sha256(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def compute(config: DictConfig, client: MlflowClient) -> tuple[Path, dict]:
@@ -396,19 +391,12 @@ def preflight(out: Path, slide_ids: list[str]) -> None:
         assert not any(i in text for i in ids), f"slide id in {path.name}"
 
 
-def code_commit() -> str:
-    repo = Path(__file__).parents[1]
-    git = lambda *a: subprocess.run(["git", *a], cwd=repo, capture_output=True, text=True, check=True).stdout.strip()
-    dirty = git("status", "--porcelain", "--untracked-files=all", "--", *CODE)
-    return f"{git('rev-parse', 'HEAD')}{' (dirty)' if dirty else ''}"
-
-
 @with_cli_args(["+postprocessing=nucleus_results"])
 @hydra.main(config_path="../configs", config_name="postprocessing", version_base=None)
 @autolog
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
     client = logger.experiment
-    client.set_tag(logger.run_id, "code_commit", code_commit())
+    client.set_tag(logger.run_id, "code_commit", code_commit(*CODE, untracked=True))
     out, checks = compute(config, client)
 
     runs = pd.read_csv(out / "runs.csv")

@@ -19,7 +19,6 @@ Writes the scores, contrasts, `tab_source_probes.tex` and `report.md` to `out_di
 """
 
 import json
-import subprocess
 import tempfile
 from pathlib import Path
 
@@ -37,6 +36,7 @@ from sklearn.metrics import roc_auc_score
 from nuclei_graph.mlflow_utils import tag_parent_run
 from nuclei_graph.xai.sae import encode, load_autoencoder
 from postprocessing.bootstrap_sources import bootstrap_p
+from postprocessing.common import REPO, code_commit
 from postprocessing.context_probes import ols_fit, r2
 from postprocessing.gleason_concepts import (
     H_TAG,
@@ -50,7 +50,6 @@ from postprocessing.gleason_concepts import (
 from xai.epithelium_separation import split_classes
 
 
-REPO = Path(__file__).parents[1]
 SOURCES = (
     "postprocessing/source_probes.py",
     "postprocessing/context_probes.py",
@@ -65,16 +64,6 @@ REFERENCE = "shape_analysed"
 REEXTRACTED = "shape_analysed_reextracted"
 GROUPS = ("position", "shape", "texture", REFERENCE, REEXTRACTED)
 SHAPE_SEEDS = ("non_analysed", "all")
-
-
-def code_commit() -> str:
-    def git(*args: str) -> str:
-        return subprocess.run(
-            ["git", *args], cwd=REPO, capture_output=True, text=True, check=True
-        ).stdout.strip()
-
-    dirty = git("status", "--porcelain", "--untracked-files=no", "--", *SOURCES)
-    return f"{git('rev-parse', 'HEAD')}{' (dirty)' if dirty else ''}"
 
 
 # --------------------------------------------------------------------------
@@ -834,7 +823,7 @@ def logged(config: DictConfig, logger: MLFlowLogger) -> None:
     client = logger.experiment
     parent = client.get_run(config.analysed.eval_run).data.tags["mlflow.parentRunId"]
     assert parent == config.analysed.model_run, parent
-    commit = code_commit()
+    commit = code_commit(*SOURCES)
     client.set_tag(logger.run_id, "code_commit", commit)
     client.log_param(logger.run_id, "code_commit", commit)
     for key, value in config.links.items():

@@ -10,7 +10,6 @@ Writes the comparisons and `tab_res_sources_epithelium.tex` to `out_dir`, withou
 """
 
 import json
-import subprocess
 from pathlib import Path
 
 import hydra
@@ -36,8 +35,8 @@ from postprocessing.bootstrap_sources import (
     slide_histograms,
     to_logits,
 )
+from postprocessing.common import REPO, code_commit
 from postprocessing.results_context import (
-    REPO,
     block_mask_rows,
     epithelium_classes,
     load_slides,
@@ -595,31 +594,13 @@ def compute(config: DictConfig, client: MlflowClient | None) -> tuple[Path, dict
     return out, checks
 
 
-def code_commit() -> str:
-    commit = subprocess.run(
-        ["git", "rev-parse", "HEAD"],
-        cwd=REPO,
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.strip()
-    dirty = subprocess.run(
-        ["git", "status", "--porcelain", "--untracked-files=no", "--", *SOURCES],
-        cwd=REPO,
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.strip()
-    return f"{commit}{' (dirty)' if dirty else ''}"
-
-
 @with_cli_args(["+postprocessing=results_sources_epithelium"])
 @hydra.main(config_path="../configs", config_name="postprocessing", version_base=None)
 @autolog
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
     tag_parent_run(logger.run_id, config.parent_run_id)
     client = logger.experiment
-    client.set_tag(logger.run_id, "code_commit", code_commit())
+    client.set_tag(logger.run_id, "code_commit", code_commit(*SOURCES))
     client.set_tag(logger.run_id, "reference_run", config.reference_run)
     client.set_tag(logger.run_id, "context_run", config.context_run)
     for name, c in config.configurations.items():

@@ -32,6 +32,7 @@ from tqdm import tqdm
 
 from nuclei_graph.data.datamodules.base import split_train_val
 from postprocessing.bootstrap_sources import label_predictions, load_labels, load_run
+from postprocessing.nucleus_results import run_config
 from postprocessing.nucleus_results_mmci import CREDENTIAL_URL, exact_metrics
 from postprocessing.patient_error_analysis_mmci import (
     calibrated_ap,
@@ -95,14 +96,6 @@ def reference(config: DictConfig, client: MlflowClient, tmp: Path) -> dict:
         "commit": commits[0],
         "checkpoint_epochs": [int(v) for v in runs["checkpoint_epoch"]],
     }
-
-
-def run_config(client: MlflowClient, run_id: str, tmp: Path) -> dict:
-    (tmp / run_id).mkdir(parents=True, exist_ok=True)
-    path = client.download_artifacts(
-        run_id, "configs/config-resolved.yaml", str(tmp / run_id)
-    )
-    return yaml.safe_load(Path(path).read_text())
 
 
 def labelled_frames(

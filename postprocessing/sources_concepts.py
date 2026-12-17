@@ -12,7 +12,6 @@ Writes `groups.csv`, `replicates.npz`, `checks.json` and the group of every nucl
 """
 
 import json
-import subprocess
 from pathlib import Path
 
 import hydra
@@ -23,8 +22,8 @@ from rationai.mlkit import autolog, with_cli_args
 from rationai.mlkit.lightning.loggers import MLFlowLogger
 
 from nuclei_graph.mlflow_utils import tag_parent_run
+from postprocessing.common import REPO, code_commit
 from postprocessing.context_concepts import group_table, load_grouped
-from postprocessing.results_context import REPO
 
 
 SOURCES = (
@@ -36,16 +35,6 @@ SOURCES = (
     "configs/postprocessing/results_context.yaml",
     "configs/postprocessing/results_sources.yaml",
 )
-
-
-def code_commit() -> str:
-    def git(*args: str) -> str:
-        return subprocess.run(
-            ["git", *args], cwd=REPO, capture_output=True, text=True, check=True
-        ).stdout.strip()
-
-    dirty = git("status", "--porcelain", "--untracked-files=no", "--", *SOURCES)
-    return f"{git('rev-parse', 'HEAD')}{' (dirty)' if dirty else ''}"
 
 
 def check_runs(config: DictConfig) -> None:
@@ -98,7 +87,7 @@ def compute(config: DictConfig) -> tuple[Path, dict]:
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
     tag_parent_run(logger.run_id, config.parent_run_id)
     client = logger.experiment
-    client.set_tag(logger.run_id, "code_commit", code_commit())
+    client.set_tag(logger.run_id, "code_commit", code_commit(*SOURCES))
     for key, value in config.links.items():
         client.set_tag(logger.run_id, key, value)
     out, _ = compute(config)

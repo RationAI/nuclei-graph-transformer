@@ -13,6 +13,7 @@ from omegaconf import DictConfig
 
 import postprocessing.context_transplant as ct_mod
 import postprocessing.receptive_field_radboud as rf
+from postprocessing.common import markdown_table
 from postprocessing.foci_radboud import preflight, stored_scores, weighted_median
 from postprocessing.tile.bootstrap_pixel_vs_nuclei import git_info
 
@@ -50,13 +51,6 @@ def pct(v: float, lo: float | None = None, hi: float | None = None) -> str:
     if lo is None:
         return f"{100 * v:.1f}"
     return f"{100 * v:.1f} [{100 * lo:.1f}, {100 * hi:.1f}]"
-
-
-def md_table(df: pd.DataFrame) -> str:
-    head = "| " + " | ".join(str(c) for c in df.columns) + " |"
-    sep = "|" + "---|" * len(df.columns)
-    body = ["| " + " | ".join(str(v) for v in r) + " |" for r in df.itertuples(index=False)]
-    return "\n".join([head, sep, *body])
 
 
 # --------------------------------------------------------------------------
@@ -838,7 +832,7 @@ def score_md(scores: pd.DataFrame, model: str) -> str:
             ],
         }
     )
-    return md_table(t)
+    return markdown_table(t)
 
 
 def effect_md(effects: pd.DataFrame, model: str) -> str:
@@ -852,7 +846,7 @@ def effect_md(effects: pd.DataFrame, model: str) -> str:
             "Δ recall (pp)": [fmt(100 * a, 100 * b, 100 * c, 1) for a, b, c in e[["drecall", "drecall_lo", "drecall_hi"]].to_numpy()],
         }
     )
-    return md_table(t)
+    return markdown_table(t)
 
 
 def closure_md(closure: pd.DataFrame, model: str) -> str:
@@ -868,7 +862,7 @@ def closure_md(closure: pd.DataFrame, model: str) -> str:
             "P under T2 − F under T1": [fmt(*r) for r in c[["residual_P_T2_minus_F_T1", "residual_P_T2_minus_F_T1_lo", "residual_P_T2_minus_F_T1_hi"]].to_numpy()],
         }
     )
-    return md_table(t)
+    return markdown_table(t)
 
 
 def write_report(
@@ -938,7 +932,7 @@ def write_report(
         "receptive-field run did (per seed, then the seed mean; each seed at its own threshold). "
         "Note: the printed −0.25 is the crop's median logit; the median Δ (crop − whole slide) is +0.024.",
         "",
-        md_table(rep_tab.round(4)),
+        markdown_table(rep_tab.round(4)),
         "",
         f"- Every target nucleus is inside its crop: {checks['targets_all_in_crop']}.",
         f"- Inserted nuclei (R = 450 µm) that did not end up in the crop, share by condition: "
@@ -967,14 +961,14 @@ def write_report(
         "",
         "## Delivered dose",
         "",
-        md_table(dose.round(3)),
+        markdown_table(dose.round(3)),
         "",
         "Densities: nuclei per mm² of the zone (the union of the discs of radius R around the target nuclei); "
         "the same zone area is the denominator for removed and inserted nuclei.",
         "",
         "## Spill (secondary): benign nuclei within 50 µm of the target",
         "",
-        md_table(spill.round(4)),
+        markdown_table(spill.round(4)),
         "",
         "## Secondary: k-NN without positions (H3), R = 200 and 450 µm",
         "",
@@ -1023,7 +1017,7 @@ def observe_md(obs: Path) -> list[str]:
         recall_pct=[pct(a, b, c) if not np.isnan(b) else (pct(a) if not np.isnan(a) else "–") for a, b, c in o1[["recall", "recall_lo", "recall_hi"]].to_numpy()],
     )
     cols = ["local_share_200um", "model", "slide_share", "nuclei", "foci", "slides", "median", "recall_pct"]
-    L += [md_table(t[[c for c in cols if c in t.columns]].fillna("")), ""]
+    L += [markdown_table(t[[c for c in cols if c in t.columns]].fillna("")), ""]
     L += ["### O2. Small-vs-large gap within Gleason pattern", "",
           "Per focus the median over its pattern-g nuclei, then the median over foci; gap = large − small.", ""]
     keep = o2[~o2["skipped"]]
@@ -1035,7 +1029,7 @@ def observe_md(obs: Path) -> list[str]:
         "median large": [fmt(*r) for r in keep[["median_large", "median_large_lo", "median_large_hi"]].to_numpy()],
         "gap": [fmt(*r) for r in keep[["gap_large_minus_small", "gap_lo", "gap_hi"]].to_numpy()],
     })
-    L += [md_table(t), ""]
+    L += [markdown_table(t), ""]
     sk = o2[o2["skipped"]]
     if len(sk):
         L += [f"Skipped (< 20 foci on a side): {sorted(set(sk['stratum']))}.", ""]
@@ -1049,9 +1043,9 @@ def observe_md(obs: Path) -> list[str]:
         "k-NN − self": [fmt(*r) for r in o3[["knn_minus_self", "knn_minus_self_lo", "knn_minus_self_hi"]].to_numpy()],
         "proposed − self": [fmt(*r) for r in o3[["main_minus_self", "main_minus_self_lo", "main_minus_self_hi"]].to_numpy()],
     })
-    L += [md_table(t), "",
+    L += [markdown_table(t), "",
           "### O4. Homophily run (thesis model − self-only columns)", "",
-          md_table(o4.assign(**{c: o4[c].round(2) for c in ("value_x_pct", "value_y_pct", "delta_pp", "ci_lo", "ci_hi")})), "",
+          markdown_table(o4.assign(**{c: o4[c].round(2) for c in ("value_x_pct", "value_y_pct", "delta_pp", "ci_lo", "ci_hi")})), "",
           "A4, exactly as computed (postprocessing/homophily_groups.py, within_slide): per slide with at "
           "least 50 carcinoma nuclei whose homophily is defined, the Spearman correlation between (i) h, the "
           "share of the labelled nuclei among the 24 nearest nuclei of the same slide (centroid distance, the "
@@ -1060,5 +1054,5 @@ def observe_md(obs: Path) -> list[str]:
           "clipped at ±20) of each model, over that slide's carcinoma nuclei; slides with constant h are dropped. "
           "Reported: the median over slides with a 95 % slide-resample interval, and the paired median "
           "difference to self-only. Nuclei: carcinoma only. Slides: Radboud test slides with ≥ 50 carcinoma nuclei.",
-          "", md_table(a4.round(4)), ""]
+          "", markdown_table(a4.round(4)), ""]
     return L

@@ -10,7 +10,6 @@ Outputs go to `out_dir` and one MLflow run. They are checked for slide, patient 
 before logging; the resamples contain patient ids and are only referenced.
 """
 
-import hashlib
 import json
 import re
 import shutil
@@ -24,7 +23,6 @@ import numpy as np
 import pandas as pd
 import shapely
 import torch
-import yaml
 from mlflow.artifacts import download_artifacts
 from mlflow.tracking import MlflowClient
 from numpy.typing import NDArray
@@ -34,10 +32,6 @@ from ratiopath.openslide import OpenSlide
 from ratiopath.parsers import ASAPParser
 from shapely import MultiPolygon
 from shapely.ops import unary_union
-from torchmetrics.functional.classification import (
-    binary_auroc,
-    binary_average_precision,
-)
 
 from nuclei_graph.data.datasets.tile.base import BaseTileDataset, get_slide_data
 from postprocessing.bootstrap_sources import (
@@ -51,6 +45,8 @@ from postprocessing.bootstrap_sources import (
     slide_histograms,
     to_logits,
 )
+from postprocessing.common import REPO, sha256
+from postprocessing.nucleus_results import exact_metrics, run_config
 from postprocessing.tile.bootstrap_pixel_vs_nuclei import git_info
 
 
@@ -64,7 +60,6 @@ CREDENTIAL_URL = re.compile(r"https?://[^/\s\"']*@|" + "|".join(_PREFIXES))
 CKPT = re.compile(
     r"mlflow-artifacts:/\d+/([0-9a-f]{32})/artifacts/checkpoints/epoch=(\d+)-step=\d+/"
 )
-REPO = Path(__file__).parents[1]
 CODE = (
     "postprocessing/nucleus_results_mmci.py",
     "configs/postprocessing/nucleus_results_mmci.yaml",
@@ -76,14 +71,6 @@ CODE = (
 # --------------------------------------------------------------------------
 # 0. Runs
 # --------------------------------------------------------------------------
-
-
-def run_config(client: MlflowClient, run_id: str, tmp: Path) -> dict:
-    (tmp / run_id).mkdir(parents=True, exist_ok=True)
-    path = client.download_artifacts(
-        run_id, "configs/config-resolved.yaml", str(tmp / run_id)
-    )
-    return yaml.safe_load(Path(path).read_text())
 
 
 def model_config(cfg: dict) -> dict[str, str]:
@@ -533,21 +520,6 @@ def load_ignore(slides: pd.DataFrame, ignore_dir: Path) -> pd.DataFrame:
         )
     assert frames, "no ignore files for the test slides"
     return pd.concat(frames, ignore_index=True)
-
-
-def exact_metrics(y: NDArray, p: NDArray) -> dict[str, float]:
-    preds, target = (
-        torch.from_numpy(p.astype(np.float32)),
-        torch.from_numpy(y.astype(np.int64)),
-    )
-    return {
-        "AUPRC": float(binary_average_precision(preds, target, thresholds=None)),
-        "AUROC": float(binary_auroc(preds, target, thresholds=None)),
-    }
-
-
-def sha256(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def compute(config: DictConfig, client: MlflowClient) -> tuple[Path, dict, list[str]]:

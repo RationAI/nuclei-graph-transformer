@@ -35,10 +35,10 @@ from tqdm import tqdm
 
 import postprocessing.foci_radboud as fr
 from postprocessing.bootstrap_sources import nucleus_keys
+from postprocessing.common import REPO, markdown_table
 from postprocessing.tile.bootstrap_pixel_vs_nuclei import git_info
 
 
-REPO = Path(__file__).parents[1]
 INFERENCE = "postprocessing/receptive_field_inference_at_commit.py"
 CODE = (
     "postprocessing/receptive_field_radboud.py",
@@ -819,15 +819,6 @@ def fmt(v: float, lo: float | None = None, hi: float | None = None, d: int = 3) 
     return f"{v:+.{d}f} [{lo:+.{d}f}, {hi:+.{d}f}]"
 
 
-def md_table(df: pd.DataFrame) -> str:
-    head = "| " + " | ".join(df.columns) + " |"
-    sep = "|" + "---|" * len(df.columns)
-    body = [
-        "| " + " | ".join(str(v) for v in r) + " |" for r in df.itertuples(index=False)
-    ]
-    return "\n".join([head, sep, *body])
-
-
 def report(
     config: DictConfig,
     crop: pd.DataFrame,
@@ -911,7 +902,7 @@ def report(
             "",
             f"### {group} ({int(g['regions'].iloc[0])} regions)",
             "",
-            md_table(pd.DataFrame(cols)),
+            markdown_table(pd.DataFrame(cols)),
         ]
         if group != "benign_control":
             nb = pd.DataFrame(
@@ -956,12 +947,12 @@ def report(
                 "",
                 f"Benign nuclei within {config.rf.near_benign_um} um of the focus, inside the crop:",
                 "",
-                md_table(nb),
+                markdown_table(nb),
             ]
     lines += ["", "## 2. Radius curve (stored whole-slide test predictions)", ""]
     r = radius.copy()
     lines.append(
-        md_table(
+        markdown_table(
             pd.DataFrame(
                 {
                     "subset": r["subset"],
@@ -992,7 +983,7 @@ def report(
             "",
             f"Reconstruction check: {json.dumps(check)}",
             "",
-            md_table(
+            markdown_table(
                 pd.DataFrame(
                     {
                         "group": att["group"],
@@ -1012,7 +1003,7 @@ def report(
                 )
             ),
             "",
-            md_table(
+            markdown_table(
                 pd.DataFrame(
                     {
                         "group": grad["group"],

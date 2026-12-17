@@ -16,6 +16,8 @@ import pandas as pd
 from omegaconf import DictConfig
 from rationai.mlkit import with_cli_args
 
+from postprocessing.common import markdown_table
+
 
 def old_vs_new(
     old: pd.DataFrame, new: pd.DataFrame, keys: list[str], values: list[str]
@@ -53,15 +55,6 @@ def zero_crossings(folder: Path, comparisons: pd.DataFrame, tag: str) -> pd.Data
     return pd.DataFrame(rows)
 
 
-def md_table(df: pd.DataFrame) -> str:
-    def cell(v: object) -> str:
-        return f"{v:.4f}" if isinstance(v, float) else str(v)
-
-    rows = [list(map(str, df.columns)), ["---"] * len(df.columns)]
-    rows += [[cell(v) for v in row] for row in df.itertuples(index=False)]
-    return "\n".join("| " + " | ".join(row) + " |" for row in rows)
-
-
 def report(
     scores: pd.DataFrame, pairs: pd.DataFrame, zero: pd.DataFrame, config: DictConfig
 ) -> str:
@@ -85,11 +78,11 @@ def report(
             "# Sources: old vs new results",
             summary,
             f"## {changed}",
-            md_table(of_changed[["metric", *columns]]),
+            markdown_table(of_changed[["metric", *columns]], ".4f"),
             f"## Paired differences with {changed}",
-            md_table(with_changed[pair_columns]),
+            markdown_table(with_changed[pair_columns], ".4f"),
             "## Resamples at or across zero",
-            md_table(zero),
+            markdown_table(zero, ".4f"),
             "",
         ]
     )

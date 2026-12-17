@@ -12,7 +12,6 @@ Uses stored predictions and the shared slide resamples. Writes `metrics.csv`, `d
 
 import json
 import multiprocessing as mp
-import subprocess
 from pathlib import Path
 
 import hydra
@@ -34,8 +33,9 @@ from postprocessing.bootstrap_sources import (
     load_run,
     nucleus_keys,
 )
+from postprocessing.common import REPO, code_commit
 from postprocessing.patient_score_quantiles_mmci import youden_threshold
-from postprocessing.results_context import REPO, epithelium_classes
+from postprocessing.results_context import epithelium_classes
 
 
 SOURCES = (
@@ -76,16 +76,6 @@ def test_slides(config: DictConfig) -> pd.DataFrame:
     saved = np.load(config.resamples)
     assert saved["slide_ids"].tolist() == slides["slide_id"].tolist(), "slides differ"
     return slides
-
-
-def code_commit() -> str:
-    def git(*args: str) -> str:
-        return subprocess.run(
-            ["git", *args], cwd=REPO, capture_output=True, text=True, check=True
-        ).stdout.strip()
-
-    dirty = git("status", "--porcelain", "--untracked-files=no", "--", *SOURCES)
-    return f"{git('rev-parse', 'HEAD')}{' (dirty)' if dirty else ''}"
 
 
 # --------------------------------------------------------------------------
@@ -684,7 +674,7 @@ def metric_slug(text: str) -> str:
 def logged(config: DictConfig, logger: MLFlowLogger) -> None:
     tag_parent_run(logger.run_id, config.parent_run_id)
     client = logger.experiment
-    client.set_tag(logger.run_id, "code_commit", code_commit())
+    client.set_tag(logger.run_id, "code_commit", code_commit(*SOURCES))
     for key, value in config.links.items():
         client.set_tag(logger.run_id, key, value)
     out, _ = compute(config)
@@ -855,7 +845,7 @@ def append_contrasts(config: DictConfig, cdir: Path) -> None:
 
     run = config.contrasts.run_id
     client = MlflowClient()
-    client.set_tag(run, "code_commit_contrasts", code_commit())
+    client.set_tag(run, "code_commit_contrasts", code_commit(*SOURCES))
     t = pd.read_csv(cdir / "contrasts.csv")
     for r in t.itertuples():
         stem = f"contrasts/{r.gain}/{metric_slug(r.a)}_minus_{metric_slug(r.b)}"

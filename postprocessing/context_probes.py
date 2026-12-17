@@ -27,10 +27,10 @@ from rationai.mlkit.lightning.loggers import MLFlowLogger
 from nuclei_graph.mlflow_utils import tag_parent_run
 from nuclei_graph.xai.sae import encode, load_autoencoder
 from postprocessing.bootstrap_sources import nucleus_keys
+from postprocessing.common import REPO, code_commit
 from xai.concept_morphometry import concept_letters
 
 
-REPO = Path(__file__).parents[1]
 PARTS = {  # split -> (rows file, output tag) of postprocessing/context_probes_extract.py
     "validation": ("sample_validation.parquet", "validation"),
     "test": ("test_rows.parquet", "test_all"),
@@ -41,18 +41,6 @@ SOURCES = (
     "postprocessing/context_probes_extract.py",
     "configs/postprocessing/context_probes.yaml",
 )
-
-
-def code_commit() -> str:
-    import subprocess
-
-    def git(*args: str) -> str:
-        return subprocess.run(
-            ["git", *args], cwd=REPO, capture_output=True, text=True, check=True
-        ).stdout.strip()
-
-    dirty = git("status", "--porcelain", "--untracked-files=no", "--", *SOURCES)
-    return f"{git('rev-parse', 'HEAD')}{' (dirty)' if dirty else ''}"
 
 
 def ols_fit(x: NDArray, y: NDArray) -> NDArray:
@@ -217,7 +205,7 @@ def compute(config: DictConfig) -> tuple[Path, dict]:
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
     tag_parent_run(logger.run_id, config.parent_run_id)
     client = logger.experiment
-    client.set_tag(logger.run_id, "code_commit", code_commit())
+    client.set_tag(logger.run_id, "code_commit", code_commit(*SOURCES))
     for key, value in config.links.items():
         client.set_tag(logger.run_id, key, value)
     out, _ = compute(config)

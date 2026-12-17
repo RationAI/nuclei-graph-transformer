@@ -37,6 +37,8 @@ from nuclei_graph.data.datasets.tile.base import (
     BaseTileDataset,
     get_slide_data,
 )
+from postprocessing.bootstrap_sources import bootstrap_p
+from postprocessing.common import markdown_table
 
 
 METRICS = ("AUPRC", "AUROC")
@@ -86,10 +88,6 @@ class WeightedRanking:
             "AUPRC": float(np.sum(np.diff(np.r_[0.0, recall]) * precision)),
             "AUROC": float(np.trapezoid(tpr, fpr)),
         }
-
-
-def bootstrap_p(diff: NDArray) -> float:
-    return float(min(1.0, 2 * min(np.mean(diff <= 0), np.mean(diff >= 0))))
 
 
 def holm(p: NDArray) -> NDArray:
@@ -685,19 +683,7 @@ def compute(config: DictConfig, client: MlflowClient, out: Path) -> dict:
 
 # ----------------------------------------------------------------------------- report
 def _md(df: pd.DataFrame, floatfmt: str = ".3f") -> str:
-    def fmt(v: object) -> str:
-        if isinstance(v, float | np.floating):
-            return format(v, floatfmt)
-        return str(v)
-
-    lines = [
-        "| " + " | ".join(map(str, df.columns)) + " |",
-        "|" + "---|" * len(df.columns),
-    ]
-    lines += [
-        "| " + " | ".join(fmt(v) for v in r) + " |" for r in df.itertuples(index=False)
-    ]
-    return "\n".join(lines)
+    return markdown_table(df, floatfmt)
 
 
 def _p(p: float, n: int) -> str:
