@@ -1,19 +1,13 @@
-"""Nucleus index of the validation and test slides for the concept (SAE) analysis.
+"""Nucleus index of the validation and test slides for the concept analysis.
 
-Writes, per split, `activations/<split>/index.parquet` with every nucleus
-(slide_id, nucleus_id, label, centroid_x_um, centroid_y_um), slides contiguous and
-nuclei in `get_nuclei` (id) order; `ActivationsCallback` fills the activation arrays
-in the same row order. `slides.parquet` holds the slide metadata for prediction and
-each slide's `offset`/`n_nuclei` in the arrays of its split.
+Writes, per split, `index.parquet` (slide, nucleus, label, centroid; slides contiguous, nuclei in id
+order) and `slides.parquet` (metadata and the rows of each slide). `ActivationsCallback` fills the
+activation arrays in the same order. The validation slides are those of the training run.
 
-The validation slides are those of the training run (same split helper and seed) and
-the labels are the datamodule's dense evaluation supervision.
+`concept_sample.parquet` is a sample for the probes: at most `probe_sample.max_per_slide` nuclei per
+slide, balanced by label, with their sampling weights.
 
-`concept_sample.parquet` (for the probe analysis only) samples at most
-`probe_sample.max_per_slide` nuclei per slide, balanced by label (up to half per
-label, filled from the other label when one is short), with `sampling_weight` =
-(#nuclei of the label in the slide) / (#sampled nuclei of the label in the slide) and
-`row` = the nucleus' row in the arrays of its split.
+    python -m xai.prepare_nuclei
 """
 
 import zlib

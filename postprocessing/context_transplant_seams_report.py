@@ -1,23 +1,12 @@
 # ruff: noqa: N803, RUF001  (symbols and typographic minus in the report text)
-"""Tables, verdicts, figure and report of the seam addendum (POST HOC); one MLflow run.
+"""Tables, verdicts and report of `postprocessing.context_transplant_seams`.
 
-Verdict rules (operationalisations fixed in this file before the geometry was looked at):
-- Radial density (no seam artefact): per seam the ratio of the density in the seam rings to the
-  density of the adjoining rings (inner seam: [0, 20) um vs [20, 40) um; outer seam: [R - 10,
-  R + 10) um vs the mean of [R - 30, R - 10) and [R + 10, R + 30) um), per target; passed if the
-  median ratio of a condition lies within the interquartile range of the same ratio in the
-  unmodified crops of the same targets.
-- Seam spacing: passed if the share of seam nuclei whose NN distance is below the 1st or above the
-  99th percentile of the unmodified NN distances (same band, same target type) does not exceed
-  that share at the natural boundary (edges of the large foci against the small foci's native
-  inner band).
-- Inner-seam gap: passed if a condition's median per-target gap lies within the interquartile
-  ranges spanned by the natural boundaries (small foci in their native context; large-focus edge
-  nuclei).
-- Identity: passed if max |Δ logit| of the focus nuclei with d_min disabled is <= 1e-4 (seed 0).
-- Clearance: passed if T1 - S1 and T2 - S2 (Δ median logit, difference of median logits,
-  Δ recall) keep the sign of the transplant run's R = 200 um estimate at every d_min and every
-  point estimate lies inside that run's 95 % slide-resample interval (content_effects.csv).
+A transplant condition passes if
+    density    its median ratio of seam to adjoining density is within the IQR of unmodified crops
+    spacing    its share of extreme nearest-neighbour distances is not above a natural boundary's
+    inner gap  its median gap is within the IQRs of the natural boundaries
+    identity   the logits of the focus change by at most 1e-4 without a clearance
+    clearance  the content effects keep their sign and stay in the interval of the transplant run
 """
 
 import json

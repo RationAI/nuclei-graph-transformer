@@ -1,17 +1,10 @@
-"""The dominant TopK latents vs. the k = 16 concepts, and the matching figure (step 4, last items).
+"""Dominant latents of the TopK autoencoders against the concepts of the L1 autoencoder.
 
-Merging check (`merging.csv`): for every seed of the undercomplete (m = 16, K = 4) and the
-main (m = 1024, K = 16) TopK, the latent with the largest share of mean |φ| on test; its
-decoder cosine (unit-norm directions) and the Pearson correlation of its activation with
-κ_j over all test nuclei, for the concepts `merge_concepts` of the k = 16 SAE (seed 1);
-and the Pearson correlation of its φ_l with Σ_j φ_j over each set in `merge_sums`.
+Writes `merging.csv`: per TopK model and seed, the latent with the largest share of |φ| on test, its
+decoder cosine and activation correlation with the concepts `merge_concepts`, and the correlation of
+its φ with the summed φ of the concepts in each set of `merge_sums`.
 
-Figure (`figures/k16_vs_topk_matching.{pdf,png}`): decoder cosine of the 16 concepts
-(rows, stable eight first) with the top latents of one main seed (columns, by rank);
-outlined cells are the Hungarian matches of the concepts to the whole dictionary
-(signed cosine, as the stability matching) that fall among the shown latents. The last
-column gives each concept's best activation correlation over all latents and its latent
-(`matching.csv`, 2M random test nuclei).
+    python -m xai.topk_merging
 """
 
 from pathlib import Path

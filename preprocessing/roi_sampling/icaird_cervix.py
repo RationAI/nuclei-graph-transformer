@@ -1,25 +1,13 @@
-"""Script for sampling ROIs inside the positive annotations of the iCAIRD cervical dataset.
+"""ROIs inside the positive annotations of the iCAIRD cervix slides, for precise re-annotation.
 
-The ROIs are meant to be re-annotated precisely by a pathologist. For each annotated slide
-of the configured split, rectangular ROIs are sampled at random such that:
-    - the ROIs cover ~`roi.target_fraction` of the slide's positive (high grade /
-      malignant) annotation area on tissue,
-    - each ROI is `roi.min_area_mm2`-`roi.max_area_mm2` large (uniformly distributed),
-    - at least `coverage_steps[0]` of each ROI lies inside the positive annotation on
-      tissue (positive annotation ∩ tissue mask),
-    - ROIs do not overlap and are at least `roi.min_gap_um` apart.
+Rectangles are drawn at random until they cover about `roi.target_fraction` of the positive tissue
+of a slide. They do not overlap, and the share of positive tissue in each is at least the first of
+`coverage_steps`; where no rectangle reaches it, the requirement is relaxed step by step, and finally
+one ROI of minimum size is placed where it covers the most.
 
-Slides where no ROI reaches the first coverage step (small or fragmented lesions) are not
-left out: the coverage requirement is relaxed step by step (`coverage_steps`), and if even
-the last step fails, the slide gets a single minimum-sized ROI placed where it covers the
-most positive tissue. The coverage requirement used is recorded per slide. When 10 % of a
-slide's positive area is smaller than a minimum-sized ROI, the slide still gets one
-minimum-sized ROI.
+Logs `roi_masks/<slide>.tiff`, `rois.csv` and `slides_summary.csv` (including the requirement used).
 
-Outputs (logged as MLflow artifacts):
-    roi_masks/<SLIDE_NAME>.tiff  binary mask (255 = ROI), one per slide with >= 1 ROI
-    rois.csv                     one row per ROI
-    slides_summary.csv           one row per slide, incl. why a slide got no ROIs
+    python -m preprocessing.roi_sampling.icaird_cervix
 """
 
 import json

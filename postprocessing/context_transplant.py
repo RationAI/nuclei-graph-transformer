@@ -1,24 +1,21 @@
 
-r"""Context transplants around small carcinoma foci (PANDA Radboud test; POST HOC).
+"""Context transplants around small carcinoma foci (PANDA Radboud test, post hoc).
 
-A causal test of the context effect on small foci: the neighbourhood of a focus is replaced by
-tissue of another slide while the focus itself is kept, then a crop is grown as in training and
-predicted with the existing checkpoints. Plus four observational checks (O1-O4) from the stored
-test predictions. Definitions: ``configs/postprocessing/context_transplant.yaml`` (fixed before
-the results). Foci, crop seeds, crop growth, thresholds and resamples are those of the
-receptive-field run (``postprocessing.receptive_field_radboud``, MLflow 98f067f7).
+The neighbourhood of a focus is replaced by tissue of another slide while the focus is kept; a crop
+is then grown as in training and predicted with the existing checkpoints. Four observational checks
+(O1-O4) use the stored test predictions. Definitions are in the config; foci, thresholds and
+resamples are those of `postprocessing.receptive_field_radboud`.
 
 Stages:
-    prepare: checkpoints of the H3 self-only and k-NN models (``context_probes_extract prepare``),
-        thresholds, the feature cache of every test nucleus (``context_transplant_at_commit``,
-        mode features, at the evaluation commit), the carcinoma shares within 200 / 450 um.
-    units: the small foci (all, or a sample), tumour pieces, donors.
-    build: the modified slides and their 4,096-nucleus crops (CPU shards, evaluation commit).
-    predict: logits of the crops for each commit's models (GPU shards).
-    observe: O1-O4 from the stored test predictions.
-    analyze: checks, tables, figures, report; one MLflow run (experiment 37) marked post hoc.
+    prepare         thresholds, features of every test nucleus, local carcinoma shares; needs the
+                    checkpoints of `postprocessing.context_probes_extract stages=[prepare]`
+    units           foci, tumour pieces and donors
+    build, predict  modified crops (CPU) and their logits (GPU)
+    pilot_estimate  run time of all foci, extrapolated from a pilot
+    observe         O1-O4
+    analyze         checks, tables and report, logged to one MLflow run
 
-No slide ids leave the work folder.
+    python -m postprocessing.context_transplant stages=[units,build]
 """
 
 import hashlib

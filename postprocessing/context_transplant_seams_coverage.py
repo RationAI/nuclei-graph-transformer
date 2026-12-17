@@ -1,22 +1,10 @@
 # ruff: noqa: N803  (W, R, A, B as in the text; typographic minus in the text)
-"""Context transplants: coverage of the replaced zone (POST HOC; definition received 2026-12-11).
+"""Tissue coverage of the zone replaced by the context transplants (post hoc).
 
-Zone: the replaced zone of the build, the points within R of the nearest target nucleus (the
-union of discs of radius R around the focus / piece nuclei; ``zone_area_mm2`` of the build).
-Tissue area: the part of the zone within 20 um of any nucleus, as a share of the zone's area.
-Before: every nucleus of the host slide. After: the nuclei of the modified slide, i.e. the
-target nuclei, the host nuclei farther than R from the targets (kept) and the inserted donor
-nuclei (within R of the targets, not closer than d_min). Reconstructed from the builds' crop
-tables on the whole slides (not the 4,096-nucleus crops); the removed and inserted counts must
-equal the builds' (checked). Raster: 1 um for R <= 50 um, 2 um otherwise. No inference.
-
-Per unit, condition and R (the transplant run's T1, S1, T2, S2 at 25-450 um and the stromal
-donor's S1, T2 at 200 and 450 um): before, after, after / before. Well-covered units: ratio in
-[0.8, 1.25] in both conditions of a contrast; on them, at R = 200 and 450 um, T1 - S1 and T2 - S2
-(paired Δ median logit, Δ recall) and the matched-context gaps S2 - T1 (carcinoma context) and
-T2 - S1 (benign context) as differences of median logit and recall, proposed model (seed-mean
-logits, the transplant run's mean threshold), slide resamples as in the transplant run; next to
-the same quantities on all units.
+Coverage is the share of the zone (within R of the target) that lies within 20 µm of a nucleus,
+before and after the transplant, on whole slides. The content effects are repeated on the units whose
+coverage changes by a ratio of 0.8 to 1.25. The removed and inserted counts must equal those of the
+builds. No inference.
 """
 
 import json

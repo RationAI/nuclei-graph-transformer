@@ -1,13 +1,8 @@
-"""Carcinoma foci of the PANDA Radboud test slides: nuclei, labels, focus sizes, stored scores.
+"""Carcinoma foci of the PANDA Radboud test slides: nuclei, labels, focus sizes and stored scores.
 
-Shared by ``postprocessing.receptive_field_radboud`` and the logit-gap analyses; not run on its own.
-
-Foci: 8-connected components of the Gleason 3-5 mask of the Radboud label masks after a closing with
-a 50 µm disk (``postprocessing.focus_geometry_radboud``; the geometry files are those of the
-``geometry`` stage of ``postprocessing.focus_size_analysis_radboud``). Focus size = area of the closed
-focus; foci with fewer than ``evaluation.min_focus_nuclei`` carcinoma nuclei are not binned.
-
-All settings are in ``configs/postprocessing/foci_radboud.yaml``.
+Shared by the analyses of small foci; not run on its own. Foci are the components of the Gleason 3-5
+mask after a 50 µm closing (`postprocessing.focus_geometry_radboud`), their size is the area of the
+closed component. Settings: `configs/postprocessing/foci_radboud.yaml`.
 """
 
 import re

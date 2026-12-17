@@ -1,16 +1,9 @@
-"""Benign-epithelium negatives of the training slides (study small_foci, Wave 2, A5).
+"""Benign-epithelium nuclei of the training slides, for their weight in the loss.
 
-A nucleus is benign epithelium if the vertex rule of the Radboud label masks gives it class 2
-(benign epithelium; `postprocessing.small_foci_radboud`, stage `geometry`): on carcinoma slides
-those with class 2 and no carcinoma label (`y_rule == 0`), on negative slides all with class 2.
-The table lists them per slide with their position in the id-sorted nuclei (`index`, the order of
-`BaseCropDataset.get_nuclei`) and the 64-bit prefix of their id (`key`); slides are keyed by
-`slide_key` (a hash of the slide id), as the focus table (`nuclei_graph.data.foci`), and the keys
-are kept only as a per-slide checksum. Built by `postprocessing.small_foci_w2_radboud` (stage
-`benign_table`).
-
-Used by `NucleiClassificationDataset` (training only) to flag each nucleus, for the
-benign-epithelium negative weight of `NucleiModelMetaArch`. Loading it draws no random numbers.
+A nucleus is benign epithelium if the vertex rule of the Radboud label masks gives it class 2 and it
+has no carcinoma label. The table (`postprocessing.small_foci_w2_radboud`, stage `benign_table`) lists
+them by their position in the id-sorted nuclei; slides and checksums are keyed as in the focus table
+(`nuclei_graph.data.foci`). `NucleiClassificationDataset` flags the nuclei in training only.
 """
 
 import numpy as np

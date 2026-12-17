@@ -1,23 +1,16 @@
 # ruff: noqa: N803  (symbols in text; W and R as in the text)
-r"""Seam diagnostics and clearance sensitivity of the context transplants (POST HOC addendum).
+"""Seam artefacts and clearance of the context transplants (addendum, post hoc).
 
-Reuses the transplant run's code, commit, seeds, foci, pieces, donors and crops
-(``postprocessing.context_transplant``, work folder ``<ct.out_dir>/main``); nothing is redesigned.
+Uses the crops, foci, donors and code of `postprocessing.context_transplant`.
 
 Stages:
-    geometry: on the transplant run's crops (every condition x R and the unmodified crops), the
-        radial density of the non-target nuclei in 10 um rings by distance from the nearest target
-        nucleus (0 to R + 100 um), the nearest-neighbour distance in the 20 um bands around the
-        inner seam (the target) and the outer seam (distance R), and the inner-seam gap (per target:
-        median over its nuclei of the distance to the nearest non-target nucleus); the same at
-        natural boundaries: small foci in their native context (the unmodified focus crops) and
-        the edges of the 310 large foci (whole-slide nuclei). No inference.
-    identity: R = 200 um, the context removed and the same nuclei reinserted through the insertion
-        step (``context_transplant_seams_at_commit``, identity), with d_min disabled and with
-        d_min = 0.8 x the median NN distance; logits of the proposed model.
-    clearance: T1, S1, T2, S2 at R = 200 um with d_min = 0.5, 0.8, 1.2 x the median NN distance,
-        same foci and donors; logits of the proposed model (three seeds).
-    analyze: tables, figure, report (pass / fail per check); one MLflow run (experiment 37).
+    geometry   density around the target in rings, nearest-neighbour distances at both seams and the
+               gap between target and context, against unmodified crops and natural boundaries
+    identity   the removed nuclei are reinserted through the same step: logits must not change
+    clearance  the transplants at other clearances (d_min)
+    analyze    tables and report with a pass or fail per check, logged to one MLflow run
+
+    python -m postprocessing.context_transplant_seams stages=[geometry]
 """
 
 import json
@@ -49,7 +42,6 @@ CODE = (
     "postprocessing/context_transplant_seams_sham.py",
     "postprocessing/context_transplant_seams_extra.py",
     "postprocessing/context_transplant_seams_coverage.py",
-    "postprocessing/context_transplant_thesis_numbers.py",
     *ct_mod.CODE,
 )
 

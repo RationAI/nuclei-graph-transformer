@@ -1,29 +1,15 @@
 # ruff: noqa: RUF002  (mathematical symbols in text are intended)
-r"""fig:res-context-concepts: on which nuclei the context helps, by dominating SAE concept.
+"""Which nuclei the context helps, by dominating concept (PANDA Radboud test).
 
-PANDA Radboud test set, all 14.7 M test nuclei. Stored outputs only: the test predictions of the
-three context configurations of tab:res-context (`postprocessing.results_context`, run 027eeaee:
-self-only, k-NN with k = 24 and dense, shape embedding without position encoding, three seeds
-each) and the stored codes of the analysed SAE (k = 16, L1, seed 1; SAE training run 4cf1db8f)
-of the thesis model c8f26853. No training, no inference.
+Each nucleus belongs to the stable concept with the largest |φ|, its contribution to the
+reconstructed logit, or to "other" (an unstable or no active concept). Per group, compares the mean
+log-loss of the seed-mean probability between the self-only, k-NN and dense models of
+`postprocessing.results_context`, with intervals from the shared slide resamples. Uses stored
+predictions and codes.
 
-Grouping. φ_ij = κ_ij wᵀu_j, the exact contribution of concept j to the SAE's reconstructed logit
-(stored as `contrib_test.npy`; checked against the stored codes κ times wᵀu_j from the SAE
-decoder and the class head). A nucleus belongs to the stable concept (A-H, by the deck key)
-with the largest |φ_ij|; nuclei dominated by an unstable concept, or with no active concept
-(κ_i = 0), form the group "other". The XAI rows are matched to the predictions by (slide,
-64-bit nucleus key); the stored label must equal the evaluation label on every nucleus.
+Writes `groups.csv`, `replicates.npz` and `checks.json` to `out_dir`, without slide ids.
 
-Per group and configuration: the mean log-loss of the seed-averaged probability
-p̄_i = mean over the three seeds of p_i (clipped to [ε, 1 − ε]). Differences k-NN − self-only and
-dense − k-NN of the group means (negative = the larger context lowers the loss), with percentile
-CIs from the stratified slide bootstrap of the thesis (the resamples of tab:res-context, seed
-20261108, B = 2,000): in each resample a group mean is the multiplicity-weighted sum of the
-slides' loss sums over the weighted sum of their nucleus counts. p = 2 x the smaller tail
-fraction, unadjusted (the figure is descriptive). Also for all nuclei together.
-
-Outputs in `out_dir` (no slide ids): `groups.csv` (one row per group and "all"),
-`replicates.npz`, `checks.json`, `figures/res_context_concepts.{pdf,png}`.
+    python -m postprocessing.context_concepts
 """
 
 import json

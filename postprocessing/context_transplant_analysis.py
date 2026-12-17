@@ -1,14 +1,5 @@
 # ruff: noqa: RUF001, N803, ISC004  (symbols in text; W and R as in the text)
-"""Analysis of ``postprocessing.context_transplant`` (POST HOC): checks, tables, figures, report, log.
-
-``analyze``: the transplant readouts (scores, paired effects, content effects, gap closure, dose,
-spill) for the proposed model (primary), the H3 k-NN model (R = 200, 450 um) and the H3 self-only
-model (pipeline check), with the checks that gate them. ``observe``: O1-O4 from the stored test
-predictions. Statistics: logits averaged over the three seeds per nucleus; per target the median
-over its nuclei, then the median over targets; recall pooled over nuclei at the seed-mean
-validation threshold; 95 % percentile intervals over the canonical stratified slide resamples of
-Radboud test (seed 20261108, B = 2000), resampling the slides of the targets.
-"""
+"""Analysis stages of `postprocessing.context_transplant`: checks, tables, report and MLflow run."""
 
 import json
 from itertools import pairwise

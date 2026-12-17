@@ -7,7 +7,7 @@ to its boundary and the Gleason pattern. Stages:
                 thresholds
     geometry    class, focus and boundary distance of every nucleus, from the label masks; foci
                 are the components of the closed carcinoma mask (`focus_geometry_radboud`)
-    analysis    recall by focus size, by boundary distance and by pattern, tables and figures
+    analysis    recall by focus size, by boundary distance and by pattern
 
 Outputs go to `out_dir` and a new MLflow run, without slide ids.
 """

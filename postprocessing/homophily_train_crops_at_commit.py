@@ -1,26 +1,12 @@
-"""Training crops of an arm, and the homophily of every training nucleus, at the arm's commit.
+"""Worker of `postprocessing.homophily_groups`, run on a worktree of a training commit.
 
-Run by ``postprocessing.homophily_groups`` in a subprocess whose ``PYTHONPATH`` starts with a git
-worktree of the arm's training commit (asserted with ``--code-root``), on the arm's resolved
-training config (``config-remapped.yaml`` of its training run).
+The worktree comes first on PYTHONPATH (asserted with `--code-root`); `nuclei_graph` is imported
+inside functions only. Uses the resolved config of the training run.
 
-``--mode crops``: the training data pipeline as the training entry point builds it
-(``seed_everything(seed, workers=True)``, ``instantiate(config.data, _recursive_=False)``,
-``setup("fit")``, ``train_dataloader()``: its sampler, batch size, ``drop_last``, workers,
-persistent workers and Lightning's worker seeding), iterated for ``--epochs`` epochs. Only the
-collate function's inner part is replaced by a list (the GraphCollator draws no random numbers);
-it keeps the training's ``ReleaseMemory`` wrapper, which returns each worker's freed memory to the
-OS after every batch (without it the workers grow past the pod's memory in epoch 0); each sample
-is the dataset's own ``__getitem__`` (crop, augmentation, features), from which the crop's nucleus
-indices (id order), targets and supervision mask are kept. Output ``crops.npz``: per crop nucleus
-epoch, batch, crop (position in the batch), slide (row of the training table), local (index in
-the slide's id order), target, sup; and ``slides.parquet`` (the training table's slide ids).
-
-``--mode homophily``: per training slide (id order, as ``get_nuclei``): the k = 24 nearest nuclei
-by centroid (um, the slide table's mpp; itself excluded), the number of supervised ones and of
-those with the nucleus's own target, and the focus size of each nucleus (``FociTable`` of
-``--foci``; 0 outside carcinoma). Output ``homophily.npz`` (concatenated, slide offsets).
-Only standard-library and third-party modules are imported at module level.
+    --mode crops      iterates the training data pipeline (same seed, sampler and workers) and writes
+                      the nuclei of every crop to `crops.npz`, the slides to `slides.parquet`
+    --mode homophily  per training nucleus, the labelled ones among its 24 nearest nuclei, those with
+                      its label and the size of its focus, to `homophily.npz`
 """
 
 import argparse

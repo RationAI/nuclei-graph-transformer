@@ -1,26 +1,12 @@
-r"""Slide-label (sl_pretrain) vs region-supervised model: nucleus-level, PANDA Radboud test.
+"""Slide-supervised against region-supervised model on the nuclei of PANDA Radboud test.
 
-Both on the same test nuclei. Inference outputs only: the per-nucleus test predictions of the
-evaluation (prediction) runs, `<run>/artifacts/predictions/<slide_id>.parquet` (`id`,
-`nuclei_prediction`); the slide-label model's come from
-`configs/experiment/modeling/prediction/graph_level/sl_pretrain/radboud_test.yaml`.
+Compares the nucleus predictions of the runs on the same nuclei by AUPRC and AUROC, averaged over
+the seeds of a configuration, with a paired bootstrap over the shared slide resamples. Labels,
+metrics and bootstrap are those of `postprocessing.bootstrap_sources`.
 
-Everything follows the thesis nucleus-level evaluation (`postprocessing.nucleus_results`,
-`postprocessing.bootstrap_sources`) and reuses its helpers:
+Writes `configurations.csv`, `comparison.csv` and `checks.json` to `out_dir` and one MLflow run.
 
-1. Labels: dense annotation labels left-joined on (slide, nucleus), missing -> 0, every nucleus
-   of an `is_carcinoma = False` slide -> 0.
-2. Nuclei: the intersection of the runs' nuclei (normally all of them; the drop is reported).
-3. Metrics: exact AUPRC / AUROC over all test nuclei pooled, per run; a configuration (several
-   seeds) is the mean over its runs.
-4. Paired bootstrap over the canonical stratified slide resamples of Radboud test (the Q2-Q4 file,
-   B = 2,000): per resample, each run's metric from per-slide logit histograms (grid refined
-   until every run's full-test-set metrics match the exact values within the tolerance), seeds
-   averaged per configuration, then the difference slide-label - region. Percentile CIs and a
-   two-sided bootstrap p.
-
-Outputs (`out_dir`, logged to one MLflow run): `configurations.csv`, `comparison.csv`,
-`runs.csv`, `checks.json`. No slide ids are written.
+    python -m postprocessing.sl_pretrain_vs_region
 """
 
 import json

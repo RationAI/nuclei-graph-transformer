@@ -1,23 +1,12 @@
-"""Seam addendum of the context transplants (POST HOC): variant crops at a commit.
+"""Worker of `postprocessing.context_transplant_seams`, run on a worktree of an evaluation commit.
 
-Run by ``postprocessing.context_transplant_seams`` like ``context_transplant_at_commit`` (a git
-worktree of the evaluation commit first on ``PYTHONPATH``). Mode ``predict`` is that worker's
-``run_predict``, unchanged. Mode ``build_variant`` is its ``run_build`` (same replacement, crop
-growth, roles and dose) with three options:
+Mode `predict` is that of `context_transplant_at_commit`. Mode `build_variant` is its `build` with
+options: `radii_um`, `d_min_factor` or `d_min_um` (clearance), `conditions`, and
+    density_match  thin the donor to the number of removed nuclei; sparser donors are flagged
+    identity       reinsert the host's own removed nuclei
+    hull           keep the host nuclei inside the convex hull of the target
 
-- ``radii_um``: the radii built (the addendum: 200 um only);
-- ``d_min_factor``: the clearance factor (0 disables the d_min rule);
-- ``d_min_um``: a fixed clearance in um (overrides ``d_min_factor``);
-- ``density_match``: thin the inserted nuclei to the removed count where the donor is denser
-  (seed ``match_seed``); units with a sparser donor are flagged (``matched`` false);
-- ``identity``: the donor is the host itself, untranslated: the nuclei removed within R are
-  reinserted through the insertion step (within R of the nearest target nucleus, not closer than
-  d_min); the target's own nuclei are not donor nuclei (the host's context only);
-- ``hull``: hull rule (host nuclei inside the targets' convex hull kept, the hull excluded
-  from the zone, donor nuclei inside the hull dilated by d_min dropped);
-- ``conditions``: the donor conditions built (default: every condition of the donor table).
-
-Crop ids are only unique within one build (the analysis keys crops by unit, target, condition, R).
+Crop ids are unique within one build only.
 """
 
 import argparse

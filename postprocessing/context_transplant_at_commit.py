@@ -1,38 +1,15 @@
-"""Context transplants (POST HOC): feature cache, tumour pieces, modified crops and their logits, at a commit.
+"""Worker of `postprocessing.context_transplant`, run on a worktree of an evaluation commit.
 
-Run by ``postprocessing.context_transplant`` in subprocesses whose ``PYTHONPATH`` starts with a git
-worktree of an evaluation commit, so that the ``nuclei_graph`` imported here is that commit's
-(asserted with ``--code-root``). The slide geometry, EFD features, crop growth and forward pass are
-those of ``receptive_field_inference_at_commit`` (``Runner``: ``PredictionDataset`` geometry and EFD
-features, the commit's own ``get_crop_indices``, ``GraphCollator(predict=True)``, one sample per
-batch, TF32 matmuls), imported from it unchanged.
+The worktree comes first on PYTHONPATH (asserted with `--code-root`), so geometry, features, crop
+growth and forward pass are those of the evaluation; they are shared with
+`receptive_field_inference_at_commit`. `nuclei_graph` is therefore imported inside functions only.
 
-Global arrays (``arrays`` in the job, one row per test nucleus in the split order of
-``small_foci_radboud.load_split``: slide row, then key): ``key.npy``, ``xy.npy`` (centroids in um as
-``PredictionDataset.get_centroids``), ``feat.npy`` (EFD features), ``y.npy`` (label), ``starts.npy``
-(first row of each slide).
-
-Modes (``mode`` in the job):
-
-``features``: per slide, keys, centroids and EFD features exactly as ``Runner.slide`` ->
-    ``<out_dir>/slide_<row>.npz``; asserts that the id order is the key order.
-``pieces``: per unit, a tumour piece grown with ``get_crop_indices`` (Delaunay graph, best-first,
-    alpha of training) from the piece seed; its growth order is cut after the m-th carcinoma
-    nucleus (m = the paired focus's carcinoma nuclei); P = the carcinoma nuclei of that prefix.
-``build``: per unit and target (focus F or piece P), the unmodified 4,096-nucleus crop from the
-    target's seed, d_min = factor x median nearest-neighbour distance in it, and for every
-    condition (donor) and radius R the replacement (remove the non-target nuclei within R of the
-    nearest target nucleus; translate the donor tissue so the donor core lands on the target's
-    centroid, no rotation; insert the translated donor nuclei within R of the nearest target
-    nucleus and not closer than d_min to it) followed by the 4,096-nucleus crop of the modified
-    slide from the same seed. Writes the crop members (global row, source, role) in growth order
-    and the delivered dose.
-``predict``: logits of the crops' nuclei for every model group of the commit; keeps the target
-    nuclei and the nuclei within ``spill_um`` of the target (roles > 0) and, for the example
-    crops, every nucleus.
-
-Only standard-library and third-party modules are imported at module level (the
-``nuclei_graph`` of the worktree is imported inside the functions).
+Modes (`mode` in the job):
+    features  keys, centroids and EFD features of every nucleus, per slide
+    pieces    tumour pieces grown from the piece seeds, cut at the carcinoma count of their focus
+    build     unmodified and modified crops: the non-target nuclei within R of the target are
+              replaced by donor nuclei, not closer than d_min; no rotation
+    predict   logits of the target nuclei and those within `spill_um` (all for example crops)
 """
 
 import argparse

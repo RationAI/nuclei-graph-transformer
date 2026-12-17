@@ -1,27 +1,14 @@
 # ruff: noqa: RUF002  (mathematical symbols in text are intended)
-r"""fig:res-sources-concepts: which information source fits which nuclei, by dominating SAE concept.
+"""Which input suits which nuclei, by dominating concept (PANDA Radboud test).
 
-PANDA Radboud test set, all 14.7 M test nuclei. Stored outputs only: the test predictions of the
-five configurations of the "sources" family of tab:res-sources (`postprocessing.results_sources`,
-run a925ae67: shape and texture, self-only and k-NN with rotated values; position only, k-NN with
-rotated values; k = 24, three seeds each) and the stored SAE contributions of the thesis model
-c8f26853. No training, no inference.
+The groups of `postprocessing.context_concepts` (whose counts must be reproduced) applied to the
+shape, texture and position-only models of `postprocessing.results_sources`. Compares the mean
+log-loss of the seed-mean probability between inputs, with intervals from the shared slide resamples.
 
-Grouping: exactly that of fig:res-context-concepts (`postprocessing.context_concepts`, run
-875566dc). The same code on the same stored φ_ij = κ_ij wᵀu_j assigns each nucleus to the stable
-concept (A-H) with the largest |φ_ij|, or "other". 875566dc's per-group nucleus and carcinoma
-counts must be reproduced exactly. The assignment is saved as `dominant_group.npy` (int8 index
-into `checks.json["groups"]`, rows in the predictions' (slide, nucleus key) order).
+Writes `groups.csv`, `replicates.npz`, `checks.json` and the group of every nucleus
+(`dominant_group.npy`) to `out_dir`, without slide ids.
 
-Per group and configuration: the mean log-loss of the seed-averaged probability (clip 1e-7).
-Differences of group means, first − second (negative = the first has the lower loss): shape −
-texture self-only and with context, shape − position only, texture − position only. The context
-gains of shape and texture (k-NN − self-only) go in the CSV only. Percentile CIs come from the
-stratified slide bootstrap of the thesis (seed 20261108, B = 2,000). p = 2 x the smaller tail
-fraction, unadjusted (the figure is descriptive, no Holm).
-
-Outputs in `out_dir` (no slide ids): `groups.csv`, `replicates.npz`, `checks.json`,
-`dominant_group.npy`, `figures/res_sources_concepts.{pdf,png}`.
+    python -m postprocessing.sources_concepts
 """
 
 import json

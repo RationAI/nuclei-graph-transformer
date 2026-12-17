@@ -1,27 +1,14 @@
-r"""Do the attention weights of the slide-supervised nuclei model localize carcinoma (MMCI TL test)?
+"""Does the attention of the slide-supervised nuclei model localize carcinoma (MMCI test)?
 
-The slide logit is Z = sum_i alpha_i z_i with alpha = softmax over the nuclei of the slide, so the slide
-label does not constrain z_i where alpha_i is close to 0. Stored predictions of the three seeds
-(``eval_runs``): ``nuclei_prediction`` = sigmoid(z_i) and ``attention_score`` = alpha_i.
+The slide logit is Σ α_i z_i with α a softmax over the nuclei, so the slide label does not constrain
+z_i where α_i is small. Compares α, z and α · sigmoid(z) as scores of the nuclei by
+    - the AUROC within carcinoma slides and the AUROC and AUPRC over all slides,
+    - the carcinoma share among the top nuclei by α and the attention mass on carcinoma.
+Labels and ignored nuclei are those of `source_run`, whose AUROC must be reproduced first.
 
-Nucleus labels and ignored nuclei (Another pathology, Exclude) come from the helpers of run
-``source_run``. Its per-seed nucleus AUROC of z is reproduced first; the script stops if it is not.
+Writes `per_seed.csv`, `summary.csv` and `checks.json` (aggregates only) to `out_dir`.
 
-Scores of a nucleus i (n = number of nuclei in the slide input, ignored nuclei included):
-``alpha`` (pooled: n * alpha, the attention relative to uniform), ``z``, ``alpha_x_p`` = alpha * sigmoid(z)
-(pooled: n * alpha * sigmoid(z)).
-
-Per seed, over the labelled nuclei:
-
-a. within-slide AUROC on every carcinoma slide: median and quartiles over slides, for all carcinoma
-   slides and for those with < ``small_share`` and >= ``small_share`` carcinoma nuclei;
-b. pooled nucleus AUROC and AUPRC over all slides;
-c. on carcinoma slides: share of carcinoma among the top ``top_fraction`` labelled nuclei by alpha over
-   the slide's carcinoma share (median ratio), and the share of the attention mass on carcinoma nuclei
-   (of the mass on labelled nuclei, as the carcinoma share; and of the total mass).
-
-Outputs (``out_dir``, one run in experiment 97): aggregates only, no per-slide values.
-``per_seed.csv`` (one row per number and seed), ``summary.csv`` (mean, min, max over seeds), ``checks.json``.
+    python -m postprocessing.attention_localization_mmci
 """
 
 import json

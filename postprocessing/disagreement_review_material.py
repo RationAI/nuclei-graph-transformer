@@ -1,30 +1,16 @@
 # ruff: noqa: RUF002  (mathematical symbols in text are intended)
-r"""Material for a blinded pathologist review of texture vs shape disagreements (part B).
+"""Material for a blinded review of nuclei on which texture and shape disagree (PANDA Radboud test).
 
-PANDA Radboud test set; seed-mean probabilities of texture (T) and shape (S), k-NN + RoVE,
-threshold 0.40, as `postprocessing.disagreement_analysis`.
+Candidates are nuclei only texture gets right (T>S) or only shape gets right (S>T), with
+probabilities at least 0.5 apart, and controls both get right with nearly equal probabilities.
+Slides are drawn at random within strata (carcinoma or not) among those with enough candidates; on
+each, 3 T>S, 2 S>T and one control per T>S item, matched by class and dominant concept, at least
+50 µm apart. Slides get aliases and items random numbers, with one seed.
 
-Candidates per nucleus: T>S (T correct, S wrong) and S>T with |p_T − p_S| ≥ 0.5; controls C (both
-correct, |p_T − p_S| < 0.1).
+Writes to `private_dir`, which is never logged: `reviewer/` (markers as GeoJSON and the empty
+form), `answer_key.csv` and `selection.json`.
 
-Slides (one generator, seed 20261108, used in this order): a slide is eligible by count if it has
-≥ 3 T>S, ≥ 2 S>T and ≥ 3 C candidates of a true class present among its T>S candidates (the
-class-only fallback of the matching). Each stratum (carcinoma slide / not) is put in random order
-and its slides are tried in that order until 7 (3) have a complete item draw; a slide whose draw
-fails (spacing) is skipped and reported. Taking the first feasible slides of a random order is a
-uniform draw among the feasible slides. A short stratum is filled from the other one (reported).
-
-Items per slide: 3 T>S, then 2 S>T, then for each T>S item one C of the same true class and
-dominant concept (else the same class only; counted), each drawn at random among the
-candidates ≥ 50 µm from every item already chosen. Aliases S01-S10 are a random permutation of
-the slides. Repeats (`repeats`, 0 = none, the current setting): on that many random slides,
-one random item gets a second marker (`repeat_mode`, see the config). Item numbers run 1..N over S01..S10, in random order within a slide.
-
-Outputs in `private_dir` (not logged to MLflow; folder mode 700):
-- `reviewer/S01.geojson` ... : GeoJSON point features (level-0 px), property `name` = item number;
-- `reviewer/review_form.csv`: alias, item and empty answer columns;
-- `answer_key.csv` (private): sets, labels, probabilities, concepts, matching, repeats, slide ids;
-- `selection.json` (private): eligibility counts, skipped slides, matching success.
+    python -m postprocessing.disagreement_review_material
 """
 
 import json

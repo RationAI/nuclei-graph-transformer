@@ -1,59 +1,21 @@
 # ruff: noqa: RUF001, RUF002, RUF003, ISC004  (mathematical symbols in text are intended)
-r"""Where two model configurations disagree: profiles of the disagreement sets (part A).
+"""Nuclei on which two model configurations disagree (PANDA Radboud test).
 
-PANDA Radboud test set, all 14.7 M test nuclei. Stored outputs only: seed-mean probabilities
-(three seeds each) of the with-context models of tab:res-sources (Q4: shape, texture and position
-only, k-NN + RoVE) and of the context models of tab:res-context (Q3: self-only, k-NN and dense,
-no positions in attention); the epithelial classes and Gleason patterns of the PANDA label masks
-(vertex rule); the morphometry of the thesis concept analysis. No training, no inference.
+Uses stored seed-mean probabilities, label masks and morphometry. Each configuration is classified
+at its own validation Youden threshold; for a pair (X, Y), "X > Y" are the nuclei X gets right and
+Y wrong. Within a group of nuclei (Gleason 5, low-carcinoma slides, benign epithelium, stroma) and
+for each morphometric feature, the contrast is
 
-Operating point. Each configuration is classified at its OWN Youden threshold (seed-mean
-validation probability; `thresholds.csv` of run f666d5c2, as fig:res-groups-sources). A
-configuration is correct on a nucleus if (p ≥ t) equals the label. For a pair (X, Y), "X > Y" =
-X correct and Y wrong, "Y > X" the reverse. The former common threshold 0.40 (the shape model's
-Youden value) is kept as a sensitivity check (`operating_point = fixed` rows).
+    d = (median of X > Y − median of Y > X) / robust SD of the group (IQR / 1.349),
 
-Model-independent groups (as fig:res-groups-sources, run f666d5c2): carcinoma nuclei of
-Gleason pattern 5 (mask value at the centroid, vertex majority if the centroid lies outside
-G3-5) and of slides below 5 % carcinoma nuclei; benign epithelium and stroma (≥ 50 % of the
-polygon vertices). The per-slide caches of those runs are rebuilt from the label masks when they
-are not mounted (`label_caches`); every group size, Gleason pattern count and the epithelial
-count are asserted equal to the earlier runs, and the number of X > Y and Y > X nuclei of every
-(pair, group) to f666d5c2's `deltas.csv` (so the sets are those of the thesis figure).
+which separates what an input adds from the difficulty common to both directions. Confidence
+intervals come from the shared slide resamples. The hypotheses of the config are judged by the sign
+and size of d; `od_spread` adds the spread of the hematoxylin OD within a nucleus. The sets and
+counts must reproduce the runs listed in the config (`checks.json`).
 
-Main output: direction contrast (`contrasts.csv`). For a pair, group and morphometric feature,
-d = (median of X > Y − median of Y > X) / robust SD of the group (IQR / 1.349, all nuclei of the
-group with a value). Nuclei that either model gets wrong are harder in general, so a feature that
-shifts in both directions against the group marks difficulty, not what a source adds; the
-contrast compares the two directions with each other. References in the same units: each set
-(X > Y, Y > X, both correct, both wrong) against the group median, and both wrong − both
-correct (the general difficulty direction). 95 % percentile CIs from the shared stratified slide
-bootstrap (seed 20261108, B = 2,000; saved resamples, not redrawn): in each resample, medians and
-quartiles are those of the multiplicity-weighted per-slide histograms (`contrast.n_bins`
-quantile bins of the group's values, each represented by the median of its values; the point
-values use the same estimator with unit weights and are checked against the exact medians). p = 2 × the smaller tail fraction,
-unadjusted (descriptive). Hypotheses (`hypotheses`, from external feedback) are judged per
-component: supported = CI on the predicted side of 0 and |d| ≥ `contrast.min_effect`;
-contradicted = CI on the other side and |d| ≥ min_effect; negligible = CI within ±min_effect;
-else inconclusive. A hypothesis (per group, and overall) is supported if every component is,
-not supported if any component is contradicted or negligible, else inconclusive.
+Writes contrasts, hypotheses, profiles of the sets and `contrasts.md` to `out_dir`, without slide ids.
 
-H-OD spread (`od_spread`, optional): on the random per-slide OD sample (500 nuclei per slide),
-the SD and the 95th − 50th percentile of the hematoxylin OD of the pixels inside the polygon,
-level 0, divided by the slide's reference (median mean OD of its random sample, as
-`h_od_mean_norm`); the recomputed mean OD is asserted equal to the stored one. A proxy for
-chromatin texture only.
-
-Class-level profiles (as before, now at the own Youden thresholds): per pair × direction × class
-(all / strong |p_X − p_Y| ≥ 0.5): size, dominant-concept composition (only if the per-nucleus
-concept file of run 3c6e64a5 is mounted; the concepts come from the shape model and are not used
-to explain the contrasts), epithelial share, set median vs class median per feature.
-
-Outputs in `out_dir` (no slide ids): `contrast_sets.csv`, `contrasts.csv`, `hypotheses.csv`,
-`appendix_table.tex`, `contrasts.md`, `sets.csv`, `epithelium.csv`, `morphometry.csv`,
-(`concepts.csv`), `tables.md`, `thresholds.csv`, `checks.json`,
-(`figures/res_disagreement_{context,sources}.{pdf,png}`, with the concepts only). `cache/` and
-`reference/` are not logged.
+    python -m postprocessing.disagreement_analysis
 """
 
 import json

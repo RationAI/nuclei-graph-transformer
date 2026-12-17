@@ -1,57 +1,21 @@
 # ruff: noqa: RUF001, RUF002  (mathematical symbols in text are intended)
-r"""Q4 sources: what each input source makes linearly decodable from the final representation h.
+"""What each input (position, shape, texture) makes linearly decodable from the final representation.
 
-Models: the k-NN + RoVE models (k = 24) of tab:res-sources with position only, shape and texture
-input, three seeds each (evaluation runs of q4_configurations). h = the output of `final_norm`
-(256 dims, float16), extracted with each evaluation run's code and mask
-(postprocessing/context_probes_extract.py model_set=sources; `check_sources.csv` compares the
-re-predicted test probabilities with the stored ones). The analysed model of the concept analysis
-(c8f26853) is shape seed 3: a reference row from its stored XAI h (as context_probes and
-gleason_concepts); its re-extracted h is probed as well.
+Probes are fitted on a fixed sample of validation nuclei and evaluated on the test nuclei of PANDA
+Radboud; the representations come from `postprocessing.context_probes_extract` (model_set=sources).
 
-Shape seeds in the source comparison (`comparison_shape_seeds`): the concepts are defined on the
-analysed model's h, so seed 3 has to stay out of the comparison for target 2 only. That reason does
-not apply to the label targets 1a and 1b.
-- `non_analysed` (default; the reported run d45c5c0a): shape = seeds 1-2 for every target.
-- `all`: shape = seeds 1-3 for 1a and 1b, seed 3 from its re-extracted h (the extraction of every
-  other seed, not the stored XAI h); 1c, 1d and 2 stay on seeds 1-2.
+Targets:
+    1a  epithelium vs stroma, 1b Gleason 4 and 5 vs 3: logistic regression, AUROC
+    1c  log nuclear area, 1d hematoxylin OD (cross-fitted over slides): least squares, R²
+    2   activations of the stable concepts of the analysed autoencoder: least squares, R²
 
-Recombination (`source_run_id`): the per-seed test scores (`probes.csv`) and bootstrap replicates
-(`replicates.npz`) of a logged run are summarised again, without refitting a probe or reading any
-nucleus. The run's own `sources.csv`, `contrasts.csv` and difference replicates are reproduced
-first (asserted). Written to `out_dir`/recombined_<comparison_shape_seeds>:
-  python -m postprocessing.source_probes comparison_shape_seeds=all source_run_id=<run id>
+The concepts are defined on shape seed 3, so it is left out of target 2; `comparison_shape_seeds=all`
+includes it in 1a and 1b. `source_run_id` recombines the scores and replicates of a logged run
+without refitting. The AUROCs get intervals from the shared slide resamples.
 
-Nuclei: fitted on the fixed sample of 2,000,000 validation nuclei of tab:res-context-probes (seed
-20261119, at most 1 % of it from any slide), evaluated on every test nucleus (14,730,504), except
-H-OD (below). No network is trained.
+Writes the scores, contrasts, `tab_source_probes.tex` and `report.md` to `out_dir`.
 
-Targets and probes (per model; a source's value is the mean over its seeds, with the SD):
-1a epithelium vs stroma: nucleus class from the label mask by the vertex rule
-   (`xai.epithelium_separation.split_classes`): epithelium = classes 2-5 (benign epithelium,
-   Gleason 3-5), stroma = class 1; other nuclei (background, mixed) are left out. L2 logistic
-   regression on standardised h with the protocol of 1b (`gleason_concepts.probe_splits` on this
-   population and target); test AUROC.
-1b Gleason pattern 4 and 5 vs 3 among carcinoma nuclei: the probe of tab:res-gleason
-   (`gleason_concepts`: `load_split`, `probe_splits`, `Probe`, the C selection on held-out
-   validation slides, unchanged); test AUROC on every carcinoma test nucleus.
-1c log nuclear area (µm², xai.concept_morphometry): OLS with intercept; test R².
-1d normalised hematoxylin OD (`h_od_mean_norm`) on the random per-slide OD sample of the test set
-   (≤ 500 nuclei per slide; OD was not measured on validation): OLS cross-fitted within the sample
-   over `od_probe.folds` folds of whole slides; R² of the pooled out-of-fold predictions.
-2  activations κ of the stable concepts A-H of the analysed SAE (k = 16, L1, seed 1): OLS; test
-   R² (as context_probes).
-R² = 1 − Σ(y − ŷ)² / Σ(y − ȳ)², ȳ the mean over the evaluated nuclei.
-
-Intervals (1a, 1b): the shared stratified slide bootstrap (Q2 resamples, seed 20261108,
-B = 2,000; read, not redrawn) as gleason_concepts: per resample, AUROC of each seed from per-slide
-histograms; a source's replicate is its seed mean; differences between sources are paired (same
-resamples), 95 % percentile intervals, p = 2 × the smaller tail fraction.
-
-Outputs in `out_dir` (no slide ids): `probes.csv` (model x target: test score, validation /
-held-out score, C), `concepts.csv` (model x concept R²), `sources.csv` (source x target: mean, SD,
-per seed, CI), `contrasts.csv`, `tab_source_probes.tex`, `report.md`, `checks.json`,
-`replicates.npz`, `probe_selection.csv`.
+    python -m postprocessing.source_probes
 """
 
 import json

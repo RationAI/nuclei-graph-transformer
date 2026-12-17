@@ -1,13 +1,10 @@
-"""Carcinoma foci of the training slides (study small_foci).
+"""Carcinoma foci of the training slides.
 
-A focus is a connected component of a slide's Gleason 3-5 mask after a 50 µm closing
-(`postprocessing.small_foci_radboud`, stage `foci_table`). The focus table lists the carcinoma
-nuclei of each slide with their position in the id-sorted nuclei (`index`, the order of
-`BaseCropDataset.get_nuclei`), the 64-bit prefix of their id (`key`), their focus and its size in
-carcinoma nuclei (`focus_nuclei`). Slides are keyed by `slide_key` (a hash of the slide id).
-
-Used by `NucleiClassificationDataset` for focus-balanced seeding (`pos_seed_mode="focus"`) and to
-return each nucleus's focus size (the focus-size loss weight of `NucleiModelMetaArch`).
+A focus is a connected component of the Gleason 3-5 mask after a 50 µm closing. The table
+(`postprocessing.small_foci_radboud`, stage `foci_table`) lists the carcinoma nuclei of each slide by
+their position in the id-sorted nuclei (`index`), with a 64-bit prefix of their id (`key`), their
+focus and its size in carcinoma nuclei; slides are keyed by a hash of the slide id.
+`NucleiClassificationDataset` uses it for focus-balanced seeding and the focus-size loss weight.
 """
 
 import hashlib

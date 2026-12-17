@@ -1,27 +1,19 @@
 # ruff: noqa: RUF001, RUF002  (mathematical symbols in text are intended)
-r"""Local homophily of nuclei and the small-foci problem (PANDA Radboud test; POST HOC, exploratory).
+"""Local homophily of nuclei and the small foci (PANDA Radboud test, post hoc).
 
-The groups analysis (`postprocessing.disagreement_groups`, MLflow run f666d5c2, code 47ad7c8b) with
-one change: nuclei are grouped by their local homophily. Its functions are reused unchanged:
-`load_test` (stored test predictions, seed-mean probability, labels), `Bootstrap` and `tables` (Δ =
-share(X correct, Y wrong) − share(Y correct, X wrong) per group, percentile intervals over the
-shared stratified slide resamples). Thresholds: each configuration's own validation Youden
-threshold of the seed-mean probability as logged by the groups run (the self-only, k-NN and dense
-validation predictions are not on this pod); the thesis model's is also recomputed here.
-
-Homophily h_i: among the K = 24 nearest nuclei of the same slide (centroid distance, i excluded),
-the share of the labelled ones with i's label; undefined with fewer than 12 labelled. Two-hop
-h_i^(2): the same over the nuclei at exactly two hops of the directed k-NN graph. Every nucleus is
-labelled here (dense annotation labels, missing -> 0, as the groups run; training: every nucleus
-supervised), which is checked and reported.
+The homophily of a nucleus is the share of its 24 nearest nuclei with its own label (undefined with
+fewer than 12 labelled); the two-hop variant uses the nuclei at exactly two hops. Compares the
+models of the config by homophily bin with the functions, thresholds and resamples of
+`postprocessing.disagreement_groups`.
 
 Stages:
-    export: focus bins, mask classes and centroids of the test nuclei (foci_export).
-    test_h: h and h^(2) of every test nucleus.
-    train_crops: B, the crops of 5 epochs of the control's (and A1's) training pipeline and the
-        homophily of every training nucleus (homophily_train_crops_at_commit, at 8aabc982).
-    analyze: A1-A7, B1-B5 tables, figures, report; one MLflow run (experiment 37).
-No slide ids leave the work folder.
+    export       focus bins, mask classes and centroids of the test nuclei
+    test_h       homophily of every test nucleus
+    train_crops  crops of the training pipeline and homophily of the training nuclei, at the
+                 training commit (`homophily_train_crops_at_commit`)
+    analyze      tables and report, logged to one MLflow run
+
+    python -m postprocessing.homophily_groups stages=[export,test_h]
 """
 
 import json

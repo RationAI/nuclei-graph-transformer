@@ -1,18 +1,11 @@
 # ruff: noqa: RUF001, RUF002  (mathematical symbols in text are intended)
-"""Two additions to thesis Appendix E (PANDA Radboud test; POST HOC, exploratory).
+"""Homophily by focus size and compartment, and seed spread of the small-foci results (post hoc).
 
-Task 1, the homophily analysis (``postprocessing.homophily_groups``, MLflow run 090758ee) with two
-more groupings, its functions reused unchanged (predictions, thresholds, h and its bins, slide
-resamples): Δ = k-NN − self-only by h bin for the carcinoma nuclei of small foci and for all other
-carcinoma nuclei, with the paired difference of the two within each resample; and for the benign
-nuclei by compartment. The pooled columns are rebuilt from the groups' counts and must equal the
-run's.
+    1. The comparison of `postprocessing.homophily_groups` for the carcinoma nuclei of small foci and
+       all others, and for benign nuclei by compartment; the pooled values must equal that run's.
+    2. The test results of `postprocessing.small_foci_radboud` in seed units, Δ / (√2 · SD).
 
-Task 2, the small-foci interventions: the seed spread of the proposed model on test and every
-difference in seed units, difference / (√2 × SD), as ``small_foci_radboud.wide_table`` with the SD
-of ``small_foci_radboud.seed_spread``; from the tables logged by the test evaluations.
-
-All definitions are in ``configs/postprocessing/appendix_e_additions.yaml``. Aggregates only.
+    python -m postprocessing.appendix_e_additions
 """
 
 import json

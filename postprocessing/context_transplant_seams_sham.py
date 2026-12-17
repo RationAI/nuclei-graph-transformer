@@ -1,22 +1,11 @@
 # ruff: noqa: N803  (symbols in text; W and R as in the text)
-"""Sham diagnosis of the context transplants (POST HOC; stored outputs only, no inference).
+"""Effect of the transplant operation itself, from stored logits (post hoc).
 
-Why: S1 (focus + benign donor) was specified as a sham, but the native context of the small foci is
-not benign (mean homophily 0.38), so S1 removes carcinoma as well as performing the operation. S2
-(piece + carcinoma donor) replaces >= 90 % carcinoma by >= 90 % carcinoma and is the test of the
-operation itself. The pooled dose-response (c) is a post hoc replacement for the S1 gate.
-
-(a) S2 per R: Δ median logit and Δ recall against the unmodified crop (the transplant run's numbers
-    and slide-resample intervals); within +-0.25 logits including the interval?
-(b) Delivered dose per condition x R: carcinoma share among the labelled nuclei removed and
-    inserted within R, median and IQR over units (every test nucleus carries a label, y in {0, 1}).
-(c) Pooled dose-response per R: per unit (focus or piece) x condition, the unit's Δ median logit
-    (median over its target nuclei of the paired Δ of the seed-mean logit) regressed on
-    Δ carcinoma share within R (inserted minus removed), T1, S1, T2 and S2 pooled; ordinary least
-    squares; intercept = the effect of the operation at zero change in content. Intervals: the
-    transplant run's stratified slide resamples (seed 20261108, B = 2000; unit weight = the
-    resample count of its host slide). Repeated with the unit's Δ recall (share of its target
-    nuclei at or above the threshold, minus the same in the unmodified crop).
+The context of small foci is not purely benign, so a benign donor (S1) also removes carcinoma;
+replacing carcinoma by carcinoma around tumour pieces (S2) tests the operation. Reports S2 per
+radius, the carcinoma share removed and inserted per condition, and a least-squares fit of the
+change in logit (and recall) on the change in carcinoma share, whose intercept is the effect of the
+operation. Intervals use the slide resamples of the transplant run.
 """
 
 import numpy as np

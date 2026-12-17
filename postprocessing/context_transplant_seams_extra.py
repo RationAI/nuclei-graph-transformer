@@ -1,20 +1,11 @@
 # ruff: noqa: N803, RUF001  (symbols in text; typographic minus in the report text)
-"""Context transplants, further POST HOC items (definitions as received on 2026-12-11).
+"""Further checks of the context transplants (post hoc).
 
-Item 6, Gleason split (stored per-nucleus logits; no inference): a focus is pattern 3 (4) if more
-    than half of its carcinoma nuclei carry mask class 3 (4); ties and other majorities are
-    excluded; the tumour pieces are assigned the same way by their own nuclei. At R = 200 and 450
-    um per stratum: T1 - S1 (foci) and T2 - S2 (pieces), Δ median logit and Δ recall, slide
-    resamples; a stratum with fewer than 50 units is skipped.
-Item 4, hull rule: geometry on the transplant run's crops (R = 200 and 450 um): inserted nuclei
-    whose centroid lies inside the convex hull of the target nuclei; host nuclei inside the hull
-    in the unmodified crops. Inference (``hull`` variant, R = 200 um) only if more than 10 % of the
-    units have at least one inserted nucleus inside the hull.
-Item 5, compartments (stromal benign donor): core nucleus stroma (mask class 1) on a negative
-    slide other than the host's; among the labelled nuclei (mask class >= 1) within R + r_T of
-    it at R = 200 and 450 um, >= 90 % benign (classes 1-2) and >= 70 % stroma; the same donor at
-    both R; else the candidate with the highest worst-radius stroma share among those meeting the
-    benign rule (reported). T2 and S1 with this donor at R = 200 and 450 um.
+    Gleason split  content effects for foci and pieces of pattern 3 and of pattern 4 (by majority of
+                   the carcinoma nuclei); strata below 50 units are skipped
+    hull rule      donor nuclei inside the convex hull of the target; inference only if this
+                   concerns more than 10 % of the units
+    compartments   a benign donor of at least 70 % stroma in place of the epithelial one
 """
 
 import multiprocessing as mp

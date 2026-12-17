@@ -1,22 +1,16 @@
 # ruff: noqa: RUF001, RUF002, ISC004  (mathematical symbols in text are intended)
-r"""Net disagreement between configurations: recall and specificity differences per concept.
+"""Net disagreement between configurations per concept and compartment (PANDA Radboud test).
 
-Same inputs, sets and threshold as `postprocessing.disagreement_analysis` (run cdaf1247): PANDA
-Radboud test, all 14.7 M nuclei, seed-mean probabilities, threshold 0.40, the dominant concept of
-run 3c6e64a5 and the epithelium of run 44ffd165.
+Same inputs and sets as `postprocessing.disagreement_analysis`, at its common threshold. For a pair
+(X, Y), a group g and a true class c:
 
-For a pair X vs Y, a column (group) g and a true class c:
-    Δ = (n(X>Y, g, c) − n(Y>X, g, c)) / n(g, c) = acc_X(g, c) − acc_Y(g, c),
-the recall difference for c = carcinoma and the specificity difference for c = benign, in
-percentage points. Columns: the dominant concepts A-H and "other"; "benign epithelial" and
-"benign non-epithelial" (benign nuclei of each compartment); "all" (every nucleus of the class).
-95 % percentile CIs from the shared stratified slide bootstrap (seed 20261108, B = 2,000; the
-saved resamples): per resample, multiplicity-weighted sums of the slides' net counts over the
-weighted sums of their nucleus counts. p = 2 x the smaller tail fraction, unadjusted.
+    Δ = (n(X > Y, g, c) − n(Y > X, g, c)) / n(g, c),
 
-Outputs in `out_dir` (the cdaf1247 folder; no slide ids): `net.csv`, `net.md`,
-`figures/res_disagreement_{context,sources}_net.{pdf,png}`. With `log_run`, they are added to that
-MLflow run (artifacts net.csv, net.md, figures/*_net.*, code/net/).
+i.e. the difference in recall (carcinoma) or specificity (benign), with percentile intervals over
+the shared slide resamples. Writes `net.csv` and `net.md` to `out_dir`; `log_run` adds them to an
+existing MLflow run.
+
+    python -m postprocessing.disagreement_net
 """
 
 import subprocess

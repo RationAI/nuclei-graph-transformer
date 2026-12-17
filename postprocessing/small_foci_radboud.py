@@ -1,30 +1,20 @@
 # ruff: noqa: RUF002  (Greek letters / minus signs in report text are intended)
-r"""Study small_foci: interventions against context dilution on small carcinoma foci (PANDA Radboud).
+"""Training interventions against context dilution on small carcinoma foci (PANDA Radboud).
 
-Focus analysis 7287d498 (MLflow run 79bfa6dd): in the smallest foci the k-NN model has lower recall
-than the self-only model. This script holds the study's data preparation and its shared evaluation.
+In the smallest foci the k-NN model has a lower recall than the self-only model. Prepares the
+training inputs of the interventions and evaluates their runs. Foci are the components of the
+Gleason 3-5 mask after a 50 µm closing (`postprocessing.focus_geometry_radboud`).
 
-Foci (as 7287d498): 8-connected components of the Gleason 3-5 mask of the Radboud label masks after a
-closing with a 50 µm disk (``postprocessing.focus_geometry_radboud``). µm per pixel = the slide
-tables' ``mpp_x`` (0.4862, the value in the Radboud TIFF headers) × the mask stride.
+Stages:
+    geometry    focus and boundary distance of every nucleus of the train-table slides
+    foci_table  carcinoma nuclei with their focus and its size, keyed by a hash of the slide id
+    predict     predictions of the runs, each with its own commit and config
+    evaluate    validation metrics, paired bootstrap against the control, selection table
+    fusion      late fusion of the k-NN and self-only models
+    test        bootstrap on the test set, under the frozen protocol of the config
+    report      markdown report
 
-Stages (``stages``):
-
-``geometry``
-    Per-nucleus focus and signed boundary distance of every train-table slide (train + validation),
-    as the test geometry of 7287d498.
-``foci_table``
-    Training input of A1 (focus-balanced seeding) and A2 (focus-size loss weight): the carcinoma
-    nuclei (vertex rule = ``annot_label``, checked per slide) of the train-table slides with their
-    position in the id-sorted nuclei, focus and focus size in carcinoma nuclei. Slides are keyed by
-    ``slide_key`` (``nuclei_graph.data.foci.slide_key``), not by id. Logged to MLflow (experiment 37).
-``predict``
-    Validation (or test) predictions of the study's training runs with their own commit and config.
-``evaluate`` / ``fusion`` / ``test`` / ``report``
-    Shared evaluation, step 0 (late fusion), step 3 (bootstrap on test) and the report. On validation,
-    evaluate also writes the paired slide bootstrap of each run against control and the seed spread of
-    the multi-seed models; the selection table puts them, the threshold-free small-focus AUROC and a
-    verdict (eligible / trade-off / threshold only / none) next to the preset step 2 rule.
+    python -m postprocessing.small_foci_radboud stages=[geometry,foci_table]
 """
 
 import json

@@ -1,4 +1,4 @@
-"""Study small_foci, Wave 2, step 0: realised loss weights of the arms over training batches.
+"""Realised loss weights of the second-wave small-foci arms over training batches.
 
 Draws the first training batches as training does (same config, seed, sampler and workers) and
 computes the weights that A2, A4 and A5 give to the supervised nuclei of each batch. Checks the

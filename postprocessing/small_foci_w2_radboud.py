@@ -1,34 +1,18 @@
-"""Study small_foci, Wave 2 (PANDA Radboud): data preparation and validation evaluation.
+"""Second wave of the small-foci interventions (PANDA Radboud).
 
-Wave 1's code (`postprocessing.small_foci_radboud`) is kept unchanged (its hashes are checked against
-Wave 1's test protocol); Wave 2 adds its stages here and reuses Wave 1's functions. Validation only:
-the test split is not used in Wave 2.
+Uses the functions and the evaluation protocol of `postprocessing.small_foci_radboud`.
 
-Stages (``stages``):
+Stages:
+    benign_table         benign-epithelium nuclei of the train-table slides, the training input of
+                         the arm with a higher weight on them, keyed by a hash of the slide id
+    existing_validation  validation predictions of the existing seeds, for the seed spread
+    predict, evaluate    validation of the arms at their own commits; adds recall and AUROC by the
+                         local carcinoma share and applies the selection rule of
+                         `small_foci_w2_selection.yaml`
+    test_geometry, freeze, predict_test, test
+                         the test evaluation, once, under a frozen protocol
 
-``benign_table``
-    Training input of A5 (benign-epithelium negatives at a higher loss weight): the benign-epithelium
-    nuclei of the train-table slides (train + validation; the validation datasets never load it) with
-    their position in the id-sorted nuclei, from the Wave 2 train geometry (vertex rule of the
-    Radboud label masks, class 2): on carcinoma slides class 2 without a carcinoma label
-    (``y_rule == 0``), on negative slides every class 2 nucleus. Columns ``slide_key`` (a hash of the
-    slide id), ``slide_nuclei``, ``index`` and ``key`` (64-bit prefix of the nucleus id) only, as the
-    focus table: no slide, patient or case identifier. Logged to MLflow (experiment 37) with the
-    commit of this code.
-``predict``
-    Validation predictions of the Wave 2 arms, each at its own training commit with its resolved
-    config and checkpoint (Wave 1's ``stage_predict``), after checking each run against the committed
-    arm config (seed 0, data, sampler, epochs, augmentations, checkpoint rule, loss).
-``evaluate``
-    The Wave 1 validation protocol (``stage_extra`` of Wave 1: Youden thresholds per model, matched
-    FPR to the control's Youden FPR, near-benign (<= 100 um) AUROC, recall at matched FPR,
-    negative-slide FPR by compartment; stratified slide bootstrap, seed 20261205, 2,000 resamples,
-    thresholds fixed; seed units from the main model's three validation seeds) for the Wave 2 arms,
-    the control and the Wave 1 arms A2 and A3. Added: negative-slide FPR by compartment also at the
-    matched-FPR threshold; recall at matched FPR and AUROC of the carcinoma nuclei binned by the
-    carcinoma share among their 24 nearest labelled neighbours; the preset selection rule
-    (configs/postprocessing/small_foci_w2_selection.yaml), applied as committed; the checkpoint-
-    selection table (MLflow metric histories) and the Step 0 weight ratios.
+    python -m postprocessing.small_foci_w2_radboud stages=[benign_table]
 """
 
 import json

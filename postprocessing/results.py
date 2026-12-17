@@ -1,22 +1,10 @@
-"""Loads markdown results tables, fetches AUROC/AUPRC/etc. metrics from MLflow
-(via each row's Evaluation-column run link), and writes one tidy CSV per
-table to output_dir — no plotting. Write plot functions against the CSVs,
-or against load_tables()/TableData directly if importing this module.
+"""Nucleus metrics of the runs listed in markdown tables, one tidy CSV per table.
 
-Table structure (PE, Attention, k, etc.) is read from the markdown — that's
-what labels the config rows. Metric VALUES come directly from the MLflow
-run referenced in each row's "Evaluation" column link, not from hand-typed
-numbers elsewhere in the table.
+The configuration of a row (position encoding, attention, k, ...) is read from the table, its metric
+values and intervals from the MLflow run linked in the column "Evaluation". Writes the CSVs to
+`output_dir`.
 
-Confirmed real MLflow key convention (from actual logged runs):
-    test_thresholded/nuclei_AUROC
-    test_thresholded/nuclei_AUPRC
-    test_thresholded/nuclei_accuracy
-    test_thresholded/nuclei_precision
-    test_thresholded/nuclei_recall
-    test_thresholded/nuclei_specificity
-    test_thresholded/nuclei_AUROC_lower_95   / _upper_95
-    test_thresholded/nuclei_AUPRC_lower_95   / _upper_95
+    python -m postprocessing.results input_path=<tables.md>
 """
 
 import json

@@ -1,26 +1,15 @@
 # ruff: noqa: RUF002  (mathematical symbols in text are intended)
-r"""tab:res-context-probes: how well each context configuration's h predicts the concepts.
+"""How well the representation of each context model predicts the concepts (PANDA Radboud test).
 
-Targets: the activations κ_j of the stable concepts A-H of the analysed SAE (k = 16, L1, seed 1;
-SAE training run 4cf1db8f) of the thesis model c8f26853, stored per nucleus
-(`concepts/k16_seed1/morphometry/codes_validation.npy`, `codes_test.npy`; checked against
-encoding the analysed model's stored h of the sampled rows).
+Per model (self-only, k-NN, dense; three seeds) and stable concept, a least-squares probe from the
+final representation to the concept's activation, fitted on a fixed sample of validation nuclei and
+scored by R² on every test nucleus. The representations come from
+`postprocessing.context_probes_extract`; the analysed model's own serve as the reference.
 
-Inputs: the final representations h (output of `final_norm`, float16) of the self-only, k-NN
-(no position encoding) and dense models, three seeds each, extracted with each evaluation run's
-code and mask (postprocessing/context_probes_extract.py, whose `check.csv` compares the
-re-predicted test probabilities with the stored ones), on
-- a fixed uniform random sample of 2,000,000 validation nuclei of the analysed model (seed
-  20261119; no slide above `max_slide_share` = 1 % of it, asserted), where the probes are fitted;
-- every test nucleus (14,730,504), where they are evaluated.
-Reference: the analysed model's own stored h on the same nuclei.
+Writes `probes.csv`, `configurations.csv`, `tab_res_context_probes.tex` and `checks.json` to
+`out_dir`, without slide ids.
 
-Probe: per model and concept, ordinary least squares with intercept from h (256 dims) to κ_j,
-fitted on the validation sample; R² on all test nuclei, 1 − Σ(κ − κ̂)² / Σ(κ − mean κ)², the mean
-taken over the test nuclei. A configuration's value is the mean of its seeds' R².
-
-Outputs in `out_dir` (no slide ids): `probes.csv` (model x concept: R² test and validation),
-`configurations.csv` (seed means, SDs, per seed), `tab_res_context_probes.tex`, `checks.json`.
+    python -m postprocessing.context_probes
 """
 
 import json
