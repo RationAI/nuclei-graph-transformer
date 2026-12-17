@@ -132,6 +132,7 @@ Evaluates predictions stored by the prediction runs. Most modules do not run the
 | Training on small foci | `small_foci_*.py` |
 | Slide-level supervision | `attention_localization_mmci.py`, `sl_pretrain_vs_region.py` |
 | Concepts and predictions | `gleason_concepts.py`, `context_probes*.py`, `context_concepts.py`, `sources_concepts.py`, `logit_gap_*.py`, `share_discrepancy.py` |
+| Checks of single thesis numbers | `checks/` (MMCI slides missed by the slide-label model, MMCI slide AUROC by carcinoma share, small foci without a threshold) |
 
 The config of each analysis in [`configs/postprocessing/`](configs/postprocessing) lists the runs it evaluates, and the docstring of each module describes its method and outputs.
 

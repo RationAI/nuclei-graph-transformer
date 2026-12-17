@@ -1,0 +1,21 @@
+# @package _global_
+
+# Check of the MMCI carcinoma slides missed by the slide-label nuclei model
+# (postprocessing.checks.mmci_missed_slides). Evaluation runs, thresholds, labels and the ignore
+# rule are those of the slide error analysis (run cd46b68f), recomputed independently of it.
+
+defaults:
+  - /postprocessing/slide_error_analysis_mmci
+  - _self_
+
+analysis_run: cd46b68f2b414df382c537374ceb6608 # slide_error_analysis_mmci (cross-check)
+nucleus_eval_checks: ${project_path}/evaluation/mmci_test/nucleus_results_ignore_another_exclude/checks.json # e8682243
+expected: {slides: 87, carcinoma_slides: 37}
+
+thesis: # numbers checked
+  n_missed_by_all: 7
+  share_range: [0.017, 0.063]
+  rho: 0.85
+  auroc: 0.78
+
+out_dir: ${project_path}/evaluation/mmci_test/missed_slides_check

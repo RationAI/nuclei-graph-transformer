@@ -1,0 +1,27 @@
+# @package _global_
+
+# Small foci without a threshold (postprocessing.checks.small_foci_threshold_free): does local
+# context rank small-focus carcinoma nuclei lower? Self-only vs k-NN of tab:res-context (run
+# 027eeaee), PANDA Radboud test; share bins, thresholds and resamples of the groups run f666d5c2.
+
+defaults:
+  - /postprocessing/disagreement_groups
+  - _self_
+
+models: {self: self-only, knn: k-NN}
+group_dir: ${project_path}/evaluation/radboud_test/disagreement_groups # outputs of run f666d5c2
+resamples_seed: 20261108 # asserted against the saved resamples
+workers: 24 # pair counts per benign slide
+
+links:
+  group_run: f666d5c2a59f4947ad43f2cfddaee407
+
+compute_only: false # true: write the outputs without an MLflow run
+out_dir: ${project_path}/evaluation/radboud_test/small_foci_threshold_free
+
+metadata:
+  run_name: small_foci_threshold_free
+  description: Q3 context cost on small foci, threshold-free (AUROC)
+  hyperparams:
+    probability: seed mean (3 seeds)
+    bootstrap_seed: ${resamples_seed}

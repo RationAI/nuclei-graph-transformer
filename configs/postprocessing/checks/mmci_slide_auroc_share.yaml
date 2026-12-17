@@ -1,0 +1,27 @@
+# @package _global_
+
+# Check of the MMCI slide AUROC by carcinoma share (postprocessing.checks.mmci_slide_auroc_share):
+# carcinoma slides with < 5 % and >= 5 % carcinoma nuclei, each against the 50 benign slides, for
+# the slide-label nuclei model (slide table of checks/mmci_missed_slides) and the MIL baselines.
+
+defaults:
+  - /postprocessing/checks/mmci_missed_slides
+  - _self_
+
+nuclei_label: Nuclei model (slide labels)
+expected_group_slides: [5, 32] # < 5 %, >= 5 %
+expected_benign_slides: 50
+
+# patients drawn with replacement separately per group and among the benign patients (shared by
+# both groups and all models); each drawn patient brings all its slides of that class
+bootstrap:
+  seed: 20261108
+  n_resamples: 2000
+
+thesis_auroc: # numbers checked (model, group, AUROC)
+  - {model: "${nuclei_label}", group: "< 5 %", auroc: 0.78}
+  - {model: "${nuclei_label}", group: ">= 5 %", auroc: 0.94}
+  - {model: MIL (Virchow2), group: "< 5 %", auroc: 0.99}
+  - {model: MIL (Virchow2), group: ">= 5 %", auroc: 0.99}
+
+out_dir: ${project_path}/evaluation/mmci_test/slide_auroc_share
