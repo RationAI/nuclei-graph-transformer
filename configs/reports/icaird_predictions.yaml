@@ -1,0 +1,66 @@
+# @package _global_
+
+defaults:
+  - /data/sources/icaird_cervix
+  - _self_
+
+run_id: ce12605cdc54420386e016ea3bc3fd63 # child of the iCAIRD test results run b973c17b
+out_dir: ${project_path}/evaluation/icaird_test/report
+sessions_dir: null # set: only write the bound xOpat session of every slide there (for probing)
+
+test_slides: ${project_path}/evaluation/icaird_test/inference/test_slides.parquet # test table of mapping run 8ac7be17
+n_slides: {positive: 60, negative: 185}
+
+sources: # data ids
+  slide: data/Public/Public/cervix/iCAIRD/slides
+  shape: ${artifacts}/98f53183f3064eb19f6d121e08445369/artifacts/prediction_masks
+  position: ${artifacts}/a3f5e18485d44849bacfe9d099e7d4f7/artifacts/prediction_masks
+  pathologist: ${artifacts}/${run_id}/artifacts/pathologist_regions
+  high_grade: ${artifacts}/93f7b7810011443eba78350bd1eb19a0/artifacts/high_grade
+  malignant: ${artifacts}/93f7b7810011443eba78350bd1eb19a0/artifacts/malignant
+slots: # layers of design_positive.json and design_negative.json
+  positive: [slide, shape, position, pathologist, high_grade, malignant]
+  negative: [slide, shape, position]
+subtypes: # sections of the positive slides, in page order
+  cin2: High grade — CIN2
+  cin3: High grade — CIN3
+  squamous_carcinoma: Malignant — Squamous carcinoma
+  adenocarcinoma: Malignant — Adenocarcinoma
+  cgin: Malignant — CGIN
+  other: Malignant — Other
+
+region_masks: # reports.icaird_predictions.render_region_masks, uploaded to run_id as pathologist_regions/
+  labels: ${dataset.paths.supervision.reannotation}
+  out_dir: ${out_dir}/pathologist_regions
+  level: 1 # as the nuclei_masks callback of the evaluation runs
+  tile_size: 512
+  workers: 16
+
+page:
+  title: "iCAIRD Cervix test: Polygons vs Position only"
+  subtitle: Carcinoma probability per nucleus, seed 1 of each model (k-NN attention, k = 24, rotated values)
+legend:
+  text: >-
+    Each card opens the slide in the viewer. Layer opacity follows the predicted probability
+    (transparent at 0, full colour at 1); switch layers on and off in the viewer to compare the two
+    models.
+  items:
+    - "Orange: Polygons + RoVE (nucleus shape), seed 1, evaluation run 98f53183."
+    - "Magenta: Position only + RoVE (blank token), seed 1, evaluation run a3f5e184."
+    - >-
+      Cyan (positive slides): nuclei inside the pathologist's re-annotated regions, the carcinoma
+      nuclei scored at test. The regions are not exhaustive: carcinoma outside them is unlabelled,
+      not benign.
+    - >-
+      Blue / green, hidden by default (positive slides): the iCAIRD dataset annotations, high grade
+      and malignant.
+    - "Negative slides (normal / inflammation): every nucleus is benign."
+inputs: # recorded in the provenance file
+  script: reports/icaird_predictions/build.py
+  slides: test table of mapping run 8ac7be17 (60 re-annotated positives + 185 normal/inflammation)
+  predictions: prediction_masks of evaluation runs 98f53183 (polygons) and a3f5e184 (position only), seed 1
+  labels: pathologist_regions/ of run ${run_id} (render_region_masks.py)
+  annotations: run 93f7b781 high_grade/, malignant/
+
+metadata:
+  run_name: "iCAIRD test predictions page"

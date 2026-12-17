@@ -1,168 +1,105 @@
-"""report_fast page of the iCAIRD test predictions: polygons (shape) vs position only, seed 1 each.
+"""report_fast page of the iCAIRD test predictions: polygons (shape) against position only.
 
-Sections: the 60 re-annotated positive test slides by subtype (CIN2, CIN3, squamous carcinoma,
-adenocarcinoma, CGIN, other), then the 185 normal / inflammation test slides. Layers (designs
-hand-written in design_positive.json / design_negative.json):
-    - prediction masks of evaluation runs 98f53183 (Polygons + RoVE, seed 1) and a3f5e184 (Position
-      only + RoVE, seed 1): nucleus polygons filled with p × 255 at level 1, heatmap (opacity ∝ p);
-    - positive slides: label-1 nuclei of the pathologist's regions (render_label_masks.py, uploaded to
-      the report run under pathologist_regions/) and the iCAIRD dataset annotations (run 93f7b781),
-      the latter hidden by default.
+One card per test slide, grouped by subtype (re-annotated positives) and followed by the negative
+slides. Layers: the predicted probability of both models (seed 1); on the positive slides also the
+pathologist's regions (`render_region_masks`) and the dataset annotations.
 
-Usage: python build.py [--sessions-dir DIR] [--publish]
-    --sessions-dir writes one bound session per slide (for `reportfast build --check-only`);
-    --publish uploads the page and its provenance to RUN (public MLflow, experiment 37).
+Writes report.html and report.provenance.json to `out_dir`; `publish=true` uploads them to
+`run_id`, `sessions_dir=<dir>` only writes the bound xOpat sessions.
+
+    python -m reports.icaird_predictions.build
 """
 
 import json
-import sys
 from pathlib import Path
+from typing import Any
 
+import hydra
 import pandas as pd
-from report_fast import (
-    Bullets,
-    Mlflow,
-    Prose,
-    Report,
-    Section,
-    SlideGrid,
-    XopatEndpoint,
-    load_design,
+from omegaconf import DictConfig
+from rationai.mlkit import with_cli_args
+from report_fast import Section, SlideGrid
+
+from reports.page import (
+    design_record,
+    session_design,
+    text_section,
+    write_page,
+    xopat_endpoint,
 )
-from report_fast.provenance import for_page, logged_dir, write_for
 
 
-D = Path(__file__).parent
-RUN = "ce12605cdc54420386e016ea3bc3fd63"  # report run (exp. 37), child of results run b973c17b
-SHAPE = "public_mlflow/37/98f53183f3064eb19f6d121e08445369/artifacts/prediction_masks"
-POSITION = "public_mlflow/37/a3f5e18485d44849bacfe9d099e7d4f7/artifacts/prediction_masks"
-LABELS = f"public_mlflow/37/{RUN}/artifacts/pathologist_regions"
-ANNOT = "public_mlflow/37/93f7b7810011443eba78350bd1eb19a0/artifacts"
-SLIDE = "data/Public/Public/cervix/iCAIRD/slides/{}.tiff"
-TEST_SLIDES = Path("/mnt/projects/nuclei_based_wsi_analysis/evaluation/icaird_test/inference/test_slides.parquet")
-SLOTS_POS = {0: "slide", 1: "shape", 2: "position", 3: "pathologist", 4: "high_grade", 5: "malignant"}
-SLOTS_NEG = {0: "slide", 1: "shape", 2: "position"}
-SUBTYPES = {  # page order, as in the annotation report
-    "cin2": "High grade — CIN2",
-    "cin3": "High grade — CIN3",
-    "squamous_carcinoma": "Malignant — Squamous carcinoma",
-    "adenocarcinoma": "Malignant — Adenocarcinoma",
-    "cgin": "Malignant — CGIN",
-    "other": "Malignant — Other",
+DESIGNS = {
+    kind: Path(__file__).parent / f"design_{kind}.json"
+    for kind in ("positive", "negative")
 }
-ENDPOINT = XopatEndpoint(
-    base_url="https://xopat.rationai.cloud.trusted.e-infra.cz/v3/",
-    wsi_base_url="https://xopat.rationai.cloud.trusted.e-infra.cz/wsi-service/",
-    image_protocol=None,
-    mount_root="/mnt",
-)
-TITLE = "iCAIRD Cervix test: Polygons vs Position only"
-SUBTITLE = "Carcinoma probability per nucleus, seed 1 of each model (k-NN attention, k = 24, rotated values)"
-CSS = ".rf-root { color: var(--rf-fg); background: var(--rf-bg); min-height: 100vh; }"
-
-LEGEND = Section(
-    title="Layers",
-    blocks=[
-        Prose(
-            text="Each card opens the slide in the viewer. Layer opacity follows the predicted "
-            "probability (transparent at 0, full colour at 1); switch layers on and off in the "
-            "viewer to compare the two models."
-        ),
-        Bullets(
-            items=[
-                "Orange: Polygons + RoVE (nucleus shape), seed 1, evaluation run 98f53183.",
-                "Magenta: Position only + RoVE (blank token), seed 1, evaluation run a3f5e184.",
-                "Cyan (positive slides): nuclei inside the pathologist's re-annotated regions, "
-                "the carcinoma nuclei scored at test. The regions are not exhaustive: carcinoma "
-                "outside them is unlabelled, not benign.",
-                "Blue / green, hidden by default (positive slides): the iCAIRD dataset annotations, "
-                "high grade and malignant.",
-                "Negative slides (normal / inflammation): every nucleus is benign.",
-            ]
-        ),
-    ],
-)
 
 
-def bind_all() -> list[tuple[str, list]]:
-    """[(section title, [session, ...])] in page order."""
-    pos_design = load_design(D / "design_positive.json", slots=SLOTS_POS, endpoint=ENDPOINT)
-    neg_design = load_design(D / "design_negative.json", slots=SLOTS_NEG, endpoint=ENDPOINT)
-    slides = pd.read_parquet(TEST_SLIDES).sort_values("slide_id")
-    assert len(slides) == 245
-    pos = slides[slides["is_carcinoma"]]
-    neg = slides[~slides["is_carcinoma"]]
-    assert len(pos) == 60 and len(neg) == 185 and set(pos["subcategory"]) == set(SUBTYPES)
-    assert (neg["category"] == "normal_inflammation").all()
+def load_slides(config: DictConfig) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Positive and negative test slides, sorted by slide id."""
+    slides = pd.read_parquet(config.test_slides).sort_values("slide_id")
+    positive = slides[slides["is_carcinoma"]]
+    negative = slides[~slides["is_carcinoma"]]
+    assert len(positive) == config.n_slides.positive
+    assert len(negative) == config.n_slides.negative
+    assert set(positive["subcategory"]) == set(config.subtypes)
+    assert (negative["category"] == "normal_inflammation").all()
+    return positive, negative
 
+
+def bind_sessions(config: DictConfig) -> list[tuple[str, list[Any]]]:
+    """Section titles with their sessions, in page order."""
+
+    def bind(kind: str, slide_id: str, label: str) -> Any:
+        layers = {
+            slot: f"{config.sources[slot]}/{slide_id}.tiff"
+            for slot in config.slots[kind]
+        }
+        return designs[kind].bind(**layers, name=f"{label} · {slide_id}")
+
+    designs = {
+        kind: session_design(path, config.slots[kind], config)
+        for kind, path in DESIGNS.items()
+    }
+    positive, negative = load_slides(config)
     sections = []
-    for subtype, title in SUBTYPES.items():
-        cases = pos.loc[pos["subcategory"] == subtype, "slide_id"]
-        sessions = [
-            pos_design.bind(
-                slide=SLIDE.format(c),
-                shape=f"{SHAPE}/{c}.tiff",
-                position=f"{POSITION}/{c}.tiff",
-                pathologist=f"{LABELS}/{c}.tiff",
-                high_grade=f"{ANNOT}/high_grade/{c}.tiff",
-                malignant=f"{ANNOT}/malignant/{c}.tiff",
-                name=f"{title.split(' — ')[1]} · {c}",
-            )
-            for c in cases
-        ]
-        sections.append((f"{title} ({len(sessions)} slides)", sessions))
-    sessions = [
-        neg_design.bind(
-            slide=SLIDE.format(c), shape=f"{SHAPE}/{c}.tiff", position=f"{POSITION}/{c}.tiff",
-            name=f"Normal / inflammation · {c}",
-        )
-        for c in neg["slide_id"]
-    ]
-    sections.append((f"Negative — Normal / inflammation ({len(sessions)} slides)", sessions))
-    return sections
+    for subtype, title in config.subtypes.items():
+        label = title.split(" — ")[1]
+        cases = positive.loc[positive["subcategory"] == subtype, "slide_id"]
+        sections.append((title, [bind("positive", c, label) for c in cases]))
+    label = "Normal / inflammation"
+    sessions = [bind("negative", c, label) for c in negative["slide_id"]]
+    sections.append((f"Negative — {label}", sessions))
+    return [(f"{title} ({len(s)} slides)", s) for title, s in sections]
 
 
-def main() -> None:
-    groups = bind_all()
-    if "--sessions-dir" in sys.argv:
-        out = Path(sys.argv[sys.argv.index("--sessions-dir") + 1])
-        out.mkdir(parents=True, exist_ok=True)
-        for _, sessions in groups:
-            for s in sessions:
-                cfg = s.to_config()
-                case = cfg["data"][0]["dataID"].rsplit("/", 1)[-1].removesuffix(".tiff")
-                (out / f"{case}.json").write_text(json.dumps(cfg, indent=1))
-        print(f"bound {sum(len(g) for _, g in groups)} sessions -> {out}")
+def write_sessions(sessions: list[Any], out_dir: Path) -> None:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for session in sessions:
+        content = session.to_config()
+        name = Path(content["data"][0]["dataID"]).stem
+        (out_dir / f"{name}.json").write_text(json.dumps(content, indent=1))
+    print(f"bound {len(sessions)} sessions -> {out_dir}")
+
+
+@with_cli_args(["+reports=icaird_predictions"])
+@hydra.main(config_path="../../configs", config_name="reports", version_base=None)
+def main(config: DictConfig) -> None:
+    groups = bind_sessions(config)
+    sessions = [session for _, group in groups for session in group]
+    if config.sessions_dir:
+        write_sessions(sessions, Path(config.sessions_dir))
         return
-
-    blocks, all_sessions = [LEGEND], []
-    for title, sessions in groups:
-        blocks.append(Section(title=title, blocks=[SlideGrid(sessions, endpoint=ENDPOINT)]))
-        all_sessions += sessions
-    report = Report(title=TITLE, subtitle=SUBTITLE, blocks=blocks, theme="auto", css=CSS)
-    record = for_page(
-        report,
-        all_sessions,
-        endpoint=ENDPOINT,
-        design={
-            "positive": {"session": json.loads((D / "design_positive.json").read_text()), "slots": SLOTS_POS},
-            "negative": {"session": json.loads((D / "design_negative.json").read_text()), "slots": SLOTS_NEG},
-        },
-        inputs={
-            "script": "reports/icaird_predictions/build.py",
-            "slides": "test table of mapping run 8ac7be17 (60 re-annotated positives + 185 normal/inflammation)",
-            "predictions": "prediction_masks of evaluation runs 98f53183 (polygons) and a3f5e184 (position only), seed 1",
-            "labels": f"pathologist_regions/ of run {RUN} (render_label_masks.py)",
-            "annotations": "run 93f7b781 high_grade/, malignant/",
-        },
-    )
-    out = report.write(D / "report.html")
-    write_for(out, record)
-    print(f"wrote {out}: {len(all_sessions)} cases in {len(groups)} sections")
-    if "--publish" in sys.argv:
-        with logged_dir(record) as directory:
-            published = Mlflow.from_env().publish(report, run_id=RUN, extra_dir=directory)
-        print("published", published.artifact, "on run", published.run_id)
+    endpoint = xopat_endpoint(config)
+    blocks = [
+        text_section("Layers", config.legend.text, config.legend["items"]),
+        *(
+            Section(title=title, blocks=[SlideGrid(group, endpoint=endpoint)])
+            for title, group in groups
+        ),
+    ]
+    design = {k: design_record(p, config.slots[k]) for k, p in DESIGNS.items()}
+    write_page(config, blocks, sessions, design, config.run_id)
 
 
 if __name__ == "__main__":

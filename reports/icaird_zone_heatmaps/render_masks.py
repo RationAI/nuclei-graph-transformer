@@ -1,30 +1,27 @@
-# ruff: noqa: RUF002, RUF003  (× in text is intended)
-"""Masks of the heatmap slides of the iCAIRD zone inspection, for the report_fast page.
+"""Masks of the heatmap slides of the iCAIRD zone inspection (heatmap_selection.csv).
 
-Per slide of heatmap_selection.csv (postprocessing.icaird_zone_inspection), at level 1 with a max
-pyramid (nuclei_graph.mask_tiff), named by the slide's subcategory and index (no slide ids):
-    prediction/<name>.tiff  seed mean of the three shape seeds' test predictions, each nucleus
-                            polygon filled with int(p × 255) (as NucleiPredictionMasksCallback);
-    coarse/<name>.tiff      the coarse dataset annotation (QuPath GeoJSON, high grade ∪ malignant),
-                            255 inside;
-    regions/<name>.tiff     the pathologist's regions (load_regions), 255 inside.
+Per slide, with a max pyramid and named by subcategory and index (no slide ids):
+    prediction/<name>.tiff  seed mean of the three shape seeds, each nucleus filled with int(255 p)
+    coarse/<name>.tiff      dataset annotation (high grade and malignant), 255 inside
+    regions/<name>.tiff     the pathologist's regions, 255 inside
 
-Usage: python -m reports.icaird_zone_heatmaps.render_masks <out_dir>
+    python -m reports.icaird_zone_heatmaps.render_masks
 """
 
-import sys
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
+import hydra
 import numpy as np
 import pandas as pd
 import shapely
 from einops import rearrange
-from omegaconf import OmegaConf
+from omegaconf import DictConfig
 from openslide import OpenSlide
 from PIL import Image, ImageDraw
 from rasterio.features import rasterize
 from rationai.masks import slide_resolution
+from rationai.mlkit import with_cli_args
 from ratiopath.parsers import GeoJSONParser
 
 from nuclei_graph.mask_tiff import write_mask_tiff
@@ -32,83 +29,98 @@ from postprocessing.bootstrap_sources import nucleus_keys
 from preprocessing.reannotation_labels_icaird_cervix import load_regions
 
 
-LEVEL = 1
-ZONES_DIR = Path("/mnt/projects/nuclei_based_wsi_analysis/evaluation/icaird_test/zone_inspection")
-CONFIG = Path(__file__).resolve().parents[2] / "configs/postprocessing/icaird_zone_inspection.yaml"
+LAYERS = ("prediction", "coarse", "regions")
 
 
 def slug(name: str) -> str:
-    """Display name -> file stem: "CIN 3 #4" -> "cin3_04"."""
-    sub, idx = name.split(" #")
-    return f"{sub.lower().replace(' ', '')}_{int(idx):02d}"
+    """Display name to file stem: "CIN 3 #4" -> "cin3_04"."""
+    subcategory, index = name.split(" #")
+    return f"{subcategory.lower().replace(' ', '')}_{int(index):02d}"
+
+
+def prediction_mask(job: dict, size: tuple[int, int], scale: np.ndarray) -> np.ndarray:
+    nuclei = pd.read_parquet(job["nuclei_path"], columns=["id", "polygon"])
+    keys = nucleus_keys(nuclei["id"])
+    order = np.searchsorted(job["keys"], keys)
+    assert len(job["keys"]) == len(keys), "nuclei != predictions"
+    assert (job["keys"][order] == keys).all(), "nuclei != predictions"
+    mask = Image.new("L", size, color=0)
+    canvas = ImageDraw.Draw(mask)
+    for polygon, p in zip(nuclei["polygon"], job["p"][order], strict=True):
+        vertices = rearrange(np.asarray(polygon), "(n c) -> n c", c=2) * scale
+        value = int(p * 255)
+        canvas.polygon([tuple(v) for v in vertices], fill=value, outline=value)
+    return np.asarray(mask)
 
 
 def render(job: dict) -> str:
-    out, name = Path(job["out"]), slug(job["name"])
+    out, name, level = Path(job["out"]), slug(job["name"]), job["level"]
     with OpenSlide(job["slide_path"]) as slide:
-        width, height = slide.level_dimensions[LEVEL]
+        width, height = slide.level_dimensions[level]
         base_x, base_y = slide_resolution(slide, 0)
-        mpp_x, mpp_y = slide_resolution(slide, LEVEL)
-    sx, sy = base_x / mpp_x, base_y / mpp_y
+        mpp = slide_resolution(slide, level)
+    scale = np.array([base_x / mpp[0], base_y / mpp[1]])
 
-    nuclei = pd.read_parquet(job["nuclei_path"], columns=["id", "polygon"])
-    keys = nucleus_keys(nuclei["id"])
-    pkeys, p = job["keys"], job["p"]
-    pos = np.searchsorted(pkeys, keys)
-    assert len(pkeys) == len(keys) and (pkeys[pos] == keys).all(), "nuclei != predictions"
-    mask = Image.new("L", (width, height), color=0)
-    canvas = ImageDraw.Draw(mask)
-    for poly, v in zip(nuclei["polygon"], p[pos], strict=True):
-        fill = int(v * 255)
-        canvas.polygon([(x * sx, y * sy) for x, y in rearrange(poly, "(n c) -> n c", c=2)], fill=fill, outline=fill)
-    write_mask_tiff(np.asarray(mask), out / "prediction" / f"{name}.tiff", mpp_x, mpp_y)
+    mask = prediction_mask(job, (width, height), scale)
+    write_mask_tiff(mask, out / "prediction" / f"{name}.tiff", *mpp)
 
-    polygons = list(GeoJSONParser(job["annotation_path"]).get_polygons(classification_name=job["coarse_classes"]))
-    regions = load_regions(Path(job["regions_path"]))
-    for folder, geom in (("coarse", shapely.union_all(polygons)), ("regions", regions)):
-        scaled = shapely.transform(geom, lambda xy: xy * [sx, sy])
-        raster = rasterize([(scaled, 255)], out_shape=(height, width), fill=0, dtype=np.uint8)
-        assert raster.any(), f"{name}: empty {folder} mask"
-        write_mask_tiff(raster, out / folder / f"{name}.tiff", mpp_x, mpp_y)
+    parser = GeoJSONParser(job["annotation_path"])
+    coarse = parser.get_polygons(classification_name=job["coarse_classes"])
+    geometries = {
+        "coarse": shapely.union_all(list(coarse)),
+        "regions": load_regions(Path(job["regions_path"])),
+    }
+    for layer, geometry in geometries.items():
+        scaled = shapely.transform(geometry, lambda xy: xy * scale)
+        raster = rasterize(
+            [(scaled, 255)], out_shape=(height, width), fill=0, dtype=np.uint8
+        )
+        assert raster.any(), f"{name}: empty {layer} mask"
+        write_mask_tiff(raster, out / layer / f"{name}.tiff", *mpp)
     return name
 
 
-def main() -> None:
-    out = Path(sys.argv[1])
-    for folder in ("prediction", "coarse", "regions"):
-        (out / folder).mkdir(parents=True, exist_ok=True)
-    config = OmegaConf.to_container(OmegaConf.load(CONFIG))  # unresolved: paths substituted here
-    project = "/mnt/projects/nuclei_based_wsi_analysis"
-    chosen = pd.read_csv(ZONES_DIR / "heatmap_selection.csv")
-    index = pd.read_csv(ZONES_DIR / "private" / "slide_index.csv")  # name -> slide id (not logged)
-    slides = pd.read_parquet(f"{project}/evaluation/icaird_test/inference/test_slides.parquet")
+def make_jobs(config: DictConfig) -> list[dict]:
+    zones = Path(config.zones_dir)
+    chosen = pd.read_csv(zones / "heatmap_selection.csv")
+    index = pd.read_csv(zones / "private" / "slide_index.csv").set_index("name")
+    slides = pd.read_parquet(config.test_slides)
     slides = slides.sort_values("slide_id", ignore_index=True)
-    frames = [
-        pd.read_parquet(f.replace("${project_path}", project), columns=["slide", "key", "p"])
-        for f in config["test_predictions"]
-    ]
+    columns = ["slide", "key", "p"]
+    seeds = [pd.read_parquet(p, columns=columns) for p in config.test_predictions]
     jobs = []
     for name in chosen["name"]:
-        sid = index.loc[index["name"] == name, "slide_id"].item()
-        row = int(np.flatnonzero(slides["slide_id"] == sid)[0])
-        sel = [f[f["slide"] == row] for f in frames]
-        assert all(np.array_equal(s["key"].to_numpy(), sel[0]["key"].to_numpy()) for s in sel)
-        r = slides.loc[row]
+        slide_id = index.loc[name, "slide_id"]
+        row = int(np.flatnonzero(slides["slide_id"] == slide_id)[0])
+        parts = [s[s["slide"] == row] for s in seeds]
+        keys = parts[0]["key"].to_numpy()
+        assert all(np.array_equal(p["key"].to_numpy(), keys) for p in parts)
+        p = np.stack([s["p"].to_numpy() for s in parts]).astype(np.float64).mean(0)
         jobs.append(
             {
-                "out": str(out),
+                "out": config.masks.dir,
                 "name": name,
-                "slide_path": r.slide_path,
-                "nuclei_path": r.slide_nuclei_path,
-                "keys": sel[0]["key"].to_numpy(),
-                "p": np.stack([s["p"].to_numpy() for s in sel]).astype(np.float64).mean(0),
-                "annotation_path": f"/mnt/data/Public/Public/cervix/iCAIRD/annotations/{sid}.txt",
-                "regions_path": f"{project}/evaluation/icaird_test/report/regions_json/annotations/{sid}.tiff.json",
-                "coarse_classes": config["coarse_classes"],
+                "level": config.masks.level,
+                "slide_path": slides.loc[row, "slide_path"],
+                "nuclei_path": slides.loc[row, "slide_nuclei_path"],
+                "keys": keys,
+                "p": p,
+                "annotation_path": f"{config.annotations_dir}/{slide_id}.txt",
+                "regions_path": f"{config.regions_dir}/{slide_id}.tiff.json",
+                "coarse_classes": config.coarse_classes,
             }
         )
+    return jobs
+
+
+@with_cli_args(["+reports=icaird_zone_heatmaps"])
+@hydra.main(config_path="../../configs", config_name="reports", version_base=None)
+def main(config: DictConfig) -> None:
+    for layer in LAYERS:
+        (Path(config.masks.dir) / layer).mkdir(parents=True, exist_ok=True)
+    jobs = make_jobs(config)
     with ProcessPoolExecutor(len(jobs)) as pool:
-        print("rendered", list(pool.map(render, jobs)), "->", out)
+        print("rendered", list(pool.map(render, jobs)), "->", config.masks.dir)
 
 
 if __name__ == "__main__":

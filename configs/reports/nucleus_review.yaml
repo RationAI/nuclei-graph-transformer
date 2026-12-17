@@ -1,0 +1,66 @@
+# @package _global_
+
+defaults:
+  - /data/sources/panda
+  - _self_
+
+# render: marker masks | upload: create the run with the masks and the form | build: the page
+stages: [render]
+
+private_dir: ${project_path}/evaluation/radboud_test/disagreement_review_private # answer key; never uploaded
+out_dir: ${private_dir}/report
+slides_dir: ${dataset.paths.wsi_data.slides}
+items: {n: 80, per_slide: 8}
+
+parent_run_id: c8f268536be8416f9fe395eea95c458e
+run_id: ??? # printed by stage upload, needed by stage build
+web_url: ${mlflow_public_uri}/
+
+sources: # data ids
+  slide: data/Public/Public/prostate/PANDA/train_images
+  markers: ${artifacts}/${run_id}/artifacts/markers
+  annotation: public_mlflow/38/cd504aaafb8c408184584d808a99cf15/artifacts/carcinoma_mask
+slots: [slide, markers, annotation] # layers of design.json
+
+markers: # µm
+  ring_radius: 9.0
+  ring_width: 1.5
+  tick_from: 14.0
+  tick_to: 28.0
+  font_height: 22.0
+  label_offset: 16.0
+
+page:
+  title: "Blinded nucleus review: 10 prostate slides, 80 marked nuclei"
+  subtitle: PANDA Radboud test slides S01–S10. Answers go in review_form.csv, one row per item.
+how_to:
+  text: >-
+    Each card opens one slide in the viewer. The layer 'Review items' marks the nuclei to assess: a
+    ring around the nucleus (the nucleus itself is left clear), four ticks to find it at low
+    magnification, and the item number at the upper right. Items are numbered 1–80 across the ten
+    slides; each slide has 8. Record your answers in review_form.csv, one row per item.
+  items:
+    - "carcinoma: is the marked nucleus part of carcinoma? yes / no / cannot tell."
+    - "certainty: 1 (a guess) to 5 (certain)."
+    - >-
+      basis_interior, basis_geometry, basis_arrangement: put an x in every column your call relied
+      on: the nucleus interior (chromatin, nucleoli), its size and shape, or the arrangement of the
+      surrounding cells and glands.
+    - >-
+      Answer carcinoma, certainty and the basis columns for all items of a slide before you switch on
+      the layer 'Reference annotation' (off when the slide opens). Then fill 'annotation plausible'
+      (yes / no): is the reference annotation at the marked nucleus plausible? Do not change earlier
+      answers after seeing it.
+    - "comment: anything else (artefact, out of focus, wrong nucleus marked)."
+    - Nothing needs to be saved in the viewer.
+  links: # file below reviewer/ -> link text
+    review_form.csv: review_form.csv (the form to fill in)
+    INSTRUCTIONS.txt: INSTRUCTIONS.txt (the same instructions as text)
+inputs: # recorded in the provenance file
+  script: nuclei-graph-transformer reports/nucleus_review/build.py
+  items: 80 numbered nuclei on 10 slides
+  markers: run ${run_id} artifacts/markers
+  annotation: run cd504aaafb8c408184584d808a99cf15 carcinoma_mask (exp 38)
+
+metadata:
+  run_name: Nucleus review (Radboud test, 10 slides) # neutral: the reviewer may open this run

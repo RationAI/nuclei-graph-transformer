@@ -1,0 +1,22 @@
+defaults:
+  - base
+  - _self_
+
+dataset: ???
+
+# xOpat as the pages link it; data ids are paths below the mount root
+endpoint:
+  base_url: https://xopat.rationai.cloud.trusted.e-infra.cz/v3/
+  wsi_base_url: https://xopat.rationai.cloud.trusted.e-infra.cz/wsi-service/
+  image_protocol: null
+  mount_root: /mnt
+artifacts: public_mlflow/${mlflow_public_experiment_id} # data id prefix of the public MLflow artifacts
+
+page:
+  title: ???
+  subtitle: ???
+  theme: auto
+  css: ".rf-root { color: var(--rf-fg); background: var(--rf-bg); min-height: 100vh; }"
+out_dir: ???
+publish: false # true: upload the page to run_id (public MLflow, credentials in the environment)
+run_id: ???

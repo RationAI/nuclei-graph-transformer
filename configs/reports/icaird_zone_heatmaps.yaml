@@ -1,0 +1,41 @@
+# @package _global_
+
+defaults:
+  - /postprocessing/icaird_zone_inspection
+  - _self_
+
+zones_dir: ${project_path}/evaluation/icaird_test/zone_inspection # outputs of postprocessing.icaird_zone_inspection
+run_id: null # null: run_id.txt of zones_dir
+out_dir: ${zones_dir}
+masks:
+  dir: ${zones_dir}/heatmap_masks # {prediction,coarse,regions}/<name>.tiff, uploaded as heatmaps/
+  level: 1
+
+slots: [slide, prediction, coarse, regions] # layers of design.json
+sections: # kind in heatmap_selection.csv -> section title, in page order
+  follows the regions: Predictions follow the regions
+  spreads: Predictions spread
+
+page:
+  title: "iCAIRD test: where the nucleus model calls carcinoma"
+  subtitle: Shape + RoVE + k-NN (k = 24), seed mean of three seeds; 4 re-annotated positive slides
+legend:
+  text: >-
+    Each card opens the slide in the viewer. Red: predicted carcinoma probability per nucleus
+    (opacity follows the probability; zoomed out, a pixel shows the highest value under it). Blue
+    outline: the coarse dataset annotation (high grade / malignant), the regions the training labels
+    come from. Green outline: the pathologist's regions, the test labels.
+  items: # {threshold}: validation Youden threshold (checks.json)
+    - >-
+      Card titles: share of nuclei called carcinoma at the validation Youden threshold
+      t = {threshold:.3f}, in zone 1 (pathologist's regions), zone 2 (coarse annotation only) and
+      zone 3 (outside the coarse annotation).
+    - >-
+      Selection: slides where the model finds the pathologist's regions (zone 1 ≥ 90 %) with at least
+      20,000 nuclei in zone 3; the lowest zone-3 share (follows) and the highest zone-3 share per
+      subcategory (spreads).
+    - Slides are named by subcategory and an index (as in the zone-inspection tables).
+inputs: # recorded in the provenance file
+  script: reports/icaird_zone_heatmaps/build.py
+  selection: heatmap_selection.csv of the zone-inspection run
+  masks: "reports/icaird_zone_heatmaps/render_masks.py -> heatmaps/{prediction,coarse,regions}/"
