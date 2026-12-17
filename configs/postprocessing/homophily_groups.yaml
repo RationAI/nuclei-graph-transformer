@@ -18,6 +18,8 @@ defaults:
 inputs_path: ${project_path}
 # public MLflow (experiment 37); credentials from the environment
 mlflow_tracking_uri: ${mlflow_public_uri}
+metadata:
+  experiment_id: ${mlflow_public_experiment_id}
 
 stages: [export]
 
