@@ -8,6 +8,11 @@ Stages:
                gap between target and context, against unmodified crops and natural boundaries
     identity   the removed nuclei are reinserted through the same step: logits must not change
     clearance  the transplants at other clearances (d_min)
+    density    donors thinned to the number of removed nuclei
+    sham       effect of the operation itself (`context_transplant_seams_sham`)
+    coverage   tissue coverage of the replaced zone (`context_transplant_seams_coverage`)
+    gleason, hull_geometry, hull, stromal
+               further checks (`context_transplant_seams_extra`)
     analyze    tables and report with a pass or fail per check, logged to one MLflow run
 
     python -m postprocessing.context_transplant_seams stages=[geometry]
@@ -31,6 +36,13 @@ from tqdm import tqdm
 import postprocessing.context_transplant as ct_mod
 import postprocessing.context_transplant_analysis as an
 import postprocessing.receptive_field_radboud as rf
+from postprocessing.context_transplant_seams_coverage import stage_coverage
+from postprocessing.context_transplant_seams_extra import (
+    stage_gleason,
+    stage_hull,
+    stage_hull_geometry,
+    stage_stromal,
+)
 
 
 WORKER = "postprocessing/context_transplant_seams_at_commit.py"
@@ -485,21 +497,11 @@ STAGES = {
     "identity": stage_identity,
     "clearance": stage_clearance,
     "density": stage_density,
-    "gleason": lambda c: __import__(
-        "postprocessing.context_transplant_seams_extra", fromlist=["x"]
-    ).stage_gleason(c),
-    "hull_geometry": lambda c: __import__(
-        "postprocessing.context_transplant_seams_extra", fromlist=["x"]
-    ).stage_hull_geometry(c),
-    "hull": lambda c: __import__(
-        "postprocessing.context_transplant_seams_extra", fromlist=["x"]
-    ).stage_hull(c),
-    "stromal": lambda c: __import__(
-        "postprocessing.context_transplant_seams_extra", fromlist=["x"]
-    ).stage_stromal(c),
-    "coverage": lambda c: __import__(
-        "postprocessing.context_transplant_seams_coverage", fromlist=["x"]
-    ).stage_coverage(c),
+    "gleason": stage_gleason,
+    "hull_geometry": stage_hull_geometry,
+    "hull": stage_hull,
+    "stromal": stage_stromal,
+    "coverage": stage_coverage,
     "analyze": stage_analyze,
 }
 
