@@ -3,7 +3,7 @@
 mlflow:
   tracking_uri: ${mlflow_sensitive_uri}
 
-metadata_csv: /home/jovyan/nuclei-graph-transformer/data/beetle/slides_metadata.csv
+metadata_csv: ??? # local copy of slides_metadata.csv of exploration/beetle/save_metadataset.py
 
 reporter:
   title: BEETLE Dataset
@@ -27,7 +27,7 @@ reporter:
     paths:
       _target_: report.masks.csv_slide_retriever
       csv_path: ${metadata_csv}
-      column: wsi_path
+      column: slide_path
     layer_name: BEETLE WSI
 
   mask_retrievers:

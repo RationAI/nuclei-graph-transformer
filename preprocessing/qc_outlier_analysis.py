@@ -1,30 +1,29 @@
-"""Flags outlier slides in a QC run's `qc_metrics.csv` and plots them.
+"""Outlier slides of a quality control run, from its `qc_metrics.csv`.
 
-For each QC check (blur, residual artifacts, folding), an outlier threshold is
-computed as Q3 + `--iqr-k` * IQR of `mean_coverage`. Slides above the threshold
-for a given check are flagged for it; slides flagged on two or more checks are
-reported separately as compounding-defect candidates.
+A slide is an outlier of a check (blur, residual artifacts, folding) when its mean coverage is
+above Q3 + `iqr_factor` * IQR. Logs to the same run a plot per check and the slides that are
+outliers of two or more checks.
 
-Usage:
-    uv run -m preprocessing.qc_outlier_analysis --run-id <run_id>
+    python -m preprocessing.qc_outlier_analysis qc_run_id=<run id>
 """
 
-import argparse
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-import matplotlib
+import hydra
 import matplotlib.pyplot as plt
 import pandas as pd
 from mlflow.artifacts import download_artifacts
 from mlflow.tracking import MlflowClient
+from omegaconf import DictConfig
+from rationai.mlkit import with_cli_args
 
 
-CHECKS = [
-    ("Piqe", "Blur"),
-    ("ResidualArtifactsAndCoverage", "Residual Artifacts"),
-    ("FoldingFunction", "Folding"),
-]
+CHECKS = {
+    "Piqe": "Blur",
+    "ResidualArtifactsAndCoverage": "Residual Artifacts",
+    "FoldingFunction": "Folding",
+}
 
 INK = "#0b0b0b"
 MUTED = "#898781"
@@ -34,26 +33,19 @@ SURFACE = "#fcfcfb"
 SEQUENTIAL = "#256abf"
 STATUS = {1: "#fab219", 2: "#ec835a", 3: "#d03b3b"}  # warning / serious / critical
 
-matplotlib.rcParams.update(
-    {
-        "figure.facecolor": SURFACE,
-        "axes.facecolor": SURFACE,
-        "savefig.facecolor": SURFACE,
-        "savefig.dpi": 200,
-        "savefig.bbox": "tight",
-        "font.family": "sans-serif",
-        "text.color": INK,
-        "axes.edgecolor": AXIS,
-        "axes.labelcolor": INK,
-        "xtick.color": MUTED,
-        "ytick.color": MUTED,
-    }
-)
-
-
-def load_metrics(run_id: str, experiment_id: str) -> pd.DataFrame:
-    uri = f"mlflow-artifacts:/{experiment_id}/{run_id}/artifacts/qc_metrics.csv"
-    return pd.read_csv(download_artifacts(uri))
+RC_PARAMS = {
+    "figure.facecolor": SURFACE,
+    "axes.facecolor": SURFACE,
+    "savefig.facecolor": SURFACE,
+    "savefig.dpi": 200,
+    "savefig.bbox": "tight",
+    "font.family": "sans-serif",
+    "text.color": INK,
+    "axes.edgecolor": AXIS,
+    "axes.labelcolor": INK,
+    "xtick.color": MUTED,
+    "ytick.color": MUTED,
+}
 
 
 def outlier_threshold(values: pd.Series, iqr_k: float) -> float:
@@ -74,7 +66,12 @@ def style_axes(ax) -> None:
 
 
 def plot_check_outliers(
-    df: pd.DataFrame, column: str, label: str, top_n: int, iqr_k: float, output_dir: Path
+    df: pd.DataFrame,
+    column: str,
+    label: str,
+    top_n: int,
+    iqr_k: float,
+    output_dir: Path,
 ) -> float:
     col = f"mean_coverage({column})"
     values = df[col]
@@ -82,7 +79,9 @@ def plot_check_outliers(
 
     fig, (ax_hist, ax_rank) = plt.subplots(1, 2, figsize=(11, 4.2))
 
-    ax_hist.hist(values, bins=40, color=SEQUENTIAL, edgecolor=SURFACE, linewidth=0.5, zorder=2)
+    ax_hist.hist(
+        values, bins=40, color=SEQUENTIAL, edgecolor=SURFACE, linewidth=0.5, zorder=2
+    )
     ax_hist.axvline(threshold, color=STATUS[3], linestyle="--", linewidth=1.5, zorder=3)
     ax_hist.text(
         threshold,
@@ -94,7 +93,9 @@ def plot_check_outliers(
     )
     ax_hist.set_xlabel("mean coverage")
     ax_hist.set_ylabel("slide count")
-    ax_hist.set_title(f"{label}: distribution across all slides", loc="left", color=INK, fontsize=11)
+    ax_hist.set_title(
+        f"{label}: distribution across all slides", loc="left", color=INK, fontsize=11
+    )
     style_axes(ax_hist)
 
     top = df.nlargest(top_n, col).iloc[::-1]
@@ -103,7 +104,9 @@ def plot_check_outliers(
     for y, v in enumerate(top[col]):
         ax_rank.text(v, y, f" {v:.3f}", va="center", fontsize=8, color=INK)
     ax_rank.set_xlabel("mean coverage")
-    ax_rank.set_title(f"{label}: top {top_n} slides", loc="left", color=INK, fontsize=11)
+    ax_rank.set_title(
+        f"{label}: top {top_n} slides", loc="left", color=INK, fontsize=11
+    )
     ax_rank.tick_params(axis="y", labelsize=8)
     style_axes(ax_rank)
 
@@ -117,10 +120,10 @@ def plot_multi_check_summary(
     df: pd.DataFrame, thresholds: dict, top_n: int, output_dir: Path
 ) -> None:
     flagged = pd.DataFrame({"slide_name": df["slide_name"]})
-    for column, _ in CHECKS:
+    for column, threshold in thresholds.items():
         col = f"mean_coverage({column})"
-        flagged[column] = df[col] > thresholds[column]
-    flagged["flagged_count"] = flagged[[c for c, _ in CHECKS]].sum(axis=1)
+        flagged[column] = df[col] > threshold
+    flagged["flagged_count"] = flagged[list(thresholds)].sum(axis=1)
 
     multi_all = flagged[flagged["flagged_count"] >= 2].sort_values(
         "flagged_count", ascending=False
@@ -147,39 +150,25 @@ def plot_multi_check_summary(
     plt.close(fig)
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--run-id", required=True, help="MLflow run id containing qc_metrics.csv")
-    parser.add_argument(
-        "--experiment-id", default="37", help="MLflow experiment id holding the run (default: 37, public cloud)"
-    )
-    parser.add_argument("--top-n", type=int, default=15, help="Slides shown per check's ranking plot")
-    parser.add_argument(
-        "--iqr-k", type=float, default=1.5, help="IQR multiplier defining the outlier threshold (Q3 + k*IQR)"
-    )
-    parser.add_argument(
-        "--artifact-path", default="qc_outlier_analysis", help="Subdirectory inside the run's artifacts"
-    )
-    args = parser.parse_args()
-
-    df = load_metrics(args.run_id, args.experiment_id)
-
+@with_cli_args(["+preprocessing=qc_outlier_analysis"])
+@hydra.main(config_path="../configs", config_name="preprocessing", version_base=None)
+def main(config: DictConfig) -> None:
+    plt.rcParams.update(RC_PARAMS)
+    df = pd.read_csv(download_artifacts(config.qc_metrics_uri))
     with TemporaryDirectory() as tmp_dir:
         output_dir = Path(tmp_dir)
-        thresholds = {}
-        for column, label in CHECKS:
-            col = f"mean_coverage({column})"
-            if col not in df.columns:
-                continue
-            thresholds[column] = plot_check_outliers(
-                df, column, label, args.top_n, args.iqr_k, output_dir
+        thresholds = {
+            column: plot_check_outliers(
+                df, column, label, config.top_slides, config.iqr_factor, output_dir
             )
-
-        plot_multi_check_summary(df, thresholds, args.top_n, output_dir)
-
-        MlflowClient().log_artifacts(args.run_id, str(output_dir), artifact_path=args.artifact_path)
-
-    print(f"Logged outlier plots to run {args.run_id} under artifacts/{args.artifact_path}/")
+            for column, label in CHECKS.items()
+            if f"mean_coverage({column})" in df.columns
+        }
+        plot_multi_check_summary(df, thresholds, config.top_slides, output_dir)
+        # not through `autolog`, which would replace the configs of the run
+        MlflowClient().log_artifacts(
+            config.qc_run_id, str(output_dir), artifact_path=config.artifact_path
+        )
 
 
 if __name__ == "__main__":

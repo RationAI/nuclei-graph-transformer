@@ -1,0 +1,12 @@
+# @package _global_
+
+# ids.npy of the nuclei patch folders written without it
+# (preprocessing/backfill_nuclei_patch_ids.py).
+
+patches_dir: ??? # e.g. ${project_path}/nuclei_patches/PANDA_45deg_18um_40px, must be writable
+nuclei_dir: ??? # the segmentation the patches were cut from, e.g. ${project_path}/nuclei_segmentation/PANDA
+dry_run: false # only report what would be written
+num_workers: 16
+
+metadata:
+  run_name: "Nuclei patch ids" # not logged

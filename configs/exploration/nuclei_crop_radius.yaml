@@ -1,0 +1,17 @@
+# @package _global_
+
+# Distance from a nucleus to its k-th nearest nucleus, k = the crop sizes of training
+# (exploration/nuclei_crop_radius.py).
+
+crop_sizes: [512, 8192] # crop_size_min, crop_size_max of the nuclei-level training
+train_metadata_uris: # preprocessing/metadata_mapping/
+  mmci: ${mlflow_project_sc}/28a05b3cbc2a434eae6221f103d56020/artifacts/tile_level_annotations/slides_mapping.parquet
+  radboud: ${mlflow_project_pc}/5b9c6f096026425fa2b04c4e74b7a6f3/artifacts/panda/slides_mapping_train.parquet
+  karolinska: ${mlflow_project_pc}/53cf24a94202486ca063607d5a588b34/artifacts/panda/slides_mapping_train.parquet
+
+max_slides: 20 # random slides per dataset; null = all
+queries_per_slide: 200
+seed: 0
+
+metadata:
+  run_name: "Exploration: crop radius" # not logged
