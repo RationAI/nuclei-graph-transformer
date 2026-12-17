@@ -142,7 +142,9 @@ def main(config: DictConfig) -> None:
         {
             "file": [f"{s}.tiff.json" for s in slide_ids],
             "sha256": [
-                hashlib.sha256((regions_dir / f"{s}.tiff.json").read_bytes()).hexdigest()
+                hashlib.sha256(
+                    (regions_dir / f"{s}.tiff.json").read_bytes()
+                ).hexdigest()
                 for s in slide_ids
             ],
         }

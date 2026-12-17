@@ -1,4 +1,3 @@
-# ruff: noqa: RUF002  (mathematical symbols in text are intended)
 """Which input suits which nuclei, by dominating concept (PANDA Radboud test).
 
 The groups of `postprocessing.context_concepts` (whose counts must be reproduced) applied to the

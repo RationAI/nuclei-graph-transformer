@@ -1,3 +1,4 @@
+# ruff: noqa: RUF002  (mathematical symbols in text are intended)
 """Does the attention of the slide-supervised nuclei model localize carcinoma (MMCI test)?
 
 The slide logit is Σ α_i z_i with α a softmax over the nuclei, so the slide label does not constrain

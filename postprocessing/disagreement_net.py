@@ -62,33 +62,38 @@ def net_table(config: DictConfig, data: dict) -> pd.DataFrame:
         cx, cy = (px >= t) == (y == 1), (py >= t) == (y == 1)
         x_wins, y_wins = cx & ~cy, cy & ~cx
         for col, cname, mask in cell_list:
-            per = np.stack([
-                np.bincount(slide[mask & m], minlength=n_slides).astype(np.float64)
-                for m in (x_wins, y_wins, np.ones_like(mask))
-            ], axis=1)  # slides x (X>Y, Y>X, n)
+            per = np.stack(
+                [
+                    np.bincount(slide[mask & m], minlength=n_slides).astype(np.float64)
+                    for m in (x_wins, y_wins, np.ones_like(mask))
+                ],
+                axis=1,
+            )  # slides x (X>Y, Y>X, n)
             nx, ny, n = per.sum(0)
             rep = w @ per
             with np.errstate(invalid="ignore", divide="ignore"):
                 reps = 100 * (rep[:, 0] - rep[:, 1]) / rep[:, 2]
             ok = np.isfinite(reps)
             lo, hi = np.percentile(reps[ok], [pct, 100 - pct])
-            rows.append({
-                "pair": pair.name,
-                "question": pair.question,
-                "x": pair.x_short,
-                "y": pair.y_short,
-                "column": col,
-                "true_class": cname,
-                "metric": "recall" if cname == "carcinoma" else "specificity",
-                "n": int(n),
-                "n_x_better": int(nx),
-                "n_y_better": int(ny),
-                "delta_pp": 100 * (nx - ny) / n,
-                "ci_lo": float(lo),
-                "ci_hi": float(hi),
-                "p": bootstrap_p(reps[ok]),
-                "resamples_undefined": int((~ok).sum()),
-            })
+            rows.append(
+                {
+                    "pair": pair.name,
+                    "question": pair.question,
+                    "x": pair.x_short,
+                    "y": pair.y_short,
+                    "column": col,
+                    "true_class": cname,
+                    "metric": "recall" if cname == "carcinoma" else "specificity",
+                    "n": int(n),
+                    "n_x_better": int(nx),
+                    "n_y_better": int(ny),
+                    "delta_pp": 100 * (nx - ny) / n,
+                    "ci_lo": float(lo),
+                    "ci_hi": float(hi),
+                    "p": bootstrap_p(reps[ok]),
+                    "resamples_undefined": int((~ok).sum()),
+                }
+            )
     return pd.DataFrame(rows)
 
 
@@ -105,22 +110,29 @@ def markdown(config: DictConfig, table: pd.DataFrame) -> str:
     columns = list(dict.fromkeys(table["column"]))
     for pair in config.pairs:
         part = table[table["pair"] == pair.name]
-        lines += [f"## {pair.x_short} vs {pair.y_short} ({pair.question}); positive: "
-                  f"{pair.x_short} better", "",
-                  "| column | n carcinoma | carcinoma (recall) | n benign | benign (specificity) |",
-                  "|---|---:|---|---:|---|"]
+        lines += [
+            f"## {pair.x_short} vs {pair.y_short} ({pair.question}); positive: "
+            f"{pair.x_short} better",
+            "",
+            "| column | n carcinoma | carcinoma (recall) | n benign | benign (specificity) |",
+            "|---|---:|---|---:|---|",
+        ]
         for col in columns:
             cells_ = {}
             for cname in ("carcinoma", "benign"):
                 r = part[(part["column"] == col) & (part["true_class"] == cname)]
                 if len(r):
                     r = r.iloc[0]
-                    cells_[cname] = (f"{r.n:,}",
-                                     f"{r.delta_pp:+.2f} [{r.ci_lo:+.2f}, {r.ci_hi:+.2f}]")
+                    cells_[cname] = (
+                        f"{r.n:,}",
+                        f"{r.delta_pp:+.2f} [{r.ci_lo:+.2f}, {r.ci_hi:+.2f}]",
+                    )
                 else:
                     cells_[cname] = ("–", "–")
-            lines.append(f"| {col} | {cells_['carcinoma'][0]} | {cells_['carcinoma'][1]} | "
-                         f"{cells_['benign'][0]} | {cells_['benign'][1]} |")
+            lines.append(
+                f"| {col} | {cells_['carcinoma'][0]} | {cells_['carcinoma'][1]} | "
+                f"{cells_['benign'][0]} | {cells_['benign'][1]} |"
+            )
         lines.append("")
     return "\n".join(lines)
 

@@ -1,4 +1,3 @@
-# ruff: noqa: RUF002  (Greek letters / minus signs in report text are intended)
 """Training interventions against context dilution on small carcinoma foci (PANDA Radboud).
 
 In the smallest foci the k-NN model has a lower recall than the self-only model. Prepares the

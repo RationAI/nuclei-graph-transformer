@@ -359,12 +359,14 @@ def write_report(out, config, models, comps, pat, checks) -> None:
     lines = [
         "# MMCI TL test, tile level: pooled vs case-balanced (1 / n(patient, class))",
         "",
-        f"{c['n_patients']} patients, {c['n_tiles']:,} tiles ({c['n_pos']:,} carcinoma, "
-        f"{c['n_neg']:,} benign); {c['patients_with_pos_tiles']} patients with carcinoma tiles, "
-        f"{c['patients_with_neg_tiles']} with benign tiles. Pooled prevalence "
-        f"{c['pooled_prevalence']:.3f}, case-balanced {c['balanced_prevalence']:.3f}. "
-        f"Patient resamples of e97db5a5 (B = {n}, seed {c['resamples_seed']}), 95% percentile CIs. "
-        "Nuclei models: mean of the three seeds' metrics. Calibrated AUPRC at pi0 = 0.5.",
+        (
+            f"{c['n_patients']} patients, {c['n_tiles']:,} tiles ({c['n_pos']:,} carcinoma, "
+            f"{c['n_neg']:,} benign); {c['patients_with_pos_tiles']} patients with carcinoma tiles, "
+            f"{c['patients_with_neg_tiles']} with benign tiles. Pooled prevalence "
+            f"{c['pooled_prevalence']:.3f}, case-balanced {c['balanced_prevalence']:.3f}. "
+            f"Patient resamples of e97db5a5 (B = {n}, seed {c['resamples_seed']}), 95% percentile CIs. "
+            "Nuclei models: mean of the three seeds' metrics. Calibrated AUPRC at pi0 = 0.5."
+        ),
         "",
         "## Models",
         "",
@@ -376,9 +378,11 @@ def write_report(out, config, models, comps, pat, checks) -> None:
         "",
         "## Paired differences (A − B)",
         "",
-        "Holm over the five comparisons of the pooled tile-level run (nuclei model and position only "
-        "vs VGG-16 and Virchow2, nuclei model vs position only), separately for every metric and "
-        f"weighting. p = 0 in the replicates is shown as < 1/B = {1 / n:.4f}.",
+        (
+            "Holm over the five comparisons of the pooled tile-level run (nuclei model and position only "
+            "vs VGG-16 and Virchow2, nuclei model vs position only), separately for every metric and "
+            f"weighting. p = 0 in the replicates is shown as < 1/B = {1 / n:.4f}."
+        ),
         "",
         markdown_table(pd.DataFrame(t2)),
         "",
@@ -390,12 +394,16 @@ def write_report(out, config, models, comps, pat, checks) -> None:
         "",
         "## Checks",
         "",
-        f"- Pooled AUPRC / AUROC replicates equal e97db5a5's (max |Δ| "
-        f"{checks['pooled_replicates_max_abs_diff_vs_source']:.1e}); points equal the logged ones "
-        f"(max |Δ| {checks['pooled_points_max_abs_diff_vs_logged']:.1e}); pooled AUPRC Holm p "
-        f"identical (max |Δ| {checks['pooled_auprc_p_holm_max_abs_diff_vs_logged']:.1e}).",
-        "- Full-set weighted metrics equal sklearn with sample weights and the nucleus-level helper "
-        f"(max |Δ| {max(max(v.values()) for v in checks['sklearn'].values()):.1e}).",
+        (
+            f"- Pooled AUPRC / AUROC replicates equal e97db5a5's (max |Δ| "
+            f"{checks['pooled_replicates_max_abs_diff_vs_source']:.1e}); points equal the logged ones "
+            f"(max |Δ| {checks['pooled_points_max_abs_diff_vs_logged']:.1e}); pooled AUPRC Holm p "
+            f"identical (max |Δ| {checks['pooled_auprc_p_holm_max_abs_diff_vs_logged']:.1e})."
+        ),
+        (
+            "- Full-set weighted metrics equal sklearn with sample weights and the nucleus-level helper "
+            f"(max |Δ| {max(max(v.values()) for v in checks['sklearn'].values()):.1e})."
+        ),
         "",
     ]
     (out / "report.md").write_text("\n".join(lines))

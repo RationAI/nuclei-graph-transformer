@@ -16,4 +16,3 @@ submit_job(
     ],
     storage=[storage.public.DATA, storage.public.PROJECTS],
 )
-

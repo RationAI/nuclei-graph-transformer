@@ -56,6 +56,14 @@ steps use the repo's TF32 matmul precision (`matmul_precision: high`).
   recomputed and checked against the stored table), multiple R of each concept on all new
   latents, and a decomposition of the changes against step 7 (nuclei vs SAE seed).
 
+Further analyses of the trained autoencoder, each with its method and outputs in its docstring:
+
+| Question | Modules |
+|---|---|
+| What do the concepts look like? | `morphometry_features`, `morphometry_context`, then `concept_morphometry`, `concept_groups`, `concept_shape_matched` |
+| How far does the prediction depend on them? | `refit_magnitudes`, `concept_subsets`, `concept_bottleneck`, `bottleneck_removal`, `epithelium_separation` |
+| Does a larger TopK autoencoder find others? | `train_topk_sae`, `evaluate_topk_sae`, `compare_topk_concepts`, `topk_latent_material`, `topk_merging` |
+
 Set `XAI_DEVICE=cpu` to run steps 3–5 without a GPU.
 
 ## Other training seeds (step 7)

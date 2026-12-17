@@ -151,7 +151,8 @@ def coverage_summary(cov: pd.DataFrame) -> pd.DataFrame:
     out = pd.DataFrame(rows)
     order = {"T1": 0, "S1": 1, "T2": 2, "S2": 3}
     return out.sort_values(
-        ["donor", "R_um", "condition"], key=lambda c: c.map(order) if c.name == "condition" else c
+        ["donor", "R_um", "condition"],
+        key=lambda c: c.map(order) if c.name == "condition" else c,
     ).reset_index(drop=True)
 
 
@@ -164,10 +165,25 @@ CONTRASTS = (
     # name, (donor, condition) A, (donor, condition) B, kind
     ("T1 - S1", ("epithelial", "T1"), ("epithelial", "S1"), "paired"),
     ("T2 - S2", ("epithelial", "T2"), ("epithelial", "S2"), "paired"),
-    ("S2 - T1 (carcinoma context: piece - focus)", ("epithelial", "S2"), ("epithelial", "T1"), "level"),
-    ("T2 - S1 (benign context: piece - focus)", ("epithelial", "T2"), ("epithelial", "S1"), "level"),
+    (
+        "S2 - T1 (carcinoma context: piece - focus)",
+        ("epithelial", "S2"),
+        ("epithelial", "T1"),
+        "level",
+    ),
+    (
+        "T2 - S1 (benign context: piece - focus)",
+        ("epithelial", "T2"),
+        ("epithelial", "S1"),
+        "level",
+    ),
     ("stromal T2 - S2", ("stromal", "T2"), ("epithelial", "S2"), "paired"),
-    ("stromal T2 - stromal S1 (benign context: piece - focus)", ("stromal", "T2"), ("stromal", "S1"), "level"),
+    (
+        "stromal T2 - stromal S1 (benign context: piece - focus)",
+        ("stromal", "T2"),
+        ("stromal", "S1"),
+        "level",
+    ),
 )
 
 
@@ -186,7 +202,10 @@ def contrast_table(
             common = A0.index.intersection(B0.index)
             okA = ok.loc[(*a, R)].reindex(common).fillna(False).to_numpy(bool)
             okB = ok.loc[(*b, R)].reindex(common).fillna(False).to_numpy(bool)
-            for subset, keep in (("all units", np.ones(len(common), bool)), ("well covered", okA & okB)):
+            for subset, keep in (
+                ("all units", np.ones(len(common), bool)),
+                ("well covered", okA & okB),
+            ):
                 u = common[keep]
                 A, B = A0.loc[u].reset_index(), B0.loc[u].reset_index()
                 SA, SB = an.Summ(A, W), an.Summ(B, W)
@@ -236,7 +255,9 @@ def stage_coverage(config: DictConfig) -> None:
 
     level = float(config.rf.ci_level)
     res = cs.seams_dir(config, "results")
-    path = cs.seams_dir(config, "cache") / "coverage_units.parquet"  # per unit: not logged
+    path = (
+        cs.seams_dir(config, "cache") / "coverage_units.parquet"
+    )  # per unit: not logged
     if path.exists():
         cov = pd.read_parquet(path)
     else:
@@ -245,7 +266,9 @@ def stage_coverage(config: DictConfig) -> None:
     checks = {
         "units_by_donor_condition_R": {
             f"{d} {c} {r:g}": int(n)
-            for (d, c, r), n in cov.groupby(["donor", "condition", "R_um"]).size().items()
+            for (d, c, r), n in cov.groupby(["donor", "condition", "R_um"])
+            .size()
+            .items()
         },
         "n_removed_equal_build": bool(cov["n_removed_ok"].all()),
         "n_inserted_equal_build": bool(cov["n_inserted_ok"].all()),
@@ -264,7 +287,10 @@ def stage_coverage(config: DictConfig) -> None:
     units = pd.read_parquet(cs.seams_dir(config, "cache") / "sham_units.parquet")
     pt, _ = cs.variant_pairs(config, "stromal")
     st_s = an.target_stats(pt, "main", th["mean"]["main"])
-    stats = {("epithelial", c): units[units["condition"] == c] for c in ("T1", "S1", "T2", "S2")}
+    stats = {
+        ("epithelial", c): units[units["condition"] == c]
+        for c in ("T1", "S1", "T2", "S2")
+    }
     stats |= {("stromal", c): st_s[st_s["condition"] == c] for c in ("T2", "S1")}
     tab = contrast_table(stats, cov, W, level)
 
@@ -272,10 +298,17 @@ def stage_coverage(config: DictConfig) -> None:
     eff = pd.read_csv(cs.main_dir(config, "results") / "content_effects.csv")
     eff = eff[eff["model"] == "main"].set_index(["contrast", "R_um"])
     rep = []
-    for r in tab[(tab["subset"] == "all units") & (tab["kind"] == "paired")].itertuples():
+    for r in tab[
+        (tab["subset"] == "all units") & (tab["kind"] == "paired")
+    ].itertuples():
         if (r.contrast, r.R_um) in eff.index:
             e = eff.loc[(r.contrast, r.R_um)]
-            rep.append(max(abs(e["dmedian_logit"] - r.dmedian_logit), abs(e["drecall"] - r.drecall)))
+            rep.append(
+                max(
+                    abs(e["dmedian_logit"] - r.dmedian_logit),
+                    abs(e["drecall"] - r.drecall),
+                )
+            )
     checks["all_units_reproduce_content_effects_max_abs"] = float(max(rep))
     assert max(rep) < 1e-9, rep
 
@@ -284,7 +317,15 @@ def stage_coverage(config: DictConfig) -> None:
     (res / "coverage_checks.json").write_text(json.dumps(checks, indent=1))
     with pd.option_context("display.width", 250, "display.max_columns", 40):
         print(summ.round(3).to_string())
-        cols = ["R_um", "contrast", "subset", "units", "dmedian_logit", "drecall",
-                "median_logit_diff", "recall_diff"]
+        cols = [
+            "R_um",
+            "contrast",
+            "subset",
+            "units",
+            "dmedian_logit",
+            "drecall",
+            "median_logit_diff",
+            "recall_diff",
+        ]
         print(tab[cols].round(3).to_string())
     print(json.dumps(checks, indent=1))

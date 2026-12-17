@@ -1,11 +1,11 @@
 # ruff: noqa: N803, RUF001  (symbols in text; typographic minus in the report text)
 """Further checks of the context transplants (post hoc).
 
-    Gleason split  content effects for foci and pieces of pattern 3 and of pattern 4 (by majority of
-                   the carcinoma nuclei); strata below 50 units are skipped
-    hull rule      donor nuclei inside the convex hull of the target; inference only if this
-                   concerns more than 10 % of the units
-    compartments   a benign donor of at least 70 % stroma in place of the epithelial one
+Gleason split  content effects for foci and pieces of pattern 3 and of pattern 4 (by majority of
+               the carcinoma nuclei); strata below 50 units are skipped
+hull rule      donor nuclei inside the convex hull of the target; inference only if this
+               concerns more than 10 % of the units
+compartments   a benign donor of at least 70 % stroma in place of the epithelial one
 """
 
 import multiprocessing as mp

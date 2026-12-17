@@ -1,4 +1,4 @@
-# ruff: noqa: RUF001, RUF002  (mathematical symbols in text are intended)
+# ruff: noqa: RUF001  (mathematical symbols in text are intended)
 """What each input (position, shape, texture) makes linearly decodable from the final representation.
 
 Probes are fitted on a fixed sample of validation nuclei and evaluated on the test nuclei of PANDA

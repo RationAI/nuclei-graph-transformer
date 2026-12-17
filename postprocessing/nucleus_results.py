@@ -86,14 +86,18 @@ def check_runs(config: DictConfig, client: MlflowClient, tmp: Path) -> pd.DataFr
         ev = client.get_run(eval_id)
         train_id = ev.data.tags["mlflow.parentRunId"]
         tr = client.get_run(train_id)
-        ev_cfg, tr_cfg = run_config(client, eval_id, tmp), run_config(client, train_id, tmp)
+        ev_cfg, tr_cfg = (
+            run_config(client, eval_id, tmp),
+            run_config(client, train_id, tmp),
+        )
 
         ckpt = ev_cfg["checkpoint"]
         epoch = int(CKPT_EPOCH.search(ckpt).group(1))
         monitors = [
             cb.get("monitor")
             for cb in tr_cfg["trainer"]["callbacks"]
-            if isinstance(cb, dict) and cb.get("_target_", "").endswith("ModelCheckpoint")
+            if isinstance(cb, dict)
+            and cb.get("_target_", "").endswith("ModelCheckpoint")
         ]
         checkpoints = [f.path for f in client.list_artifacts(train_id, "checkpoints")]
         rows.append(
@@ -109,7 +113,8 @@ def check_runs(config: DictConfig, client: MlflowClient, tmp: Path) -> pd.DataFr
                 "params_disagreeing_with_config": ",".join(
                     k
                     for k in config.expected_config
-                    if k in tr.data.params and tr.data.params[k] != model_config(tr_cfg)[k]
+                    if k in tr.data.params
+                    and tr.data.params[k] != model_config(tr_cfg)[k]
                 ),
                 "checkpoint_monitor": ",".join(map(str, monitors)),
                 "training_split_size": tr_cfg["data"]["split_size"],
@@ -122,13 +127,18 @@ def check_runs(config: DictConfig, client: MlflowClient, tmp: Path) -> pd.DataFr
                 "last_logged_epoch": int(tr.data.metrics["epoch"]),
                 "max_epochs": tr_cfg["trainer"]["max_epochs"],
                 "training_status": tr.info.status,
-                "training_resumed_from": (tr_cfg.get("checkpoint") or "").split("/37/")[-1].split("/")[0]
+                "training_resumed_from": (tr_cfg.get("checkpoint") or "")
+                .split("/37/")[-1]
+                .split("/")[0]
                 or None,
                 "training_end": pd.Timestamp(tr.info.end_time, unit="ms", tz="UTC")
                 if tr.info.end_time
                 else None,
                 "trained_before_block_mask_fix": pd.Timestamp(
-                    max(m.timestamp for m in client.get_metric_history(train_id, "epoch")),
+                    max(
+                        m.timestamp
+                        for m in client.get_metric_history(train_id, "epoch")
+                    ),
                     unit="ms",
                     tz="UTC",
                 )
@@ -141,15 +151,23 @@ def check_runs(config: DictConfig, client: MlflowClient, tmp: Path) -> pd.DataFr
         )
     runs = pd.DataFrame(rows)
 
-    assert len(runs) == 3 and runs["training_run"].is_unique, "need exactly 3 distinct seeds"
-    assert (runs["params_disagreeing_with_config"] == "").all(), "MLflow params contradict the config"
+    assert len(runs) == 3 and runs["training_run"].is_unique, (
+        "need exactly 3 distinct seeds"
+    )
+    assert (runs["params_disagreeing_with_config"] == "").all(), (
+        "MLflow params contradict the config"
+    )
     for key, value in config.expected_config.items():
         assert (runs[key] == str(value)).all(), f"training {key} != {value}"
-        assert (runs[f"eval_{key}"].astype(str) == str(value)).all(), f"evaluation {key} != {value}"
+        assert (runs[f"eval_{key}"].astype(str) == str(value)).all(), (
+            f"evaluation {key} != {value}"
+        )
     assert (runs["checkpoint_monitor"] == config.checkpoint_monitor).all()
     assert (runs["training_split_size"] > 0).all(), "no validation split"
     assert (runs["checkpoints_in_training_run"] == 1).all()
-    assert (runs["checkpoint_run"] == runs["training_run"]).all(), "evaluation loads another run's checkpoint"
+    assert (runs["checkpoint_run"] == runs["training_run"]).all(), (
+        "evaluation loads another run's checkpoint"
+    )
     assert (runs["checkpoint_epoch"] == runs["best_validation_epoch"]).all(), (
         "evaluated checkpoint is not the best validation epoch"
     )
@@ -162,7 +180,10 @@ def check_runs(config: DictConfig, client: MlflowClient, tmp: Path) -> pd.DataFr
 
 
 def exact_metrics(y: NDArray, p: NDArray) -> dict[str, float]:
-    preds, target = torch.from_numpy(p.astype(np.float32)), torch.from_numpy(y.astype(np.int64))
+    preds, target = (
+        torch.from_numpy(p.astype(np.float32)),
+        torch.from_numpy(y.astype(np.int64)),
+    )
     return {
         "AUPRC": float(binary_average_precision(preds, target, thresholds=None)),
         "AUROC": float(binary_auroc(preds, target, thresholds=None)),
@@ -184,18 +205,24 @@ def compute(config: DictConfig, client: MlflowClient) -> tuple[Path, dict]:
     slide_ids = slides["slide_id"].tolist()
     carcinoma = slides["is_carcinoma"].to_numpy(bool)
     labels = load_labels(slides, Path(config.supervision_dir), config.label_column)
-    assert set(np.unique(labels["label_sup"])) <= {0, 1}, "Radboud labels must be dense 0/1"
+    assert set(np.unique(labels["label_sup"])) <= {0, 1}, (
+        "Radboud labels must be dense 0/1"
+    )
 
     frames = []
     for eval_id in config.eval_runs:
-        df, info = load_run(eval_id, slide_ids, Path(config.cache_dir), config.predictions_artifact)
+        df, info = load_run(
+            eval_id, slide_ids, Path(config.cache_dir), config.predictions_artifact
+        )
         assert info["test_slides_without_predictions"] == 0
         assert info["files_outside_test_metadata"] == 0
         frames.append(df)
     ref = frames[0][["slide", "key"]]
     for f in frames[1:]:
         assert np.array_equal(f["slide"].to_numpy(), ref["slide"].to_numpy())
-        assert np.array_equal(f["key"].to_numpy(), ref["key"].to_numpy()), "seeds cover different nuclei"
+        assert np.array_equal(f["key"].to_numpy(), ref["key"].to_numpy()), (
+            "seeds cover different nuclei"
+        )
     y, unmatched = label_predictions(ref, labels, carcinoma)
     slide = ref["slide"].to_numpy()
     probs = np.stack([f["p"].to_numpy() for f in frames])
@@ -215,7 +242,9 @@ def compute(config: DictConfig, client: MlflowClient) -> tuple[Path, dict]:
         "prevalence": float(np.mean(y == 1)),
         "carcinoma_slide_nuclei_without_supervision_row": unmatched,
     }
-    assert np.bincount(slide, minlength=n_slides).min() > 0, "a test slide has no nuclei"
+    assert np.bincount(slide, minlength=n_slides).min() > 0, (
+        "a test slide has no nuclei"
+    )
 
     exact = [exact_metrics(y, p) for p in probs]
     for i, e in enumerate(exact):
@@ -226,8 +255,12 @@ def compute(config: DictConfig, client: MlflowClient) -> tuple[Path, dict]:
     resamples = Path(config.resamples)
     r = np.load(resamples)
     assert int(r["seed"]) == int(config.resamples_seed)
-    assert list(r["slide_ids"]) == slide_ids, "resamples are for other slides or another order"
-    assert np.array_equal(r["positive"], positive), "resample strata differ from the labels"
+    assert list(r["slide_ids"]) == slide_ids, (
+        "resamples are for other slides or another order"
+    )
+    assert np.array_equal(r["positive"], positive), (
+        "resample strata differ from the labels"
+    )
     weights = r["multiplicities"].astype(np.float64)
 
     # histograms, validated against the exact metrics --------------------------
@@ -239,18 +272,26 @@ def compute(config: DictConfig, client: MlflowClient) -> tuple[Path, dict]:
     while True:
         hists, errors = [], []
         for lg, e in zip(logits, exact, strict=True):
-            pos, neg = slide_histograms(slide, bin_logits(lg, lo, hi, n_bins), y, n_slides, n_bins)
+            pos, neg = slide_histograms(
+                slide, bin_logits(lg, lo, hi, n_bins), y, n_slides, n_bins
+            )
             full = hist_metrics(pos.sum(0), neg.sum(0))
             errors.append({m: float(full[m] - e[m]) for m in METRICS})
             hists.append((pos, neg))
         max_err = max(abs(v) for err in errors for v in err.values())
-        print(f"histogram grid {n_bins} bins over logit [{lo:.3f}, {hi:.3f}]: max |error| {max_err:.2e}")
+        print(
+            f"histogram grid {n_bins} bins over logit [{lo:.3f}, {hi:.3f}]: max |error| {max_err:.2e}"
+        )
         if max_err <= config.histogram.tolerance or n_bins >= config.histogram.max_bins:
             break
         n_bins *= 2
-    assert max_err <= config.histogram.tolerance, "histogram grid too coarse at max_bins"
+    assert max_err <= config.histogram.tolerance, (
+        "histogram grid too coarse at max_bins"
+    )
     for i, err in enumerate(errors):
-        runs.loc[i, [f"{m}_hist_minus_exact" for m in METRICS]] = [err[m] for m in METRICS]
+        runs.loc[i, [f"{m}_hist_minus_exact" for m in METRICS]] = [
+            err[m] for m in METRICS
+        ]
 
     rep = {m: np.empty((len(probs), len(weights))) for m in METRICS}
     for i, (pos, neg) in enumerate(hists):
@@ -263,8 +304,20 @@ def compute(config: DictConfig, client: MlflowClient) -> tuple[Path, dict]:
 
     # results -----------------------------------------------------------------
     q = (1 - config.ci_level) / 2 * 100
-    row = {"dataset": config.dataset_label, **{k: counts[k] for k in (
-        "test_slides", "patients", "labeled_nuclei", "positive_nuclei", "ignored_nuclei", "prevalence")}}
+    row = {
+        "dataset": config.dataset_label,
+        **{
+            k: counts[k]
+            for k in (
+                "test_slides",
+                "patients",
+                "labeled_nuclei",
+                "positive_nuclei",
+                "ignored_nuclei",
+                "prevalence",
+            )
+        },
+    }
     for m in METRICS:
         per_seed = np.array([e[m] for e in exact])
         lo_ci, hi_ci = np.percentile(rep[m].mean(0), [q, 100 - q])
@@ -306,7 +359,9 @@ def compute(config: DictConfig, client: MlflowClient) -> tuple[Path, dict]:
         },
     }
     (out / "checks.json").write_text(json.dumps(checks, indent=1, default=str))
-    (out / "report.md").write_text(report(results.iloc[0], runs, counts, checks, config))
+    (out / "report.md").write_text(
+        report(results.iloc[0], runs, counts, checks, config)
+    )
     return out, checks
 
 
@@ -315,7 +370,9 @@ def compute(config: DictConfig, client: MlflowClient) -> tuple[Path, dict]:
 # --------------------------------------------------------------------------
 
 
-def report(res: pd.Series, runs: pd.DataFrame, counts: dict, checks: dict, config: DictConfig) -> str:
+def report(
+    res: pd.Series, runs: pd.DataFrame, counts: dict, checks: dict, config: DictConfig
+) -> str:
     ci = f"{config.ci_level:.0%}"
     lines = [
         f"# tab:res-nucleus: {config.dataset_label} test",
@@ -328,8 +385,16 @@ def report(res: pd.Series, runs: pd.DataFrame, counts: dict, checks: dict, confi
         "| --- | --- | --- | --- | --- | --- |",
     ]
     for r in runs.itertuples():
-        values = "rotated values" if r.attention_variant == "vrope" and r.use_rope == "True" else r.attention_variant
-        status = r.training_status if r.training_status == "FINISHED" else f"{r.training_status} (did not finish)"
+        values = (
+            "rotated values"
+            if r.attention_variant == "vrope" and r.use_rope == "True"
+            else r.attention_variant
+        )
+        status = (
+            r.training_status
+            if r.training_status == "FINISHED"
+            else f"{r.training_status} (did not finish)"
+        )
         training = f"{status}, last epoch {r.last_logged_epoch} of {r.max_epochs}"
         if isinstance(r.training_resumed_from, str) and r.training_resumed_from:
             training += f", resumed from {r.training_resumed_from[:8]}"
@@ -340,21 +405,27 @@ def report(res: pd.Series, runs: pd.DataFrame, counts: dict, checks: dict, confi
     trained_before = runs["trained_before_block_mask_fix"].all()
     lines += [
         "",
-        f"Checkpoints are selected on `{config.checkpoint_monitor}` of the validation split of the "
-        "training metadata only; each evaluation loads its training run's single checkpoint, at its best "
-        "validation epoch.",
+        (
+            f"Checkpoints are selected on `{config.checkpoint_monitor}` of the validation split of the "
+            "training metadata only; each evaluation loads its training run's single checkpoint, at its best "
+            "validation epoch."
+        ),
         f"All three were trained before the block-mask fix ({config.block_mask_fix_date})"
         if trained_before
         else "Block-mask fix: see runs.csv.",
-        "and evaluated after it." if trained_before and not runs["evaluated_before_block_mask_fix"].any() else "",
+        "and evaluated after it."
+        if trained_before and not runs["evaluated_before_block_mask_fix"].any()
+        else "",
         "",
         "## Labels",
         "",
         "| Test slides | Positive / negative slides | Labelled nuclei | Positive nuclei | Ignored nuclei | Prevalence |",
         "| --- | --- | --- | --- | --- | --- |",
-        f"| {counts['test_slides']} | {counts['positive_slides']} / {counts['negative_slides']} | "
-        f"{counts['labeled_nuclei']:,} | {counts['positive_nuclei']:,} | {counts['ignored_nuclei']} | "
-        f"{counts['prevalence']:.4f} |",
+        (
+            f"| {counts['test_slides']} | {counts['positive_slides']} / {counts['negative_slides']} | "
+            f"{counts['labeled_nuclei']:,} | {counts['positive_nuclei']:,} | {counts['ignored_nuclei']} | "
+            f"{counts['prevalence']:.4f} |"
+        ),
         "",
         "## Results",
         "",
@@ -370,11 +441,15 @@ def report(res: pd.Series, runs: pd.DataFrame, counts: dict, checks: dict, confi
     h, rs = checks["histogram"], checks["resamples"]
     lines += [
         "",
-        f"CIs: percentile, B = {rs['n_resamples']:,} slide resamples stratified by positive/negative slide "
-        f"(canonical file `{rs['file']}`, seed {rs['seed']}, sha256 {rs['sha256'][:16]}…), seed-averaged metric "
-        "per resample.",
-        f"Histogram check: {h['n_bins']:,} bins over the logit range; max |histogram − exact torchmetrics| = "
-        f"{h['max_abs_error']:.1e} (tolerance {h['tolerance']:.0e}).",
+        (
+            f"CIs: percentile, B = {rs['n_resamples']:,} slide resamples stratified by positive/negative slide "
+            f"(canonical file `{rs['file']}`, seed {rs['seed']}, sha256 {rs['sha256'][:16]}…), seed-averaged metric "
+            "per resample."
+        ),
+        (
+            f"Histogram check: {h['n_bins']:,} bins over the logit range; max |histogram − exact torchmetrics| = "
+            f"{h['max_abs_error']:.1e} (tolerance {h['tolerance']:.0e})."
+        ),
         "",
     ]
     return "\n".join(lines)
@@ -402,19 +477,32 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
     runs = pd.read_csv(out / "runs.csv")
     params = {"resamples_sha256": checks["resamples"]["sha256"]}
     for r in runs.itertuples():
-        params |= {f"eval_run_{r.seed}": r.eval_run, f"training_run_{r.seed}": r.training_run}
+        params |= {
+            f"eval_run_{r.seed}": r.eval_run,
+            f"training_run_{r.seed}": r.training_run,
+        }
     logger.log_hyperparams(params)
     res = pd.read_csv(out / "nucleus_results.csv").iloc[0]
     logger.log_metrics(
-        {f"test/{k}": float(res[k]) for k in res.index if k not in {"dataset", "patients"} and pd.notna(res[k])}
+        {
+            f"test/{k}": float(res[k])
+            for k in res.index
+            if k not in {"dataset", "patients"} and pd.notna(res[k])
+        }
         | {"histogram/max_abs_error": checks["histogram"]["max_abs_error"]}
     )
 
     (out / "config-resolved.yaml").write_text(OmegaConf.to_yaml(config, resolve=True))
     slide_ids = list(np.load(Path(config.resamples))["slide_ids"])
     preflight(out, slide_ids)
-    for name in ("nucleus_results.csv", "runs.csv", "checks.json", "report.md", "replicates.npz",
-                 Path(config.resamples).name):
+    for name in (
+        "nucleus_results.csv",
+        "runs.csv",
+        "checks.json",
+        "report.md",
+        "replicates.npz",
+        Path(config.resamples).name,
+    ):
         logger.log_artifact(str(out / name))
     logger.log_artifact(str(out / "config-resolved.yaml"), "code")
     for source in CODE:

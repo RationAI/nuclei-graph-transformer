@@ -116,7 +116,9 @@ def run_pieces(job: dict, slides, shard: int) -> None:
             if cum[-1] >= u.m:
                 break
         assert cum[-1] >= u.m, f"unit {u.unit}: piece too small"
-        end = int(np.searchsorted(cum, u.m)) + 1  # prefix up to the m-th carcinoma nucleus
+        end = (
+            int(np.searchsorted(cum, u.m)) + 1
+        )  # prefix up to the m-th carcinoma nucleus
         prefix = order[:end]
         piece = prefix[y[prefix] == 1]
         assert len(piece) == u.m and order[0] == seed
@@ -168,7 +170,9 @@ def run_build(job: dict, slides, shard: int) -> None:
     targets = targets[targets["unit"] % job["n_shards"] == shard]
     tmembers = pd.read_parquet(job["target_members"])
     tmembers = tmembers[tmembers["unit"].isin(targets["unit"])]
-    by_target = {k: g["gid"].to_numpy() for k, g in tmembers.groupby(["unit", "target"])}
+    by_target = {
+        k: g["gid"].to_numpy() for k, g in tmembers.groupby(["unit", "target"])
+    }
     donors = pd.read_parquet(job["donors"])
     donors = donors[donors["unit"].isin(targets["unit"])]
     radii = [float(r) for r in job["radii_um"]]
@@ -184,7 +188,9 @@ def run_build(job: dict, slides, shard: int) -> None:
 
     def record(crop_id: int, info: dict, gid, src, role) -> None:
         nonlocal n_members
-        meta.append({"crop_id": crop_id, **info, "start": n_members, "length": len(gid)})
+        meta.append(
+            {"crop_id": crop_id, **info, "start": n_members, "length": len(gid)}
+        )
         gids.append(gid.astype(np.int64))
         srcs.append(src.astype(np.int8))
         roles.append(role.astype(np.int8))
@@ -197,7 +203,9 @@ def run_build(job: dict, slides, shard: int) -> None:
         y_h = np.asarray(a["y"][lo:hi])
         members = by_target[(t.unit, t.target)] - lo
         seed = int(t.seed) - lo
-        assert (members >= 0).all() and (members < hi - lo).all() and seed in set(members)
+        assert (
+            (members >= 0).all() and (members < hi - lo).all() and seed in set(members)
+        )
         is_t = np.zeros(hi - lo, bool)
         is_t[members] = True
         tree_t = cKDTree(xy_h[members])
@@ -216,7 +224,9 @@ def run_build(job: dict, slides, shard: int) -> None:
             "r_target_um": r_target,
             "n_target": len(members),
         }
-        role = np.where(is_t[unmod], TARGET, np.where(d_h[unmod] <= spill, HOST_NEAR, OTHER))
+        role = np.where(
+            is_t[unmod], TARGET, np.where(d_h[unmod] <= spill, HOST_NEAR, OTHER)
+        )
         cid = int(t.unit) * 100 + (0 if t.target == "F" else 50)
         record(
             cid,
@@ -344,7 +354,9 @@ def run_predict(job: dict, slides, shard: int) -> None:
         if job.get("crop_ids") is not None:
             meta = meta[meta["crop_id"].isin(job["crop_ids"])]
         with np.load(build / f"members_{j}.npz") as z:
-            mem = {k: z[k] for k in ("gid", "src", "role")}  # read once: NpzFile re-reads per access
+            mem = {
+                k: z[k] for k in ("gid", "src", "role")
+            }  # read once: NpzFile re-reads per access
         rows, ex_rows = [], []
         t0 = time.time()
         for c in tqdm(meta.itertuples(), total=len(meta), desc=f"predict {tag} {j}"):
@@ -397,7 +409,9 @@ def run_predict(job: dict, slides, shard: int) -> None:
         tmp = done.with_suffix(".tmp.parquet")
         pd.concat(rows, ignore_index=True).to_parquet(tmp)
         tmp.rename(done)
-        print(f"predict {tag} build shard {j}: {time.time() - t0:.0f} s", file=sys.stderr)
+        print(
+            f"predict {tag} build shard {j}: {time.time() - t0:.0f} s", file=sys.stderr
+        )
 
 
 def main() -> None:

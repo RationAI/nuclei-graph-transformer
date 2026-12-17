@@ -267,11 +267,11 @@ def main(config: DictConfig) -> None:
     stats.to_csv(out / "context_stats.csv", index=False)
     differences = top_vs_inactive(measured, stats, config)
     for name, selected in config.tables.items():
-        differences[list(selected)].round(3).to_csv(
-            out / f"{name}_top_vs_inactive.csv"
-        )
+        differences[list(selected)].round(3).to_csv(out / f"{name}_top_vs_inactive.csv")
 
-    continuous = [n for n, spec in config.attributes.items() if spec.kind == "continuous"]
+    continuous = [
+        n for n, spec in config.attributes.items() if spec.kind == "continuous"
+    ]
     codes_v, values_v, slide_v = load_context(config, "validation")
     rng = np.random.default_rng(config.seed)
     rho, rho_validation = [], []

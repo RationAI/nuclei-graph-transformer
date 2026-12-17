@@ -42,7 +42,7 @@ The steps of each dataset, in order. The job scripts are in `scripts/preprocessi
    Labels the nuclei with the carcinoma (Gleason 3-5) masks.
 
 5. **Nuclei Patches** (`nuclei_patches.py`)  
-   Extracts an image patch of each nucleus, used by the texture descriptor (`embedding_mode: bbox`).
+   Extracts an image patch of each nucleus, used by the texture descriptor (`embedding_mode: bbox`). `backfill_nuclei_patch_ids.py` adds the nucleus ids to patches stored without them.
 
 <a id="icaird-cervix-workflow"></a>
 ### iCAIRD Cervix
@@ -57,7 +57,7 @@ The steps of each dataset, in order. The job scripts are in `scripts/preprocessi
    Generates tissue masks with a fixed saturation threshold suited to the lightly stained slides.
 
 4. **Nuclei Segmentation** (`nuclei_segmentation.py`, [output structure](#nuclei-segmentation-output))  
-   Segments nuclei. The Cellpose output is then cleaned of red blood cells by `icaird_cervix_cellpose/` (the modules and their order are listed in `configs/preprocessing/icaird_cervix_cellpose.yaml`).
+   Segments nuclei. The Cellpose output is then cleaned of red blood cells by `icaird_cervix_cellpose/` (the modules and their order are listed in `configs/preprocessing/icaird_cervix_cellpose.yaml`). `icaird_cervix_cellpose/checks/` compares the result with the original and the LSP-DETR segmentation and draws overlays for review.
 
 5. **Annotation Masks** (`annotation_masks/icaird_cervix_carcinoma.py`, `annotation_masks/icaird_cervix_per_class.py`, [output structure](#icaird-annotation-masks-output))  
    Generates binary masks from the QuPath GeoJSON annotations: one carcinoma mask (high grade and malignant merged), and one mask per annotation class.
@@ -69,7 +69,7 @@ The steps of each dataset, in order. The job scripts are in `scripts/preprocessi
    Labels the test nuclei that lie inside the regions drawn by the pathologist.
 
 8. **Map Slides to Nuclei** (`metadata_mapping/icaird_cervix.py`)  
-   Creates one slide table per split and leaves out the excluded slides.
+   Creates one slide table per split and leaves out the excluded slides. `metadata_mapping/check_icaird_cervix.py` checks the tables against the labels and slides.
 
 ## Output Structure Overview
 

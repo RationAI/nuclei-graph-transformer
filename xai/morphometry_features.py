@@ -34,7 +34,9 @@ POLYGON_COLUMNS = [
 ]
 
 
-def polygon_features(polygons_um: NDArray[np.float64]) -> dict[str, NDArray[np.float64]]:
+def polygon_features(
+    polygons_um: NDArray[np.float64],
+) -> dict[str, NDArray[np.float64]]:
     """Features of closed polygons (n x v x 2, µm); vertex order does not matter."""
     p = polygons_um - polygons_um.mean(axis=1, keepdims=True)  # for numerical stability
     x, y = p[..., 0], p[..., 1]
@@ -46,7 +48,9 @@ def polygon_features(polygons_um: NDArray[np.float64]) -> dict[str, NDArray[np.f
     cy = ((y + yn) * cross).sum(axis=1) / (6 * signed_area)
     xx = ((x**2 + x * xn + xn**2) * cross).sum(axis=1) / (12 * signed_area) - cx**2
     yy = ((y**2 + y * yn + yn**2) * cross).sum(axis=1) / (12 * signed_area) - cy**2
-    xy = ((x * yn + 2 * x * y + 2 * xn * yn + xn * y) * cross).sum(axis=1) / (24 * signed_area) - cx * cy
+    xy = ((x * yn + 2 * x * y + 2 * xn * yn + xn * y) * cross).sum(axis=1) / (
+        24 * signed_area
+    ) - cx * cy
     # eigenvalues of [[xx, xy], [xy, yy]]; an ellipse with semi-axes a, b has a^2 / 4, b^2 / 4
     mean, half_gap = (xx + yy) / 2, np.sqrt(((xx - yy) / 2) ** 2 + xy**2)
     long_axis = 4 * np.sqrt(mean + half_gap)
@@ -65,7 +69,9 @@ def polygon_features(polygons_um: NDArray[np.float64]) -> dict[str, NDArray[np.f
     }
 
 
-def hematoxylin_means(slide_path: str, polygons_px: NDArray[np.float32]) -> tuple[NDArray, NDArray]:
+def hematoxylin_means(
+    slide_path: str, polygons_px: NDArray[np.float32]
+) -> tuple[NDArray, NDArray]:
     """Mean hematoxylin (rgb2hed) over each polygon's pixels at level 0, and pixel counts."""
     means = np.full(len(polygons_px), np.nan)
     counts = np.zeros(len(polygons_px), dtype=np.int64)
@@ -73,7 +79,11 @@ def hematoxylin_means(slide_path: str, polygons_px: NDArray[np.float32]) -> tupl
         for i, polygon in enumerate(polygons_px):
             lx, ly = np.floor(polygon.min(axis=0)).astype(int) - 1
             rx, ry = np.ceil(polygon.max(axis=0)).astype(int) + 2
-            rgb = np.asarray(wsi.read_region((int(lx), int(ly)), 0, (int(rx - lx), int(ry - ly))).convert("RGB"))
+            rgb = np.asarray(
+                wsi.read_region(
+                    (int(lx), int(ly)), 0, (int(rx - lx), int(ry - ly))
+                ).convert("RGB")
+            )
             # pixel (i, j) is centred at (lx + j, ly + i), as in nucleus_patch; only the
             # pixels whose centre lies inside the polygon (cv2.fillPoly also fills the
             # pixels the outline touches, ~20 % more at this resolution)
@@ -91,17 +101,31 @@ def process_slide(slide: dict, od_rows: NDArray[np.int64]) -> dict:
     nuclei = nuclei.sort_values("id").reset_index(drop=True)
     ids = nuclei["id"].to_numpy()
     assert len(ids) == slide["n_nuclei"], slide["slide_id"]
-    assert ids_checksum(ids) == slide["ids_crc32"], f"nuclei differ from the index: {slide['slide_id']}"
-    polygons_px = np.array(nuclei["polygon"].tolist(), dtype=np.float32).reshape(len(nuclei), -1, 2)
+    assert ids_checksum(ids) == slide["ids_crc32"], (
+        f"nuclei differ from the index: {slide['slide_id']}"
+    )
+    polygons_px = np.array(nuclei["polygon"].tolist(), dtype=np.float32).reshape(
+        len(nuclei), -1, 2
+    )
     mpp = np.array([slide["mpp_x"], slide["mpp_y"]])
     features = polygon_features(polygons_px.astype(np.float64) * mpp)
     od_mean, od_pixels = hematoxylin_means(slide["slide_path"], polygons_px[od_rows])
-    return {"nucleus_id": ids, "n_vertices": polygons_px.shape[1], **features,
-            "od_mean": od_mean, "od_pixels": od_pixels}
+    return {
+        "nucleus_id": ids,
+        "n_vertices": polygons_px.shape[1],
+        **features,
+        "od_mean": od_mean,
+        "od_pixels": od_pixels,
+    }
 
 
-def od_subsample(slides: pd.DataFrame, codes: NDArray, max_per_slide: int, top_per_concept: int,
-                 seed: int) -> tuple[NDArray[np.bool_], NDArray[np.int64]]:
+def od_subsample(
+    slides: pd.DataFrame,
+    codes: NDArray,
+    max_per_slide: int,
+    top_per_concept: int,
+    seed: int,
+) -> tuple[NDArray[np.bool_], NDArray[np.int64]]:
     """Random rows per slide (flag) and, per row, the number of concepts' top lists it is in."""
     rng = np.random.default_rng(seed)
     random = np.zeros(len(codes), dtype=bool)
@@ -123,9 +147,13 @@ def main(config: DictConfig) -> None:
     split = config.split
 
     slides = pd.read_parquet(config.slides)
-    slides = slides[slides["split"] == split].sort_values("offset").reset_index(drop=True)
-    index = pq.read_table(Path(config.activations_dir) / split / "index.parquet",
-                          columns=["slide_id", "nucleus_id"])
+    slides = (
+        slides[slides["split"] == split].sort_values("offset").reset_index(drop=True)
+    )
+    index = pq.read_table(
+        Path(config.activations_dir) / split / "index.parquet",
+        columns=["slide_id", "nucleus_id"],
+    )
     n = index.num_rows
     assert n == slides["n_nuclei"].sum()
 
@@ -134,22 +162,38 @@ def main(config: DictConfig) -> None:
     if config.od.enabled:
         codes = np.load(Path(config.concept_dir) / f"codes_{split}.npy", mmap_mode="r")
         assert len(codes) == n
-        random, top_lists = od_subsample(slides, codes, config.od.max_per_slide,
-                                         config.od.top_per_concept, config.seed)
+        random, top_lists = od_subsample(
+            slides,
+            codes,
+            config.od.max_per_slide,
+            config.od.top_per_concept,
+            config.seed,
+        )
     measured = random | (top_lists > 0)
 
     records = slides.to_dict("records")
     results = Parallel(n_jobs=config.n_jobs, verbose=5)(
-        delayed(process_slide)(s, np.flatnonzero(measured[s["offset"]: s["offset"] + s["n_nuclei"]]))
+        delayed(process_slide)(
+            s, np.flatnonzero(measured[s["offset"] : s["offset"] + s["n_nuclei"]])
+        )
         for s in records
     )
 
-    table = {"slide_id": index.column("slide_id").to_numpy(),
-             "nucleus_id": np.concatenate([r["nucleus_id"] for r in results])}
-    assert (table["nucleus_id"] == index.column("nucleus_id").to_numpy()).all(), "nucleus ids differ"
+    table = {
+        "slide_id": index.column("slide_id").to_numpy(),
+        "nucleus_id": np.concatenate([r["nucleus_id"] for r in results]),
+    }
+    assert (table["nucleus_id"] == index.column("nucleus_id").to_numpy()).all(), (
+        "nucleus ids differ"
+    )
     for column in POLYGON_COLUMNS:
         table[column] = np.concatenate([r[column] for r in results]).astype(np.float32)
-    summary = {"split": split, "seed": config.seed, "n_nuclei": n, "n_slides": len(slides)}
+    summary = {
+        "split": split,
+        "seed": config.seed,
+        "n_nuclei": n,
+        "n_slides": len(slides),
+    }
 
     if config.od.enabled:
         od_mean = np.full(n, np.nan)
@@ -160,26 +204,42 @@ def main(config: DictConfig) -> None:
 
         # per-slide reference: the median mean OD of the slide's random-sample nuclei
         slide_of_row = np.repeat(np.arange(len(slides)), slides["n_nuclei"])
-        reference = (pd.Series(od_mean[random]).groupby(slide_of_row[random]).median()
-                     .reindex(range(len(slides))).to_numpy())
+        reference = (
+            pd.Series(od_mean[random])
+            .groupby(slide_of_row[random])
+            .median()
+            .reindex(range(len(slides)))
+            .to_numpy()
+        )
         table |= {
             "h_od_mean": od_mean.astype(np.float32),
             "h_od_integrated": (od_mean * area).astype(np.float32),
             "h_od_mean_norm": (od_mean / reference[slide_of_row]).astype(np.float32),
-            "h_od_integrated_norm": (od_mean / reference[slide_of_row] * area).astype(np.float32),
+            "h_od_integrated_norm": (od_mean / reference[slide_of_row] * area).astype(
+                np.float32
+            ),
             "od_pixels": od_pixels,
             "od_random_sample": random,
             "od_top_lists": top_lists.astype(np.int8),
         }
         (out_dir / f"od_reference_{split}.csv").write_text(
-            pd.DataFrame({"slide_id": slides["slide_id"], "median_h_od_mean_random": reference})
-            .to_csv(index=False)
+            pd.DataFrame(
+                {"slide_id": slides["slide_id"], "median_h_od_mean_random": reference}
+            ).to_csv(index=False)
         )
-        summary |= {"od": dict(config.od), "n_od_measured": int(measured.sum()),
-                    "n_od_random": int(random.sum()), "n_od_top_only": int((measured & ~random).sum())}
+        summary |= {
+            "od": dict(config.od),
+            "n_od_measured": int(measured.sum()),
+            "n_od_random": int(random.sum()),
+            "n_od_top_only": int((measured & ~random).sum()),
+        }
 
-    pd.DataFrame(table).to_parquet(out_dir / f"morphometry_{split}.parquet", index=False)
-    (out_dir / f"morphometry_features_{split}.json").write_text(json.dumps(summary, indent=2))
+    pd.DataFrame(table).to_parquet(
+        out_dir / f"morphometry_{split}.parquet", index=False
+    )
+    (out_dir / f"morphometry_features_{split}.json").write_text(
+        json.dumps(summary, indent=2)
+    )
 
 
 if __name__ == "__main__":

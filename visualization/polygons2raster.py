@@ -109,7 +109,9 @@ def process_slide(
         mask_size = slide.level_dimensions[level]
 
     # nuclei polygons are in level-0 pixel coordinates
-    scale = np.array([mask_size[0] / mask_size_base[0], mask_size[1] / mask_size_base[1]])
+    scale = np.array(
+        [mask_size[0] / mask_size_base[0], mask_size[1] / mask_size_base[1]]
+    )
     line_width = max(1, round(7 * scale[0]))
 
     mask = Image.new("L", size=mask_size)

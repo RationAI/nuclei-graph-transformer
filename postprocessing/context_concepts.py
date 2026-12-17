@@ -1,4 +1,3 @@
-# ruff: noqa: RUF002  (mathematical symbols in text are intended)
 """Which nuclei the context helps, by dominating concept (PANDA Radboud test).
 
 Each nucleus belongs to the stable concept with the largest |φ|, its contribution to the
@@ -274,7 +273,6 @@ def compute(config: DictConfig) -> tuple[Path, dict]:
     table, diff_reps, checks = group_table(config, load_grouped(config))
     table.to_csv(out / "groups.csv", index=False)
     np.savez_compressed(out / "replicates.npz", **diff_reps)  # type: ignore[arg-type]
-
 
     (out / "checks.json").write_text(json.dumps(checks, indent=1, default=str))
     return out, checks

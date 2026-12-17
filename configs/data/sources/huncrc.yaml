@@ -32,5 +32,5 @@ dataset:
         - "/mnt/data/Public/Public/colorectum/TCIA_HunCRC/PKG - Hungarian-Colorectal-Screening_ML-dataset/ML_dataset/zoom_2"
 
   mlflow_uris:
-    # preprocessing/exploration/huncrc/save_metadataset.py
+    # exploration/huncrc/save_metadataset.py
     exploration: ${mlflow_project_pc}/8a1a081452e04861aa865f5dfe9ba384/artifacts/huncrc/slides_metadata.csv

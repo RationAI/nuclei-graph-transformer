@@ -19,13 +19,21 @@ def rotate_per_head(self: RoPE, x, positions, inverse: bool = False):
     freqs = positions.to(self.freqs) @ self.freqs
     if inverse:
         freqs = -freqs
-    freqs_cis = rearrange(torch.polar(torch.ones_like(freqs), freqs), "b n c -> b 1 n c")
+    freqs_cis = rearrange(
+        torch.polar(torch.ones_like(freqs), freqs), "b n c -> b 1 n c"
+    )
     # in place when possible: both callers rotate fresh temporaries (the output of P, the attention
     # output), so no full-size output buffer is needed
-    out = x if x.dtype == torch.float32 else torch.empty(x.shape, dtype=torch.float32, device=x.device)
+    out = (
+        x
+        if x.dtype == torch.float32
+        else torch.empty(x.shape, dtype=torch.float32, device=x.device)
+    )
     for h in range(x.shape[1]):
         x_ = torch.view_as_complex(
-            rearrange(x[:, h : h + 1].float(), "... (d two) -> ... d two", two=2).contiguous()
+            rearrange(
+                x[:, h : h + 1].float(), "... (d two) -> ... d two", two=2
+            ).contiguous()
         )
         out[:, h : h + 1] = rearrange(
             torch.view_as_real(x_ * freqs_cis), "... d two -> ... (d two)"

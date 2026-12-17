@@ -68,7 +68,9 @@ EXCLUDED = 0  # zone-3 candidate outside the tissue mask
 
 def test_slides(config: DictConfig) -> pd.DataFrame:
     """The 245 test slides sorted by id (= the row order of predictions and resamples), named."""
-    slides = pd.read_parquet(config.test_slides).sort_values("slide_id", ignore_index=True)
+    slides = pd.read_parquet(config.test_slides).sort_values(
+        "slide_id", ignore_index=True
+    )
     assert len(slides) == 245 and slides["is_carcinoma"].sum() == 60
     assert set(slides.loc[slides["is_carcinoma"], "subcategory"]) == set(SUBTYPES)
     return name_slides(slides)
@@ -97,7 +99,9 @@ def lowgrade_job(config: DictConfig) -> Path:
     """Slide table (as the mapping's test table) and inference job of the low-grade test slides."""
     lg = config.lowgrade
     excluded = pd.read_csv(download_artifacts(lg.mapping_excluded_uri))
-    rows = excluded[(excluded["split"] == "test") & (excluded["category"] == "low_grade")]
+    rows = excluded[
+        (excluded["split"] == "test") & (excluded["category"] == "low_grade")
+    ]
     blurred = rows["reason"].str.contains("qc: blur|no nuclei")
     ids = sorted(rows.loc[~blurred, "slide_id"])
     index = pd.read_csv(lg.index_csv)
@@ -115,7 +119,9 @@ def lowgrade_job(config: DictConfig) -> Path:
             "slide_id": sid,
             "slide_path": str(slides_dir / f"{sid}.tiff"),
             "slide_nuclei_path": str(path),
-            "nuclei_count": sum(pq.ParquetFile(f).metadata.num_rows for f in path.glob("*.parquet")),
+            "nuclei_count": sum(
+                pq.ParquetFile(f).metadata.num_rows for f in path.glob("*.parquet")
+            ),
             "is_carcinoma": False,
             "category": "low_grade",
             "subcategory": index.at[sid, "subcategory"],
@@ -126,7 +132,9 @@ def lowgrade_job(config: DictConfig) -> Path:
     with ThreadPoolExecutor(config.workers) as pool:
         table = pd.DataFrame(list(pool.map(row, ids)))
     table["nuclei_count"] = table["nuclei_count"].astype("Int64")
-    assert (table["nuclei_count"] > 0).all() and set(table["subcategory"]) <= set(LOW_GRADE)
+    assert (table["nuclei_count"] > 0).all() and set(table["subcategory"]) <= set(
+        LOW_GRADE
+    )
     out = Path(lg.inference_dir)
     slides_path = out / "lowgrade_test_slides.parquet"
     table.to_parquet(slides_path, index=False)
@@ -135,13 +143,19 @@ def lowgrade_job(config: DictConfig) -> Path:
         "runs": [
             {
                 "checkpoint": str(
-                    Path(lg.checkpoints_dir) / r.run / "checkpoints" / r.checkpoint / "checkpoint.ckpt"
+                    Path(lg.checkpoints_dir)
+                    / r.run
+                    / "checkpoints"
+                    / r.checkpoint
+                    / "checkpoint.ckpt"
                 ),
                 "config": str(Path(lg.configs_dir) / r.run / "config-resolved.yaml"),
             }
             for r in lg.training_runs
         ],
-        "outputs": [str(out / f"{r.run}_lowgrade_test.parquet") for r in lg.training_runs],
+        "outputs": [
+            str(out / f"{r.run}_lowgrade_test.parquet") for r in lg.training_runs
+        ],
         "device": "cuda",
     }
     for r in job["runs"]:
@@ -170,7 +184,9 @@ def vertex_fraction(geom: shapely.Geometry, vertices: NDArray) -> NDArray:
     if geom.is_empty:
         return np.zeros(len(vertices))
     shapely.prepare(geom)
-    inside = shapely.contains_xy(geom, vertices[..., 0].ravel(), vertices[..., 1].ravel())
+    inside = shapely.contains_xy(
+        geom, vertices[..., 0].ravel(), vertices[..., 1].ravel()
+    )
     return inside.reshape(vertices.shape[:2]).mean(1)
 
 
@@ -195,7 +211,9 @@ def slide_zones(job: dict) -> dict:
     in_coarse = vertex_fraction(coarse, vertices) >= thr
     labels = pd.read_parquet(job["labels_path"], columns=["id", "annot_label"])
     labels = labels.sort_values("id", ignore_index=True)
-    assert np.array_equal(labels["id"].to_numpy(), nuclei["id"].to_numpy()), "label ids != nuclei"
+    assert np.array_equal(labels["id"].to_numpy(), nuclei["id"].to_numpy()), (
+        "label ids != nuclei"
+    )
     label_mismatch = int((in_regions != (labels["annot_label"].to_numpy() == 1)).sum())
 
     tissue = read_tiff_level0(Path(job["tissue_path"])) > 0
@@ -205,7 +223,9 @@ def slide_zones(job: dict) -> dict:
     tx = np.clip((cent[:, 0] * tissue.shape[1] / w).astype(int), 0, tissue.shape[1] - 1)
     in_tissue = tissue[ty, tx]
 
-    zone = np.where(in_regions, 1, np.where(in_coarse, 2, np.where(in_tissue, 3, EXCLUDED)))
+    zone = np.where(
+        in_regions, 1, np.where(in_coarse, 2, np.where(in_tissue, 3, EXCLUDED))
+    )
 
     # signed centroid distance to the regions' boundary, µm (negative inside); NaN beyond range
     mpp = job["mpp"]
@@ -220,8 +240,13 @@ def slide_zones(job: dict) -> dict:
     sd[near] = np.where(inside, -dist, dist) * mpp
 
     pd.DataFrame(
-        {"key": nucleus_keys(nuclei["id"]), "zone": zone.astype(np.int8), "sd_um": sd,
-         "in_coarse": in_coarse, "in_tissue": in_tissue}
+        {
+            "key": nucleus_keys(nuclei["id"]),
+            "zone": zone.astype(np.int8),
+            "sd_um": sd,
+            "in_coarse": in_coarse,
+            "in_tissue": in_tissue,
+        }
     ).to_parquet(Path(job["out"]), index=False)
     checks = {
         "row": s,
@@ -236,7 +261,9 @@ def slide_zones(job: dict) -> dict:
         "coarse_polygons": len(polygons),
         "coarse_area_mm2": coarse.area * mpp**2 / 1e6,
         "regions_area_mm2": regions.area * mpp**2 / 1e6,
-        "regions_outside_coarse_mm2": shapely.difference(regions, coarse).area * mpp**2 / 1e6,
+        "regions_outside_coarse_mm2": shapely.difference(regions, coarse).area
+        * mpp**2
+        / 1e6,
     }
     done.write_text(json.dumps(checks))
     return checks
@@ -250,16 +277,24 @@ def compute_zones(config: DictConfig, slides: pd.DataFrame) -> pd.DataFrame:
     jobs = []
     for s, r in pos.iterrows():
         tissue = Path(
-            download_artifacts(f"{config.tissue_masks}/{r.slide_id}.tiff", dst_path=str(tissue_dir))
+            download_artifacts(
+                f"{config.tissue_masks}/{r.slide_id}.tiff", dst_path=str(tissue_dir)
+            )
         )
         jobs.append(
             {
                 "row": int(s),
                 "nuclei_path": r.slide_nuclei_path,
                 "slide_path": r.slide_path,
-                "regions_path": str(Path(config.regions_dir) / f"{r.slide_id}.tiff.json"),
-                "annotation_path": str(Path(config.annotations_dir) / f"{r.slide_id}.txt"),
-                "labels_path": str(Path(config.reannotation_labels) / f"{r.slide_id}.parquet"),
+                "regions_path": str(
+                    Path(config.regions_dir) / f"{r.slide_id}.tiff.json"
+                ),
+                "annotation_path": str(
+                    Path(config.annotations_dir) / f"{r.slide_id}.txt"
+                ),
+                "labels_path": str(
+                    Path(config.reannotation_labels) / f"{r.slide_id}.parquet"
+                ),
                 "tissue_path": str(tissue),
                 "coarse_classes": config.coarse_classes,
                 "inside_fraction": float(config.inside_fraction),
@@ -295,10 +330,19 @@ def seed_mean(frames: list[pd.DataFrame]) -> tuple[NDArray, NDArray, NDArray]:
 
 def quantile_row(p: NDArray) -> dict:
     q = np.quantile(p, [0.05, 0.25, 0.5, 0.75, 0.95]) if len(p) else [np.nan] * 5
-    return {"nuclei": len(p), "p05": q[0], "q25": q[1], "median": q[2], "q75": q[3], "p95": q[4]}
+    return {
+        "nuclei": len(p),
+        "p05": q[0],
+        "q25": q[1],
+        "median": q[2],
+        "q75": q[3],
+        "p95": q[4],
+    }
 
 
-def ratio_ci(k: NDArray, n: NDArray, weights: NDArray, level: float) -> tuple[float, float, float]:
+def ratio_ci(
+    k: NDArray, n: NDArray, weights: NDArray, level: float
+) -> tuple[float, float, float]:
     """Pooled share sum(k) / sum(n) and its bootstrap percentile CI (weights: resamples × slides)."""
     with np.errstate(invalid="ignore"):
         rep = (weights @ k) / (weights @ n)
@@ -308,7 +352,13 @@ def ratio_ci(k: NDArray, n: NDArray, weights: NDArray, level: float) -> tuple[fl
 
 
 def binned_medians(
-    sd: NDArray, p: NDArray, slide: NDArray, n_slides: int, weights: NDArray, cfg: DictConfig, level: float
+    sd: NDArray,
+    p: NDArray,
+    slide: NDArray,
+    n_slides: int,
+    weights: NDArray,
+    cfg: DictConfig,
+    level: float,
 ) -> pd.DataFrame:
     """Median score per distance bin: exact pooled point estimate, bootstrap band on a score grid."""
     edges = np.arange(-cfg.max_um, cfg.max_um + cfg.bin_um / 2, cfg.bin_um)
@@ -351,17 +401,26 @@ def radboud_curve(config: DictConfig, level: float) -> tuple[pd.DataFrame, dict]
     rb = config.radboud
     slides = pd.read_parquet(download_artifacts(rb.slides_uri))
     slides = slides.sort_values("slide_id", ignore_index=True)
-    frames = [pd.read_parquet(Path(rb.predictions_dir) / f"{r}.parquet") for r in rb.eval_runs]
+    frames = [
+        pd.read_parquet(Path(rb.predictions_dir) / f"{r}.parquet") for r in rb.eval_runs
+    ]
     slide, key, p = seed_mean(frames)
     geo = pd.concat(
         [
-            pd.read_parquet(Path(rb.geometry_dir) / f"{sid}.parquet", columns=["slide", "key", rb.sd_column])
+            pd.read_parquet(
+                Path(rb.geometry_dir) / f"{sid}.parquet",
+                columns=["slide", "key", rb.sd_column],
+            )
             for sid in tqdm(slides["slide_id"], desc="radboud geometry")
         ],
         ignore_index=True,
     )
-    assert np.array_equal(geo["slide"].to_numpy(), slide) and np.array_equal(geo["key"].to_numpy(), key)
-    sd = -geo[rb.sd_column].to_numpy(np.float64)  # focus geometry: + inside; here negative inside
+    assert np.array_equal(geo["slide"].to_numpy(), slide) and np.array_equal(
+        geo["key"].to_numpy(), key
+    )
+    sd = -geo[rb.sd_column].to_numpy(
+        np.float64
+    )  # focus geometry: + inside; here negative inside
     has_carcinoma = np.zeros(len(slides), bool)
     has_carcinoma[np.unique(slide[np.isfinite(sd)])] = True
     z = np.load(rb.resamples, allow_pickle=True)
@@ -369,14 +428,30 @@ def radboud_curve(config: DictConfig, level: float) -> tuple[pd.DataFrame, dict]
     weights = z["multiplicities"][:, has_carcinoma]
     remap = np.cumsum(has_carcinoma) - 1
     m = has_carcinoma[slide]
-    curve = binned_medians(sd[m], p[m], remap[slide[m]], int(has_carcinoma.sum()), weights, config.distance, level)
-    info = {"slides": len(slides), "slides_with_carcinoma": int(has_carcinoma.sum()),
-            "nuclei_on_carcinoma_slides": int(m.sum())}
+    curve = binned_medians(
+        sd[m],
+        p[m],
+        remap[slide[m]],
+        int(has_carcinoma.sum()),
+        weights,
+        config.distance,
+        level,
+    )
+    info = {
+        "slides": len(slides),
+        "slides_with_carcinoma": int(has_carcinoma.sum()),
+        "nuclei_on_carcinoma_slides": int(m.sum()),
+    }
     return curve, info
 
 
 def share_table(
-    groups: dict[str, NDArray], zones: tuple[int, ...], k: NDArray, n: NDArray, weights: NDArray, level: float
+    groups: dict[str, NDArray],
+    zones: tuple[int, ...],
+    k: NDArray,
+    n: NDArray,
+    weights: NDArray,
+    level: float,
 ) -> pd.DataFrame:
     """Share >= t per (group, zone): k, n are (slides, 4) counts; groups map name -> slide mask."""
     rows = []
@@ -387,8 +462,17 @@ def share_table(
             if nz.sum() == 0:
                 continue
             share, lo, hi = ratio_ci(k[:, z - 1] * sel, nz, weights, level)
-            rows.append({"group": gname, "zone": zname, "slides": int((nz > 0).sum()),
-                         "nuclei": int(nz.sum()), "share": share, "ci_lo": lo, "ci_hi": hi})
+            rows.append(
+                {
+                    "group": gname,
+                    "zone": zname,
+                    "slides": int((nz > 0).sum()),
+                    "nuclei": int(nz.sum()),
+                    "share": share,
+                    "ci_lo": lo,
+                    "ci_hi": hi,
+                }
+            )
     return pd.DataFrame(rows)
 
 
@@ -398,14 +482,28 @@ def per_slide_shares(names: NDArray, k: NDArray, n: NDArray) -> pd.DataFrame:
     return d
 
 
-def summary_of_shares(d: pd.DataFrame, weights: NDArray, level: float, group: str) -> dict:
-    share, lo, hi = ratio_ci(d["called"].to_numpy(float), d["nuclei"].to_numpy(float), weights, level)
+def summary_of_shares(
+    d: pd.DataFrame, weights: NDArray, level: float, group: str
+) -> dict:
+    share, lo, hi = ratio_ci(
+        d["called"].to_numpy(float), d["nuclei"].to_numpy(float), weights, level
+    )
     s = d["share"]
-    return {"group": group, "slides": len(d), "nuclei": int(d["nuclei"].sum()),
-            "pooled_share": share, "ci_lo": lo, "ci_hi": hi,
-            "median_slide": s.median(), "q25_slide": s.quantile(0.25), "q75_slide": s.quantile(0.75),
-            "p90_slide": s.quantile(0.9), "max_slide": s.max(),
-            "slides_gt_5pct": int((s > 0.05).sum()), "slides_gt_20pct": int((s > 0.2).sum())}
+    return {
+        "group": group,
+        "slides": len(d),
+        "nuclei": int(d["nuclei"].sum()),
+        "pooled_share": share,
+        "ci_lo": lo,
+        "ci_hi": hi,
+        "median_slide": s.median(),
+        "q25_slide": s.quantile(0.25),
+        "q75_slide": s.quantile(0.75),
+        "p90_slide": s.quantile(0.9),
+        "max_slide": s.max(),
+        "slides_gt_5pct": int((s > 0.05).sum()),
+        "slides_gt_20pct": int((s > 0.2).sum()),
+    }
 
 
 def youden_t(config: DictConfig) -> float:
@@ -426,15 +524,26 @@ def load_test(config: DictConfig, slides: pd.DataFrame) -> dict[str, NDArray]:
     for s in np.flatnonzero(slides["is_carcinoma"].to_numpy()):
         c = pd.read_parquet(out / "cache" / "zones" / f"{s}.parquet")
         lo, hi = bounds[s], bounds[s + 1]
-        assert np.array_equal(np.sort(c["key"].to_numpy()), key[lo:hi]), f"row {s}: keys != predictions"
+        assert np.array_equal(np.sort(c["key"].to_numpy()), key[lo:hi]), (
+            f"row {s}: keys != predictions"
+        )
         c = c.sort_values("key")
         zone[lo:hi] = c["zone"].to_numpy()
         sd[lo:hi] = c["sd_um"].to_numpy()
         in_coarse[lo:hi] = c["in_coarse"].to_numpy()
-    return {"slide": slide, "key": key, "p": p, "zone": zone, "sd": sd, "in_coarse": in_coarse}
+    return {
+        "slide": slide,
+        "key": key,
+        "p": p,
+        "zone": zone,
+        "sd": sd,
+        "in_coarse": in_coarse,
+    }
 
 
-def zone_counts(slide: NDArray, zone: NDArray, called: NDArray, n_slides: int) -> tuple[NDArray, NDArray]:
+def zone_counts(
+    slide: NDArray, zone: NDArray, called: NDArray, n_slides: int
+) -> tuple[NDArray, NDArray]:
     """(n, k): nuclei and nuclei called per slide and zone (slides × 4; excluded nuclei left out)."""
     use = zone != EXCLUDED
     n = np.zeros((n_slides, 4))
@@ -444,7 +553,9 @@ def zone_counts(slide: NDArray, zone: NDArray, called: NDArray, n_slides: int) -
     return n, k
 
 
-def analysis(config: DictConfig, slides: pd.DataFrame, zone_checks: pd.DataFrame) -> dict:
+def analysis(
+    config: DictConfig, slides: pd.DataFrame, zone_checks: pd.DataFrame
+) -> dict:
     out = Path(config.out_dir)
     level = float(config.ci_level)
     t = youden_t(config)
@@ -469,47 +580,77 @@ def analysis(config: DictConfig, slides: pd.DataFrame, zone_checks: pd.DataFrame
             if z == 4 and gname != "All positive slides":
                 continue
             m = use & (zone == z) & (sel[slide] if z != 4 else neg[slide])
-            row = {"group": gname if z != 4 else "Negative slides", "zone": zname,
-                   "slides": len(np.unique(slide[m]))} | quantile_row(p[m])
+            row = {
+                "group": gname if z != 4 else "Negative slides",
+                "zone": zname,
+                "slides": len(np.unique(slide[m])),
+            } | quantile_row(p[m])
             dist_rows.append(row)
     dist = pd.DataFrame(dist_rows)
     dist.to_csv(out / "score_distribution.csv", index=False)
 
     # 2. share called positive at t
     shares = pd.concat(
-        [share_table(groups, (1, 2, 3), k, n, weights, level),
-         share_table({"Negative slides": neg}, (4,), k, n, weights, level)],
+        [
+            share_table(groups, (1, 2, 3), k, n, weights, level),
+            share_table({"Negative slides": neg}, (4,), k, n, weights, level),
+        ],
         ignore_index=True,
     )
     shares.to_csv(out / "positive_share.csv", index=False)
 
     names = slides["name"].to_numpy()
     neg_d = per_slide_shares(names[neg], k[neg, 3], n[neg, 3])
-    neg_d.sort_values("share", ascending=False).to_csv(out / "negative_slides.csv", index=False)
-    share_summary = [summary_of_shares(neg_d, weights[:, neg], level, "Negative (normal / inflammation)")]
+    neg_d.sort_values("share", ascending=False).to_csv(
+        out / "negative_slides.csv", index=False
+    )
+    share_summary = [
+        summary_of_shares(
+            neg_d, weights[:, neg], level, "Negative (normal / inflammation)"
+        )
+    ]
 
     # low grade (separately; when the GPU inference has run)
-    lowgrade_info: dict = {"status": "pending: predictions missing (run stage lowgrade_job's job on a GPU)"}
+    lowgrade_info: dict = {
+        "status": "pending: predictions missing (run stage lowgrade_job's job on a GPU)"
+    }
     outputs = lowgrade_outputs(config)
     if all(f.exists() for f in outputs):
-        lg_slides = name_slides(pd.read_parquet(Path(config.lowgrade.inference_dir) / "lowgrade_test_slides.parquet"))
+        lg_slides = name_slides(
+            pd.read_parquet(
+                Path(config.lowgrade.inference_dir) / "lowgrade_test_slides.parquet"
+            )
+        )
         ls, _, lp = seed_mean([pd.read_parquet(f) for f in outputs])
         nn_ = np.bincount(ls, minlength=len(lg_slides)).astype(float)
-        assert np.array_equal(nn_, lg_slides["nuclei_count"].to_numpy(float)), "low-grade nuclei != table"
+        assert np.array_equal(nn_, lg_slides["nuclei_count"].to_numpy(float)), (
+            "low-grade nuclei != table"
+        )
         kk = np.bincount(ls, weights=lp >= t, minlength=len(lg_slides))
         rng = np.random.default_rng(int(config.lowgrade.bootstrap_seed))
-        lw = rng.multinomial(len(lg_slides), np.full(len(lg_slides), 1 / len(lg_slides)),
-                             size=int(config.lowgrade.n_resamples)).astype(np.float64)
+        lw = rng.multinomial(
+            len(lg_slides),
+            np.full(len(lg_slides), 1 / len(lg_slides)),
+            size=int(config.lowgrade.n_resamples),
+        ).astype(np.float64)
         lg_d = per_slide_shares(lg_slides["name"].to_numpy(), kk, nn_)
         lg_d["subcategory"] = lg_slides["subcategory"].map(LOW_GRADE).to_numpy()
-        lg_d.sort_values("share", ascending=False).to_csv(out / "lowgrade_slides.csv", index=False)
+        lg_d.sort_values("share", ascending=False).to_csv(
+            out / "lowgrade_slides.csv", index=False
+        )
         share_summary.append(summary_of_shares(lg_d, lw, level, "Low grade (all)"))
         for code, label in LOW_GRADE.items():
             m = (lg_slides["subcategory"] == code).to_numpy()
-            share_summary.append(summary_of_shares(lg_d[m], lw[:, m], level, f"Low grade: {label}"))
-        lowgrade_info = {"status": "done", "slides": len(lg_slides), "nuclei": int(nn_.sum()),
-                         "resamples": "fresh, multinomial over the low-grade slides",
-                         "inputs": [str(f) for f in outputs]}
+            share_summary.append(
+                summary_of_shares(lg_d[m], lw[:, m], level, f"Low grade: {label}")
+            )
+        lowgrade_info = {
+            "status": "done",
+            "slides": len(lg_slides),
+            "nuclei": int(nn_.sum()),
+            "resamples": "fresh, multinomial over the low-grade slides",
+            "inputs": [str(f) for f in outputs],
+        }
     pd.DataFrame(share_summary).to_csv(out / "slide_share_summary.csv", index=False)
 
     # per positive slide (named, no ids)
@@ -531,33 +672,64 @@ def analysis(config: DictConfig, slides: pd.DataFrame, zone_checks: pd.DataFrame
     order = {label: i for i, label in enumerate(SUBTYPES.values())}
     per["_o"] = per["subcategory"].map(order)
     per["_i"] = per["name"].str.split("#").str[1].astype(int)
-    per = per.sort_values(["_o", "_i"]).drop(columns=["_o", "_i"]).reset_index(drop=True)
+    per = (
+        per.sort_values(["_o", "_i"]).drop(columns=["_o", "_i"]).reset_index(drop=True)
+    )
     per.to_csv(out / "per_slide.csv", index=False)
 
     # 3. distance curves
     pos_mask = slides["is_carcinoma"].to_numpy()[slide] & use
     remap = np.cumsum(slides["is_carcinoma"].to_numpy()) - 1
-    icaird = binned_medians(sd[pos_mask], p[pos_mask], remap[slide[pos_mask]], 60,
-                            weights[:, pos_rows], config.distance, level)
+    icaird = binned_medians(
+        sd[pos_mask],
+        p[pos_mask],
+        remap[slide[pos_mask]],
+        60,
+        weights[:, pos_rows],
+        config.distance,
+        level,
+    )
     radboud, rinfo = radboud_curve(config, level)
-    curve = pd.concat([icaird.assign(dataset="iCAIRD"), radboud.assign(dataset="PANDA Radboud")],
-                      ignore_index=True)
+    curve = pd.concat(
+        [icaird.assign(dataset="iCAIRD"), radboud.assign(dataset="PANDA Radboud")],
+        ignore_index=True,
+    )
     curve.to_csv(out / "distance_curve.csv", index=False)
 
     # 4. heatmap selection, among slides where the model finds the regions (zone-1 share >= min_zone1)
     # and zone 3 is substantial (>= min_zone3_nuclei): follows = lowest zone-3 share called;
     # spreads = highest zone-3 share called, one per subcategory
     hm = config.heatmaps
-    cand = per[(per["share_z1"] >= hm.min_zone1) & (per["nuclei_z3"] >= hm.min_zone3_nuclei)]
-    follow = cand.sort_values(["share_z3", "share_z1"], ascending=[True, False]).head(int(hm.n_follow))
-    spread = cand[~cand["name"].isin(follow["name"])].sort_values("share_z3", ascending=False)
+    cand = per[
+        (per["share_z1"] >= hm.min_zone1) & (per["nuclei_z3"] >= hm.min_zone3_nuclei)
+    ]
+    follow = cand.sort_values(["share_z3", "share_z1"], ascending=[True, False]).head(
+        int(hm.n_follow)
+    )
+    spread = cand[~cand["name"].isin(follow["name"])].sort_values(
+        "share_z3", ascending=False
+    )
     spread = spread.drop_duplicates("subcategory").head(int(hm.n_spread))
-    chosen = pd.concat([follow.assign(kind="follows the regions"), spread.assign(kind="spreads")])
-    cols = ["name", "subcategory", "kind", "share_z1", "share_z2", "share_z3", "nuclei_z1", "nuclei_z2", "nuclei_z3"]
+    chosen = pd.concat(
+        [follow.assign(kind="follows the regions"), spread.assign(kind="spreads")]
+    )
+    cols = [
+        "name",
+        "subcategory",
+        "kind",
+        "share_z1",
+        "share_z2",
+        "share_z3",
+        "nuclei_z1",
+        "nuclei_z2",
+        "nuclei_z3",
+    ]
     chosen[cols].to_csv(out / "heatmap_selection.csv", index=False)
     private = out / "private"
     private.mkdir(exist_ok=True)
-    slides[["name", "slide_id", "slide_path", "subcategory"]].to_csv(private / "slide_index.csv", index=False)
+    slides[["name", "slide_id", "slide_path", "subcategory"]].to_csv(
+        private / "slide_index.csv", index=False
+    )
 
     counts = {
         "threshold": t,
@@ -568,20 +740,37 @@ def analysis(config: DictConfig, slides: pd.DataFrame, zone_checks: pd.DataFrame
         "zone3_candidates_outside_tissue": int((zone == EXCLUDED).sum()),
         "zone1_outside_coarse": int(zone_checks["zone1_outside_coarse"].sum()),
         "zone1_equals_annot_label": bool((zone_checks["label_mismatch"] == 0).all()),
-        "slides_without_coarse_polygons": int((zone_checks["coarse_polygons"] == 0).sum()),
-        "regions_outside_coarse_mm2_total": float(zone_checks["regions_outside_coarse_mm2"].sum()),
+        "slides_without_coarse_polygons": int(
+            (zone_checks["coarse_polygons"] == 0).sum()
+        ),
+        "regions_outside_coarse_mm2_total": float(
+            zone_checks["regions_outside_coarse_mm2"].sum()
+        ),
         "negative_nuclei_outside_tissue": "not filtered (zone N = every nucleus, as the test evaluation)",
         "radboud": rinfo,
         "lowgrade": lowgrade_info,
         # sha256 over the sorted per-file sha256 of the region exports (file names are slide ids)
         "regions_dir_sha256": hashlib.sha256(
-            "".join(sha256(f) for f in sorted(Path(config.regions_dir).glob("*.tiff.json"))).encode()
+            "".join(
+                sha256(f) for f in sorted(Path(config.regions_dir).glob("*.tiff.json"))
+            ).encode()
         ).hexdigest(),
         "regions_dir_files": len(list(Path(config.regions_dir).glob("*.tiff.json"))),
     }
     (out / "checks.json").write_text(json.dumps(counts, indent=1, default=float))
 
-    (out / "report.md").write_text(markdown(config, dist, shares, pd.DataFrame(share_summary), per, curve, chosen, counts))
+    (out / "report.md").write_text(
+        markdown(
+            config,
+            dist,
+            shares,
+            pd.DataFrame(share_summary),
+            per,
+            curve,
+            chosen,
+            counts,
+        )
+    )
     return counts
 
 
@@ -613,7 +802,9 @@ def markdown(config, dist, shares, summary, per, curve, chosen, counts) -> str:
         "",
         "## Nucleus counts per zone",
         "",
-        markdown_table(pd.DataFrame({"zone": list(zn), "nuclei": [f"{v:,}" for v in zn.values()]})),
+        markdown_table(
+            pd.DataFrame({"zone": list(zn), "nuclei": [f"{v:,}" for v in zn.values()]})
+        ),
         "",
         f"Zone-1 nuclei outside the coarse annotation: {counts['zone1_outside_coarse']:,}. "
         f"Zone-3 candidates outside the tissue mask (not used): {counts['zone3_candidates_outside_tissue']:,}.",
@@ -627,48 +818,118 @@ def markdown(config, dist, shares, summary, per, curve, chosen, counts) -> str:
         d[c] = d[c].map(f3)
     d = d.rename(columns={"p05": "5 %", "q25": "25 %", "q75": "75 %", "p95": "95 %"})
     lines += [markdown_table(d), ""]
-    lines += [f"## 2. Share of nuclei called carcinoma at t = {t:.3f} (95 % slide-bootstrap CI)", ""]
+    lines += [
+        f"## 2. Share of nuclei called carcinoma at t = {t:.3f} (95 % slide-bootstrap CI)",
+        "",
+    ]
     s = shares.copy()
-    s["share (%)"] = [f"{pct(a)} [{pct(b)}, {pct(c)}]" for a, b, c in zip(s["share"], s["ci_lo"], s["ci_hi"], strict=True)]
+    s["share (%)"] = [
+        f"{pct(a)} [{pct(b)}, {pct(c)}]"
+        for a, b, c in zip(s["share"], s["ci_lo"], s["ci_hi"], strict=True)
+    ]
     s["nuclei"] = s["nuclei"].map(lambda v: f"{v:,}")
     lines += [markdown_table(s[["group", "zone", "slides", "nuclei", "share (%)"]]), ""]
-    lines += ["Per-slide share called carcinoma, negative and low-grade slides (pooled share with CI; "
-              "per-slide quantiles):", ""]
+    lines += [
+        "Per-slide share called carcinoma, negative and low-grade slides (pooled share with CI; "
+        "per-slide quantiles):",
+        "",
+    ]
     m = summary.copy()
-    m["pooled (%)"] = [f"{pct(a)} [{pct(b)}, {pct(c)}]" for a, b, c in zip(m["pooled_share"], m["ci_lo"], m["ci_hi"], strict=True)]
+    m["pooled (%)"] = [
+        f"{pct(a)} [{pct(b)}, {pct(c)}]"
+        for a, b, c in zip(m["pooled_share"], m["ci_lo"], m["ci_hi"], strict=True)
+    ]
     for c in ("median_slide", "q25_slide", "q75_slide", "p90_slide", "max_slide"):
         m[c] = m[c].map(pct)
     m["nuclei"] = m["nuclei"].map(lambda v: f"{v:,}")
-    m = m.rename(columns={"median_slide": "median (%)", "q25_slide": "25 %", "q75_slide": "75 %",
-                          "p90_slide": "90 %", "max_slide": "max (%)", "slides_gt_5pct": "slides > 5 %",
-                          "slides_gt_20pct": "slides > 20 %"})
-    lines += [markdown_table(m[["group", "slides", "nuclei", "pooled (%)", "median (%)", "25 %", "75 %", "90 %",
-                          "max (%)", "slides > 5 %", "slides > 20 %"]]), ""]
+    m = m.rename(
+        columns={
+            "median_slide": "median (%)",
+            "q25_slide": "25 %",
+            "q75_slide": "75 %",
+            "p90_slide": "90 %",
+            "max_slide": "max (%)",
+            "slides_gt_5pct": "slides > 5 %",
+            "slides_gt_20pct": "slides > 20 %",
+        }
+    )
+    lines += [
+        markdown_table(
+            m[
+                [
+                    "group",
+                    "slides",
+                    "nuclei",
+                    "pooled (%)",
+                    "median (%)",
+                    "25 %",
+                    "75 %",
+                    "90 %",
+                    "max (%)",
+                    "slides > 5 %",
+                    "slides > 20 %",
+                ]
+            ]
+        ),
+        "",
+    ]
     if counts["lowgrade"]["status"] != "done":
         lines += [f"Low-grade test slides: {counts['lowgrade']['status']}.", ""]
-    lines += ["## 3. Median score vs signed distance to the boundary (negative inside)", "",
-              "Pooled median per 25 µm bin; band = 95 % slide-bootstrap interval. iCAIRD: the "
-              "pathologist's regions (60 slides). PANDA Radboud: G3–5 of the gland masks after a 50 µm "
-              f"closing ({counts['radboud']['slides_with_carcinoma']} slides with carcinoma), shape k-NN + RoVE, "
-              "seed mean.", ""]
+    lines += [
+        "## 3. Median score vs signed distance to the boundary (negative inside)",
+        "",
+        "Pooled median per 25 µm bin; band = 95 % slide-bootstrap interval. iCAIRD: the "
+        "pathologist's regions (60 slides). PANDA Radboud: G3–5 of the gland masks after a 50 µm "
+        f"closing ({counts['radboud']['slides_with_carcinoma']} slides with carcinoma), shape k-NN + RoVE, "
+        "seed mean.",
+        "",
+    ]
     c = curve[curve["slides"] >= config.distance.min_slides].copy()
     c = c[(c["bin_lo_um"] % 100 == 0) | (c["bin_lo_um"].abs() <= 100)]
-    c["bin (µm)"] = [f"[{a:.0f}, {b:.0f})" for a, b in zip(c["bin_lo_um"], c["bin_hi_um"], strict=True)]
-    c["median [CI]"] = [f"{f3(a)} [{f3(b)}, {f3(cc)}]" for a, b, cc in zip(c["median"], c["ci_lo"], c["ci_hi"], strict=True)]
+    c["bin (µm)"] = [
+        f"[{a:.0f}, {b:.0f})"
+        for a, b in zip(c["bin_lo_um"], c["bin_hi_um"], strict=True)
+    ]
+    c["median [CI]"] = [
+        f"{f3(a)} [{f3(b)}, {f3(cc)}]"
+        for a, b, cc in zip(c["median"], c["ci_lo"], c["ci_hi"], strict=True)
+    ]
     piv = c.pivot(index="bin (µm)", columns="dataset", values="median [CI]")
-    piv = piv.loc[sorted(piv.index, key=lambda x: float(x[1:].split(",")[0]))].reset_index()
-    lines += ["Selected bins (every 100 µm, and every bin within ±100 µm; full table distance_curve.csv):", "",
-              markdown_table(piv.fillna("–")), ""]
-    lines += ["## Per positive slide", "",
-              "Share called carcinoma (%) and nuclei per zone; slides by subcategory and index.", ""]
+    piv = piv.loc[
+        sorted(piv.index, key=lambda x: float(x[1:].split(",")[0]))
+    ].reset_index()
+    lines += [
+        "Selected bins (every 100 µm, and every bin within ±100 µm; full table distance_curve.csv):",
+        "",
+        markdown_table(piv.fillna("–")),
+        "",
+    ]
+    lines += [
+        "## Per positive slide",
+        "",
+        "Share called carcinoma (%) and nuclei per zone; slides by subcategory and index.",
+        "",
+    ]
     p_ = per.copy()
     for z in (1, 2, 3):
         p_[f"zone {z} (%)"] = p_[f"share_z{z}"].map(pct)
         p_[f"n{z}"] = p_[f"nuclei_z{z}"].map(lambda v: f"{v:,}")
-    lines += [markdown_table(p_[["name", "zone 1 (%)", "n1", "zone 2 (%)", "n2", "zone 3 (%)", "n3"]]), ""]
-    lines += ["## Heatmap slides", "", markdown_table(chosen.assign(
-        **{f"share_z{z}": chosen[f"share_z{z}"].map(pct) for z in (1, 2, 3)})[
-        ["name", "kind", "share_z1", "share_z2", "share_z3"]]), ""]
+    lines += [
+        markdown_table(
+            p_[["name", "zone 1 (%)", "n1", "zone 2 (%)", "n2", "zone 3 (%)", "n3"]]
+        ),
+        "",
+    ]
+    lines += [
+        "## Heatmap slides",
+        "",
+        markdown_table(
+            chosen.assign(
+                **{f"share_z{z}": chosen[f"share_z{z}"].map(pct) for z in (1, 2, 3)}
+            )[["name", "kind", "share_z1", "share_z2", "share_z3"]]
+        ),
+        "",
+    ]
     return "\n".join(lines)
 
 
@@ -690,7 +951,9 @@ def validation_thresholds(config: DictConfig) -> dict:
     from postprocessing.patient_score_quantiles_mmci import youden_threshold
 
     v = config.validation
-    vslides = pd.read_parquet(download_artifacts(v.metadata_uri)).sort_values("slide_id", ignore_index=True)
+    vslides = pd.read_parquet(download_artifacts(v.metadata_uri)).sort_values(
+        "slide_id", ignore_index=True
+    )
     frames = valid_predictions(v, vslides)
     ref = frames[0][["slide", "key"]]
     vy, _ = sparse_labels(vslides, ref, Path(v.supervision_dir), v.label_column)
@@ -702,7 +965,9 @@ def validation_thresholds(config: DictConfig) -> dict:
     assert (neg == ~vslides["is_carcinoma"].to_numpy()[ref["slide"].to_numpy()]).all()
     t2 = float(np.quantile(vp[neg], float(v.negative_quantile)))
     pos = vy == 1
-    stored = json.loads((Path(config.results_dir) / "checks.json").read_text())["threshold"]
+    stored = json.loads((Path(config.results_dir) / "checks.json").read_text())[
+        "threshold"
+    ]
     info = {
         "youden_recomputed": t,
         "youden_stored": stored["youden_threshold"],
@@ -737,8 +1002,13 @@ def spearman_ci(x: NDArray, v: NDArray, weights: NDArray, level: float) -> dict:
     reps = reps[np.isfinite(reps)]
     a = (1 - level) / 2 * 100
     lo, hi = np.percentile(reps, [a, 100 - a]) if len(reps) else (np.nan, np.nan)
-    return {"slides": len(x), "rho": rho(x, v), "ci_lo": float(lo), "ci_hi": float(hi),
-            "valid_resamples": len(reps)}
+    return {
+        "slides": len(x),
+        "rho": rho(x, v),
+        "ci_lo": float(lo),
+        "ci_hi": float(hi),
+        "valid_resamples": len(reps),
+    }
 
 
 def weighted_quantiles(v: NDArray, w: NDArray, qs: tuple[float, ...]) -> NDArray:
@@ -753,7 +1023,12 @@ BOX_QS = (0.05, 0.25, 0.5, 0.75, 0.95)
 
 
 def box_stats(
-    slides: pd.DataFrame, slide: NDArray, p: NDArray, zone: NDArray, coarse: NDArray, edges: list[float]
+    slides: pd.DataFrame,
+    slide: NDArray,
+    p: NDArray,
+    zone: NDArray,
+    coarse: NDArray,
+    edges: list[float],
 ) -> pd.DataFrame:
     """Score quantiles per (panel, group, kind), every slide weighted equally (nucleus weight 1 / n).
 
@@ -766,7 +1041,9 @@ def box_stats(
     ebin = np.digitize(coarse, edges)
     bounds = [0, *edges, np.inf]
     keys = [f"{bounds[i]:g}-{bounds[i + 1]:g}" for i in range(len(bounds) - 1)]
-    groups = [("subcategory", label, is_pos & (sub == label)) for label in SUBTYPES.values()]
+    groups = [
+        ("subcategory", label, is_pos & (sub == label)) for label in SUBTYPES.values()
+    ]
     groups += [("extent", keys[i], is_pos & (ebin == i)) for i in range(len(keys))]
     rows = []
     for panel, gname, sel in groups:
@@ -775,20 +1052,41 @@ def box_stats(
             n = np.bincount(slide[m], minlength=len(slides))
             w = 1.0 / n[slide[m]]
             q = weighted_quantiles(p[m], w, BOX_QS)
-            rows.append({"panel": panel, "group": gname, "kind": kind, "slides": int((n > 0).sum()),
-                         "nuclei": int(m.sum()), "median_extent": float(np.median(coarse[sel])),
-                         **dict(zip(("q05", "q25", "q50", "q75", "q95"), q, strict=True))})
+            rows.append(
+                {
+                    "panel": panel,
+                    "group": gname,
+                    "kind": kind,
+                    "slides": int((n > 0).sum()),
+                    "nuclei": int(m.sum()),
+                    "median_extent": float(np.median(coarse[sel])),
+                    **dict(zip(("q05", "q25", "q50", "q75", "q95"), q, strict=True)),
+                }
+            )
     m = (~is_pos)[slide]
     n = np.bincount(slide[m], minlength=len(slides))
     q = weighted_quantiles(p[m], 1.0 / n[slide[m]], BOX_QS)
-    neg = {"group": "Negative slides", "kind": "negative", "slides": int((~is_pos).sum()), "nuclei": int(m.sum()),
-           "median_extent": 0.0, **dict(zip(("q05", "q25", "q50", "q75", "q95"), q, strict=True))}
+    neg = {
+        "group": "Negative slides",
+        "kind": "negative",
+        "slides": int((~is_pos).sum()),
+        "nuclei": int(m.sum()),
+        "median_extent": 0.0,
+        **dict(zip(("q05", "q25", "q50", "q75", "q95"), q, strict=True)),
+    }
     rows += [{"panel": panel} | neg for panel in ("subcategory", "extent")]
     return pd.DataFrame(rows)
 
 
-EXTENTS = {"coarse_nuclei": "nuclei in the coarse annotation", "coarse_share": "their share of the slide"}
-DETECTIONS = {"share_z1_t": "zone 1 called (t)", "share_z1_t2": "zone 1 called (t2)", "median_z1": "zone 1 median"}
+EXTENTS = {
+    "coarse_nuclei": "nuclei in the coarse annotation",
+    "coarse_share": "their share of the slide",
+}
+DETECTIONS = {
+    "share_z1_t": "zone 1 called (t)",
+    "share_z1_t2": "zone 1 called (t2)",
+    "median_z1": "zone 1 median",
+}
 
 
 def followup(config: DictConfig) -> dict:
@@ -819,10 +1117,18 @@ def followup(config: DictConfig) -> dict:
     # second threshold: share per zone, next to t
     tables = []
     for kk in (k, k2):
-        tables.append(pd.concat(
-            [share_table(groups, (1, 2, 3), kk, n, weights, level),
-             share_table({"Negative slides": neg}, (4,), kk, n, weights, level)], ignore_index=True))
-    both = tables[0].merge(tables[1], on=["group", "zone", "slides", "nuclei"], suffixes=("_t", "_t2"))
+        tables.append(
+            pd.concat(
+                [
+                    share_table(groups, (1, 2, 3), kk, n, weights, level),
+                    share_table({"Negative slides": neg}, (4,), kk, n, weights, level),
+                ],
+                ignore_index=True,
+            )
+        )
+    both = tables[0].merge(
+        tables[1], on=["group", "zone", "slides", "nuclei"], suffixes=("_t", "_t2")
+    )
     both.to_csv(fdir / "positive_share_two_thresholds.csv", index=False)
 
     # lesion extent vs detection, per positive slide
@@ -834,17 +1140,19 @@ def followup(config: DictConfig) -> dict:
     for s in pos_rows:
         ps, zs = p[bounds[s] : bounds[s + 1]], z1[bounds[s] : bounds[s + 1]]
         med[s] = np.median(ps[zs])
-    per = pd.DataFrame({
-        "name": slides["name"].to_numpy()[pos_rows],
-        "subcategory": slides["subcategory"].map(SUBTYPES).to_numpy()[pos_rows],
-        "nuclei": total[pos_rows],
-        "coarse_nuclei": coarse[pos_rows].astype(int),
-        "coarse_share": coarse[pos_rows] / total[pos_rows],
-        "nuclei_z1": n[pos_rows, 0].astype(int),
-        "share_z1_t": k[pos_rows, 0] / n[pos_rows, 0],
-        "share_z1_t2": k2[pos_rows, 0] / n[pos_rows, 0],
-        "median_z1": med[pos_rows],
-    })
+    per = pd.DataFrame(
+        {
+            "name": slides["name"].to_numpy()[pos_rows],
+            "subcategory": slides["subcategory"].map(SUBTYPES).to_numpy()[pos_rows],
+            "nuclei": total[pos_rows],
+            "coarse_nuclei": coarse[pos_rows].astype(int),
+            "coarse_share": coarse[pos_rows] / total[pos_rows],
+            "nuclei_z1": n[pos_rows, 0].astype(int),
+            "share_z1_t": k[pos_rows, 0] / n[pos_rows, 0],
+            "share_z1_t2": k2[pos_rows, 0] / n[pos_rows, 0],
+            "median_z1": med[pos_rows],
+        }
+    )
     assert (per["nuclei_z1"] > 0).all()
 
     # Spearman: all 60 with the positive stratum of the shared resamples; within a subcategory
@@ -861,19 +1169,28 @@ def followup(config: DictConfig) -> dict:
             w = np.stack([np.bincount(d, minlength=m.sum()) for d in draws])
         for e in EXTENTS:
             for d in DETECTIONS:
-                r = spearman_ci(per.loc[m, e].to_numpy(float), per.loc[m, d].to_numpy(float), w, level)
+                r = spearman_ci(
+                    per.loc[m, e].to_numpy(float),
+                    per.loc[m, d].to_numpy(float),
+                    w,
+                    level,
+                )
                 rows.append({"group": gname, "extent": e, "detection": d} | r)
     rho = pd.DataFrame(rows)
     order = {label: i for i, label in enumerate(SUBTYPES.values())}
     per["_o"] = per["subcategory"].map(order)
     per["_i"] = per["name"].str.split("#").str[1].astype(int)
-    per = per.sort_values(["_o", "_i"]).drop(columns=["_o", "_i"]).reset_index(drop=True)
+    per = (
+        per.sort_values(["_o", "_i"]).drop(columns=["_o", "_i"]).reset_index(drop=True)
+    )
     per.to_csv(fdir / "extent_detection.csv", index=False)
     rho.to_csv(fdir / "extent_detection_spearman.csv", index=False)
 
     coarse_row = np.zeros(n_slides)
     coarse_row[pos_rows] = coarse[pos_rows]
-    boxes = box_stats(slides, slide, p, zone, coarse_row, list(config.followup.extent_edges))
+    boxes = box_stats(
+        slides, slide, p, zone, coarse_row, list(config.followup.extent_edges)
+    )
     boxes.to_csv(fdir / "box_stats.csv", index=False)
 
     (fdir / "report_followup.md").write_text(followup_markdown(vt, t, both, per, rho))
@@ -888,7 +1205,9 @@ def rho_fmt(v: float) -> str:
     return "–" if not np.isfinite(v) else f"{v:+.2f}"
 
 
-def followup_markdown(vt: dict, t: float, both: pd.DataFrame, per: pd.DataFrame, rho: pd.DataFrame) -> str:
+def followup_markdown(
+    vt: dict, t: float, both: pd.DataFrame, per: pd.DataFrame, rho: pd.DataFrame
+) -> str:
     t2 = vt["negative_quantile_threshold"]
     q = 100 * vt["negative_quantile"]
     lines = [
@@ -918,10 +1237,22 @@ def followup_markdown(vt: dict, t: float, both: pd.DataFrame, per: pd.DataFrame,
     ]
     s = both.copy()
     s["nuclei"] = s["nuclei"].map(lambda v: f"{v:,}")
-    s[f"t = {t:.3f}"] = [ci_cell(a, b, c) for a, b, c in zip(s["share_t"], s["ci_lo_t"], s["ci_hi_t"], strict=True)]
-    s[f"t2 = {t2:.3f}"] = [ci_cell(a, b, c) for a, b, c in zip(s["share_t2"], s["ci_lo_t2"], s["ci_hi_t2"], strict=True)]
-    lines += [markdown_table(s[["group", "zone", "slides", "nuclei", f"t = {t:.3f}", f"t2 = {t2:.3f}"]]), "",
-              "Same resamples as the main tables (b973c17b, B = 2,000, stratified positive / negative).", ""]
+    s[f"t = {t:.3f}"] = [
+        ci_cell(a, b, c)
+        for a, b, c in zip(s["share_t"], s["ci_lo_t"], s["ci_hi_t"], strict=True)
+    ]
+    s[f"t2 = {t2:.3f}"] = [
+        ci_cell(a, b, c)
+        for a, b, c in zip(s["share_t2"], s["ci_lo_t2"], s["ci_hi_t2"], strict=True)
+    ]
+    lines += [
+        markdown_table(
+            s[["group", "zone", "slides", "nuclei", f"t = {t:.3f}", f"t2 = {t2:.3f}"]]
+        ),
+        "",
+        "Same resamples as the main tables (b973c17b, B = 2,000, stratified positive / negative).",
+        "",
+    ]
 
     lines += [
         "## Lesion extent vs detection (60 re-annotated slides)",
@@ -940,8 +1271,12 @@ def followup_markdown(vt: dict, t: float, both: pd.DataFrame, per: pd.DataFrame,
         f"Zone-1 detection at t is mostly all-or-nothing: {int(hit.sum())} slides ≥ 99 %, "
         f"{int(miss.sum())} ≤ 1 %, {int((~hit & ~miss).sum())} in between, so within a subcategory ρ "
         "mostly reflects where the one or two missed slides fall in the extent ranking. Missed slides "
-        "(≤ 1 %): " + ", ".join(f"{r.name} ({r.coarse_nuclei:,} nuclei, {pct(r.coarse_share)} %)"
-                                for r in missed.itertuples()) + ".",
+        "(≤ 1 %): "
+        + ", ".join(
+            f"{r.name} ({r.coarse_nuclei:,} nuclei, {pct(r.coarse_share)} %)"
+            for r in missed.itertuples()
+        )
+        + ".",
         "",
     ]
     for e, elabel in EXTENTS.items():
@@ -951,11 +1286,21 @@ def followup_markdown(vt: dict, t: float, both: pd.DataFrame, per: pd.DataFrame,
             row = {"group": g, "slides": int(d["slides"].iloc[0])}
             for dname, dlabel in DETECTIONS.items():
                 x = d[d["detection"] == dname].iloc[0]
-                row[dlabel.replace("(t)", f"(t = {t:.3f})").replace("(t2)", f"(t2 = {t2:.3f})")] = (
-                    ci_cell(x["rho"], x["ci_lo"], x["ci_hi"], rho_fmt) + f" ({x['valid_resamples']})"
+                row[
+                    dlabel.replace("(t)", f"(t = {t:.3f})").replace(
+                        "(t2)", f"(t2 = {t2:.3f})"
+                    )
+                ] = (
+                    ci_cell(x["rho"], x["ci_lo"], x["ci_hi"], rho_fmt)
+                    + f" ({x['valid_resamples']})"
                 )
             rows.append(row)
-        lines += [f"### ρ with the extent = {elabel} (valid resamples in brackets)", "", markdown_table(pd.DataFrame(rows)), ""]
+        lines += [
+            f"### ρ with the extent = {elabel} (valid resamples in brackets)",
+            "",
+            markdown_table(pd.DataFrame(rows)),
+            "",
+        ]
 
     p_ = per.copy()
     p_["coarse_nuclei"] = p_["coarse_nuclei"].map(lambda v: f"{v:,}")
@@ -964,14 +1309,26 @@ def followup_markdown(vt: dict, t: float, both: pd.DataFrame, per: pd.DataFrame,
     for c in ("share_z1_t", "share_z1_t2"):
         p_[c] = p_[c].map(pct)
     p_["median_z1"] = p_["median_z1"].map(f3)
-    p_ = p_.rename(columns={"coarse_nuclei": "coarse nuclei", "coarse_share": "coarse share (%)",
-                            "nuclei_z1": "zone-1 nuclei", "share_z1_t": "zone 1 called at t (%)",
-                            "share_z1_t2": "zone 1 called at t2 (%)", "median_z1": "zone-1 median"})
-    lines += ["## Per slide", "",
-              "box_stats.csv: predicted probability of the lesional nuclei (zone 1) per subcategory and per "
-              "extent bin, and of the nuclei of the negative slides; quartiles and 5th–95th percentile, every "
-              "slide weighted equally.", "",
-              markdown_table(p_.drop(columns=["subcategory", "nuclei"])), ""]
+    p_ = p_.rename(
+        columns={
+            "coarse_nuclei": "coarse nuclei",
+            "coarse_share": "coarse share (%)",
+            "nuclei_z1": "zone-1 nuclei",
+            "share_z1_t": "zone 1 called at t (%)",
+            "share_z1_t2": "zone 1 called at t2 (%)",
+            "median_z1": "zone-1 median",
+        }
+    )
+    lines += [
+        "## Per slide",
+        "",
+        "box_stats.csv: predicted probability of the lesional nuclei (zone 1) per subcategory and per "
+        "extent bin, and of the nuclei of the negative slides; quartiles and 5th–95th percentile, every "
+        "slide weighted equally.",
+        "",
+        markdown_table(p_.drop(columns=["subcategory", "nuclei"])),
+        "",
+    ]
     return "\n".join(lines)
 
 
@@ -982,7 +1339,11 @@ def followup_note(res: dict) -> str:
         f"zone {r.zone.split(':')[0]} {100 * r.share_t2:.1f} %" for r in s.itertuples()
     )
     r = res["rho"]
-    r = r[(r["group"] == "All positive slides") & (r["extent"] == "coarse_nuclei") & (r["detection"] == "share_z1_t")].iloc[0]
+    r = r[
+        (r["group"] == "All positive slides")
+        & (r["extent"] == "coarse_nuclei")
+        & (r["detection"] == "share_z1_t")
+    ].iloc[0]
     return (
         f"\n\nFollow-up (followup/): t = {res['t']:.3f} = validation Youden on the training supervision "
         f"(recomputed, identical). Second threshold t2 = {res['t2']:.3f} = 95th percentile of the "
@@ -1002,8 +1363,14 @@ def append_followup(config: DictConfig) -> None:
     client = MlflowClient()
     run = client.get_run(run_id)
     fdir = out / "followup"
-    for name in ("validation_thresholds.json", "positive_share_two_thresholds.csv", "extent_detection.csv",
-                 "extent_detection_spearman.csv", "box_stats.csv", "report_followup.md"):
+    for name in (
+        "validation_thresholds.json",
+        "positive_share_two_thresholds.csv",
+        "extent_detection.csv",
+        "extent_detection_spearman.csv",
+        "box_stats.csv",
+        "report_followup.md",
+    ):
         client.log_artifact(run_id, str(fdir / name), "followup")
     for source in SOURCES:
         client.log_artifact(run_id, str(REPO / source), "followup/code")
@@ -1011,7 +1378,9 @@ def append_followup(config: DictConfig) -> None:
     client.log_metric(run_id, "threshold_negative_p95", res["t2"])
     for r in res["shares"].itertuples():
         if r.group in ("All positive slides", "Negative slides"):
-            client.log_metric(run_id, f"share_called_t2/zone_{r.zone.split(':')[0]}", r.share_t2)
+            client.log_metric(
+                run_id, f"share_called_t2/zone_{r.zone.split(':')[0]}", r.share_t2
+            )
     note = run.data.tags.get("mlflow.note.content", "")
     marker = "\n\nFollow-up (followup/)"
     note = note.split(marker)[0] + followup_note(res)
@@ -1068,9 +1437,18 @@ def logged(config: DictConfig, logger: MLFlowLogger) -> None:
         if r.group in ("All positive slides", "Negative slides"):
             metrics[f"share_called/zone_{r.zone.split(':')[0]}"] = r.share
     logger.log_metrics(metrics)
-    for name in ("score_distribution.csv", "positive_share.csv", "slide_share_summary.csv",
-                 "negative_slides.csv", "per_slide.csv", "distance_curve.csv", "heatmap_selection.csv",
-                 "report.md", "checks.json", "lowgrade_slides.csv"):
+    for name in (
+        "score_distribution.csv",
+        "positive_share.csv",
+        "slide_share_summary.csv",
+        "negative_slides.csv",
+        "per_slide.csv",
+        "distance_curve.csv",
+        "heatmap_selection.csv",
+        "report.md",
+        "checks.json",
+        "lowgrade_slides.csv",
+    ):
         if (out / name).exists():
             logger.log_artifact(str(out / name))
     for source in SOURCES:

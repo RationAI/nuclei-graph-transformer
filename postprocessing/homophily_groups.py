@@ -617,7 +617,9 @@ def recall_table(config: DictConfig) -> pd.DataFrame:
     client = MlflowClient()
     tmp = out_dir(config, "cache", "recall")
     runs = client.search_runs(
-        [str(config.metadata.experiment_id)], filter_string="tags.study = 'small_foci'", max_results=1000
+        [str(config.metadata.experiment_id)],
+        filter_string="tags.study = 'small_foci'",
+        max_results=1000,
     )
     (w1_run,) = [
         r.info.run_id
@@ -816,7 +818,12 @@ def report(
     lines.append(markdown_table(carc.reset_index()))
     ben = b_dist[b_dist["class"] == "benign"].set_index("distribution")
     ben = ben[[c for c in share_cols if "test small foci" not in c]].round(3)
-    lines += ["", "### Benign nuclei (control only)", "", markdown_table(ben.reset_index())]
+    lines += [
+        "",
+        "### Benign nuclei (control only)",
+        "",
+        markdown_table(ben.reset_index()),
+    ]
     return "\n".join(lines) + "\n"
 
 

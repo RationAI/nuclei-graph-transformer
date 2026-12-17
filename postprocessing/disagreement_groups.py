@@ -54,7 +54,9 @@ def configurations(config: DictConfig) -> dict[str, list[str]]:
     reference = OmegaConf.load(REPO / config.sources_config).configurations
     runs = {}
     for name, c in config.q4_configurations.items():
-        assert list(c.eval_runs) == list(reference[name].eval_runs), f"{name}: runs differ"
+        assert list(c.eval_runs) == list(reference[name].eval_runs), (
+            f"{name}: runs differ"
+        )
         runs[name] = list(c.eval_runs)
     for name in ("self", "knn", "dense"):
         runs[name] = list(config.configurations[name].eval_runs)

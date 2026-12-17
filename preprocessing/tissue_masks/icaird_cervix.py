@@ -61,7 +61,9 @@ def correct_glass_tint(
 
     glass = np.median(pixels[saturation == glass_saturation], axis=0)
     scale = np.asarray(glass_reference_rgb) / glass
-    return rgb.linear(scale.tolist(), [0, 0, 0]).cast("uchar").copy(interpretation="srgb")
+    return (
+        rgb.linear(scale.tolist(), [0, 0, 0]).cast("uchar").copy(interpretation="srgb")
+    )
 
 
 def tissue_mask(

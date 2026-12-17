@@ -81,7 +81,11 @@ def load_logits(config: DictConfig, models: pd.DataFrame) -> pd.DataFrame:
             ignore_index=True,
         )
         assert not part.duplicated(keys).any()
-        out = part if out is None else out.merge(part, on=keys, how="left", validate="1:1")
+        out = (
+            part
+            if out is None
+            else out.merge(part, on=keys, how="left", validate="1:1")
+        )
     assert set(models["name"]) <= set(out.columns)
     return out
 
@@ -136,7 +140,11 @@ def self_check(config: DictConfig, pt: pd.DataFrame) -> dict:
 
 
 def rf_reproduction(
-    config: DictConfig, data: dict, units: pd.DataFrame, pt: pd.DataFrame, ts: list[float]
+    config: DictConfig,
+    data: dict,
+    units: pd.DataFrame,
+    pt: pd.DataFrame,
+    ts: list[float],
 ) -> tuple[dict, pd.DataFrame]:
     """Unmodified focus crops against the receptive-field run (N = 4,096, same nuclei)."""
     d = Path(config.rf.predictions_dir)
@@ -160,7 +168,9 @@ def rf_reproduction(
         how="left",
         validate="1:1",
     )
-    assert m["rf_0"].notna().all(), "focus nuclei missing from the receptive-field crops"
+    assert m["rf_0"].notna().all(), (
+        "focus nuclei missing from the receptive-field crops"
+    )
     w = whole.rename(columns={"row": "slide"}).set_index(["slide", "key"])
     idx = w.index.get_indexer(pd.MultiIndex.from_arrays([m["slide"], m["key"]]))
     assert (idx >= 0).all()
@@ -188,7 +198,9 @@ def rf_reproduction(
     row["median_dlogit_crop_minus_whole"] = float(np.mean(diffs))
     row["recall_diff_crop_minus_whole"] = row["recall_crop"] - row["recall_ws"]
     printed = pd.read_csv(config.ct.rf_results)
-    p = printed[(printed["group"] == "small_focus") & (printed["N"] == int(config.ct.crop_size))]
+    p = printed[
+        (printed["group"] == "small_focus") & (printed["N"] == int(config.ct.crop_size))
+    ]
     p = p.iloc[0]
     ref = {
         "median_logit_crop": float(p["region_median_crop"]),
@@ -198,7 +210,11 @@ def rf_reproduction(
     }
     tab = pd.DataFrame(
         [
-            {"statistic": k, "this_run_units": row[k], "receptive_field_run_all_4621": v}
+            {
+                "statistic": k,
+                "this_run_units": row[k],
+                "receptive_field_run_all_4621": v,
+            }
             for k, v in ref.items()
         ]
     )
@@ -217,7 +233,9 @@ def target_stats(pt: pd.DataFrame, model: str, threshold: float) -> pd.DataFrame
     z, z0 = pt[f"z_{model}"], pt[f"z_{model}_unmod"]
     ok = z.notna()
     d = pt[ok].assign(
-        z=z[ok], dz=(z - z0)[ok], hit=(z[ok] >= threshold).astype(float),
+        z=z[ok],
+        dz=(z - z0)[ok],
+        hit=(z[ok] >= threshold).astype(float),
         hit0=(z0[ok] >= threshold).astype(float),
     )
     g = d.groupby(["unit", "target", "condition", "R_um"])
@@ -263,7 +281,9 @@ def transplant_tables(
     summaries = {}
     for model in MODELS:
         st = target_stats(pt, model, th["mean"][model])
-        r_model = radii if model != "knn" else [float(r) for r in config.ct.knn_radii_um]
+        r_model = (
+            radii if model != "knn" else [float(r) for r in config.ct.knn_radii_um]
+        )
         base = {}
         for tgt in ("F", "P"):
             s = st[(st["target"] == tgt) & (st["condition"] == "none")]
@@ -276,7 +296,11 @@ def transplant_tables(
             sm = {}
             for tgt, conds in ct_mod.CONDITIONS.items():
                 for cond in conds:
-                    s = st[(st["target"] == tgt) & (st["condition"] == cond) & (st["R_um"] == R)]
+                    s = st[
+                        (st["target"] == tgt)
+                        & (st["condition"] == cond)
+                        & (st["R_um"] == R)
+                    ]
                     sm[cond] = Summ(s, W)
                     summaries[(model, tgt, cond, R)] = sm[cond]
                     rows.append(row_of(model, tgt, cond, R, sm[cond], level))
@@ -284,10 +308,14 @@ def transplant_tables(
                 e = {"model": model, "contrast": f"{a} - {b}", "R_um": R}
                 v = sm[a].dmed - sm[b].dmed
                 e["dmedian_logit"] = v
-                e["dmedian_logit_lo"], e["dmedian_logit_hi"] = ci(sm[a].dmed_b - sm[b].dmed_b, level)
+                e["dmedian_logit_lo"], e["dmedian_logit_hi"] = ci(
+                    sm[a].dmed_b - sm[b].dmed_b, level
+                )
                 v = sm[a].drec - sm[b].drec
                 e["drecall"] = v
-                e["drecall_lo"], e["drecall_hi"] = ci(sm[a].drec_b - sm[b].drec_b, level)
+                e["drecall_lo"], e["drecall_hi"] = ci(
+                    sm[a].drec_b - sm[b].drec_b, level
+                )
                 e["median_logit_diff"] = sm[a].med - sm[b].med
                 lo, hi = ci(sm[a].med_b - sm[b].med_b, level)
                 e["median_logit_diff_lo"], e["median_logit_diff_hi"] = lo, hi
@@ -295,11 +323,31 @@ def transplant_tables(
             c = {"model": model, "R_um": R, "gap": gap}
             c["gap_lo"], c["gap_hi"] = ci(gap_b, level)
             for name, num, num_b in (
-                ("T1_closed", sm["T1"].med - base["F"].med, sm["T1"].med_b - base["F"].med_b),
-                ("T1_minus_S1_closed", sm["T1"].med - sm["S1"].med, sm["T1"].med_b - sm["S1"].med_b),
-                ("T2_opened", base["P"].med - sm["T2"].med, base["P"].med_b - sm["T2"].med_b),
-                ("S2_minus_T2_opened", sm["S2"].med - sm["T2"].med, sm["S2"].med_b - sm["T2"].med_b),
-                ("residual_P_T2_minus_F_T1", sm["T2"].med - sm["T1"].med, sm["T2"].med_b - sm["T1"].med_b),
+                (
+                    "T1_closed",
+                    sm["T1"].med - base["F"].med,
+                    sm["T1"].med_b - base["F"].med_b,
+                ),
+                (
+                    "T1_minus_S1_closed",
+                    sm["T1"].med - sm["S1"].med,
+                    sm["T1"].med_b - sm["S1"].med_b,
+                ),
+                (
+                    "T2_opened",
+                    base["P"].med - sm["T2"].med,
+                    base["P"].med_b - sm["T2"].med_b,
+                ),
+                (
+                    "S2_minus_T2_opened",
+                    sm["S2"].med - sm["T2"].med,
+                    sm["S2"].med_b - sm["T2"].med_b,
+                ),
+                (
+                    "residual_P_T2_minus_F_T1",
+                    sm["T2"].med - sm["T1"].med,
+                    sm["T2"].med_b - sm["T1"].med_b,
+                ),
             ):
                 if name.startswith("residual"):
                     c[name] = num
@@ -333,7 +381,9 @@ def row_of(model: str, tgt: str, cond: str, R: float, s: Summ, level: float) -> 
     return r
 
 
-def dose_table(config: DictConfig, meta: pd.DataFrame, donors: pd.DataFrame) -> pd.DataFrame:
+def dose_table(
+    config: DictConfig, meta: pd.DataFrame, donors: pd.DataFrame
+) -> pd.DataFrame:
     share = float(config.ct.donor_share)
     rows = []
     m = meta[meta["condition"] != "none"]
@@ -345,11 +395,15 @@ def dose_table(config: DictConfig, meta: pd.DataFrame, donors: pd.DataFrame) -> 
                 "condition": cond,
                 "R_um": R,
                 "targets": len(g),
-                "inserted_carcinoma_share_pooled": float(g["n_inserted_carcinoma"].sum() / ins.sum()),
+                "inserted_carcinoma_share_pooled": float(
+                    g["n_inserted_carcinoma"].sum() / ins.sum()
+                ),
                 "inserted_carcinoma_share_median": float(
                     (g["n_inserted_carcinoma"] / ins.where(ins > 0)).median()
                 ),
-                "removed_carcinoma_share_pooled": float(g["n_removed_carcinoma"].sum() / rem.sum()),
+                "removed_carcinoma_share_pooled": float(
+                    g["n_removed_carcinoma"].sum() / rem.sum()
+                ),
                 "removed_median": float(rem.median()),
                 "inserted_median": float(ins.median()),
                 "inserted_over_removed_pooled": float(ins.sum() / rem.sum()),
@@ -391,30 +445,51 @@ def spill_table(
         n_s = W.shape[1]
         num = np.bincount(slides, weights=neg, minlength=n_s)
         den = np.bincount(slides, minlength=n_s).astype(float)
-        return float(neg.mean()) if len(neg) else np.nan, (W @ num) / (W @ den), int(ok.sum()), int(np.unique(slides).size)
+        return (
+            float(neg.mean()) if len(neg) else np.nan,
+            (W @ num) / (W @ den),
+            int(ok.sum()),
+            int(np.unique(slides).size),
+        )
 
     for model in ("main", "knn"):
-        r_model = [float(r) for r in (config.ct.radii_um if model == "main" else config.ct.knn_radii_um)]
+        r_model = [
+            float(r)
+            for r in (config.ct.radii_um if model == "main" else config.ct.knn_radii_um)
+        ]
         for R in r_model:
             t2 = d[(d["condition"] == "T2") & (d["R_um"] == R) & (d["role"] == 2)]
             s1 = d[(d["condition"] == "S1") & (d["R_um"] == R) & (d["role"] == 2)]
             a, a_b, na, sa = spec(t2, model)
             b, b_b, nb, sb = spec(s1, model)
             r = {
-                "model": model, "R_um": R,
-                "T2_inserted_benign_specificity": a, "T2_nuclei": na, "T2_slides": sa,
-                "S1_inserted_benign_specificity": b, "S1_nuclei": nb, "S1_slides": sb,
+                "model": model,
+                "R_um": R,
+                "T2_inserted_benign_specificity": a,
+                "T2_nuclei": na,
+                "T2_slides": sa,
+                "S1_inserted_benign_specificity": b,
+                "S1_nuclei": nb,
+                "S1_slides": sb,
                 "T2_minus_S1": a - b,
             }
             r["T2_lo"], r["T2_hi"] = ci(a_b, level)
             r["S1_lo"], r["S1_hi"] = ci(b_b, level)
             r["T2_minus_S1_lo"], r["T2_minus_S1_hi"] = ci(a_b - b_b, level)
             rows.append(r)
-        for tgt in ("F", "P"):  # reference: host benign nuclei near the unmodified target
+        for tgt in (
+            "F",
+            "P",
+        ):  # reference: host benign nuclei near the unmodified target
             h = d[(d["condition"] == "none") & (d["target"] == tgt) & (d["role"] == 3)]
             a, a_b, na, sa = spec(h, model)
-            r = {"model": model, "R_um": 0.0, f"host_benign_near_{tgt}_unmodified": a,
-                 f"host_{tgt}_nuclei": na, f"host_{tgt}_slides": sa}
+            r = {
+                "model": model,
+                "R_um": 0.0,
+                f"host_benign_near_{tgt}_unmodified": a,
+                f"host_{tgt}_nuclei": na,
+                f"host_{tgt}_slides": sa,
+            }
             r[f"host_{tgt}_lo"], r[f"host_{tgt}_hi"] = ci(a_b, level)
             rows.append(r)
     return pd.DataFrame(rows)
@@ -462,7 +537,9 @@ def bin_labels(edges: list[float]) -> list[str]:
 
 def focus_groups(data: dict, ix: dict, which: str) -> list[NDArray]:
     sel = (
-        np.isin(ix["bin"], ix["small_bins"]) if which == "small" else ix["bin"] == ix["large_bin"]
+        np.isin(ix["bin"], ix["small_bins"])
+        if which == "small"
+        else ix["bin"] == ix["large_bin"]
     )
     idx = np.flatnonzero(sel)
     gid = data["slide"][idx].astype(np.int64) * 10_000_000 + data["focus"][idx]
@@ -492,12 +569,16 @@ def observe(config: DictConfig) -> None:
     )
     small = np.isin(ix["bin"], ix["small_bins"])
     focus_id = slide * 10_000_000 + data["focus"]
-    checks = {"small_focus_nuclei": int(small.sum()),
-              "small_focus_nuclei_without_neighbours_200um": int((small & (lb < 0)).sum())}
+    checks = {
+        "small_focus_nuclei": int(small.sum()),
+        "small_focus_nuclei_without_neighbours_200um": int((small & (lb < 0)).sum()),
+    }
 
     # O1: local vs slide-wide
     low, high = float(ct.o1_slide_share.low), float(ct.o1_slide_share.high)
-    group = np.where(slide_share[slide] < low, 0, np.where(slide_share[slide] > high, 1, -1))
+    group = np.where(
+        slide_share[slide] < low, 0, np.where(slide_share[slide] > high, 1, -1)
+    )
     rows = []
     for b, lab in enumerate(labels):
         for model in ("main", "self"):
@@ -507,8 +588,11 @@ def observe(config: DictConfig) -> None:
                 m = small & (lb == b) & (group == gv)
                 zz = z[model][m]
                 r = {
-                    "local_share_200um": lab, "model": model, "slide_share": gname,
-                    "nuclei": int(m.sum()), "foci": int(np.unique(focus_id[m]).size),
+                    "local_share_200um": lab,
+                    "model": model,
+                    "slide_share": gname,
+                    "nuclei": int(m.sum()),
+                    "foci": int(np.unique(focus_id[m]).size),
                     "slides": int(np.unique(slide[m]).size),
                     "median_logit": float(np.median(zz)) if m.any() else np.nan,
                     "recall": float((zz >= t).mean()) if m.any() else np.nan,
@@ -519,13 +603,16 @@ def observe(config: DictConfig) -> None:
                     with np.errstate(invalid="ignore", divide="ignore"):
                         r["recall_b"] = (w @ (zz >= t).astype(float)) / w.sum(1)
                     r["resamples_undefined"] = int((w.sum(1) == 0).sum())
-                    r["median_logit_lo"], r["median_logit_hi"] = ci(r["median_b"], level)
+                    r["median_logit_lo"], r["median_logit_hi"] = ci(
+                        r["median_b"], level
+                    )
                     r["recall_lo"], r["recall_hi"] = ci(r["recall_b"], level)
                 cell[gv] = r
                 rows.append(r)
             if cell[0]["nuclei"] and cell[1]["nuclei"]:
                 d = {
-                    "local_share_200um": lab, "model": model,
+                    "local_share_200um": lab,
+                    "model": model,
                     "slide_share": "> 50 % minus < 5 %",
                     "nuclei": cell[0]["nuclei"] + cell[1]["nuclei"],
                     "median_logit": cell[1]["median_logit"] - cell[0]["median_logit"],
@@ -534,15 +621,22 @@ def observe(config: DictConfig) -> None:
                 d["median_logit_lo"], d["median_logit_hi"] = ci(
                     cell[1]["median_b"] - cell[0]["median_b"], level
                 )
-                d["recall_lo"], d["recall_hi"] = ci(cell[1]["recall_b"] - cell[0]["recall_b"], level)
+                d["recall_lo"], d["recall_hi"] = ci(
+                    cell[1]["recall_b"] - cell[0]["recall_b"], level
+                )
                 rows.append(d)
     o1 = pd.DataFrame(rows).drop(columns=["median_b", "recall_b"], errors="ignore")
     o1.to_csv(out / "o1_local_vs_slide.csv", index=False)
 
     # O2: grade-stratified small-vs-large gap (per-focus medians, then across foci)
-    pattern, pcheck = dg.gleason_patterns(config, data["slides"], data["slide"], data["key"], y)
+    pattern, pcheck = dg.gleason_patterns(
+        config, data["slides"], data["slide"], data["key"], y
+    )
     checks["gleason"] = pcheck
-    groups = {"small": focus_groups(data, ix, "small"), "large": focus_groups(data, ix, "large")}
+    groups = {
+        "small": focus_groups(data, ix, "small"),
+        "large": focus_groups(data, ix, "large"),
+    }
     checks["foci"] = {k: len(v) for k, v in groups.items()}
     assert checks["foci"] == {"small": 4621, "large": 310}, checks["foci"]
     rows = []
@@ -559,12 +653,16 @@ def observe(config: DictConfig) -> None:
                         nuc += len(sel)
                 meds, rows_s = np.asarray(meds), np.asarray(rows_s)
                 side[name] = (meds, rows_s, nuc)
-            r = {"stratum": f"G{stratum}" if stratum != "all" else "all carcinoma",
-                 "model": model,
-                 "small_foci": len(side["small"][0]), "large_foci": len(side["large"][0]),
-                 "small_nuclei": side["small"][2], "large_nuclei": side["large"][2],
-                 "small_slides": int(np.unique(side["small"][1]).size),
-                 "large_slides": int(np.unique(side["large"][1]).size)}
+            r = {
+                "stratum": f"G{stratum}" if stratum != "all" else "all carcinoma",
+                "model": model,
+                "small_foci": len(side["small"][0]),
+                "large_foci": len(side["large"][0]),
+                "small_nuclei": side["small"][2],
+                "large_nuclei": side["large"][2],
+                "small_slides": int(np.unique(side["small"][1]).size),
+                "large_slides": int(np.unique(side["large"][1]).size),
+            }
             if min(r["small_foci"], r["large_foci"]) < int(ct.o2_min_foci):
                 r["skipped"] = True
                 rows.append(r)
@@ -589,8 +687,12 @@ def observe(config: DictConfig) -> None:
     for cname, cv in (("carcinoma", 1), ("benign", 0)):
         for b, lab in enumerate(labels):
             m = (y == cv) & (lb == b)
-            r0 = {"class": cname, "local_share_200um": lab, "nuclei": int(m.sum()),
-                  "slides": int(np.unique(slide[m]).size)}
+            r0 = {
+                "class": cname,
+                "local_share_200um": lab,
+                "nuclei": int(m.sum()),
+                "slides": int(np.unique(slide[m]).size),
+            }
             if not m.any():
                 rows.append(r0)
                 continue
@@ -598,11 +700,17 @@ def observe(config: DictConfig) -> None:
             for model in MODELS:
                 r0[f"median_{model}"] = float(np.median(z[model][m]))
                 reps[model] = hist_median_reps(z[model][m], slide[m], W, clip, nb)
-                r0[f"median_{model}_lo"], r0[f"median_{model}_hi"] = ci(reps[model], level)
+                r0[f"median_{model}_lo"], r0[f"median_{model}_hi"] = ci(
+                    reps[model], level
+                )
             r0["knn_minus_self"] = r0["median_knn"] - r0["median_self"]
-            r0["knn_minus_self_lo"], r0["knn_minus_self_hi"] = ci(reps["knn"] - reps["self"], level)
+            r0["knn_minus_self_lo"], r0["knn_minus_self_hi"] = ci(
+                reps["knn"] - reps["self"], level
+            )
             r0["main_minus_self"] = r0["median_main"] - r0["median_self"]
-            r0["main_minus_self_lo"], r0["main_minus_self_hi"] = ci(reps["main"] - reps["self"], level)
+            r0["main_minus_self_lo"], r0["main_minus_self_hi"] = ci(
+                reps["main"] - reps["self"], level
+            )
             rows.append(r0)
     o3 = pd.DataFrame(rows)
     o3.to_csv(out / "o3_dose_response.csv", index=False)
@@ -620,10 +728,27 @@ def observe(config: DictConfig) -> None:
         "h: carcinoma, small focus": "A5",
         "h: carcinoma, other focus": "A5",
     }
-    o4 = deltas[(deltas["pair"] == "rove_vs_self") & deltas["section"].isin(secs)].copy()
+    o4 = deltas[
+        (deltas["pair"] == "rove_vs_self") & deltas["section"].isin(secs)
+    ].copy()
     o4.insert(0, "item", o4["section"].map(secs))
-    o4 = o4[["item", "section", "group", "metric", "x", "y", "n", "n_slides", "value_x_pct",
-             "value_y_pct", "delta_pp", "ci_lo", "ci_hi"]]
+    o4 = o4[
+        [
+            "item",
+            "section",
+            "group",
+            "metric",
+            "x",
+            "y",
+            "n",
+            "n_slides",
+            "value_x_pct",
+            "value_y_pct",
+            "delta_pp",
+            "ci_lo",
+            "ci_hi",
+        ]
+    ]
     o4.to_csv(out / "o4_homophily_thesis_minus_self.csv", index=False)
     a4 = pd.read_csv(hres / "within_slide_spearman.csv")
     a4.to_csv(out / "o4_a4_within_slide_spearman.csv", index=False)
@@ -687,9 +812,14 @@ def analyze(config: DictConfig) -> None:
     checks["receptive_field_reproduction"] = rep
     rep_tab.to_csv(res / "reproduction_rf_4096.csv", index=False)
     max_rep = max(rep[f"seed{s}_max_abs_dlogit_vs_rf_crop"] for s in SEEDS)
-    checks["targets_all_in_crop"] = bool((meta["targets_in_crop"] == meta["n_target"]).all())
+    checks["targets_all_in_crop"] = bool(
+        (meta["targets_in_crop"] == meta["n_target"]).all()
+    )
     checks["arrays"] = json.loads((ct_mod.arrays_dir(config) / "done.json").read_text())
-    r450 = meta[(meta["R_um"] == max(float(r) for r in ct.radii_um)) & (meta["condition"] != "none")]
+    r450 = meta[
+        (meta["R_um"] == max(float(r) for r in ct.radii_um))
+        & (meta["condition"] != "none")
+    ]
     checks["inserted_within_450_not_in_crop"] = {
         cond: float(1 - g["n_inserted_in_crop"].sum() / max(g["n_inserted"].sum(), 1))
         for cond, g in r450.groupby("condition")
@@ -702,7 +832,9 @@ def analyze(config: DictConfig) -> None:
     (res / "checks.json").write_text(json.dumps(checks, indent=1, default=int))
     assert checks["targets_all_in_crop"], "target nuclei missing from crops"
     if max_rep > 1e-2:
-        raise PipelineCheckError(f"unmodified crops differ from the receptive-field run: {rep}")
+        raise PipelineCheckError(
+            f"unmodified crops differ from the receptive-field run: {rep}"
+        )
 
     scores, effects, closure, _ = transplant_tables(config, pt, W, th)
     dose = dose_table(config, meta, donors)
@@ -717,11 +849,15 @@ def analyze(config: DictConfig) -> None:
 
     st_main = target_stats(pt, "main", th["mean"]["main"])
     ex = choose_examples(config, st_main)
-    checks["examples"] = {k: {kk: vv for kk, vv in v.items() if kk != "nuclei"} for k, v in ex.items()}
+    checks["examples"] = {
+        k: {kk: vv for kk, vv in v.items() if kk != "nuclei"} for k, v in ex.items()
+    }
     (res / "checks.json").write_text(json.dumps(checks, indent=1, default=int))
 
     obs = ct_mod.base_dir(config, "observe")
-    report = write_report(config, checks, scores, effects, closure, dose, spill, rep_tab, obs)
+    report = write_report(
+        config, checks, scores, effects, closure, dose, spill, rep_tab, obs
+    )
     (res / "report.md").write_text(report)
     print(report)
     for f in obs.glob("*"):
@@ -743,18 +879,35 @@ def per_seed_table(config: DictConfig, pt: pd.DataFrame, th: dict) -> pd.DataFra
             d = pt[ok].assign(z=z[ok])
             g = d.groupby(["unit", "target", "condition", "R_um"])["z"]
             med = g.median().groupby(["target", "condition", "R_um"]).median()
-            rec = d.assign(h=d["z"] >= th[model][s]).groupby(["target", "condition", "R_um"])["h"].mean()
+            rec = (
+                d.assign(h=d["z"] >= th[model][s])
+                .groupby(["target", "condition", "R_um"])["h"]
+                .mean()
+            )
             for (tgt, cond, R), v in med.items():
-                rows.append({"model": model, "seed": s, "target": tgt, "condition": cond,
-                             "R_um": R, "median_logit": float(v), "recall": float(rec[(tgt, cond, R)])})
+                rows.append(
+                    {
+                        "model": model,
+                        "seed": s,
+                        "target": tgt,
+                        "condition": cond,
+                        "R_um": R,
+                        "median_logit": float(v),
+                        "recall": float(rec[(tgt, cond, R)]),
+                    }
+                )
     return pd.DataFrame(rows)
 
 
 def allowed_ids(config: DictConfig, models: pd.DataFrame) -> set[str]:
     ids = set(models["eval_run"])
     ids |= set(config.proposed_model.training_runs)
-    ids |= {str(config.ct.rf_run), str(config.ct.homophily_run), str(config.ct.groups_run),
-            str(config.gleason.run)}
+    ids |= {
+        str(config.ct.rf_run),
+        str(config.ct.homophily_run),
+        str(config.ct.groups_run),
+        str(config.gleason.run),
+    }
     return ids
 
 
@@ -818,16 +971,28 @@ def score_md(scores: pd.DataFrame, model: str) -> str:
             "condition": s["condition"].map(COND_TEXT),
             "R (µm)": s["R_um"].map(lambda v: "–" if v == 0 else f"{v:g}"),
             "targets / slides / nuclei": [
-                f"{a} / {b} / {c}" for a, b, c in zip(s["targets"], s["slides"], s["nuclei"], strict=True)
+                f"{a} / {b} / {c}"
+                for a, b, c in zip(s["targets"], s["slides"], s["nuclei"], strict=True)
             ],
-            "median logit": [fmt(*r) for r in s[["median_logit", "median_logit_lo", "median_logit_hi"]].to_numpy()],
-            "recall %": [pct(*r) for r in s[["recall", "recall_lo", "recall_hi"]].to_numpy()],
+            "median logit": [
+                fmt(*r)
+                for r in s[
+                    ["median_logit", "median_logit_lo", "median_logit_hi"]
+                ].to_numpy()
+            ],
+            "recall %": [
+                pct(*r) for r in s[["recall", "recall_lo", "recall_hi"]].to_numpy()
+            ],
             "Δ median logit": [
                 fmt(*r) if not np.isnan(r[0]) else "–"
-                for r in s[["dmedian_logit", "dmedian_logit_lo", "dmedian_logit_hi"]].to_numpy()
+                for r in s[
+                    ["dmedian_logit", "dmedian_logit_lo", "dmedian_logit_hi"]
+                ].to_numpy()
             ],
             "Δ recall (pp)": [
-                fmt(100 * r[0], 100 * r[1], 100 * r[2], 1) if not np.isnan(r[0]) else "–"
+                fmt(100 * r[0], 100 * r[1], 100 * r[2], 1)
+                if not np.isnan(r[0])
+                else "–"
                 for r in s[["drecall", "drecall_lo", "drecall_hi"]].to_numpy()
             ],
         }
@@ -841,9 +1006,26 @@ def effect_md(effects: pd.DataFrame, model: str) -> str:
         {
             "contrast": e["contrast"],
             "R (µm)": e["R_um"].map(lambda v: f"{v:g}"),
-            "Δ median logit (paired Δs)": [fmt(*r) for r in e[["dmedian_logit", "dmedian_logit_lo", "dmedian_logit_hi"]].to_numpy()],
-            "difference of median logits": [fmt(*r) for r in e[["median_logit_diff", "median_logit_diff_lo", "median_logit_diff_hi"]].to_numpy()],
-            "Δ recall (pp)": [fmt(100 * a, 100 * b, 100 * c, 1) for a, b, c in e[["drecall", "drecall_lo", "drecall_hi"]].to_numpy()],
+            "Δ median logit (paired Δs)": [
+                fmt(*r)
+                for r in e[
+                    ["dmedian_logit", "dmedian_logit_lo", "dmedian_logit_hi"]
+                ].to_numpy()
+            ],
+            "difference of median logits": [
+                fmt(*r)
+                for r in e[
+                    [
+                        "median_logit_diff",
+                        "median_logit_diff_lo",
+                        "median_logit_diff_hi",
+                    ]
+                ].to_numpy()
+            ],
+            "Δ recall (pp)": [
+                fmt(100 * a, 100 * b, 100 * c, 1)
+                for a, b, c in e[["drecall", "drecall_lo", "drecall_hi"]].to_numpy()
+            ],
         }
     )
     return markdown_table(t)
@@ -854,12 +1036,47 @@ def closure_md(closure: pd.DataFrame, model: str) -> str:
     t = pd.DataFrame(
         {
             "R (µm)": c["R_um"].map(lambda v: f"{v:g}"),
-            "baseline gap (P − F)": [fmt(*r) for r in c[["gap", "gap_lo", "gap_hi"]].to_numpy()],
-            "T1: share closed %": [pct(*r) for r in c[["T1_closed", "T1_closed_lo", "T1_closed_hi"]].to_numpy()],
-            "T1 − S1 (net of sham) %": [pct(*r) for r in c[["T1_minus_S1_closed", "T1_minus_S1_closed_lo", "T1_minus_S1_closed_hi"]].to_numpy()],
-            "T2: share opened %": [pct(*r) for r in c[["T2_opened", "T2_opened_lo", "T2_opened_hi"]].to_numpy()],
-            "S2 − T2 (net of sham) %": [pct(*r) for r in c[["S2_minus_T2_opened", "S2_minus_T2_opened_lo", "S2_minus_T2_opened_hi"]].to_numpy()],
-            "P under T2 − F under T1": [fmt(*r) for r in c[["residual_P_T2_minus_F_T1", "residual_P_T2_minus_F_T1_lo", "residual_P_T2_minus_F_T1_hi"]].to_numpy()],
+            "baseline gap (P − F)": [
+                fmt(*r) for r in c[["gap", "gap_lo", "gap_hi"]].to_numpy()
+            ],
+            "T1: share closed %": [
+                pct(*r)
+                for r in c[["T1_closed", "T1_closed_lo", "T1_closed_hi"]].to_numpy()
+            ],
+            "T1 − S1 (net of sham) %": [
+                pct(*r)
+                for r in c[
+                    [
+                        "T1_minus_S1_closed",
+                        "T1_minus_S1_closed_lo",
+                        "T1_minus_S1_closed_hi",
+                    ]
+                ].to_numpy()
+            ],
+            "T2: share opened %": [
+                pct(*r)
+                for r in c[["T2_opened", "T2_opened_lo", "T2_opened_hi"]].to_numpy()
+            ],
+            "S2 − T2 (net of sham) %": [
+                pct(*r)
+                for r in c[
+                    [
+                        "S2_minus_T2_opened",
+                        "S2_minus_T2_opened_lo",
+                        "S2_minus_T2_opened_hi",
+                    ]
+                ].to_numpy()
+            ],
+            "P under T2 − F under T1": [
+                fmt(*r)
+                for r in c[
+                    [
+                        "residual_P_T2_minus_F_T1",
+                        "residual_P_T2_minus_F_T1_lo",
+                        "residual_P_T2_minus_F_T1_hi",
+                    ]
+                ].to_numpy()
+            ],
         }
     )
     return markdown_table(t)
@@ -991,9 +1208,8 @@ def write_report(
         f"- Receptive-field run {ct.rf_run} (foci, seeds, unmodified crops, thresholds); groups run "
         f"{ct.groups_run} (self-only / k-NN thresholds); homophily run {ct.homophily_run} (O4, code "
         f"{ct.homophily_commit}); Gleason cache of run {config.gleason.run}.",
-        "- Evaluation runs (seeds 0-2): " + "; ".join(
-            f"{k}: " + ", ".join(m.eval_runs) for k, m in ct.models.items()
-        ),
+        "- Evaluation runs (seeds 0-2): "
+        + "; ".join(f"{k}: " + ", ".join(m.eval_runs) for k, m in ct.models.items()),
         f"- Evaluation commits: {sorted({c for m in ct.models.values() for c in m.commits})}; crop "
         f"growth and features at {ct.commit}.",
         f"- Code: {git_info(*ct_mod.CODE)['code_commit']}.",
@@ -1009,50 +1225,148 @@ def observe_md(obs: Path) -> list[str]:
     o3 = pd.read_csv(obs / "o3_dose_response.csv")
     o4 = pd.read_csv(obs / "o4_homophily_thesis_minus_self.csv")
     a4 = pd.read_csv(obs / "o4_a4_within_slide_spearman.csv")
-    L = ["## Observational checks (stored test predictions)", "", "### O1. Local vs slide-wide", "",
-         "Small-focus nuclei by the carcinoma share among the other nuclei within 200 µm, split by the "
-         "carcinoma share of their slide (< 5 % vs > 50 %). Nucleus-level median logit and recall.", ""]
+    L = [
+        "## Observational checks (stored test predictions)",
+        "",
+        "### O1. Local vs slide-wide",
+        "",
+        "Small-focus nuclei by the carcinoma share among the other nuclei within 200 µm, split by the "
+        "carcinoma share of their slide (< 5 % vs > 50 %). Nucleus-level median logit and recall.",
+        "",
+    ]
     t = o1.assign(
-        median=[fmt(a, b, c) if not np.isnan(b) else fmt(a) for a, b, c in o1[["median_logit", "median_logit_lo", "median_logit_hi"]].to_numpy()],
-        recall_pct=[pct(a, b, c) if not np.isnan(b) else (pct(a) if not np.isnan(a) else "–") for a, b, c in o1[["recall", "recall_lo", "recall_hi"]].to_numpy()],
+        median=[
+            fmt(a, b, c) if not np.isnan(b) else fmt(a)
+            for a, b, c in o1[
+                ["median_logit", "median_logit_lo", "median_logit_hi"]
+            ].to_numpy()
+        ],
+        recall_pct=[
+            pct(a, b, c) if not np.isnan(b) else (pct(a) if not np.isnan(a) else "–")
+            for a, b, c in o1[["recall", "recall_lo", "recall_hi"]].to_numpy()
+        ],
     )
-    cols = ["local_share_200um", "model", "slide_share", "nuclei", "foci", "slides", "median", "recall_pct"]
+    cols = [
+        "local_share_200um",
+        "model",
+        "slide_share",
+        "nuclei",
+        "foci",
+        "slides",
+        "median",
+        "recall_pct",
+    ]
     L += [markdown_table(t[[c for c in cols if c in t.columns]].fillna("")), ""]
-    L += ["### O2. Small-vs-large gap within Gleason pattern", "",
-          "Per focus the median over its pattern-g nuclei, then the median over foci; gap = large − small.", ""]
+    L += [
+        "### O2. Small-vs-large gap within Gleason pattern",
+        "",
+        "Per focus the median over its pattern-g nuclei, then the median over foci; gap = large − small.",
+        "",
+    ]
     keep = o2[~o2["skipped"]]
-    t = pd.DataFrame({
-        "stratum": keep["stratum"], "model": keep["model"],
-        "small foci / nuclei": [f"{a} / {b}" for a, b in keep[["small_foci", "small_nuclei"]].to_numpy()],
-        "large foci / nuclei": [f"{a} / {b}" for a, b in keep[["large_foci", "large_nuclei"]].to_numpy()],
-        "median small": [fmt(*r) for r in keep[["median_small", "median_small_lo", "median_small_hi"]].to_numpy()],
-        "median large": [fmt(*r) for r in keep[["median_large", "median_large_lo", "median_large_hi"]].to_numpy()],
-        "gap": [fmt(*r) for r in keep[["gap_large_minus_small", "gap_lo", "gap_hi"]].to_numpy()],
-    })
+    t = pd.DataFrame(
+        {
+            "stratum": keep["stratum"],
+            "model": keep["model"],
+            "small foci / nuclei": [
+                f"{a} / {b}" for a, b in keep[["small_foci", "small_nuclei"]].to_numpy()
+            ],
+            "large foci / nuclei": [
+                f"{a} / {b}" for a, b in keep[["large_foci", "large_nuclei"]].to_numpy()
+            ],
+            "median small": [
+                fmt(*r)
+                for r in keep[
+                    ["median_small", "median_small_lo", "median_small_hi"]
+                ].to_numpy()
+            ],
+            "median large": [
+                fmt(*r)
+                for r in keep[
+                    ["median_large", "median_large_lo", "median_large_hi"]
+                ].to_numpy()
+            ],
+            "gap": [
+                fmt(*r)
+                for r in keep[["gap_large_minus_small", "gap_lo", "gap_hi"]].to_numpy()
+            ],
+        }
+    )
     L += [markdown_table(t), ""]
     sk = o2[o2["skipped"]]
     if len(sk):
         L += [f"Skipped (< 20 foci on a side): {sorted(set(sk['stratum']))}.", ""]
-    L += ["### O3. Dose-response by model", "",
-          "Median logit per bin of the carcinoma share among the other nuclei within 200 µm (all test nuclei).", ""]
-    t = pd.DataFrame({
-        "class": o3["class"], "share bin": o3["local_share_200um"], "nuclei": o3["nuclei"],
-        "self": [fmt(*r) for r in o3[["median_self", "median_self_lo", "median_self_hi"]].to_numpy()],
-        "k-NN": [fmt(*r) for r in o3[["median_knn", "median_knn_lo", "median_knn_hi"]].to_numpy()],
-        "proposed": [fmt(*r) for r in o3[["median_main", "median_main_lo", "median_main_hi"]].to_numpy()],
-        "k-NN − self": [fmt(*r) for r in o3[["knn_minus_self", "knn_minus_self_lo", "knn_minus_self_hi"]].to_numpy()],
-        "proposed − self": [fmt(*r) for r in o3[["main_minus_self", "main_minus_self_lo", "main_minus_self_hi"]].to_numpy()],
-    })
-    L += [markdown_table(t), "",
-          "### O4. Homophily run (thesis model − self-only columns)", "",
-          markdown_table(o4.assign(**{c: o4[c].round(2) for c in ("value_x_pct", "value_y_pct", "delta_pp", "ci_lo", "ci_hi")})), "",
-          "A4, exactly as computed (postprocessing/homophily_groups.py, within_slide): per slide with at "
-          "least 50 carcinoma nuclei whose homophily is defined, the Spearman correlation between (i) h, the "
-          "share of the labelled nuclei among the 24 nearest nuclei of the same slide (centroid distance, the "
-          "nucleus itself excluded) that carry the nucleus's own label (undefined with fewer than 12 labelled; "
-          "every test nucleus is labelled), and (ii) the logit of the seed-mean probability (three seeds, "
-          "clipped at ±20) of each model, over that slide's carcinoma nuclei; slides with constant h are dropped. "
-          "Reported: the median over slides with a 95 % slide-resample interval, and the paired median "
-          "difference to self-only. Nuclei: carcinoma only. Slides: Radboud test slides with ≥ 50 carcinoma nuclei.",
-          "", markdown_table(a4.round(4)), ""]
+    L += [
+        "### O3. Dose-response by model",
+        "",
+        "Median logit per bin of the carcinoma share among the other nuclei within 200 µm (all test nuclei).",
+        "",
+    ]
+    t = pd.DataFrame(
+        {
+            "class": o3["class"],
+            "share bin": o3["local_share_200um"],
+            "nuclei": o3["nuclei"],
+            "self": [
+                fmt(*r)
+                for r in o3[
+                    ["median_self", "median_self_lo", "median_self_hi"]
+                ].to_numpy()
+            ],
+            "k-NN": [
+                fmt(*r)
+                for r in o3[["median_knn", "median_knn_lo", "median_knn_hi"]].to_numpy()
+            ],
+            "proposed": [
+                fmt(*r)
+                for r in o3[
+                    ["median_main", "median_main_lo", "median_main_hi"]
+                ].to_numpy()
+            ],
+            "k-NN − self": [
+                fmt(*r)
+                for r in o3[
+                    ["knn_minus_self", "knn_minus_self_lo", "knn_minus_self_hi"]
+                ].to_numpy()
+            ],
+            "proposed − self": [
+                fmt(*r)
+                for r in o3[
+                    ["main_minus_self", "main_minus_self_lo", "main_minus_self_hi"]
+                ].to_numpy()
+            ],
+        }
+    )
+    L += [
+        markdown_table(t),
+        "",
+        "### O4. Homophily run (thesis model − self-only columns)",
+        "",
+        markdown_table(
+            o4.assign(
+                **{
+                    c: o4[c].round(2)
+                    for c in (
+                        "value_x_pct",
+                        "value_y_pct",
+                        "delta_pp",
+                        "ci_lo",
+                        "ci_hi",
+                    )
+                }
+            )
+        ),
+        "",
+        "A4, exactly as computed (postprocessing/homophily_groups.py, within_slide): per slide with at "
+        "least 50 carcinoma nuclei whose homophily is defined, the Spearman correlation between (i) h, the "
+        "share of the labelled nuclei among the 24 nearest nuclei of the same slide (centroid distance, the "
+        "nucleus itself excluded) that carry the nucleus's own label (undefined with fewer than 12 labelled; "
+        "every test nucleus is labelled), and (ii) the logit of the seed-mean probability (three seeds, "
+        "clipped at ±20) of each model, over that slide's carcinoma nuclei; slides with constant h are dropped. "
+        "Reported: the median over slides with a 95 % slide-resample interval, and the paired median "
+        "difference to self-only. Nuclei: carcinoma only. Slides: Radboud test slides with ≥ 50 carcinoma nuclei.",
+        "",
+        markdown_table(a4.round(4)),
+        "",
+    ]
     return L

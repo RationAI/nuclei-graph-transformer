@@ -67,7 +67,9 @@ SLIDE_ID = re.compile(r"IC-CX-\d+")
 
 def resolved_config(client: MlflowClient, run_id: str, tmp: Path) -> dict:
     (tmp / run_id).mkdir(parents=True, exist_ok=True)
-    path = client.download_artifacts(run_id, "configs/config-resolved.yaml", str(tmp / run_id))
+    path = client.download_artifacts(
+        run_id, "configs/config-resolved.yaml", str(tmp / run_id)
+    )
     return yaml.safe_load(Path(path).read_text())
 
 
@@ -76,7 +78,9 @@ def callbacks(cfg: dict) -> list:
     return list(cbs.values()) if isinstance(cbs, dict) else list(cbs)
 
 
-def check_runs(config: DictConfig, client: MlflowClient, tmp: Path) -> tuple[pd.DataFrame, dict]:
+def check_runs(
+    config: DictConfig, client: MlflowClient, tmp: Path
+) -> tuple[pd.DataFrame, dict]:
     ex = config.expected_eval
     rows, train_tables = [], {}
     for model, m in config.models.items():
@@ -92,7 +96,8 @@ def check_runs(config: DictConfig, client: MlflowClient, tmp: Path) -> tuple[pd.
             monitors = [
                 cb.get("monitor")
                 for cb in callbacks(tcfg)
-                if isinstance(cb, dict) and cb.get("_target_", "").endswith("ModelCheckpoint")
+                if isinstance(cb, dict)
+                and cb.get("_target_", "").endswith("ModelCheckpoint")
             ]
             stored = [f.path for f in client.list_artifacts(train_id, "checkpoints")]
             repl = (m.get("replacements") or {}).get(eval_id)
@@ -121,7 +126,9 @@ def check_runs(config: DictConfig, client: MlflowClient, tmp: Path) -> tuple[pd.
                 "train_table": tcfg["data"]["metadata"]["train"],
                 "valid_table": tcfg["data"]["metadata"]["valid"],
                 "replaced": repl is not None,
-                "used_epoch": int(repl.checkpoint_epoch) if repl is not None else int(ck_epoch),
+                "used_epoch": int(repl.checkpoint_epoch)
+                if repl is not None
+                else int(ck_epoch),
                 "eval_commit": ev.data.tags.get("mlflow.source.git.commit"),
             }
             rows.append(row)
@@ -131,17 +138,23 @@ def check_runs(config: DictConfig, client: MlflowClient, tmp: Path) -> tuple[pd.
 
     for model, m in config.models.items():
         r = runs[runs["model"] == model]
-        assert len(r) == 3 and r["training_run"].is_unique, f"{model}: need 3 distinct seeds"
+        assert len(r) == 3 and r["training_run"].is_unique, (
+            f"{model}: need 3 distinct seeds"
+        )
         assert (r["embedding_mode"] == m.embedding_mode).all()
         assert (r["train_embedding_mode"] == m.embedding_mode).all()
-    assert (runs["predict_metadata"] == config.metadata_uri).all(), "evaluations predict other test tables"
+    assert (runs["predict_metadata"] == config.metadata_uri).all(), (
+        "evaluations predict other test tables"
+    )
     assert (runs["supervision_mode"] == ex.supervision_mode).all()
     assert runs["annot_dir"].str.endswith(ex.annot_dir_suffix).all()
     assert runs["annot_dir"].nunique() == 1
     assert (runs["k"] == ex.k).all() and (runs["context"] == ex.context).all()
     assert (runs["attention_variant"] == ex.attention_variant).all()
     assert (runs["use_rope"] == ex.use_rope).all()
-    assert (runs["checkpoint_run"] == runs["training_run"]).all(), "evaluation loads another run's checkpoint"
+    assert (runs["checkpoint_run"] == runs["training_run"]).all(), (
+        "evaluation loads another run's checkpoint"
+    )
     assert (runs["checkpoint_monitor"] == config.checkpoint_monitor).all()
     # the stored checkpoint (single, best validation loss) is the evaluated one, or the replacement's
     for r in runs.itertuples():
@@ -151,9 +164,16 @@ def check_runs(config: DictConfig, client: MlflowClient, tmp: Path) -> tuple[pd.
     # train / valid slides of both models' training runs
     tables = {}
     for key, uris in train_tables.items():
-        ids = {u: frozenset(pd.read_parquet(download_artifacts(u))["slide_id"]) for u in uris}
+        ids = {
+            u: frozenset(pd.read_parquet(download_artifacts(u))["slide_id"])
+            for u in uris
+        }
         assert len(set(ids.values())) == 1, f"training runs use different {key} slides"
-        tables[key] = {"uris": sorted(uris), "slides": len(next(iter(ids.values()))), "identical": True}
+        tables[key] = {
+            "uris": sorted(uris),
+            "slides": len(next(iter(ids.values()))),
+            "identical": True,
+        }
     return runs, tables
 
 
@@ -176,7 +196,9 @@ def sparse_labels(
     for s, row in enumerate(slides.itertuples()):
         if not row.is_carcinoma:
             continue
-        d = pd.read_parquet(supervision_dir / f"{row.slide_id}.parquet", columns=["id", label_column])
+        d = pd.read_parquet(
+            supervision_dir / f"{row.slide_id}.parquet", columns=["id", label_column]
+        )
         assert set(d[label_column].unique()) <= {0, 1}
         k = nucleus_keys(d["id"])
         lo, hi = bounds[s], bounds[s + 1]
@@ -187,7 +209,9 @@ def sparse_labels(
         )
         y[lo + idx] = 1
         label_rows_match &= len(d) == hi - lo
-    info = {"label_rows_equal_predicted_nuclei_on_positive_slides": bool(label_rows_match)}
+    info = {
+        "label_rows_equal_predicted_nuclei_on_positive_slides": bool(label_rows_match)
+    }
     return y, info
 
 
@@ -196,7 +220,9 @@ def sparse_labels(
 # --------------------------------------------------------------------------
 
 
-def calibration(n_pos: NDArray | float, n_neg: NDArray | float, pi0: float) -> NDArray | float:
+def calibration(
+    n_pos: NDArray | float, n_neg: NDArray | float, pi0: float
+) -> NDArray | float:
     pi = n_pos / (n_pos + n_neg)
     return pi * (1 - pi0) / (pi0 * (1 - pi))
 
@@ -216,7 +242,9 @@ def hist_all(pos: NDArray, neg: NDArray, pi0: float) -> dict[str, NDArray]:
     return out
 
 
-def replicates(pos: NDArray, neg: NDArray, weights: NDArray, pi0: float, chunk: int = 200) -> dict:
+def replicates(
+    pos: NDArray, neg: NDArray, weights: NDArray, pi0: float, chunk: int = 200
+) -> dict:
     out: dict[str, list] = {m: [] for m in METRICS}
     for start in range(0, len(weights), chunk):
         w = weights[start : start + chunk]
@@ -233,8 +261,15 @@ def exact_all(y: NDArray, p: NDArray, pi0: float) -> dict[str, float]:
 
 
 def bootstrap_model(
-    probs: NDArray, y: NDArray, slide: NDArray, n_slides: int, weights: NDArray, exact: list[dict],
-    config: DictConfig, lo: float, hi: float,
+    probs: NDArray,
+    y: NDArray,
+    slide: NDArray,
+    n_slides: int,
+    weights: NDArray,
+    exact: list[dict],
+    config: DictConfig,
+    lo: float,
+    hi: float,
 ) -> tuple[dict[str, NDArray], dict]:
     """(seeds, resamples) replicates of each metric; histogram grid refined until exact."""
     pi0 = float(config.pi0_reference)
@@ -242,23 +277,35 @@ def bootstrap_model(
     while True:
         hists, errors = [], []
         for p, e in zip(probs, exact, strict=True):
-            pos, neg = slide_histograms(slide, bin_logits(to_logits(p), lo, hi, n_bins), y, n_slides, n_bins)
+            pos, neg = slide_histograms(
+                slide, bin_logits(to_logits(p), lo, hi, n_bins), y, n_slides, n_bins
+            )
             full = hist_all(pos.sum(0), neg.sum(0), pi0)
             errors.append({m: float(full[m] - e[m]) for m in METRICS})
             hists.append((pos, neg))
         max_err = max(abs(v) for err in errors for v in err.values())
-        print(f"grid {n_bins} bins over logit [{lo:.3f}, {hi:.3f}]: max |error| {max_err:.2e}", flush=True)
+        print(
+            f"grid {n_bins} bins over logit [{lo:.3f}, {hi:.3f}]: max |error| {max_err:.2e}",
+            flush=True,
+        )
         if max_err <= config.histogram.tolerance or n_bins >= config.histogram.max_bins:
             break
         del hists
         n_bins *= 2
-    assert max_err <= config.histogram.tolerance, "histogram grid too coarse at max_bins"
+    assert max_err <= config.histogram.tolerance, (
+        "histogram grid too coarse at max_bins"
+    )
     rep = {m: np.empty((len(probs), len(weights))) for m in METRICS}
     for i, (pos, neg) in enumerate(hists):
         for m, v in replicates(pos, neg, weights, pi0).items():
             rep[m][i] = v
     assert all(np.isfinite(rep[m]).all() for m in METRICS)
-    return rep, {"n_bins": n_bins, "logit_range": [lo, hi], "max_abs_error": max_err, "errors": errors}
+    return rep, {
+        "n_bins": n_bins,
+        "logit_range": [lo, hi],
+        "max_abs_error": max_err,
+        "errors": errors,
+    }
 
 
 # --------------------------------------------------------------------------
@@ -271,8 +318,13 @@ def spearman(x: NDArray, v: NDArray) -> float:
 
 
 def per_slide(
-    config: DictConfig, slides: pd.DataFrame, y_all: NDArray, slide_all: NDArray, probs_all: NDArray,
-    t: float, pi0_pooled: float,
+    config: DictConfig,
+    slides: pd.DataFrame,
+    y_all: NDArray,
+    slide_all: NDArray,
+    probs_all: NDArray,
+    t: float,
+    pi0_pooled: float,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Positive slides (share, recall, slide-vs-pooled-negatives metrics) and negative slides (FPR)."""
     n_slides = len(slides)
@@ -303,7 +355,9 @@ def per_slide(
                 )
             pos_rows.append(
                 {
-                    "_stratum": len(pos_rows),  # position among the positive slides (dropped)
+                    "_stratum": len(
+                        pos_rows
+                    ),  # position among the positive slides (dropped)
                     "category": row.category,
                     "nuclei": int(total[s]),
                     "carcinoma_nuclei": n1,
@@ -321,14 +375,30 @@ def per_slide(
             )
     pos = pd.DataFrame(pos_rows)
     bins = np.asarray(config.share_bins, float)
-    idx = np.clip(np.searchsorted(bins, pos["carcinoma_share"], side="right") - 1, 0, len(bins) - 2)
+    idx = np.clip(
+        np.searchsorted(bins, pos["carcinoma_share"], side="right") - 1,
+        0,
+        len(bins) - 2,
+    )
     pos["share_bin"] = np.asarray(config.share_bin_labels)[idx]
     neg = pd.DataFrame(neg_rows)
     # pooled FPR of the negative slides at t (nucleus level)
-    assert abs(float((neg_mean >= t).mean()) - np.average(neg["FPR_youden"], weights=neg["nuclei"])) < 1e-9
-    assert int(labelled.sum()) == int(pos["carcinoma_nuclei"].sum() + neg["nuclei"].sum())
-    pos = pos.sort_values("carcinoma_share", ascending=False, kind="stable", ignore_index=True)
-    pos.insert(0, "slide", np.arange(1, len(pos) + 1))  # anonymous index, by carcinoma share
+    assert (
+        abs(
+            float((neg_mean >= t).mean())
+            - np.average(neg["FPR_youden"], weights=neg["nuclei"])
+        )
+        < 1e-9
+    )
+    assert int(labelled.sum()) == int(
+        pos["carcinoma_nuclei"].sum() + neg["nuclei"].sum()
+    )
+    pos = pos.sort_values(
+        "carcinoma_share", ascending=False, kind="stable", ignore_index=True
+    )
+    pos.insert(
+        0, "slide", np.arange(1, len(pos) + 1)
+    )  # anonymous index, by carcinoma share
     neg = neg.sort_values("FPR_youden", ascending=False, ignore_index=True)
     neg.insert(0, "slide", np.arange(1, len(neg) + 1))
     return pos, neg
@@ -343,10 +413,16 @@ def bin_table(config: DictConfig, pos: pd.DataFrame, neg: pd.DataFrame) -> pd.Da
             {
                 "carcinoma_share": b,
                 "slides": len(d),
-                "median_recall": float(d["recall_youden"].median()) if len(d) else np.nan,
+                "median_recall": float(d["recall_youden"].median())
+                if len(d)
+                else np.nan,
                 "median_FPR": np.nan,  # no labelled benign nuclei on positive slides
-                "median_AUPRC_cal": float(r["AUPRC_cal_vs_negatives"].median()) if len(r) else np.nan,
-                "median_AUROC": float(r["AUROC_vs_negatives"].median()) if len(r) else np.nan,
+                "median_AUPRC_cal": float(r["AUPRC_cal_vs_negatives"].median())
+                if len(r)
+                else np.nan,
+                "median_AUROC": float(r["AUROC_vs_negatives"].median())
+                if len(r)
+                else np.nan,
                 "slides_with_metrics": len(r),
             }
         )
@@ -385,7 +461,9 @@ SETTINGS_SKIP = re.compile(
 )
 
 
-def settings(client: MlflowClient, runs: pd.DataFrame, radboud_run: str, tmp: Path) -> pd.DataFrame:
+def settings(
+    client: MlflowClient, runs: pd.DataFrame, radboud_run: str, tmp: Path
+) -> pd.DataFrame:
     ref = flat(resolved_config(client, radboud_run, tmp))
     rows = []
     for model in runs["model"].unique():
@@ -395,7 +473,14 @@ def settings(client: MlflowClient, runs: pd.DataFrame, radboud_run: str, tmp: Pa
             if SETTINGS_SKIP.search(k):
                 continue
             if ref.get(k) != cfg.get(k):
-                rows.append({"model": model, "setting": k, "radboud": ref.get(k), "icaird": cfg.get(k)})
+                rows.append(
+                    {
+                        "model": model,
+                        "setting": k,
+                        "radboud": ref.get(k),
+                        "icaird": cfg.get(k),
+                    }
+                )
     return pd.DataFrame(rows)
 
 
@@ -404,7 +489,9 @@ def settings(client: MlflowClient, runs: pd.DataFrame, radboud_run: str, tmp: Pa
 # --------------------------------------------------------------------------
 
 
-def load_predictions(config: DictConfig, slide_ids: list[str]) -> dict[str, list[pd.DataFrame]]:
+def load_predictions(
+    config: DictConfig, slide_ids: list[str]
+) -> dict[str, list[pd.DataFrame]]:
     out = {}
     for model, m in config.models.items():
         frames = []
@@ -413,7 +500,12 @@ def load_predictions(config: DictConfig, slide_ids: list[str]) -> dict[str, list
             if repl is not None:
                 frames.append(pd.read_parquet(repl.test_predictions))
             else:
-                df, info = load_run(eval_id, slide_ids, Path(config.cache_dir), config.predictions_artifact)
+                df, info = load_run(
+                    eval_id,
+                    slide_ids,
+                    Path(config.cache_dir),
+                    config.predictions_artifact,
+                )
                 assert info["test_slides_without_predictions"] == 0
                 assert info["files_outside_test_metadata"] == 0
                 frames.append(df)
@@ -425,7 +517,9 @@ def valid_predictions(config: DictConfig, vslides: pd.DataFrame) -> list[pd.Data
     """Each seed's validation predictions, parts merged; slide = row of `vslides`."""
     d = Path(config.inference_dir)
     index = {sid: i for i, sid in enumerate(vslides["slide_id"])}
-    shards = {k: pd.read_parquet(d / f"valid_{k}_slides.parquet") for k in config.valid_parts}
+    shards = {
+        k: pd.read_parquet(d / f"valid_{k}_slides.parquet") for k in config.valid_parts
+    }
     ids = [sid for sh in shards.values() for sid in sh["slide_id"]]
     assert sorted(ids) == sorted(index), "validation parts != validation slides"
     out = []
@@ -433,9 +527,18 @@ def valid_predictions(config: DictConfig, vslides: pd.DataFrame) -> list[pd.Data
         parts = []
         for k, sh in shards.items():
             f = pd.read_parquet(d / f"{run}_valid_{k}.parquet")
-            f["slide"] = sh["slide_id"].map(index).to_numpy()[f["slide"].to_numpy()].astype(np.int16)
+            f["slide"] = (
+                sh["slide_id"]
+                .map(index)
+                .to_numpy()[f["slide"].to_numpy()]
+                .astype(np.int16)
+            )
             parts.append(f[["slide", "key", "p"]])
-        out.append(pd.concat(parts, ignore_index=True).sort_values(["slide", "key"], ignore_index=True))
+        out.append(
+            pd.concat(parts, ignore_index=True).sort_values(
+                ["slide", "key"], ignore_index=True
+            )
+        )
     return out
 
 
@@ -447,7 +550,9 @@ def compute(config: DictConfig, client: MlflowClient) -> tuple[Path, dict, list[
     settings_df = settings(client, runs, config.radboud_training_run, tmp)
     shutil.rmtree(tmp, ignore_errors=True)
 
-    slides = pd.read_parquet(download_artifacts(config.metadata_uri)).sort_values("slide_id", ignore_index=True)
+    slides = pd.read_parquet(download_artifacts(config.metadata_uri)).sort_values(
+        "slide_id", ignore_index=True
+    )
     slide_ids = slides["slide_id"].tolist()
     n_slides = len(slides)
 
@@ -455,14 +560,24 @@ def compute(config: DictConfig, client: MlflowClient) -> tuple[Path, dict, list[
     ref = preds["shape"][0][["slide", "key"]]
     for frames in preds.values():
         for f in frames:
-            assert np.array_equal(f["slide"].to_numpy(), ref["slide"].to_numpy()), "different slides"
-            assert np.array_equal(f["key"].to_numpy(), ref["key"].to_numpy()), "different nuclei"
+            assert np.array_equal(f["slide"].to_numpy(), ref["slide"].to_numpy()), (
+                "different slides"
+            )
+            assert np.array_equal(f["key"].to_numpy(), ref["key"].to_numpy()), (
+                "different nuclei"
+            )
     nuclei_per_slide = np.bincount(ref["slide"].to_numpy(), minlength=n_slides)
-    assert (nuclei_per_slide == slides["nuclei_count"].to_numpy()).all(), "predictions != index nuclei"
+    assert (nuclei_per_slide == slides["nuclei_count"].to_numpy()).all(), (
+        "predictions != index nuclei"
+    )
 
-    y_all, label_info = sparse_labels(slides, ref, Path(config.test_supervision_dir), config.label_column)
+    y_all, label_info = sparse_labels(
+        slides, ref, Path(config.test_supervision_dir), config.label_column
+    )
     slide_all = ref["slide"].to_numpy()
-    probs_all = {m: np.stack([f["p"].to_numpy() for f in fr]) for m, fr in preds.items()}
+    probs_all = {
+        m: np.stack([f["p"].to_numpy() for f in fr]) for m, fr in preds.items()
+    }
     del preds
     keep = y_all >= 0
     y, slide = y_all[keep], slide_all[keep]
@@ -471,7 +586,9 @@ def compute(config: DictConfig, client: MlflowClient) -> tuple[Path, dict, list[
     pos_per_slide = np.bincount(slide, weights=(y == 1), minlength=n_slides)
     lab_per_slide = np.bincount(slide, minlength=n_slides)
     positive = slides["is_carcinoma"].to_numpy(bool)
-    assert np.array_equal(pos_per_slide > 0, positive), "a positive slide without label-1 nuclei"
+    assert np.array_equal(pos_per_slide > 0, positive), (
+        "a positive slide without label-1 nuclei"
+    )
     assert lab_per_slide.min() > 0, "a test slide without labelled nuclei"
     counts = {
         "test_slides": n_slides,
@@ -490,7 +607,9 @@ def compute(config: DictConfig, client: MlflowClient) -> tuple[Path, dict, list[
     }
     summary = pd.read_csv(Path(config.test_supervision_dir) / "_summary.csv")
     assert set(summary["slide_id"]) == set(slides.loc[positive, "slide_id"])
-    assert int(summary["inside"].sum()) == counts["positive_nuclei"], "label-1 nuclei != label builder summary"
+    assert int(summary["inside"].sum()) == counts["positive_nuclei"], (
+        "label-1 nuclei != label builder summary"
+    )
     counts["label1_matches_builder_summary"] = True
     print(json.dumps(counts, indent=1), flush=True)
 
@@ -501,7 +620,9 @@ def compute(config: DictConfig, client: MlflowClient) -> tuple[Path, dict, list[
     replaced = {}
     for m in config.models.values():
         for eval_id in m.get("replacements") or {}:
-            df, _ = load_run(eval_id, slide_ids, Path(config.cache_dir), config.predictions_artifact)
+            df, _ = load_run(
+                eval_id, slide_ids, Path(config.cache_dir), config.predictions_artifact
+            )
             assert np.array_equal(df["key"].to_numpy(), ref["key"].to_numpy())
             replaced[eval_id] = exact_all(y, df["p"].to_numpy()[keep], pi0)
     print("exact:", json.dumps(exact, indent=1), "replaced:", replaced, flush=True)
@@ -512,31 +633,54 @@ def compute(config: DictConfig, client: MlflowClient) -> tuple[Path, dict, list[
     weights = mult.astype(np.float64)
     np.savez_compressed(
         out / "bootstrap_resamples_icaird_test.npz",
-        multiplicities=mult, positive=positive, seed=int(b.seed),
+        multiplicities=mult,
+        positive=positive,
+        seed=int(b.seed),
         note=np.array("columns = test slides sorted by slide id (ids not stored)"),
     )
-    finite = np.concatenate([lg[np.isfinite(lg)] for p in probs.values() for lg in map(to_logits, p)])
+    finite = np.concatenate(
+        [lg[np.isfinite(lg)] for p in probs.values() for lg in map(to_logits, p)]
+    )
     lo, hi = float(finite.min()), float(finite.max())
     del finite
     rep, grids = {}, {}
     for m, pm in probs.items():
-        rep[m], grids[m] = bootstrap_model(pm, y, slide, n_slides, weights, exact[m], config, lo, hi)
+        rep[m], grids[m] = bootstrap_model(
+            pm, y, slide, n_slides, weights, exact[m], config, lo, hi
+        )
     np.savez_compressed(
-        out / "replicates.npz", **{f"{m}/{k}": v for m in rep for k, v in rep[m].items()}
+        out / "replicates.npz",
+        **{f"{m}/{k}": v for m in rep for k, v in rep[m].items()},
     )
 
     q = (1 - float(b.ci_level)) / 2 * 100
     results = []
     for m in probs:
-        row = {"model": config.models[m].label, **{k: counts[k] for k in (
-            "test_slides", "positive_slides", "negative_slides", "labeled_nuclei", "positive_nuclei",
-            "ignored_nuclei", "prevalence")}}
+        row = {
+            "model": config.models[m].label,
+            **{
+                k: counts[k]
+                for k in (
+                    "test_slides",
+                    "positive_slides",
+                    "negative_slides",
+                    "labeled_nuclei",
+                    "positive_nuclei",
+                    "ignored_nuclei",
+                    "prevalence",
+                )
+            },
+        }
         for met in METRICS:
             seeds = np.array([e[met] for e in exact[m]])
             ci = np.percentile(rep[m][met].mean(0), [q, 100 - q])
-            row |= {met: float(seeds.mean()), f"{met}_ci_lo": float(ci[0]), f"{met}_ci_hi": float(ci[1]),
-                    **{f"{met}_seed_{i + 1}": float(v) for i, v in enumerate(seeds)},
-                    f"{met}_seed_sd": float(seeds.std(ddof=1))}
+            row |= {
+                met: float(seeds.mean()),
+                f"{met}_ci_lo": float(ci[0]),
+                f"{met}_ci_hi": float(ci[1]),
+                **{f"{met}_seed_{i + 1}": float(v) for i, v in enumerate(seeds)},
+                f"{met}_seed_sd": float(seeds.std(ddof=1)),
+            }
         results.append(row)
     results = pd.DataFrame(results)
     results.to_csv(out / "nucleus_results_icaird.csv", index=False)
@@ -544,22 +688,39 @@ def compute(config: DictConfig, client: MlflowClient) -> tuple[Path, dict, list[
     ladder = []
     for met in METRICS:
         d = rep["shape"][met].mean(0) - rep["position"][met].mean(0)
-        point = float(np.mean([e[met] for e in exact["shape"]]) - np.mean([e[met] for e in exact["position"]]))
+        point = float(
+            np.mean([e[met] for e in exact["shape"]])
+            - np.mean([e[met] for e in exact["position"]])
+        )
         ci = np.percentile(d, [q, 100 - q])
-        ladder.append({"metric": met, "delta_shape_minus_position": point, "ci_lo": float(ci[0]),
-                       "ci_hi": float(ci[1]), "p_bootstrap": bootstrap_p(d) if met == "AUPRC" else np.nan,
-                       "share_resamples_delta_positive": float((d > 0).mean())})
+        ladder.append(
+            {
+                "metric": met,
+                "delta_shape_minus_position": point,
+                "ci_lo": float(ci[0]),
+                "ci_hi": float(ci[1]),
+                "p_bootstrap": bootstrap_p(d) if met == "AUPRC" else np.nan,
+                "share_resamples_delta_positive": float((d > 0).mean()),
+            }
+        )
     ladder = pd.DataFrame(ladder)
     ladder.to_csv(out / "ladder_icaird.csv", index=False)
 
     # 4. per slide ------------------------------------------------------------------
-    vslides = pd.read_parquet(download_artifacts(config.valid_metadata_uri)).sort_values("slide_id", ignore_index=True)
+    vslides = pd.read_parquet(
+        download_artifacts(config.valid_metadata_uri)
+    ).sort_values("slide_id", ignore_index=True)
     vframes = valid_predictions(config, vslides)
     vref = vframes[0][["slide", "key"]]
     for f in vframes[1:]:
         assert np.array_equal(f["key"].to_numpy(), vref["key"].to_numpy())
-    assert (np.bincount(vref["slide"].to_numpy(), minlength=len(vslides)) == vslides["nuclei_count"].to_numpy()).all()
-    vy, vinfo = sparse_labels(vslides, vref, Path(config.valid_supervision_dir), config.label_column)
+    assert (
+        np.bincount(vref["slide"].to_numpy(), minlength=len(vslides))
+        == vslides["nuclei_count"].to_numpy()
+    ).all()
+    vy, vinfo = sparse_labels(
+        vslides, vref, Path(config.valid_supervision_dir), config.label_column
+    )
     vmean = np.stack([f["p"].to_numpy() for f in vframes]).astype(np.float64).mean(0)
     vkeep = vy >= 0
     t, j = youden_threshold(vy[vkeep], vmean[vkeep])
@@ -578,7 +739,9 @@ def compute(config: DictConfig, client: MlflowClient) -> tuple[Path, dict, list[
     print(threshold, flush=True)
     del vframes, vmean, vy
 
-    pos, neg = per_slide(config, slides, y_all, slide_all, probs_all["shape"], t, counts["prevalence"])
+    pos, neg = per_slide(
+        config, slides, y_all, slide_all, probs_all["shape"], t, counts["prevalence"]
+    )
     # Spearman CIs from the positive stratum of the shared resamples, columns in `pos` order
     m_pos = mult[:, np.flatnonzero(positive)][:, pos.pop("_stratum").to_numpy()]
     bins = bin_table(config, pos, neg)
@@ -592,10 +755,26 @@ def compute(config: DictConfig, client: MlflowClient) -> tuple[Path, dict, list[
         reps = np.array([spearman(np.repeat(x, w), np.repeat(v, w)) for w in m_pos])
         reps = reps[np.isfinite(reps)]
         ci = np.percentile(reps, [q, 100 - q])
-        corr.append({"variable": col, "n_slides": len(x), "spearman_rho": spearman(x, v),
-                     "ci_lo": float(ci[0]), "ci_hi": float(ci[1]), "valid_resamples": len(reps)})
-    corr.append({"variable": "FPR_youden", "n_slides": 0, "spearman_rho": np.nan, "ci_lo": np.nan,
-                 "ci_hi": np.nan, "valid_resamples": 0})
+        corr.append(
+            {
+                "variable": col,
+                "n_slides": len(x),
+                "spearman_rho": spearman(x, v),
+                "ci_lo": float(ci[0]),
+                "ci_hi": float(ci[1]),
+                "valid_resamples": len(reps),
+            }
+        )
+    corr.append(
+        {
+            "variable": "FPR_youden",
+            "n_slides": 0,
+            "spearman_rho": np.nan,
+            "ci_lo": np.nan,
+            "ci_hi": np.nan,
+            "valid_resamples": 0,
+        }
+    )
     corr = pd.DataFrame(corr)
     corr.to_csv(out / "spearman_icaird.csv", index=False)
 
@@ -622,21 +801,31 @@ def compute(config: DictConfig, client: MlflowClient) -> tuple[Path, dict, list[
         "labels": "positive slides: annot_label = 1 of the re-annotation labels (>= 75 % of the polygon inside "
         "the pathologist's regions) scored as 1, every other nucleus ignored; negative slides: all 0",
         "replaced_evaluations": {
-            k: {"exact_epoch_567": v, "reason": "checkpoint replaced while training; re-predicted at the stored epoch",
-                "replacement_sha256": sha256(seed2)}
+            k: {
+                "exact_epoch_567": v,
+                "reason": "checkpoint replaced while training; re-predicted at the stored epoch",
+                "replacement_sha256": sha256(seed2),
+            }
             for k, v in replaced.items()
         },
         "threshold": threshold,
         "negative_slides": neg_summary,
-        "bootstrap": {"n_resamples": int(b.n_resamples), "seed": int(b.seed), "unit": "slide",
-                      "stratified": "positive (60) and negative (185) slides separately",
-                      "shared_by_models": True, "ci": f"{b.ci_level:.0%} percentile",
-                      "p": "2 min(P(d <= 0), P(d >= 0))"},
+        "bootstrap": {
+            "n_resamples": int(b.n_resamples),
+            "seed": int(b.seed),
+            "unit": "slide",
+            "stratified": "positive (60) and negative (185) slides separately",
+            "shared_by_models": True,
+            "ci": f"{b.ci_level:.0%} percentile",
+            "p": "2 min(P(d <= 0), P(d >= 0))",
+        },
         "histogram": {m: dict(g) for m, g in grids.items()},
         "pi0_reference": pi0,
     }
     (out / "checks.json").write_text(json.dumps(checks, indent=1, default=str))
-    (out / "report.md").write_text(report(results, ladder, pos, neg, bins, corr, runs, checks, settings_df, config))
+    (out / "report.md").write_text(
+        report(results, ladder, pos, neg, bins, corr, runs, checks, settings_df, config)
+    )
     (out / "tab_res_nucleus_icaird.tex").write_text(latex_row(results.iloc[0]) + "\n")
     return out, checks, slide_ids
 
@@ -662,18 +851,26 @@ def f3(v: float) -> str:
     return "—" if pd.isna(v) else f"{v:.3f}"
 
 
-def report(results, ladder, pos, neg, bins, corr, runs, checks, settings_df, config) -> str:
+def report(
+    results, ladder, pos, neg, bins, corr, runs, checks, settings_df, config
+) -> str:
     c, th, ns = checks["counts"], checks["threshold"], checks["negative_slides"]
-    names = {"AUPRC": "AUPRC", "AUPRC_cal": "Calibrated AUPRC (π₀ = 0.5)", "AUROC": "AUROC"}
+    names = {
+        "AUPRC": "AUPRC",
+        "AUPRC_cal": "Calibrated AUPRC (π₀ = 0.5)",
+        "AUROC": "AUROC",
+    }
     L = [
         "# iCAIRD cervix test results (NB-A-114)",
         "",
         "## Test set",
         "",
-        f"{c['test_slides']} slides ({c['positive_slides']} positive / {c['negative_slides']} negative); "
-        f"{c['labeled_nuclei']:,} labelled nuclei ({c['positive_nuclei']:,} carcinoma, {c['negative_nuclei']:,} "
-        f"benign); {c['ignored_nuclei']:,} unlabelled nuclei of positive slides ignored; prevalence "
-        f"{c['prevalence']:.3f}. Both models predicted exactly the same slides and nuclei (asserted).",
+        (
+            f"{c['test_slides']} slides ({c['positive_slides']} positive / {c['negative_slides']} negative); "
+            f"{c['labeled_nuclei']:,} labelled nuclei ({c['positive_nuclei']:,} carcinoma, {c['negative_nuclei']:,} "
+            f"benign); {c['ignored_nuclei']:,} unlabelled nuclei of positive slides ignored; prevalence "
+            f"{c['prevalence']:.3f}. Both models predicted exactly the same slides and nuclei (asserted)."
+        ),
         "",
         "## (1) tab:res-nucleus, Shape + RoVE",
         "",
@@ -684,7 +881,11 @@ def report(results, ladder, pos, neg, bins, corr, runs, checks, settings_df, con
         if not r.model.startswith("Shape"):
             continue
         for m in METRICS:
-            L.append(f"| {names[m]} | {ci3(r, m)} | " + " | ".join(f"{r[f'{m}_seed_{k}']:.3f}" for k in (1, 2, 3)) + " |")
+            L.append(
+                f"| {names[m]} | {ci3(r, m)} | "
+                + " | ".join(f"{r[f'{m}_seed_{k}']:.3f}" for k in (1, 2, 3))
+                + " |"
+            )
     L += ["", "```latex", latex_row(results.iloc[0]), "```", ""]
     for k, v in checks["replaced_evaluations"].items():
         L.append(
@@ -696,17 +897,21 @@ def report(results, ladder, pos, neg, bins, corr, runs, checks, settings_df, con
         "",
         "## (2) Per-slide picture (Shape + RoVE)",
         "",
-        f"Youden threshold on the validation nuclei (seed-mean probability; {th['validation_labeled_nuclei']:,} "
-        f"labelled nuclei of {th['validation_slides']} slides, carcinoma prevalence "
-        f"{th['validation_positive_nuclei'] / th['validation_labeled_nuclei']:.3f}): t = {th['youden_threshold']:.3f} "
-        f"(J = {th['youden_J']:.3f}; validation recall {th['validation_recall']:.3f}, FPR "
-        f"{th['validation_FPR']:.3f}). The validation labels are the coarse dataset annotations (whole regions), "
-        "the test labels the pathologist's small precise regions.",
+        (
+            f"Youden threshold on the validation nuclei (seed-mean probability; {th['validation_labeled_nuclei']:,} "
+            f"labelled nuclei of {th['validation_slides']} slides, carcinoma prevalence "
+            f"{th['validation_positive_nuclei'] / th['validation_labeled_nuclei']:.3f}): t = {th['youden_threshold']:.3f} "
+            f"(J = {th['youden_J']:.3f}; validation recall {th['validation_recall']:.3f}, FPR "
+            f"{th['validation_FPR']:.3f}). The validation labels are the coarse dataset annotations (whole regions), "
+            "the test labels the pathologist's small precise regions."
+        ),
         "",
-        "Positive slides have no labelled benign nuclei, so FPR is measured on the negative slides only; the "
-        "per-slide calibrated AUPRC (π₀ = pooled test prevalence) and AUROC rank the slide's carcinoma nuclei "
-        "against all negative-slide nuclei. Carcinoma share = label-1 nuclei / all nuclei of the slide (a lower "
-        "bound: the regions are not exhaustive).",
+        (
+            "Positive slides have no labelled benign nuclei, so FPR is measured on the negative slides only; the "
+            "per-slide calibrated AUPRC (π₀ = pooled test prevalence) and AUROC rank the slide's carcinoma nuclei "
+            "against all negative-slide nuclei. Carcinoma share = label-1 nuclei / all nuclei of the slide (a lower "
+            "bound: the regions are not exhaustive)."
+        ),
         "",
         "| Carcinoma share | Slides | Median recall | Median FPR | Median cal. AUPRC | Median AUROC |",
         "| --- | --- | --- | --- | --- | --- |",
@@ -720,17 +925,22 @@ def report(results, ladder, pos, neg, bins, corr, runs, checks, settings_df, con
         )
     L += [
         "",
-        f"Negative slides: pooled FPR {ns['pooled_FPR']:.3f}, median {ns['median_FPR']:.3f} "
-        f"[IQR {ns['q1_FPR']:.3f}, {ns['q3_FPR']:.3f}], max {ns['max_FPR']:.3f}; "
-        f"{ns['slides_FPR_above_0.05']} of {ns['slides']} slides above 0.05. Pooled recall on positive slides "
-        f"{ns['pooled_recall_positive_slides']:.3f}.",
+        (
+            f"Negative slides: pooled FPR {ns['pooled_FPR']:.3f}, median {ns['median_FPR']:.3f} "
+            f"[IQR {ns['q1_FPR']:.3f}, {ns['q3_FPR']:.3f}], max {ns['max_FPR']:.3f}; "
+            f"{ns['slides_FPR_above_0.05']} of {ns['slides']} slides above 0.05. Pooled recall on positive slides "
+            f"{ns['pooled_recall_positive_slides']:.3f}."
+        ),
         "",
         "| Spearman ρ with carcinoma share | ρ [95% CI] | Slides |",
         "| --- | --- | --- |",
     ]
     for r in corr.itertuples():
-        txt = "not measurable (no labelled benign nuclei on positive slides)" if r.n_slides == 0 else (
-            f"{r.spearman_rho:+.3f} [{r.ci_lo:+.3f}, {r.ci_hi:+.3f}]")
+        txt = (
+            "not measurable (no labelled benign nuclei on positive slides)"
+            if r.n_slides == 0
+            else (f"{r.spearman_rho:+.3f} [{r.ci_lo:+.3f}, {r.ci_hi:+.3f}]")
+        )
         L.append(f"| {r.variable} | {txt} | {r.n_slides} |")
     L += [
         "",
@@ -742,13 +952,25 @@ def report(results, ladder, pos, neg, bins, corr, runs, checks, settings_df, con
     for _, r in results.iterrows():
         L.append(
             f"| {r.model} | {ci3(r, 'AUPRC')} | {ci3(r, 'AUROC')} | {ci3(r, 'AUPRC_cal')} | "
-            + ", ".join(f"{r[f'AUPRC_seed_{k}']:.3f}" for k in (1, 2, 3)) + " | "
-            + ", ".join(f"{r[f'AUROC_seed_{k}']:.3f}" for k in (1, 2, 3)) + " |"
+            + ", ".join(f"{r[f'AUPRC_seed_{k}']:.3f}" for k in (1, 2, 3))
+            + " | "
+            + ", ".join(f"{r[f'AUROC_seed_{k}']:.3f}" for k in (1, 2, 3))
+            + " |"
         )
     L += ["", "| Δ = shape − position only | Δ [95% CI] | p |", "| --- | --- | --- |"]
     for r in ladder.itertuples():
-        p = "—" if pd.isna(r.p_bootstrap) else (f"<{2 / config.bootstrap.n_resamples:.3f}" if r.p_bootstrap == 0 else f"{r.p_bootstrap:.3f}")
-        L.append(f"| {names[r.metric]} | {r.delta_shape_minus_position:+.3f} [{r.ci_lo:+.3f}, {r.ci_hi:+.3f}] | {p} |")
+        p = (
+            "—"
+            if pd.isna(r.p_bootstrap)
+            else (
+                f"<{2 / config.bootstrap.n_resamples:.3f}"
+                if r.p_bootstrap == 0
+                else f"{r.p_bootstrap:.3f}"
+            )
+        )
+        L.append(
+            f"| {names[r.metric]} | {r.delta_shape_minus_position:+.3f} [{r.ci_lo:+.3f}, {r.ci_hi:+.3f}] | {p} |"
+        )
     L += [
         "",
         "## (4) Settings",
@@ -757,16 +979,28 @@ def report(results, ladder, pos, neg, bins, corr, runs, checks, settings_df, con
         "| --- | --- | --- | --- | --- | --- | --- |",
     ]
     for r in runs.itertuples():
-        L.append(f"| {r.model} | {r.seed} | `{r.training_run[:8]}` | {r.used_epoch} | {r.training_last_epoch} | "
-                 f"{r.max_epochs} | {r.training_status} |")
-    L += ["", "Differences from the PANDA Radboud training config (seed c8f26853):", "",
-          "| Model | Setting | Radboud | iCAIRD |", "| --- | --- | --- | --- |"]
+        L.append(
+            f"| {r.model} | {r.seed} | `{r.training_run[:8]}` | {r.used_epoch} | {r.training_last_epoch} | "
+            f"{r.max_epochs} | {r.training_status} |"
+        )
+    L += [
+        "",
+        "Differences from the PANDA Radboud training config (seed c8f26853):",
+        "",
+        "| Model | Setting | Radboud | iCAIRD |",
+        "| --- | --- | --- | --- |",
+    ]
     for r in settings_df.itertuples():
         L.append(f"| {r.model} | `{r.setting}` | {r.radboud} | {r.icaird} |")
     b = checks["bootstrap"]
-    L += ["", f"Bootstrap: B = {b['n_resamples']}, seed {b['seed']}, slides stratified (positive / negative), "
-          "shared by both models, seed mean inside each resample, percentile CIs; no patient ids (one slide per case).",
-          ""]
+    L += [
+        "",
+        (
+            f"Bootstrap: B = {b['n_resamples']}, seed {b['seed']}, slides stratified (positive / negative), "
+            "shared by both models, seed mean inside each resample, percentile CIs; no patient ids (one slide per case)."
+        ),
+        "",
+    ]
     return "\n".join(L)
 
 
@@ -785,13 +1019,25 @@ def preflight(out: Path, slide_ids: list[str]) -> None:
         else:
             continue
         assert not CREDENTIAL_URL.search(text), f"credential in {path.name}"
-        assert not SLIDE_ID.search(text) and not any(i in text for i in ids), f"slide id in {path.name}"
+        assert not SLIDE_ID.search(text) and not any(i in text for i in ids), (
+            f"slide id in {path.name}"
+        )
 
 
 ARTIFACTS = (
-    "nucleus_results_icaird.csv", "ladder_icaird.csv", "per_slide_icaird.csv", "share_bins_icaird.csv",
-    "negative_slides_icaird.csv", "spearman_icaird.csv", "settings_icaird.csv", "runs.csv", "checks.json",
-    "report.md", "tab_res_nucleus_icaird.tex", "replicates.npz", "bootstrap_resamples_icaird_test.npz",
+    "nucleus_results_icaird.csv",
+    "ladder_icaird.csv",
+    "per_slide_icaird.csv",
+    "share_bins_icaird.csv",
+    "negative_slides_icaird.csv",
+    "spearman_icaird.csv",
+    "settings_icaird.csv",
+    "runs.csv",
+    "checks.json",
+    "report.md",
+    "tab_res_nucleus_icaird.tex",
+    "replicates.npz",
+    "bootstrap_resamples_icaird_test.npz",
 )
 
 
@@ -819,15 +1065,23 @@ def main(config: DictConfig) -> None:
         "youden_threshold": checks["threshold"]["youden_threshold"],
         "seed2_replacement": "7f555b52 (epoch 567) -> epoch 687, re-predicted",
         **{f"{r.model}_eval_run_{r.seed}": r.eval_run for r in runs.itertuples()},
-        **{f"{r.model}_training_run_{r.seed}": r.training_run for r in runs.itertuples()},
+        **{
+            f"{r.model}_training_run_{r.seed}": r.training_run
+            for r in runs.itertuples()
+        },
         **{f"{r.model}_epoch_{r.seed}": r.used_epoch for r in runs.itertuples()},
     }
-    tags = {"mlflow.runName": config.metadata.run_name, "mlflow.note.content": config.metadata.description,
-            "notebook": "NB-A-114", **git_info(*CODE)}
+    tags = {
+        "mlflow.runName": config.metadata.run_name,
+        "mlflow.note.content": config.metadata.description,
+        "notebook": "NB-A-114",
+        **git_info(*CODE),
+    }
     for text in [*map(str, tags.values()), *map(str, params.values())]:
         assert not CREDENTIAL_URL.search(text), "credential URL in a tag or param"
-    run_id = client.create_run(str(config.metadata.experiment_id), run_name=config.metadata.run_name,
-                               tags=tags).info.run_id
+    run_id = client.create_run(
+        str(config.metadata.experiment_id), run_name=config.metadata.run_name, tags=tags
+    ).info.run_id
     user = client.get_run(config.models.shape.eval_runs[0]).data.tags.get("mlflow.user")
     if user:
         client.set_tag(run_id, "mlflow.user", user)
@@ -837,9 +1091,15 @@ def main(config: DictConfig) -> None:
         key = "shape" if r.model.startswith("Shape") else "position"
         for m in METRICS:
             for suffix in ("", "_ci_lo", "_ci_hi"):
-                client.log_metric(run_id, f"test/{key}/{m}{suffix}", float(getattr(r, m + suffix)))
+                client.log_metric(
+                    run_id, f"test/{key}/{m}{suffix}", float(getattr(r, m + suffix))
+                )
     for r in ladder.itertuples():
-        client.log_metric(run_id, f"test/delta_shape_minus_position/{r.metric}", r.delta_shape_minus_position)
+        client.log_metric(
+            run_id,
+            f"test/delta_shape_minus_position/{r.metric}",
+            r.delta_shape_minus_position,
+        )
     client.log_metric(run_id, "test/prevalence", float(res["prevalence"].iloc[0]))
     for name in ARTIFACTS:
         client.log_artifact(run_id, str(out / name))
@@ -847,10 +1107,16 @@ def main(config: DictConfig) -> None:
     for source in CODE:
         client.log_artifact(run_id, str(REPO / source), "code")
     r = client.get_run(run_id)
-    leaked = [k for k, v in {**r.data.tags, **r.data.params}.items() if CREDENTIAL_URL.search(v)]
+    leaked = [
+        k
+        for k, v in {**r.data.tags, **r.data.params}.items()
+        if CREDENTIAL_URL.search(v)
+    ]
     assert not leaked, f"credential URL in run tags/params {leaked}"
     client.set_terminated(run_id)
-    print(f"MLflow run {run_id} (experiment {config.metadata.experiment_id}); outputs in {out}")
+    print(
+        f"MLflow run {run_id} (experiment {config.metadata.experiment_id}); outputs in {out}"
+    )
 
 
 if __name__ == "__main__":

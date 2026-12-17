@@ -1,4 +1,3 @@
-
 """Context transplants around small carcinoma foci (PANDA Radboud test, post hoc).
 
 The neighbourhood of a focus is replaced by tissue of another slide while the focus is kept; a crop
@@ -273,7 +272,9 @@ def build_arrays(config: DictConfig, data: dict, feat_dir: Path) -> None:
     if (out / "done.json").exists():
         return
     n = len(data["key"])
-    starts = np.r_[0, np.cumsum(np.bincount(data["slide"], minlength=len(data["slides"])))]
+    starts = np.r_[
+        0, np.cumsum(np.bincount(data["slide"], minlength=len(data["slides"])))
+    ]
     first = np.load(feat_dir / "slide_0.npz")
     dim = first["feat"].shape[1]
     feat = np.lib.format.open_memmap(out / "feat.npy", "w+", np.float32, (n, dim))
@@ -365,7 +366,9 @@ def carcinoma_shares(config: DictConfig, data: dict) -> None:
     car = np.flatnonzero(y == 1)
     a, b = share[car, radii_um.index(200.0)], rf_share[:, col]
     same = np.isclose(a, b, atol=1e-6) | (np.isnan(a) & np.isnan(b))
-    assert same.all(), f"200 um shares differ from the receptive-field run: {(~same).sum()}"
+    assert same.all(), (
+        f"200 um shares differ from the receptive-field run: {(~same).sum()}"
+    )
 
 
 def stage_prepare(config: DictConfig) -> None:
@@ -397,7 +400,11 @@ def stage_prepare(config: DictConfig) -> None:
                 **dataset_params(config),
             }
             secs = run_worker(
-                config, str(config.ct.commit), job, "features", int(config.ct.shards_cpu)
+                config,
+                str(config.ct.commit),
+                job,
+                "features",
+                int(config.ct.shards_cpu),
             )
             print(f"features: {secs:.0f} s")
         build_arrays(config, data, feat_dir)
@@ -496,7 +503,9 @@ class Shares:
         for r in radii:
             hit = np.asarray(self.tree(s).query_ball_point(self.xy[core], r), int) + lo
             hit = hit[hit != core]
-            out.append(float((self.y[hit] == label).mean()) if len(hit) else float("nan"))
+            out.append(
+                float((self.y[hit] == label).mean()) if len(hit) else float("nan")
+            )
         return out
 
 
@@ -519,13 +528,20 @@ def pick_donor(
     draws = 0
     while draws < max_draws:
         cand = pool[rng.integers(len(pool), size=64)]
-        cand = cand[pool_slide[cand] != exclude_slide]  # pool_slide: slide of every nucleus
+        cand = cand[
+            pool_slide[cand] != exclude_slide
+        ]  # pool_slide: slide of every nucleus
         for c in cand:
             draws += 1
             sh = shares.shares(int(c), radii, label)
             worst = min(sh) if not np.isnan(sh).any() else -1.0
             if worst >= threshold:
-                return {"donor_gid": int(c), "shares": sh, "draws": draws, "fallback": False}
+                return {
+                    "donor_gid": int(c),
+                    "shares": sh,
+                    "draws": draws,
+                    "fallback": False,
+                }
             if worst > best_min:
                 best, best_min = (int(c), sh), worst
             if draws >= max_draws:
@@ -545,7 +561,9 @@ def stage_units(config: DictConfig) -> None:
         chosen = np.sort(rng.choice(len(foci), pilot, replace=False))
         selection = f"pilot: {pilot} random foci"
     elif ct.use_sample is None:
-        raise ValueError("ct.use_sample is unset: run the pilot and set it from pilot.json")
+        raise ValueError(
+            "ct.use_sample is unset: run the pilot and set it from pilot.json"
+        )
     elif bool(ct.use_sample):
         chosen = stratified_sample(foci, int(ct.sample_size), int(ct.seeds.sample))
         selection = f"stratified sample of {int(ct.sample_size)} foci (seed {int(ct.seeds.sample)})"
@@ -613,10 +631,18 @@ def stage_units(config: DictConfig) -> None:
                 else int(members[np.argmin(np.linalg.norm(xy[members] - c, axis=1))])
             )
             targets.append(
-                {"unit": u.unit, "target": tgt, "row": int(row), "seed": seed,
-                 "m": len(members), "r_target_um": r_t}
+                {
+                    "unit": u.unit,
+                    "target": tgt,
+                    "row": int(row),
+                    "seed": seed,
+                    "m": len(members),
+                    "r_target_um": r_t,
+                }
             )
-            tmembers.append(pd.DataFrame({"unit": u.unit, "target": tgt, "gid": members}))
+            tmembers.append(
+                pd.DataFrame({"unit": u.unit, "target": tgt, "gid": members})
+            )
     targets = pd.DataFrame(targets)
     tmembers = pd.concat(tmembers, ignore_index=True)
 
@@ -662,7 +688,10 @@ def stage_units(config: DictConfig) -> None:
                     "donor_row": int(slide[d["donor_gid"]]),
                     "draws": d["draws"],
                     "fallback": d["fallback"],
-                    **{f"share_R{R:g}": v for R, v in zip(radii, d["shares"], strict=True)},
+                    **{
+                        f"share_R{R:g}": v
+                        for R, v in zip(radii, d["shares"], strict=True)
+                    },
                 }
             )
     donors = pd.DataFrame(donors)
@@ -688,7 +717,9 @@ def stage_units(config: DictConfig) -> None:
         "piece_grown_benign_median": float(pm["grown_benign"].median()),
         "piece_grow_size_counts": pm["grow_size"].value_counts().to_dict(),
         "donor_pools": {k: len(v) for k, v in pools.items()},
-        "donor_pool_slides": {k: int(np.unique(slide[v]).size) for k, v in pools.items()},
+        "donor_pool_slides": {
+            k: int(np.unique(slide[v]).size) for k, v in pools.items()
+        },
         "donor_fallbacks": donors.groupby("condition")["fallback"].sum().to_dict(),
         "donor_below_share_by_R": {
             cond: {

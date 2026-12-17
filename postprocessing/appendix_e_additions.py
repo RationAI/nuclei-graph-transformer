@@ -1,11 +1,11 @@
-# ruff: noqa: RUF001, RUF002  (mathematical symbols in text are intended)
+# ruff: noqa: RUF001  (mathematical symbols in text are intended)
 """Homophily by focus size and compartment, and seed spread of the small-foci results (post hoc).
 
-    1. The comparison of `postprocessing.homophily_groups` for the carcinoma nuclei of small foci and
-       all others, and for benign nuclei by compartment; the pooled values must equal that run's.
-    2. The test results of `postprocessing.small_foci_radboud` in seed units, Δ / (√2 · SD).
+1. The comparison of `postprocessing.homophily_groups` for the carcinoma nuclei of small foci and
+   all others, and for benign nuclei by compartment; the pooled values must equal that run's.
+2. The test results of `postprocessing.small_foci_radboud` in seed units, Δ / (√2 · SD).
 
-    python -m postprocessing.appendix_e_additions
+python -m postprocessing.appendix_e_additions
 """
 
 import json

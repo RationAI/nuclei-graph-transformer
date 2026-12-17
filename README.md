@@ -4,7 +4,7 @@ Code of the master's thesis *Nuclei-based Point Cloud Transformers for Carcinoma
 
 A whole-slide image is represented by its segmented cell nuclei instead of pixels. Each nucleus is a point with a position and a descriptor, and a transformer classifies the nuclei (and, optionally, whole slides or tiles) as carcinoma or benign. The learned representation is then explained by concepts found with sparse autoencoders.
 
-**Contents:** [Overview](#overview) · [Datasets](#datasets) · [Setup](#setup) · [How to run](#how-to-run) · [Exploration](#exploration) · [Preprocessing](#preprocessing) · [Model and training](#model-and-training) · [Postprocessing](#postprocessing) · [Concept-based explanations](#concept-based-explanations) · [Visualization](#visualization) · [Configuration](#configuration) · [Scripts](#scripts) · [Tests](#tests)
+**Contents:** [Overview](#overview) · [Datasets](#datasets) · [Setup](#setup) · [How to run](#how-to-run) · [Exploration](#exploration) · [Preprocessing](#preprocessing) · [Model and training](#model-and-training) · [Postprocessing](#postprocessing) · [Concept-based explanations](#concept-based-explanations) · [Visualization](#visualization) · [Reports](#reports) · [Configuration](#configuration) · [Scripts](#scripts) · [Tests](#tests)
 
 ## Overview
 
@@ -14,7 +14,7 @@ exploration ──> preprocessing ──> nuclei_graph ──> postprocessing
                  masks, splits      inference        error analyses
                                         │
                                         ├────────> xai            concepts of the trained model
-                                        └────────> visualization  masks for the slide viewer
+                                        └────────> visualization  masks for the slide viewer ──> reports
 ```
 
 | Folder | Contents |
@@ -25,6 +25,7 @@ exploration ──> preprocessing ──> nuclei_graph ──> postprocessing
 | [`postprocessing/`](postprocessing) | Evaluation of stored predictions: metrics, statistical tests, error analyses |
 | [`xai/`](xai) | Concept-based explanations with sparse autoencoders |
 | [`visualization/`](visualization) | Rasterization of nuclei and predictions into slide-level masks |
+| [`reports/`](reports) | HTML pages of slides with their masks, for review in a viewer |
 | [`configs/`](configs) | Hydra configuration of everything above |
 | [`scripts/`](scripts) | Kubernetes jobs |
 | [`tests/`](tests) | Unit tests |
@@ -36,6 +37,7 @@ exploration ──> preprocessing ──> nuclei_graph ──> postprocessing
 | PANDA, Radboud subset (public) | prostate | `panda` | main dataset; comparison of model variants and concept analysis |
 | MMCI (in-house) | prostate | `prostate_cancer_mmci_tl` | comparison with pixel-based models trained on the same data |
 | iCAIRD (public) | cervix | `icaird_cervix` | the approach on a second organ |
+| BEETLE, HunCRC (public) | breast, colorectum | `beetle`, `huncrc` | prepared only (slide tables, masks); no models are trained on them |
 
 Models are trained and evaluated on each dataset separately. The files in [`configs/data/sources/`](configs/data/sources) list the inputs and intermediate outputs of each dataset, with a comment naming the script that produced them.
 
@@ -76,7 +78,7 @@ Values that have to be supplied, such as the checkpoint, are marked `???` in the
 
 ## Exploration
 
-One script per dataset lists the slides, checks that they are readable and collects their metadata (labels, annotations, resolution) in a table used by the later steps. `nuclei_counts.py` counts the nuclei per dataset and split.
+One script per dataset lists the slides, checks that they are readable and collects their metadata (labels, annotations, resolution) in a table used by the later steps. `nuclei_counts.py` counts the nuclei per dataset and split, and `nuclei_crop_radius.py` measures how far a training crop reaches around a nucleus.
 
 Output formats: [`exploration/README.md`](exploration/README.md).
 
@@ -84,9 +86,9 @@ Output formats: [`exploration/README.md`](exploration/README.md).
 
 | Purpose | Modules |
 |---|---|
-| Slide conversion and quality control | `isyntax2tif.py`, `qc_analysis.py`, `blur_exclusion_icaird_cervix.py`, `tissue_masks/` |
-| Nuclei | `nuclei_segmentation.py` (segmentation), `icaird_cervix_cellpose/` (clean-up of the iCAIRD segmentation), `nuclei_standardization.py` (conversion of existing segmentations), `nuclei_patches.py` (image patches of nuclei) |
-| Masks | `annotation_masks/` (pathologists' annotations), `merge_cam_masks.py` (class activation maps) |
+| Slide conversion and quality control | `isyntax2tif.py`, `qc_analysis.py`, `qc_outlier_analysis.py`, `blur_exclusion_icaird_cervix.py`, `tissue_masks/` |
+| Nuclei | `nuclei_segmentation.py` (segmentation), `icaird_cervix_cellpose/` (clean-up of the iCAIRD segmentation and its `checks/`), `nuclei_standardization.py` (conversion of existing segmentations), `nuclei_patches.py` (image patches of nuclei) |
+| Masks | `annotation_masks/` (pathologists' annotations), `merge_cam_masks.py` (class activation maps), `roi_sampling/` (regions for re-annotation) |
 | Nucleus labels | `unipolar_heatmap_labels.py` (from any mask), `cam_labels.py`, `ignore_labels_mmci.py`, `reannotation_labels_icaird_cervix.py` |
 | Splits and slide tables | `data_split.py`, `metadata_mapping/` (links each slide to its nuclei; the input of training) |
 
@@ -124,10 +126,12 @@ Evaluates predictions stored by the prediction runs. Most modules do not run the
 | General metrics | `crop/` (nuclei and slides), `tile/` (pooling of nuclei into tiles, thresholds, metrics, heatmaps) |
 | Main results | `nucleus_results.py` (Radboud), `nucleus_results_mmci.py`, `icaird_test_results.py`, `case_balanced.py` |
 | Comparison with pixel-based models | `tile/bootstrap_pixel_vs_nuclei.py`, `tile/per_patient_breakdown.py`, `tile/case_balanced_tile.py` |
-| Shape, texture, position and context | `bootstrap_sources.py`, `results_sources.py`, `results_sources_epithelium.py`, `results_context.py`, `disagreement_groups.py` |
+| Shape, texture, position and context | `bootstrap_sources.py`, `results_sources.py`, `results_sources_epithelium.py`, `results_context.py`, `disagreement_*.py`, `source_probes.py`, `positions_checks.py` |
 | Error analyses | `slide_error_analysis_*.py`, `patient_*_mmci.py`, `icaird_zone_inspection.py` |
-| Small carcinoma foci | `focus_*_radboud.py`, `foci_radboud.py`, `receptive_field_*.py` |
-| Concepts and predictions | `gleason_concepts.py`, `context_probes_extract.py`, `logit_gap_*.py` |
+| Small carcinoma foci | `focus_*_radboud.py`, `foci_radboud.py`, `receptive_field_*.py`, `homophily_*.py`, `context_transplant*.py` |
+| Training on small foci | `small_foci_*.py` |
+| Slide-level supervision | `attention_localization_mmci.py`, `sl_pretrain_vs_region.py` |
+| Concepts and predictions | `gleason_concepts.py`, `context_probes*.py`, `context_concepts.py`, `sources_concepts.py`, `logit_gap_*.py`, `share_discrepancy.py` |
 
 The config of each analysis in [`configs/postprocessing/`](configs/postprocessing) lists the runs it evaluates, and the docstring of each module describes its method and outputs.
 
@@ -140,7 +144,7 @@ Explains a trained nucleus-level model by decomposing its last representation in
 | Activations | `prepare_nuclei.py`, `check_activations.py` |
 | Autoencoders and their faithfulness | `train_sae.py`, `evaluate_sae.py`, `refit_magnitudes.py`, `faithfulness_flips.py` |
 | Interpretation and pathologist review | `concept_material.py`, `session_material.py`, `concept_masks.py`, `concept_display_layers.py` |
-| Meaning of the concepts | `morphometry_*.py`, `concept_morphometry.py`, `concept_perturbation.py`, `epithelium_separation.py` |
+| Meaning of the concepts | `morphometry_*.py`, `concept_morphometry.py`, `concept_groups.py`, `concept_shape_matched.py`, `concept_perturbation.py`, `epithelium_separation.py` |
 | Role of the concepts in the prediction | `concept_subsets.py`, `concept_bottleneck.py`, `bottleneck_removal.py` |
 | Other model seeds and larger autoencoders | `cross_model_*.py`, `*_topk_*.py` |
 
@@ -154,6 +158,14 @@ Creates pyramidal TIFF masks that can be opened over the slide in a viewer.
 - `prediction_mask.py` – predictions of one model
 - `prediction_diff_mask.py`, `prediction_diff_stats.py` – disagreement between two models
 
+## Reports
+
+Pages built with [report_fast](https://github.com/RationAI/reporting); each card opens a slide with its masks in xOpat. They are written to the project folder and uploaded to MLflow with `publish=true`.
+
+- `icaird_predictions/` – predictions of two models on the iCAIRD test slides
+- `icaird_zone_heatmaps/` – predictions against the pathologist's regions on example slides
+- `nucleus_review/` – blinded review of single nuclei
+
 ## Configuration
 
 The files directly in [`configs/`](configs) are the entry points, one per part of the pipeline (`ml.yaml` for `nuclei_graph`). They share `base.yaml`, which sets paths, MLflow servers and run metadata.
@@ -164,7 +176,7 @@ The files directly in [`configs/`](configs) are the entry points, one per part o
 | `model/` | Network and training logic |
 | `callbacks/` | Optional outputs of a run |
 | `experiment/` | Complete settings of individual runs, by pipeline part, level and dataset |
-| `exploration/`, `preprocessing/`, `postprocessing/`, `visualization/`, `xai/` | Settings of the individual modules |
+| `exploration/`, `preprocessing/`, `postprocessing/`, `visualization/`, `xai/`, `reports/` | Settings of the individual modules |
 | `logger/`, `hydra/` | Logging |
 
 ## Scripts

@@ -66,10 +66,17 @@ SOURCES = (
 )
 
 
-THREAD_VARS = ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS", "NUMEXPR_NUM_THREADS")
+THREAD_VARS = (
+    "OPENBLAS_NUM_THREADS",
+    "OMP_NUM_THREADS",
+    "MKL_NUM_THREADS",
+    "NUMEXPR_NUM_THREADS",
+)
 
 
-def run_jobs(func: Callable, jobs: list[dict], workers: int, desc: str, rounds: int = 5) -> list:
+def run_jobs(
+    func: Callable, jobs: list[dict], workers: int, desc: str, rounds: int = 5
+) -> list:
     """func(job) for every job in spawned worker processes; results in job order.
 
     Workers use one BLAS / OpenMP thread each (the environment is set while the executor runs;
@@ -87,20 +94,27 @@ def run_jobs(func: Callable, jobs: list[dict], workers: int, desc: str, rounds: 
                 if not todo:
                     break
                 try:
-                    with ProcessPoolExecutor(workers, mp_context=mp.get_context("spawn")) as ex:
+                    with ProcessPoolExecutor(
+                        workers, mp_context=mp.get_context("spawn")
+                    ) as ex:
                         futures = {ex.submit(func, jobs[i]): i for i in todo}
                         for f in as_completed(futures):
                             results[futures[f]] = f.result()
                             bar.update()
                 except BrokenProcessPool:
-                    print(f"{desc}: worker died (round {attempt + 1}); resubmitting", flush=True)
+                    print(
+                        f"{desc}: worker died (round {attempt + 1}); resubmitting",
+                        flush=True,
+                    )
     finally:
         for k, v in saved.items():
             if v is None:
                 os.environ.pop(k, None)
             else:
                 os.environ[k] = v
-    assert len(results) == len(jobs), f"{desc}: {len(jobs) - len(results)} jobs unfinished"
+    assert len(results) == len(jobs), (
+        f"{desc}: {len(jobs) - len(results)} jobs unfinished"
+    )
     return [results[i] for i in range(len(jobs))]
 
 
@@ -118,7 +132,9 @@ def fetch_references(config: DictConfig) -> None:
             download_artifacts(run_id=run, artifact_path=artifact, dst_path=str(out))
 
 
-def operating_thresholds(config: DictConfig, names: list[str]) -> dict[str, dict[str, float]]:
+def operating_thresholds(
+    config: DictConfig, names: list[str]
+) -> dict[str, dict[str, float]]:
     """{operating point: {configuration: threshold}}: own Youden (f666d5c2) and fixed."""
     th = pd.read_csv(config.youden_thresholds).set_index("configuration")["threshold"]
     youden = {n: float(th[n]) for n in names}
@@ -225,7 +241,11 @@ def build_label_caches(config: DictConfig) -> dict:
     no_mask = sum(
         not bool(np.load(Path(j["classes"]).with_suffix(".mask.npy"))) for j in jobs
     )
-    return {"slides": len(jobs), "built_now": built, "slides_without_label_mask": no_mask}
+    return {
+        "slides": len(jobs),
+        "built_now": built,
+        "slides_without_label_mask": no_mask,
+    }
 
 
 def load_inputs(config: DictConfig) -> dict:
@@ -265,7 +285,9 @@ def load_inputs(config: DictConfig) -> dict:
         ref = pd.read_csv(cdir / "groups.csv").set_index("group")
         for g, name in enumerate(group_names):
             assert int((group == g).sum()) == ref.loc[name, "n_nuclei"], name
-            assert int(((group == g) & (y == 1)).sum()) == ref.loc[name, "n_carcinoma"], name
+            assert (
+                int(((group == g) & (y == 1)).sum()) == ref.loc[name, "n_carcinoma"]
+            ), name
         have_concepts = True
     else:
         print("dominant concepts not mounted: concept composition skipped", flush=True)
@@ -291,7 +313,9 @@ def load_inputs(config: DictConfig) -> dict:
 
     poly_names = set(pq.ParquetFile(m.polygons).schema_arrow.names)
     poly_cols = [c for c in m.features if c in poly_names]
-    ctx_cols = [c for c in m.features if c not in poly_names and c not in m.od_spread_features]
+    ctx_cols = [
+        c for c in m.features if c not in poly_names and c not in m.od_spread_features
+    ]
     poly = pd.read_parquet(m.polygons, columns=[*poly_cols, "od_random_sample"])
     ctx = pd.read_parquet(m.context, columns=ctx_cols)
     random_od = poly["od_random_sample"].to_numpy(bool)
@@ -354,7 +378,9 @@ def slide_od_stats(job: dict) -> NDArray[np.float64]:
     nuclei = nuclei.sort_values("id").reset_index(drop=True)
     ids = nuclei["id"].to_numpy()
     assert len(ids) == job["n_nuclei"] and ids_checksum(ids) == job["ids_crc32"]
-    polygons = np.array(nuclei["polygon"].tolist(), dtype=np.float32).reshape(len(ids), -1, 2)
+    polygons = np.array(nuclei["polygon"].tolist(), dtype=np.float32).reshape(
+        len(ids), -1, 2
+    )
     polygons = polygons[np.asarray(job["rows"])]
     out = np.full((len(polygons), 4), np.nan)
     with OpenSlide(job["slide_path"]) as wsi:
@@ -362,7 +388,9 @@ def slide_od_stats(job: dict) -> NDArray[np.float64]:
             lx, ly = np.floor(polygon.min(axis=0)).astype(int) - 1
             rx, ry = np.ceil(polygon.max(axis=0)).astype(int) + 2
             rgb = np.asarray(
-                wsi.read_region((int(lx), int(ly)), 0, (int(rx - lx), int(ry - ly))).convert("RGB")
+                wsi.read_region(
+                    (int(lx), int(ly)), 0, (int(rx - lx), int(ry - ly))
+                ).convert("RGB")
             )
             local = polygon.astype(np.float64) - [lx, ly]
             inside = polygon2mask(rgb.shape[:2], local[:, ::-1])
@@ -372,7 +400,9 @@ def slide_od_stats(job: dict) -> NDArray[np.float64]:
     return out
 
 
-def od_spread(config: DictConfig, random_od: NDArray) -> tuple[dict[str, NDArray], dict]:
+def od_spread(
+    config: DictConfig, random_od: NDArray
+) -> tuple[dict[str, NDArray], dict]:
     """SD and p95 − p50 of H-OD within the polygon, normalised per slide, XAI index order."""
     cache = Path(config.od_spread.cache)
     xai = pd.read_parquet(config.epithelium.slides)
@@ -414,8 +444,10 @@ def od_spread(config: DictConfig, random_od: NDArray) -> tuple[dict[str, NDArray
     assert rel.max() < 1e-5, f"reference differs from h_od_mean_norm ({rel.max():.2e})"
 
     out = {}
-    for name, v in (("h_od_sd_norm", stats[:, 1] / ref),
-                    ("h_od_p95_p50_norm", (stats[:, 3] - stats[:, 2]) / ref)):
+    for name, v in (
+        ("h_od_sd_norm", stats[:, 1] / ref),
+        ("h_od_p95_p50_norm", (stats[:, 3] - stats[:, 2]) / ref),
+    ):
         full = np.full(n, np.nan)
         full[random_od] = v
         out[name] = full
@@ -441,11 +473,21 @@ def model_free_groups(config: DictConfig, data: dict) -> dict[str, dict]:
     per_n = np.bincount(slide, minlength=n_slides)
     per_c = np.bincount(slide, weights=carc, minlength=n_slides)
     edges = np.asarray(config.groups.share_edges, float)
-    share_bin = np.clip(np.searchsorted(edges, per_c / per_n, side="right") - 1, 0, len(edges) - 2)
-    groups = {f"G{p}": {"true_class": "carcinoma", "mask": pattern == p} for p in (3, 4, 5)}
+    share_bin = np.clip(
+        np.searchsorted(edges, per_c / per_n, side="right") - 1, 0, len(edges) - 2
+    )
+    groups = {
+        f"G{p}": {"true_class": "carcinoma", "mask": pattern == p} for p in (3, 4, 5)
+    }
     for b, label in enumerate(config.groups.share_labels):
-        groups[label] = {"true_class": "carcinoma", "mask": carc & (share_bin[slide] == b)}
-    groups["benign epithelium"] = {"true_class": "benign", "mask": ben & (cls == BENIGN_EPI)}
+        groups[label] = {
+            "true_class": "carcinoma",
+            "mask": carc & (share_bin[slide] == b),
+        }
+    groups["benign epithelium"] = {
+        "true_class": "benign",
+        "mask": ben & (cls == BENIGN_EPI),
+    }
     groups["stroma"] = {"true_class": "benign", "mask": ben & (cls == STROMA)}
     groups["all carcinoma"] = {"true_class": "carcinoma", "mask": carc}
     groups["all benign"] = {"true_class": "benign", "mask": ben}
@@ -463,7 +505,9 @@ def check_groups(
     """Group sizes and the X > Y / Y > X counts of f666d5c2, exactly (own Youden thresholds)."""
     sizes = pd.read_csv(config.groups_reference.sizes).set_index("group")
     for name, g in groups.items():
-        assert int(g["mask"].sum()) == int(sizes.loc[name, "n"]), f"{name}: size differs"
+        assert int(g["mask"].sum()) == int(sizes.loc[name, "n"]), (
+            f"{name}: size differs"
+        )
     deltas = pd.read_csv(config.groups_reference.deltas)
     checked = 0
     for r in deltas.itertuples():
@@ -501,8 +545,10 @@ class HistBootstrap:
         """Slides x bins counts of the nuclei in `mask` (bins: bin index per nucleus, −1 = none)."""
         m = mask & (bins >= 0)
         idx = self.slide[m] * nb + bins[m].astype(np.int64)
-        return np.bincount(idx, minlength=self.n_slides * nb).reshape(self.n_slides, nb).astype(
-            np.float64
+        return (
+            np.bincount(idx, minlength=self.n_slides * nb)
+            .reshape(self.n_slides, nb)
+            .astype(np.float64)
         )
 
     @staticmethod
@@ -554,22 +600,34 @@ def contrast_tables(
             fin = gmask & np.isfinite(v)
             bins = np.full(len(v), -1, np.int32)
             unique = np.unique(vals)
-            if len(unique) <= int(c.max_unique_bins):  # discrete: one bin per value (exact)
+            if len(unique) <= int(
+                c.max_unique_bins
+            ):  # discrete: one bin per value (exact)
                 rep = unique
                 bins[fin] = np.searchsorted(unique, v[fin])
             else:  # quantile bins, each represented by the median of its values
                 edges = np.unique(np.quantile(vals, np.linspace(0, 1, nb + 1)))
-                bins[fin] = np.clip(np.searchsorted(edges, v[fin], side="right") - 1, 0,
-                                    len(edges) - 2)
-                rep = (pd.Series(v[fin]).groupby(bins[fin]).median()
-                       .reindex(range(len(edges) - 1)).to_numpy())
+                bins[fin] = np.clip(
+                    np.searchsorted(edges, v[fin], side="right") - 1, 0, len(edges) - 2
+                )
+                rep = (
+                    pd.Series(v[fin])
+                    .groupby(bins[fin])
+                    .median()
+                    .reindex(range(len(edges) - 1))
+                    .to_numpy()
+                )
             g_hist = boot.hist(gmask, bins, len(rep))
             q25, q50, q75 = np.quantile(vals, [0.25, 0.5, 0.75], method="inverted_cdf")
             grid[gname, f] = {
-                "rep": rep, "bins": bins, "nb": len(rep), "discrete": len(unique) <= int(c.max_unique_bins),
+                "rep": rep,
+                "bins": bins,
+                "nb": len(rep),
+                "discrete": len(unique) <= int(c.max_unique_bins),
                 "rep_q": boot.quantiles(boot.w @ g_hist, rep, (0.25, 0.5, 0.75)),
                 "hist_q": boot.quantiles(g_hist.sum(0), rep, (0.25, 0.5, 0.75))[0],
-                "exact": (float(q25), float(q50), float(q75)), "n": len(vals),
+                "exact": (float(q25), float(q50), float(q75)),
+                "n": len(vals),
             }
         print(f"{gname}: grid", flush=True)
 
@@ -589,12 +647,27 @@ def contrast_tables(
                     "both_wrong": gmask & ~cx & ~cy,
                 }
                 n_group = int(gmask.sum())
-                key = {"operating_point": op, "pair": pair.name, "x": pair.x_short,
-                       "y": pair.y_short, "group": gname, "true_class": g["true_class"],
-                       "threshold_x": th[pair.x], "threshold_y": th[pair.y]}
-                set_rows.append(key | {"n_group": n_group, **{
-                    f"n_{s}": int(m.sum()) for s, m in sets.items()}, **{
-                    f"n_slides_{s}": len(np.unique(data["slide"][m])) for s, m in sets.items()}})
+                key = {
+                    "operating_point": op,
+                    "pair": pair.name,
+                    "x": pair.x_short,
+                    "y": pair.y_short,
+                    "group": gname,
+                    "true_class": g["true_class"],
+                    "threshold_x": th[pair.x],
+                    "threshold_y": th[pair.y],
+                }
+                set_rows.append(
+                    key
+                    | {
+                        "n_group": n_group,
+                        **{f"n_{s}": int(m.sum()) for s, m in sets.items()},
+                        **{
+                            f"n_slides_{s}": len(np.unique(data["slide"][m]))
+                            for s, m in sets.items()
+                        },
+                    }
+                )
                 for f, v in data["features"].items():
                     gd = grid[gname, f]
                     # point values and resamples use the same (histogram) estimator; the exact
@@ -604,7 +677,10 @@ def contrast_tables(
                     rsd = (q75 - q25) / 1.349
                     rep_rsd = (gd["rep_q"][:, 2] - gd["rep_q"][:, 0]) / 1.349
                     rep_med_g = gd["rep_q"][:, 1]
-                    hist_err = max(hist_err, float(np.max(np.abs(gd["hist_q"] - gd["exact"])) / rsd))
+                    hist_err = max(
+                        hist_err,
+                        float(np.max(np.abs(gd["hist_q"] - gd["exact"])) / rsd),
+                    )
                     med, exact, rep_med, n_meas = {}, {}, {}, {}
                     for s, m in sets.items():
                         vals = v[m]
@@ -612,8 +688,12 @@ def contrast_tables(
                         n_meas[s] = len(vals)
                         exact[s] = float(np.median(vals)) if len(vals) else np.nan
                         h = boot.hist(m, gd["bins"], gd["nb"])
-                        med[s] = float(boot.quantiles(h.sum(0), gd["rep"], (0.5,))[0, 0])
-                        if len(vals):  # same quantile definition (first value reaching 50 %)
+                        med[s] = float(
+                            boot.quantiles(h.sum(0), gd["rep"], (0.5,))[0, 0]
+                        )
+                        if len(
+                            vals
+                        ):  # same quantile definition (first value reaching 50 %)
                             ref = float(np.quantile(vals, 0.5, method="inverted_cdf"))
                             hist_err = max(hist_err, abs(med[s] - ref) / rsd)
                         rep_med[s] = boot.quantiles(boot.w @ h, gd["rep"], (0.5,))[:, 0]
@@ -621,7 +701,9 @@ def contrast_tables(
                         d = (med["x_gt_y"] - med["y_gt_x"]) / rsd
                         rep_d = (rep_med["x_gt_y"] - rep_med["y_gt_x"]) / rep_rsd
                         dw = (med["both_wrong"] - med["both_correct"]) / rsd
-                        rep_dw = (rep_med["both_wrong"] - rep_med["both_correct"]) / rep_rsd
+                        rep_dw = (
+                            rep_med["both_wrong"] - rep_med["both_correct"]
+                        ) / rep_rsd
                     lo, hi, und = boot.ci(rep_d)
                     wlo, whi, _ = boot.ci(rep_dw)
                     row = key | {
@@ -648,11 +730,24 @@ def contrast_tables(
                         with np.errstate(invalid="ignore", divide="ignore"):
                             rep = (rep_med[s] - rep_med_g) / rep_rsd
                         slo, shi, _ = boot.ci(rep)
-                        row |= {f"{s}_vs_group": (med[s] - q50) / rsd,
-                                f"{s}_vs_group_ci_lo": slo, f"{s}_vs_group_ci_hi": shi}
+                        row |= {
+                            f"{s}_vs_group": (med[s] - q50) / rsd,
+                            f"{s}_vs_group_ci_lo": slo,
+                            f"{s}_vs_group_ci_hi": shi,
+                        }
                     # both directions shifted the same way against the group (CIs excluding 0)
-                    sx = np.sign(row["x_gt_y_vs_group"]) if row["x_gt_y_vs_group_ci_lo"] > 0 or row["x_gt_y_vs_group_ci_hi"] < 0 else 0
-                    sy = np.sign(row["y_gt_x_vs_group"]) if row["y_gt_x_vs_group_ci_lo"] > 0 or row["y_gt_x_vs_group_ci_hi"] < 0 else 0
+                    sx = (
+                        np.sign(row["x_gt_y_vs_group"])
+                        if row["x_gt_y_vs_group_ci_lo"] > 0
+                        or row["x_gt_y_vs_group_ci_hi"] < 0
+                        else 0
+                    )
+                    sy = (
+                        np.sign(row["y_gt_x_vs_group"])
+                        if row["y_gt_x_vs_group_ci_lo"] > 0
+                        or row["y_gt_x_vs_group_ci_hi"] < 0
+                        else 0
+                    )
                     row["shared_shift"] = bool(sx != 0 and sx == sy)
                     rows.append(row)
                 print(f"{op} {pair.name} {gname}: contrasts", flush=True)
@@ -665,17 +760,31 @@ def contrast_tables(
         .astype(int)
     )
     out["top"] = out["rank"] <= int(c.top_n)
-    assert hist_err < float(c.max_histogram_error), f"histogram quantiles off by {hist_err:.3f} robust SD"
-    return pd.DataFrame(set_rows), out, {
-        "histogram_vs_exact_max_abs_error_in_robust_sd": hist_err,
-        "reference_quantile_definition": "inverted_cdf (first value reaching q)",
-        "one_bin_per_value": {g: sorted(f for (gg, f), gd in grid.items() if gg == g and gd["discrete"])
-                              for g in sorted(wanted)},
-    }
+    assert hist_err < float(c.max_histogram_error), (
+        f"histogram quantiles off by {hist_err:.3f} robust SD"
+    )
+    return (
+        pd.DataFrame(set_rows),
+        out,
+        {
+            "histogram_vs_exact_max_abs_error_in_robust_sd": hist_err,
+            "reference_quantile_definition": "inverted_cdf (first value reaching q)",
+            "one_bin_per_value": {
+                g: sorted(
+                    f for (gg, f), gd in grid.items() if gg == g and gd["discrete"]
+                )
+                for g in sorted(wanted)
+            },
+        },
+    )
 
 
 def component_verdict(row: pd.Series, sign: int, min_effect: float) -> str:
-    d, lo, hi = sign * row["contrast"], sign * row["contrast_ci_lo"], sign * row["contrast_ci_hi"]
+    d, lo, hi = (
+        sign * row["contrast"],
+        sign * row["contrast_ci_lo"],
+        sign * row["contrast_ci_hi"],
+    )
     lo, hi = min(lo, hi), max(lo, hi)
     if lo > 0 and d >= min_effect:
         return "supported"
@@ -704,31 +813,51 @@ def hypotheses(config: DictConfig, contrasts: pd.DataFrame) -> pd.DataFrame:
             for gname in h.groups:
                 comps = []
                 for f, sign in h.expect.items():
-                    r = cop[(cop["pair"] == h.pair) & (cop["group"] == gname) & (cop["feature"] == f)]
+                    r = cop[
+                        (cop["pair"] == h.pair)
+                        & (cop["group"] == gname)
+                        & (cop["feature"] == f)
+                    ]
                     assert len(r) == 1, (h.id, gname, f)
                     r = r.iloc[0]
                     v = component_verdict(r, int(sign), min_effect)
                     comps.append(v)
-                    rows.append({
-                        "operating_point": op, "hypothesis": h.id, "statement": h.statement,
-                        "pair": h.pair, "group": gname, "feature": f,
-                        "label": r["label"], "predicted_sign": int(sign),
-                        "contrast": r["contrast"], "ci_lo": r["contrast_ci_lo"],
-                        "ci_hi": r["contrast_ci_hi"],
-                        "n_x_gt_y": int(r["n_measured_x_gt_y"]),
-                        "n_y_gt_x": int(r["n_measured_y_gt_x"]),
-                        "shared_shift": bool(r["shared_shift"]),
-                        "difficulty": r["difficulty"],
-                        "component_verdict": v,
-                    })
+                    rows.append(
+                        {
+                            "operating_point": op,
+                            "hypothesis": h.id,
+                            "statement": h.statement,
+                            "pair": h.pair,
+                            "group": gname,
+                            "feature": f,
+                            "label": r["label"],
+                            "predicted_sign": int(sign),
+                            "contrast": r["contrast"],
+                            "ci_lo": r["contrast_ci_lo"],
+                            "ci_hi": r["contrast_ci_hi"],
+                            "n_x_gt_y": int(r["n_measured_x_gt_y"]),
+                            "n_y_gt_x": int(r["n_measured_y_gt_x"]),
+                            "shared_shift": bool(r["shared_shift"]),
+                            "difficulty": r["difficulty"],
+                            "component_verdict": v,
+                        }
+                    )
                 per_group.append(combine(comps))
                 for row in rows:
-                    if row["operating_point"] == op and row["hypothesis"] == h.id and row["group"] == gname:
+                    if (
+                        row["operating_point"] == op
+                        and row["hypothesis"] == h.id
+                        and row["group"] == gname
+                    ):
                         row["group_verdict"] = per_group[-1]
-            overall = combine([
-                {"supported": "supported", "not supported": "contradicted"}.get(v, v)
-                for v in per_group
-            ])
+            overall = combine(
+                [
+                    {"supported": "supported", "not supported": "contradicted"}.get(
+                        v, v
+                    )
+                    for v in per_group
+                ]
+            )
             for row in rows:
                 if row["operating_point"] == op and row["hypothesis"] == h.id:
                     row["verdict"] = overall
@@ -742,7 +871,10 @@ def fmt_ci(v: float, lo: float, hi: float, d: int = 2) -> str:
 
 
 def contrast_markdown(
-    config: DictConfig, sets: pd.DataFrame, con: pd.DataFrame, hyp: pd.DataFrame,
+    config: DictConfig,
+    sets: pd.DataFrame,
+    con: pd.DataFrame,
+    hyp: pd.DataFrame,
     th: dict[str, dict],
 ) -> str:
     lines = [
@@ -761,17 +893,24 @@ def contrast_markdown(
     for op in ("youden", "fixed"):
         lines += [f"## Operating point: {op}", ""]
         s = sets[sets["operating_point"] == op]
-        lines += ["| pair | group | n group | n X>Y | n Y>X | n both correct | n both wrong |",
-                  "|---|---|---:|---:|---:|---:|---:|"]
+        lines += [
+            "| pair | group | n group | n X>Y | n Y>X | n both correct | n both wrong |",
+            "|---|---|---:|---:|---:|---:|---:|",
+        ]
         for r in s.itertuples():
-            lines.append(f"| {r.x} vs {r.y} | {r.group} | {r.n_group:,} | {r.n_x_gt_y:,} | "
-                         f"{r.n_y_gt_x:,} | {r.n_both_correct:,} | {r.n_both_wrong:,} |")
+            lines.append(
+                f"| {r.x} vs {r.y} | {r.group} | {r.n_group:,} | {r.n_x_gt_y:,} | "
+                f"{r.n_y_gt_x:,} | {r.n_both_correct:,} | {r.n_both_wrong:,} |"
+            )
         lines.append("")
         c = con[(con["operating_point"] == op) & con["top"]]
-        lines += [f"### Top {config.contrast.top_n} features by |d|", "",
-                  "| pair | group | feature | n X>Y / Y>X | d (X>Y − Y>X) [95 % CI] | X>Y vs group | "
-                  "Y>X vs group | difficulty | shared |",
-                  "|---|---|---|---|---|---|---|---|---|"]
+        lines += [
+            f"### Top {config.contrast.top_n} features by |d|",
+            "",
+            "| pair | group | feature | n X>Y / Y>X | d (X>Y − Y>X) [95 % CI] | X>Y vs group | "
+            "Y>X vs group | difficulty | shared |",
+            "|---|---|---|---|---|---|---|---|---|",
+        ]
         for (_, _), part in c.groupby(["pair", "group"], sort=False):
             for r in part.sort_values("rank").itertuples():
                 lines.append(
@@ -780,17 +919,22 @@ def contrast_markdown(
                     f"{fmt_ci(r.contrast, r.contrast_ci_lo, r.contrast_ci_hi)} | "
                     f"{r.x_gt_y_vs_group:+.2f} | {r.y_gt_x_vs_group:+.2f} | "
                     f"{fmt_ci(r.difficulty, r.difficulty_ci_lo, r.difficulty_ci_hi)} | "
-                    f"{'yes' if r.shared_shift else ''} |")
+                    f"{'yes' if r.shared_shift else ''} |"
+                )
         lines.append("")
         h = hyp[hyp["operating_point"] == op]
-        lines += ["### Hypotheses", "",
-                  "| H | group | feature | predicted | d [95 % CI] | n X>Y / Y>X | component | group | overall |",
-                  "|---|---|---|---|---|---|---|---|---|"]
+        lines += [
+            "### Hypotheses",
+            "",
+            "| H | group | feature | predicted | d [95 % CI] | n X>Y / Y>X | component | group | overall |",
+            "|---|---|---|---|---|---|---|---|---|",
+        ]
         for r in h.itertuples():
             lines.append(
                 f"| {r.hypothesis} | {r.group} | {r.label} | {'+' if r.predicted_sign > 0 else '−'} | "
                 f"{fmt_ci(r.contrast, r.ci_lo, r.ci_hi)} | {r.n_x_gt_y:,} / {r.n_y_gt_x:,} | "
-                f"{r.component_verdict} | {r.group_verdict} | {r.verdict} |")
+                f"{r.component_verdict} | {r.group_verdict} | {r.verdict} |"
+            )
         lines.append("")
     return "\n".join(lines)
 
@@ -808,9 +952,11 @@ def appendix_table(config: DictConfig, sets: pd.DataFrame, con: pd.DataFrame) ->
     """
     t_cfg = config.contrast.table
     c = con[(con["operating_point"] == "youden")]
-    c = c[~c["feature"].isin(list(t_cfg.exclude))
-          & (c["n_measured_x_gt_y"] >= int(t_cfg.min_measured))
-          & (c["n_measured_y_gt_x"] >= int(t_cfg.min_measured))]
+    c = c[
+        ~c["feature"].isin(list(t_cfg.exclude))
+        & (c["n_measured_x_gt_y"] >= int(t_cfg.min_measured))
+        & (c["n_measured_y_gt_x"] >= int(t_cfg.min_measured))
+    ]
     s = sets[sets["operating_point"] == "youden"].set_index(["pair", "group"])
     rows = []
     for (pair, group), part in c.groupby(["pair", "group"], sort=False):
@@ -830,31 +976,33 @@ def appendix_table(config: DictConfig, sets: pd.DataFrame, con: pd.DataFrame) ->
             f"{int(n.n_x_gt_y):,} / {int(n.n_y_gt_x):,} & {cells[0]} & {cells[1]} \\\\"
         )
     assert len(rows) <= 8
-    return "\n".join([
-        "% Generated by postprocessing.disagreement_analysis from contrasts.csv / contrast_sets.csv",
-        "% (operating_point = youden); d = (median X>Y - median Y>X) / robust SD of the group.",
-        r"\begin{table}[htbp]",
-        r"\centering\small",
-        r"\begin{tabular}{llrll}",
-        r"\toprule",
-        r"Directions & Group & $n$ & Largest $|d|$ [95\,\% CI] & Second [95\,\% CI] \\",
-        r"\midrule",
-        *rows,
-        r"\bottomrule",
-        r"\end{tabular}",
-        r"\caption{Direction contrasts between the information sources (PANDA Radboud test). "
-        r"X$>$Y: nuclei that X classifies correctly and Y does not, each model at its own "
-        r"validation Youden threshold; $n$: nuclei in X$>$Y / Y$>$X. "
-        r"$d$ = (median of X$>$Y $-$ median of Y$>$X) / robust SD (IQR/1.349) of the group; "
-        r"95\,\% percentile intervals from the stratified slide bootstrap ($B$ = 2{,}000). "
-        r"Cells: the two features with the largest $|d|$ among those measured on at least "
-        f"{int(t_cfg.min_measured)} nuclei in each direction (hematoxylin OD: random per-slide "
-        r"sample only); the distance to the epithelium--stroma boundary (quantised at "
-        r"1.94\,\textmu m) is not ranked.}",
-        r"\label{tab:app-disagreement-contrasts}",
-        r"\end{table}",
-        "",
-    ])
+    return "\n".join(
+        [
+            "% Generated by postprocessing.disagreement_analysis from contrasts.csv / contrast_sets.csv",
+            "% (operating_point = youden); d = (median X>Y - median Y>X) / robust SD of the group.",
+            r"\begin{table}[htbp]",
+            r"\centering\small",
+            r"\begin{tabular}{llrll}",
+            r"\toprule",
+            r"Directions & Group & $n$ & Largest $|d|$ [95\,\% CI] & Second [95\,\% CI] \\",
+            r"\midrule",
+            *rows,
+            r"\bottomrule",
+            r"\end{tabular}",
+            r"\caption{Direction contrasts between the information sources (PANDA Radboud test). "
+            r"X$>$Y: nuclei that X classifies correctly and Y does not, each model at its own "
+            r"validation Youden threshold; $n$: nuclei in X$>$Y / Y$>$X. "
+            r"$d$ = (median of X$>$Y $-$ median of Y$>$X) / robust SD (IQR/1.349) of the group; "
+            r"95\,\% percentile intervals from the stratified slide bootstrap ($B$ = 2{,}000). "
+            r"Cells: the two features with the largest $|d|$ among those measured on at least "
+            f"{int(t_cfg.min_measured)} nuclei in each direction (hematoxylin OD: random per-slide "
+            r"sample only); the distance to the epithelium--stroma boundary (quantised at "
+            r"1.94\,\textmu m) is not ranked.}",
+            r"\label{tab:app-disagreement-contrasts}",
+            r"\end{table}",
+            "",
+        ]
+    )
 
 
 # --------------------------------------------------------------------------
@@ -862,7 +1010,9 @@ def appendix_table(config: DictConfig, sets: pd.DataFrame, con: pd.DataFrame) ->
 # --------------------------------------------------------------------------
 
 
-def disagreement_sets(config: DictConfig, data: dict, thresholds: dict[str, float]) -> list[dict]:
+def disagreement_sets(
+    config: DictConfig, data: dict, thresholds: dict[str, float]
+) -> list[dict]:
     """One entry per pair x direction: masks of the sets (all classes together)."""
     correct = correctness(data, thresholds)
     out = []
@@ -874,13 +1024,15 @@ def disagreement_sets(config: DictConfig, data: dict, thresholds: dict[str, floa
             (pair.x_short, pair.y_short, cx & ~cy),
             (pair.y_short, pair.x_short, cy & ~cx),
         ):
-            out.append({
-                "pair": pair.name,
-                "question": pair.question,
-                "direction": f"{first} > {second}",
-                "forward": first == pair.x_short,
-                "masks": {"all": mask, "strong": mask & strong},
-            })
+            out.append(
+                {
+                    "pair": pair.name,
+                    "question": pair.question,
+                    "direction": f"{first} > {second}",
+                    "forward": first == pair.x_short,
+                    "masks": {"all": mask, "strong": mask & strong},
+                }
+            )
     return out
 
 
@@ -894,12 +1046,16 @@ class Bootstrap:
         self.n_slides = n_slides
         self.pct = (1 - config.bootstrap.ci_level) / 2 * 100
 
-    def per_slide(self, mask: NDArray, cell: NDArray | None = None, n_cells: int = 1) -> NDArray:
+    def per_slide(
+        self, mask: NDArray, cell: NDArray | None = None, n_cells: int = 1
+    ) -> NDArray:
         """Per-slide (x cell) counts of `mask`: n_slides x n_cells."""
         idx = self.slide[mask] * n_cells + (0 if cell is None else cell[mask])
-        return np.bincount(idx, minlength=self.n_slides * n_cells).reshape(
-            self.n_slides, n_cells
-        ).astype(np.float64)
+        return (
+            np.bincount(idx, minlength=self.n_slides * n_cells)
+            .reshape(self.n_slides, n_cells)
+            .astype(np.float64)
+        )
 
     def reps(self, counts: NDArray) -> NDArray:
         return self.w @ counts
@@ -909,7 +1065,9 @@ class Bootstrap:
         return float(lo), float(hi)
 
 
-def profile(config: DictConfig, data: dict, thresholds: dict[str, float]) -> tuple[pd.DataFrame, ...]:
+def profile(
+    config: DictConfig, data: dict, thresholds: dict[str, float]
+) -> tuple[pd.DataFrame, ...]:
     y, group, epi = data["y"], data["group"], data["epithelial"]
     names = data["group_names"]
     n_groups = len(names)
@@ -941,22 +1099,36 @@ def profile(config: DictConfig, data: dict, thresholds: dict[str, float]) -> tup
         for s in sets:
             for subset in SUBSETS:
                 mask = s["masks"][subset] & in_class
-                key = {"pair": s["pair"], "question": s["question"],
-                       "direction": s["direction"], "forward": s["forward"],
-                       "true_class": cname, "subset": subset}
+                key = {
+                    "pair": s["pair"],
+                    "question": s["question"],
+                    "direction": s["direction"],
+                    "forward": s["forward"],
+                    "true_class": cname,
+                    "subset": subset,
+                }
                 set_g = boot.per_slide(mask, group, n_groups)
                 set_n = set_g.sum(1, keepdims=True)
                 n = int(set_n.sum())
                 rep_n = boot.reps(set_n)[:, 0]
                 with np.errstate(invalid="ignore", divide="ignore"):
                     rep_share = rep_n / rep_class_n[:, 0]
-                set_rows.append(key | {
-                    "n": n,
-                    "n_class": int(class_n.sum()),
-                    "share_of_class": n / float(class_n.sum()),
-                    **dict(zip(("share_ci_lo", "share_ci_hi"), boot.ci(rep_share), strict=True)),
-                    "n_slides": int((set_n[:, 0] > 0).sum()),
-                })
+                set_rows.append(
+                    key
+                    | {
+                        "n": n,
+                        "n_class": int(class_n.sum()),
+                        "share_of_class": n / float(class_n.sum()),
+                        **dict(
+                            zip(
+                                ("share_ci_lo", "share_ci_hi"),
+                                boot.ci(rep_share),
+                                strict=True,
+                            )
+                        ),
+                        "n_slides": int((set_n[:, 0] > 0).sum()),
+                    }
+                )
 
                 # 2. concept composition (only with the concept file)
                 if data["have_concepts"]:
@@ -966,19 +1138,28 @@ def profile(config: DictConfig, data: dict, thresholds: dict[str, float]) -> tup
                         rep_enrich = rep_set_share / rep_class_share_g
                     for g, gname in enumerate(names):
                         share = set_g[:, g].sum() / n if n else np.nan
-                        enrich = share / class_share_g[g] if class_share_g[g] > 0 else np.nan
+                        enrich = (
+                            share / class_share_g[g] if class_share_g[g] > 0 else np.nan
+                        )
                         r = rep_enrich[:, g]
                         log_r = np.log(r[np.isfinite(r) & (r > 0)])
-                        concept_rows.append(key | {
-                            "group": gname,
-                            "n_in_set": int(set_g[:, g].sum()),
-                            "share_set": share,
-                            "share_class": float(class_share_g[g]),
-                            "enrichment": enrich,
-                            **dict(zip(("ci_lo", "ci_hi"), boot.ci(r), strict=True)),
-                            "p": bootstrap_p(log_r) if len(log_r) else np.nan,
-                            "resamples_undefined": int((~np.isfinite(r) | (r <= 0)).sum()),
-                        })
+                        concept_rows.append(
+                            key
+                            | {
+                                "group": gname,
+                                "n_in_set": int(set_g[:, g].sum()),
+                                "share_set": share,
+                                "share_class": float(class_share_g[g]),
+                                "enrichment": enrich,
+                                **dict(
+                                    zip(("ci_lo", "ci_hi"), boot.ci(r), strict=True)
+                                ),
+                                "p": bootstrap_p(log_r) if len(log_r) else np.nan,
+                                "resamples_undefined": int(
+                                    (~np.isfinite(r) | (r <= 0)).sum()
+                                ),
+                            }
+                        )
 
                 # 3. epithelial share
                 set_epi = boot.per_slide(mask & epi)
@@ -988,17 +1169,37 @@ def profile(config: DictConfig, data: dict, thresholds: dict[str, float]) -> tup
                 diff = rep_epi_share - rep_class_epi_share
                 ok = ~np.isnan(diff)
                 epi_share = set_epi.sum() / n if n else np.nan
-                epi_rows.append(key | {
-                    "n": n,
-                    "epithelial_share_set": epi_share,
-                    **dict(zip(("set_ci_lo", "set_ci_hi"), boot.ci(rep_epi_share), strict=True)),
-                    "epithelial_share_class": float(class_epi_share),
-                    **dict(zip(("class_ci_lo", "class_ci_hi"),
-                               boot.ci(rep_class_epi_share), strict=True)),
-                    "difference": epi_share - class_epi_share,
-                    **dict(zip(("diff_ci_lo", "diff_ci_hi"), boot.ci(diff), strict=True)),
-                    "p": bootstrap_p(diff[ok]) if ok.any() and cval == 0 else np.nan,
-                })
+                epi_rows.append(
+                    key
+                    | {
+                        "n": n,
+                        "epithelial_share_set": epi_share,
+                        **dict(
+                            zip(
+                                ("set_ci_lo", "set_ci_hi"),
+                                boot.ci(rep_epi_share),
+                                strict=True,
+                            )
+                        ),
+                        "epithelial_share_class": float(class_epi_share),
+                        **dict(
+                            zip(
+                                ("class_ci_lo", "class_ci_hi"),
+                                boot.ci(rep_class_epi_share),
+                                strict=True,
+                            )
+                        ),
+                        "difference": epi_share - class_epi_share,
+                        **dict(
+                            zip(
+                                ("diff_ci_lo", "diff_ci_hi"), boot.ci(diff), strict=True
+                            )
+                        ),
+                        "p": bootstrap_p(diff[ok])
+                        if ok.any() and cval == 0
+                        else np.nan,
+                    }
+                )
 
                 # 4. morphometry
                 rows = []
@@ -1007,25 +1208,39 @@ def profile(config: DictConfig, data: dict, thresholds: dict[str, float]) -> tup
                     vals = vals[~np.isnan(vals)]
                     med_c, sd_c, _ = class_stats[f]
                     med_s = float(np.median(vals)) if len(vals) else np.nan
-                    rows.append(key | {
-                        "feature": f,
-                        "label": config.morphometry.features[f],
-                        "n_measured": len(vals),
-                        "median_set": med_s,
-                        "median_class": med_c,
-                        "robust_sd_class": sd_c,
-                        "std_difference": (med_s - med_c) / sd_c,
-                    })
-                order = np.argsort([-abs(r["std_difference"]) if np.isfinite(r["std_difference"])
-                                    else 0 for r in rows], kind="stable")
+                    rows.append(
+                        key
+                        | {
+                            "feature": f,
+                            "label": config.morphometry.features[f],
+                            "n_measured": len(vals),
+                            "median_set": med_s,
+                            "median_class": med_c,
+                            "robust_sd_class": sd_c,
+                            "std_difference": (med_s - med_c) / sd_c,
+                        }
+                    )
+                order = np.argsort(
+                    [
+                        -abs(r["std_difference"])
+                        if np.isfinite(r["std_difference"])
+                        else 0
+                        for r in rows
+                    ],
+                    kind="stable",
+                )
                 for rank, i in enumerate(order, 1):
                     rows[i]["rank"] = rank
                     rows[i]["top"] = rank <= config.morphometry.top_n
                 morph_rows += rows
         print(f"{cname}: profiled", flush=True)
 
-    return (pd.DataFrame(set_rows), pd.DataFrame(concept_rows), pd.DataFrame(epi_rows),
-            pd.DataFrame(morph_rows))
+    return (
+        pd.DataFrame(set_rows),
+        pd.DataFrame(concept_rows),
+        pd.DataFrame(epi_rows),
+        pd.DataFrame(morph_rows),
+    )
 
 
 def fmt_ci_plain(v: float, lo: float, hi: float, d: int = 2) -> str:
@@ -1034,8 +1249,13 @@ def fmt_ci_plain(v: float, lo: float, hi: float, d: int = 2) -> str:
     return f"{v:.{d}f} [{lo:.{d}f}, {hi:.{d}f}]"
 
 
-def markdown(config: DictConfig, sets: pd.DataFrame, concepts: pd.DataFrame,
-             epi: pd.DataFrame, morph: pd.DataFrame) -> str:
+def markdown(
+    config: DictConfig,
+    sets: pd.DataFrame,
+    concepts: pd.DataFrame,
+    epi: pd.DataFrame,
+    morph: pd.DataFrame,
+) -> str:
     lines = [
         "# Disagreement profiles (PANDA Radboud test, all nuclei)",
         "",
@@ -1049,47 +1269,81 @@ def markdown(config: DictConfig, sets: pd.DataFrame, concepts: pd.DataFrame,
     for pair in config.pairs:
         lines += [f"## {pair.x_short} vs {pair.y_short} ({pair.question})", ""]
         s = sets[sets["pair"] == pair.name]
-        lines += ["### Set sizes", "",
-                  "| set | class | subset | n | share of class [95 % CI] | slides |",
-                  "|---|---|---|---:|---|---:|"]
+        lines += [
+            "### Set sizes",
+            "",
+            "| set | class | subset | n | share of class [95 % CI] | slides |",
+            "|---|---|---|---:|---|---:|",
+        ]
         for r in s.itertuples():
-            lines.append(f"| {r.direction} | {r.true_class} | {r.subset} | {r.n:,} | "
-                         f"{fmt_ci_plain(100 * r.share_of_class, 100 * r.share_ci_lo, 100 * r.share_ci_hi)} % | {r.n_slides} |")
+            lines.append(
+                f"| {r.direction} | {r.true_class} | {r.subset} | {r.n:,} | "
+                f"{fmt_ci_plain(100 * r.share_of_class, 100 * r.share_ci_lo, 100 * r.share_ci_hi)} % | {r.n_slides} |"
+            )
         lines.append("")
         if len(concepts):
             for subset in SUBSETS:
-                c = concepts[(concepts["pair"] == pair.name) & (concepts["subset"] == subset)]
-                lines += [f"### Dominant-concept enrichment ({subset})", "",
-                          "Cells: share in set % / share in class % / enrichment [95 % CI].", ""]
-                cols = list(c[["direction", "true_class"]].drop_duplicates().itertuples(index=False))
-                lines.append("| concept | " + " | ".join(f"{d}, {k}" for d, k in cols) + " |")
+                c = concepts[
+                    (concepts["pair"] == pair.name) & (concepts["subset"] == subset)
+                ]
+                lines += [
+                    f"### Dominant-concept enrichment ({subset})",
+                    "",
+                    "Cells: share in set % / share in class % / enrichment [95 % CI].",
+                    "",
+                ]
+                cols = list(
+                    c[["direction", "true_class"]]
+                    .drop_duplicates()
+                    .itertuples(index=False)
+                )
+                lines.append(
+                    "| concept | " + " | ".join(f"{d}, {k}" for d, k in cols) + " |"
+                )
                 lines.append("|---|" + "---|" * len(cols))
                 for g in c["group"].unique():
                     cells = []
                     for d, k in cols:
-                        r = c[(c["group"] == g) & (c["direction"] == d) & (c["true_class"] == k)].iloc[0]
-                        cells.append(f"{100 * r.share_set:.1f} / {100 * r.share_class:.1f} / "
-                                     f"{fmt_ci_plain(r.enrichment, r.ci_lo, r.ci_hi)}")
+                        r = c[
+                            (c["group"] == g)
+                            & (c["direction"] == d)
+                            & (c["true_class"] == k)
+                        ].iloc[0]
+                        cells.append(
+                            f"{100 * r.share_set:.1f} / {100 * r.share_class:.1f} / "
+                            f"{fmt_ci_plain(r.enrichment, r.ci_lo, r.ci_hi)}"
+                        )
                     lines.append(f"| {g} | " + " | ".join(cells) + " |")
                 lines.append("")
         e = epi[epi["pair"] == pair.name]
-        lines += ["### Epithelial share", "",
-                  "| set | class | subset | n | set % [95 % CI] | class % [95 % CI] | difference pp [95 % CI] |",
-                  "|---|---|---|---:|---|---|---|"]
+        lines += [
+            "### Epithelial share",
+            "",
+            "| set | class | subset | n | set % [95 % CI] | class % [95 % CI] | difference pp [95 % CI] |",
+            "|---|---|---|---:|---|---|---|",
+        ]
         for r in e.itertuples():
             lines.append(
                 f"| {r.direction} | {r.true_class} | {r.subset} | {r.n:,} | "
                 f"{fmt_ci_plain(100 * r.epithelial_share_set, 100 * r.set_ci_lo, 100 * r.set_ci_hi, 1)} | "
                 f"{fmt_ci_plain(100 * r.epithelial_share_class, 100 * r.class_ci_lo, 100 * r.class_ci_hi, 1)} | "
-                f"{fmt_ci_plain(100 * r.difference, 100 * r.diff_ci_lo, 100 * r.diff_ci_hi, 1)} |")
+                f"{fmt_ci_plain(100 * r.difference, 100 * r.diff_ci_lo, 100 * r.diff_ci_hi, 1)} |"
+            )
         lines.append("")
         m = morph[(morph["pair"] == pair.name) & morph["top"]]
-        lines += ["### Morphometry: top 5 standardized median differences", "",
-                  "| set | class | subset | top 5 (standardized difference) |",
-                  "|---|---|---|---|"]
-        for (d, k, sub), part in m.groupby(["direction", "true_class", "subset"], sort=False):
+        lines += [
+            "### Morphometry: top 5 standardized median differences",
+            "",
+            "| set | class | subset | top 5 (standardized difference) |",
+            "|---|---|---|---|",
+        ]
+        for (d, k, sub), part in m.groupby(
+            ["direction", "true_class", "subset"], sort=False
+        ):
             part = part.sort_values("rank")
-            cells = ", ".join(f"{r.label} {r.std_difference:+.2f}" for r in part.itertuples())
+            cells = ", ".join(
+                f"{r.label} {r.std_difference:+.2f}" for r in part.itertuples()
+            )
             lines.append(f"| {d} | {k} | {sub} | {cells} |")
         lines.append("")
     return "\n".join(lines)
@@ -1106,7 +1360,10 @@ def compute(config: DictConfig) -> tuple[Path, dict]:
     data = load_inputs(config)
     th = operating_thresholds(config, list(data["p_mean"]))
     pd.DataFrame(
-        [{"configuration": n, "youden": th["youden"][n], "fixed": th["fixed"][n]} for n in th["youden"]]
+        [
+            {"configuration": n, "youden": th["youden"][n], "fixed": th["fixed"][n]}
+            for n in th["youden"]
+        ]
     ).to_csv(out / "thresholds.csv", index=False)
 
     groups = model_free_groups(config, data)
@@ -1133,7 +1390,9 @@ def compute(config: DictConfig) -> tuple[Path, dict]:
         "slides": len(data["slide_ids"]),
         "carcinoma_nuclei": int(data["y"].sum()),
         "carcinoma_slide_nuclei_without_label_row": data["labels_missing"],
-        "concepts": data["group_names"] if data["have_concepts"] else "not mounted; skipped",
+        "concepts": data["group_names"]
+        if data["have_concepts"]
+        else "not mounted; skipped",
         "epithelial_nuclei": int(data["epithelial"].sum()),
         "epithelial_count_identical_to": config.epithelium_run,
         **data["checks"],
@@ -1142,13 +1401,18 @@ def compute(config: DictConfig) -> tuple[Path, dict]:
         "contrast_histogram": hist_checks,
         "morphometry_rows_matched": "XAI index rows matched to the predictions by (slide, "
         "nucleus key); labels identical on every nucleus",
-        "morphometry_measured": {f: int((~np.isnan(v)).sum()) for f, v in data["features"].items()},
+        "morphometry_measured": {
+            f: int((~np.isnan(v)).sum()) for f, v in data["features"].items()
+        },
         "thresholds": th,
         "strong_disagreement": float(config.strong_disagreement),
         "configurations": configurations(config),
         "resamples": str(config.resamples),
         "accuracy_at_operating_point": {
-            op: {n: float(((p >= t[n]) == (data["y"] == 1)).mean()) for n, p in data["p_mean"].items()}
+            op: {
+                n: float(((p >= t[n]) == (data["y"] == 1)).mean())
+                for n, p in data["p_mean"].items()
+            }
             for op, t in th.items()
         },
     }
@@ -1156,9 +1420,20 @@ def compute(config: DictConfig) -> tuple[Path, dict]:
     return out, checks
 
 
-OUTPUTS = ("contrast_sets.csv", "contrasts.csv", "hypotheses.csv", "contrasts.md",
-           "appendix_table.tex", "thresholds.csv", "sets.csv", "concepts.csv", "epithelium.csv",
-           "morphometry.csv", "tables.md", "checks.json")
+OUTPUTS = (
+    "contrast_sets.csv",
+    "contrasts.csv",
+    "hypotheses.csv",
+    "contrasts.md",
+    "appendix_table.tex",
+    "thresholds.csv",
+    "sets.csv",
+    "concepts.csv",
+    "epithelium.csv",
+    "morphometry.csv",
+    "tables.md",
+    "checks.json",
+)
 
 
 @autolog
@@ -1177,7 +1452,9 @@ def logged(config: DictConfig, logger: MLFlowLogger) -> None:
         metrics[f"{stem}/n_y_gt_x"] = float(r.n_y_gt_x)
     for r in pd.read_csv(out / "hypotheses.csv").itertuples():
         if r.operating_point == "youden":
-            metrics[f"hypothesis/{r.hypothesis}/{metric_slug(r.group)}/{r.feature}/d"] = float(r.contrast)
+            metrics[
+                f"hypothesis/{r.hypothesis}/{metric_slug(r.group)}/{r.feature}/d"
+            ] = float(r.contrast)
     logger.log_metrics(metrics)
     for name in OUTPUTS:
         if (out / name).exists():
@@ -1189,8 +1466,13 @@ def logged(config: DictConfig, logger: MLFlowLogger) -> None:
 
 
 def metric_slug(text: str) -> str:
-    return (text.replace("< ", "lt").replace("> ", "gt").replace(" %", "pct")
-            .replace("–", "-").replace(" ", "_"))
+    return (
+        text.replace("< ", "lt")
+        .replace("> ", "gt")
+        .replace(" %", "pct")
+        .replace("–", "-")
+        .replace(" ", "_")
+    )
 
 
 @with_cli_args(["+postprocessing=disagreement_analysis"])
