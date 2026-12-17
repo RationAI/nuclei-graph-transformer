@@ -1,27 +1,10 @@
-"""Tissue context of every nucleus of a split (step 1b of the concept morphometry).
+"""Tissue context of every nucleus of a split.
 
-Writes `context_<split>.parquet` to `output_dir`, one row per nucleus in the order of
-`activations/<split>/index.parquet` (row i matches row i of the codes):
-
-- `compartment`: the PANDA Radboud label mask (channel 0: 0 background / unannotated,
-  1 stroma, 2 benign epithelium, 3-5 cancerous epithelium, Gleason 3-5) at the nucleus's
-  centroid, read at level 0 (the WSI's pixel grid, as the dense nucleus labels);
-- `boundary_dist_um`: signed distance to the epithelium-stroma boundary, negative inside
-  epithelium (mask >= 2), positive in stroma (mask = 1), NaN on background (0) or if the
-  slide lacks either side. Euclidean distance transform of mask level `mask_level` (about
-  1.94 um/px), sampled at the centroid's pixel; a pixel's distance to the nearest pixel of
-  the other side minus half a pixel (the boundary lies between the two);
-- `knn8_mean_dist_um`: mean distance to the 8 nearest other nuclei of the same slide
-  (all nuclei; centroids in um from the index);
-- from the segmentation polygons (sorted by `id`, checked against the index's id checksum;
-  um): `solidity` = area / convex-hull area and `irregularity` = 1 - solidity;
-  `pleomorphism_cv` = coefficient of variation (sample std / mean) of the area over the
-  8 nearest neighbours (without the nucleus itself; `pleomorphism_incl_self`: with it);
-  `orientation_coherence` = mean cos 2(psi_i - psi_j)
-  over the 8 nearest neighbours j, psi the long-axis angle of the moment ellipse, for nuclei
-  with axis ratio > `min_axis_ratio` and over the neighbours above it too (a round
-  nucleus has no defined orientation); NaN otherwise. 1 = all parallel, 0 = random,
-  -1 = all perpendicular.
+Writes `context_<split>.parquet`, one row per nucleus in the order of
+`activations/<split>/index.parquet`: the tissue compartment at the centroid, the signed distance
+to the epithelium-stroma boundary (negative inside epithelium), the mean distance to the 8
+nearest nuclei, the solidity of the polygon, and the variation of size and the coherence of
+orientation among the neighbours.
 """
 
 import json

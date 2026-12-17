@@ -15,9 +15,9 @@ defaults:
   - _self_
 
 # this pod: the public project is mounted at /mnt/projects (the groups run read /mnt/public_projects)
-inputs_path: /mnt/projects/nuclei_based_wsi_analysis
+inputs_path: ${project_path}
 # public MLflow (experiment 37); credentials from the environment
-mlflow_tracking_uri: https://mlflow.rationai.cloud.e-infra.cz
+mlflow_tracking_uri: ${mlflow_public_uri}
 
 stages: [export]
 
@@ -68,7 +68,7 @@ hom:
         commit: 8aabc982
         config: ${project_path}/evaluation/radboud_small_foci/_tmp/9bf18dbe7c984f80bf1b4e7ca15273e5/config-remapped.yaml
     # focus sizes of the training nuclei (A2 / A4): the focus table of A2's and A4's configs
-    foci: mlflow-artifacts:/37/f02506e14faf47cab11d50ad19b32c3e/artifacts/foci_table/radboud_train_foci.parquet
+    foci: ${mlflow_project_pc}/f02506e14faf47cab11d50ad19b32c3e/artifacts/foci_table/radboud_train_foci.parquet
     # arm -> drawing, loss (nuclei_graph.meta_archs.nuclei, as in each arm's training run config)
     arms:
       control: {drawing: control, run: 1fcc9be8d4af49ddaa2bd366241a0080, loss: bce}
@@ -86,7 +86,6 @@ hom:
     wave2_test: bd891ca02ed44c97add5b81eea721c16 # A4
   wave2_test_table: ${project_path}/evaluation/radboud_small_foci_w2/results/test/bootstrap_vs_control.csv
 
-  style_dir: /home/jovyan/nuclei-graph-thesis/figures/scripts # thesis_style.py (groups_net.py styling)
   run_name: "Local homophily and small foci (POST HOC, exploratory; Radboud test)"
   run_description: >-
     POST HOC, EXPLORATORY analysis for the thesis appendix (not pre-registered; no training, no

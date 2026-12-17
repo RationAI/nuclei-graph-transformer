@@ -97,7 +97,6 @@ SOURCES = (
     "postprocessing/results_context.py",
     "postprocessing/disagreement_groups.py",
     "postprocessing/focus_geometry_radboud.py",
-    "visualization/disagreement_figure.py",
     "configs/postprocessing/disagreement_analysis.yaml",
     "configs/postprocessing/results_context.yaml",
     "configs/postprocessing/results_sources.yaml",
@@ -1179,7 +1178,7 @@ def markdown(config: DictConfig, sets: pd.DataFrame, concepts: pd.DataFrame,
 
 def compute(config: DictConfig) -> tuple[Path, dict]:
     out = Path(config.out_dir)
-    (out / "figures").mkdir(parents=True, exist_ok=True)
+    out.mkdir(parents=True, exist_ok=True)
     data = load_inputs(config)
     th = operating_thresholds(config, list(data["p_mean"]))
     pd.DataFrame(
@@ -1230,14 +1229,6 @@ def compute(config: DictConfig) -> tuple[Path, dict]:
         },
     }
     (out / "checks.json").write_text(json.dumps(checks, indent=1, default=str))
-
-    if len(concepts):
-        from visualization.disagreement_figure import save_disagreement_figures
-
-        figure_dirs = [out / "figures"]
-        if config.get("repo_figures_dir"):
-            figure_dirs.append(Path(config.repo_figures_dir))
-        save_disagreement_figures(out, figure_dirs)
     return out, checks
 
 
@@ -1267,8 +1258,6 @@ def logged(config: DictConfig, logger: MLFlowLogger) -> None:
     for name in OUTPUTS:
         if (out / name).exists():
             logger.log_artifact(str(out / name))
-    for f in sorted((out / "figures").glob("res_disagreement_*")):
-        logger.log_artifact(str(f), "figures")
     for source in SOURCES:
         logger.log_artifact(str(REPO / source), "code")
     (out / "config-resolved.yaml").write_text(OmegaConf.to_yaml(config, resolve=True))

@@ -9,7 +9,7 @@ defaults:
   - /data/sources/prostate_cancer_mmci_tl
   - _self_
 
-mlflow_tracking_uri: http://mlflow.rationai-mlflow:5000/
+mlflow_tracking_uri: ${mlflow_sensitive_uri}
 dataset_label: MMCI TL
 metadata_uri: ${dataset.mlflow_uris.metadata.test} # slide_id, patient_id, is_carcinoma, slide_path, slide_nuclei_path
 supervision_dir: ${dataset.paths.supervision.annotation}
@@ -74,6 +74,11 @@ resamples_run: e97db5a51cf4470e8febbf6805938894
 resamples_artifact: bootstrap_resamples.npz
 resamples_seed: 20261114
 ci_level: 0.95
+
+# the Radboud run whose protocol this analysis follows (public MLflow)
+reference:
+  run: 6aa01c0448ec42a49ae5137ceaf4f12e
+  code_commit: cb07dc8c5f15e57658081e8e53d236a2fd7ee869
 
 histogram:
   n_bins: 100000

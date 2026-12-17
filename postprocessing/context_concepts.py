@@ -49,7 +49,6 @@ from postprocessing.bootstrap_sources import (
     nucleus_keys,
 )
 from postprocessing.results_context import REPO, load_slides
-from visualization.context_concepts_figure import save_context_concepts_figure
 from xai.concept_morphometry import concept_letters
 
 
@@ -59,7 +58,6 @@ SOURCES = (
     "postprocessing/context_concepts.py",
     "postprocessing/results_context.py",
     "postprocessing/bootstrap_sources.py",
-    "visualization/context_concepts_figure.py",
     "configs/postprocessing/context_concepts.yaml",
     "configs/postprocessing/results_context.yaml",
 )
@@ -295,16 +293,12 @@ def group_table(
 
 def compute(config: DictConfig) -> tuple[Path, dict]:
     out = Path(config.out_dir)
-    (out / "figures").mkdir(parents=True, exist_ok=True)
+    out.mkdir(parents=True, exist_ok=True)
 
     table, diff_reps, checks = group_table(config, load_grouped(config))
     table.to_csv(out / "groups.csv", index=False)
     np.savez_compressed(out / "replicates.npz", **diff_reps)  # type: ignore[arg-type]
 
-    figure_dirs = [out / "figures"]
-    if config.get("repo_figures_dir"):
-        figure_dirs.append(Path(config.repo_figures_dir))
-    save_context_concepts_figure(out, figure_dirs)
 
     (out / "checks.json").write_text(json.dumps(checks, indent=1, default=str))
     return out, checks
@@ -334,8 +328,6 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
     logger.log_metrics(metrics)
     for name in ("groups.csv", "checks.json", "replicates.npz"):
         logger.log_artifact(str(out / name))
-    for name in ("res_context_concepts.pdf", "res_context_concepts.png"):
-        logger.log_artifact(str(out / "figures" / name), "figures")
     for source in SOURCES:
         logger.log_artifact(str(REPO / source), "code")
     (out / "config-resolved.yaml").write_text(OmegaConf.to_yaml(config, resolve=True))

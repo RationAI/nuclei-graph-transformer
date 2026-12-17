@@ -6,7 +6,7 @@ evaluation runs' own commit (96860cec), config and checkpoint (`predict_at_commi
 postprocessing.small_foci_radboud: whole slides, TF32), into
 `<write_path>/existing_inference_cache/96860cec/<training run>_validation.parquet` (slide, key, p,
 logit), the layout the evaluation reads. Checkpoints and configs: the evaluation runs' (as
-scripts/reporting/context_probes_extract.py prepare). Checked afterwards against Wave 1's per-seed
+postprocessing/context_probes_extract.py prepare). Checked afterwards against Wave 1's per-seed
 validation metrics of `main`.
 
     python scripts/reporting/small_foci_w2_existing_validation.py <write_path> <models_dir>

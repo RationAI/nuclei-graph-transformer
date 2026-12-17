@@ -1,36 +1,17 @@
 # ruff: noqa: RUF001, RUF002  (mathematical symbols in text are intended)
-r"""Which concepts account for the lower logits of carcinoma nuclei in small foci (POST HOC, exploratory).
+"""Which concepts account for the lower logits of carcinoma nuclei in small foci?
 
-Follow-up to the local-homophily analysis (postprocessing.homophily_groups, A/B). No training, no
-forward pass of the model, no new autoencoder. The analysed model of Section 6.4 (thesis model
-c8f26853, k-NN + RoVE) and its analysed SAE (k = 16, L1, seed 1; training run 4cf1db8f) with the
-L1 magnitudes of tab:res-concepts (the table's shares are reproduced from them, asserted; the NNLS
-refit 6532785d is not used):
+Post hoc analysis of stored activations and codes (PANDA Radboud test). The logit of a nucleus is
+the sum of the concept contributions and a residual, so the difference of its mean between small
+and large foci splits exactly over the concepts.
 
-    φ_ij = κ_ij wᵀu_j,   ẑ_i = b_0 + Σ_j φ_ij,   r_i = z_i − ẑ_i,
+C1: the difference and its terms, overall and within Gleason patterns 3 and 4, each split into how
+    often and how strongly the concept is active.
+C3: the effect of removing each stable concept from the reconstructed logit, at the validation
+    Youden threshold.
 
-z_i the class head on the stored h (thesis notation; checked against the stored logits). Terms:
-the eight stable concepts A-H, the eight unstable ones pooled, the residual. Means decompose
-exactly: mean z(S) − mean z(L) = Σ_j Δφ_j + Δφ_unstable + Δr (b_0 cancels; asserted per resample).
-
-Nuclei: PANDA Radboud test, in the order of the homophily analysis (its export, h with k = 24).
-Foci as Appendix E.4 (Wave 2 test geometry, 50 µm closing, closed area, ≥ 5 carcinoma nuclei):
-small = area < 0.003 mm² (the two smallest bins), large = the 1-3 mm² bin, medium = every other
-binned focus; carcinoma nuclei of foci with < 5 carcinoma nuclei are not binned (reported).
-
-C1: the gap and its terms; per stable concept the share of active nuclei (κ > 0) and the mean
-    contribution when active, and an exact split of Δφ_j into frequency and strength parts
-    (Δp·(m_S + m_L)/2 + Δm·(p_S + p_L)/2). Overall and within Gleason pattern 3 and 4 (the
-    pattern of each carcinoma nucleus as the groups analysis, run fa36b112).
-C2: mean terms and mean logit per h bin, carcinoma and benign nuclei (stroma, benign epithelium).
-C3: the readout ablation φ_ij := 0 of each stable concept at the validation Youden threshold of ẑ
-    (validation nuclei of the model, encoded by the SAE as the stored test codes; the test
-    re-encoding is compared with the stored codes).
-95% percentile intervals over the shared stratified slide resamples (seed 20261108, B = 2,000),
-the same resamples for every term.
-
-Stages: export (focus ids), encode (validation ẑ), analyze (tables, figure, report, MLflow).
-No slide ids leave the work folder.
+Stages: export (foci and their size bins), encode (validation codes), analyze (tables, report and
+MLflow run), c1_refit (C1 with the refitted codes). `gap.version` chooses the codes.
 """
 
 import json
@@ -54,8 +35,8 @@ from nuclei_graph.xai.activations import load_activations
 from nuclei_graph.xai.metrics import LinearHead, baseline, concept_logit_weights
 from nuclei_graph.xai.sae import encode, load_autoencoder
 from postprocessing.bootstrap_sources import nucleus_keys
+from postprocessing.foci_radboud import HEX32
 from postprocessing.patient_score_quantiles_mmci import youden_threshold
-from postprocessing.small_foci_radboud import HEX32
 from postprocessing.tile.bootstrap_pixel_vs_nuclei import git_info
 from xai.concept_morphometry import concept_letters
 
@@ -63,8 +44,7 @@ from xai.concept_morphometry import concept_letters
 REPO = Path(__file__).parents[1]
 CODE = (
     "postprocessing/logit_gap_concepts.py",
-    "postprocessing/logit_gap_foci_export.py",
-    "visualization/logit_gap_figure.py",
+    "postprocessing/foci_export.py",
     "configs/postprocessing/logit_gap_concepts.yaml",
 )
 UNSTABLE, RESID = "unstable (8)", "residual"
@@ -109,20 +89,20 @@ def head_logits(head: LinearHead, h: NDArray, chunk: int) -> NDArray[np.float64]
 # --------------------------------------------------------------------------
 
 
-def foci_ids_path(config: DictConfig) -> Path:
-    return out_dir(config, "cache") / "foci_ids_test.npz"
+def foci_path(config: DictConfig) -> Path:
+    return out_dir(config, "cache") / "foci_test.npz"
 
 
 def stage_export(config: DictConfig) -> None:
-    if foci_ids_path(config).exists():
-        print("focus ids exist")
+    if foci_path(config).exists():
+        print("focus export exists")
         return
     subprocess.run(
         [
             sys.executable,
             "-m",
-            "postprocessing.logit_gap_foci_export",
-            str(foci_ids_path(config)),
+            "postprocessing.foci_export",
+            f"output_path={foci_path(config)}",
         ],
         cwd=REPO,
         check=True,
@@ -229,10 +209,7 @@ def load_data(
     chunks.
     """
     g = config.gap
-    ex = dict(np.load(str(g.hom_export)))
-    fid = dict(np.load(foci_ids_path(config)))
-    for name in ("slide", "key", "bin"):
-        assert np.array_equal(ex[name], fid[name]), name
+    ex = dict(np.load(foci_path(config)))
     hom = dict(np.load(str(g.hom_h)))
     assert len(hom["lab1"]) == len(ex["y"])
     h, hbin = hg.h_bins(config, hom["lab1"], hom["same1"])
@@ -332,7 +309,7 @@ def load_data(
 
     # foci
     carc = y == 1
-    area, fbin = fid["area_mm2"], fid["bin"]
+    area, fbin = ex["area_mm2"], ex["bin"]
     small = carc & (fbin >= 0) & (area < float(g.small_max_mm2))
     assert np.array_equal(small, carc & np.isin(fbin, ex["small_bins"])), "small bins"
     large = carc & (fbin == int(ex["large_bin"]))
@@ -340,7 +317,7 @@ def load_data(
     assert ((area[large] >= lo) & (area[large] < hi)).all(), "large bin"
     medium = carc & (fbin >= 0) & ~small & ~large
     unbinned = carc & (fbin < 0)
-    focus_gid = slide.astype(np.int64) * 10_000_000 + fid["focus"]
+    focus_gid = slide.astype(np.int64) * 10_000_000 + ex["focus"]
     return {
         "n_slides": len(slide_ids),
         "slide": slide[rows],
@@ -795,7 +772,7 @@ def version_text(g: DictConfig, d: dict) -> str:
             f"{c['refit_active_entries_set_to_zero']:,} active test entries set to 0; active = κ̃ > 0); "
             f"φ_ij = κ̃_ij wᵀu_j. Test shares of |φ̃|: {c['refit_shares_pct']} (reproduce the refit "
             f"run's importance.csv to {c['refit_shares_vs_refit_run_importance_max_abs_diff']:.0e}). "
-            "C1-C3 and the figure all use the refit; the C3 threshold is the validation Youden "
+            "C1-C3 all use the refit; the C3 threshold is the validation Youden "
             "threshold of the refitted ẑ."
         )
     return (
@@ -821,7 +798,7 @@ def l1_sensitivity_line(config: DictConfig, gap: pd.DataFrame) -> list[str]:
         "## Sensitivity: L1 magnitudes",
         "",
         (
-            "With the raw L1 magnitudes (codes κ, the version of tab:res-concepts; all C1-C3 "
+            "With the raw L1 magnitudes (codes κ, the version of tab:res-concepts; the C1-C3 "
             "tables in results/ of the same MLflow run), the residual takes "
             f"{l1.loc[RESID, 'share_of_gap_pct']:.0f}% of the gap (all carcinoma) instead of "
             f"{rf.loc[RESID, 'share_of_gap_pct']:.0f}%, and the concept shares are smaller: {pairs}."
@@ -865,9 +842,9 @@ def report(
         ),
         "- wᵀu_j: " + ", ".join(f"{c} {v:+.3f}" for c, v in d["wu"].items()) + ".",
         (
-            "- Foci (Appendix E.4): Wave 2 test geometry, 50 µm closing, closed area, binned only with ≥ 5 "
+            "- Foci (Appendix E.4): 50 µm closing, closed area, binned only with ≥ 5 "
             "carcinoma nuclei. Small: area < 0.003 mm² (the two smallest bins). Large: the 1–3 mm² bin "
-            "(the large-focus bin of Wave 1/Wave 2, recall_large_mFPR: closed area in [1, 3) mm²). "
+            "(closed area in [1, 3) mm²). "
             "Medium: every other binned focus — this includes the foci ≥ 3 mm² (3–10 and ≥ 10 mm² bins), "
             "as the definition was applied as written. Carcinoma nuclei of foci with < 5 carcinoma nuclei "
             "are not binned and are in no group."
@@ -1089,31 +1066,6 @@ def report(
 # --------------------------------------------------------------------------
 
 
-def homophily_run(config: DictConfig) -> str:
-    runs = MlflowClient().search_runs(
-        ["37"],
-        "tags.study = 'homophily_groups'",
-        order_by=["attributes.start_time DESC"],
-    )
-    if not runs:  # its analyze stage has not been logged: h comes from its test_h cache
-        return (
-            "none (not logged; h from its test_h cache, sha256 "
-            + sha256(Path(str(config.gap.hom_h)))[:12]
-            + ")"
-        )
-    return runs[0].info.run_id
-
-
-def sha256(path: Path) -> str:
-    import hashlib
-
-    h = hashlib.sha256()
-    with path.open("rb") as fh:
-        for block in iter(lambda: fh.read(1 << 24), b""):
-            h.update(block)
-    return h.hexdigest()
-
-
 def stage_analyze(config: DictConfig) -> None:
     global NEG, POS
     NEG, POS = list(config.gap.negative), list(config.gap.positive)
@@ -1130,7 +1082,6 @@ def stage_analyze(config: DictConfig) -> None:
     enc = json.loads((out_dir(config, "cache") / "encode_checks.json").read_text())
     git = git_info(*CODE)
     commit = git.get("code_commit", "") or json.dumps(git)
-    hom_run = homophily_run(config)
 
     gap.to_csv(out / "c1_gap_decomposition.csv", index=False)
     act.to_csv(out / "c1_concept_activity.csv", index=False)
@@ -1142,7 +1093,6 @@ def stage_analyze(config: DictConfig) -> None:
         "c1_strata": info,
         "c3": c3i,
         "encode": enc,
-        "homophily_run": hom_run,
         "model_run": str(config.gap.model_run),
         "sae_training_run": str(config.gap.sae_training_run),
         "git": git,
@@ -1155,9 +1105,6 @@ def stage_analyze(config: DictConfig) -> None:
     }
     (out / "checks.json").write_text(json.dumps(checks, indent=2, default=float))
 
-    from visualization.logit_gap_figure import save_figures
-
-    save_figures(config, out / "c2_by_homophily.csv", out / "figures")
     text = report(config, d, gap, act, info, sizes, c2t, c3t, c3i, enc, commit)
     if version != "l1":
         text += "\n" + "\n".join(l1_sensitivity_line(config, gap))
@@ -1174,17 +1121,13 @@ def stage_analyze(config: DictConfig) -> None:
         ):
             if (l1_dir / name).exists():
                 shutil.copy(l1_dir / name, sens / name)
-    text += (
-        f"\nRuns: homophily analysis {hom_run}; model {config.gap.model_run}; SAE training "
-        f"{config.gap.sae_training_run}.\n"
-    )
+    text += f"\nRuns: model {config.gap.model_run}; SAE training {config.gap.sae_training_run}.\n"
     (out / "report.md").write_text(text)
     allowed = {
         str(config.gap.model_run),
         str(config.gap.sae_training_run),
         str(config.gap.refit_run),
         str(config.gleason.run),
-        hom_run,
     }
     for p in out.rglob("*"):
         if p.suffix in {".csv", ".json", ".md"}:
@@ -1214,13 +1157,12 @@ def stage_analyze(config: DictConfig) -> None:
         print(f"logged to MLflow run {run_id} under {version}_primary/")
         return
     with mlflow.start_run(
-        experiment_id="37",
+        experiment_id=config.mlflow_public_experiment_id,
         run_name=str(config.gap.run_name),
         tags={
             "study": "logit_gap_concepts",
             "post_hoc": "true",
             "role": "post_hoc_exploratory",
-            "homophily_run": hom_run,
             "model_run": str(config.gap.model_run),
             "sae_training_run": str(config.gap.sae_training_run),
             "mlflow.note.content": str(config.gap.run_description),
@@ -1233,7 +1175,6 @@ def stage_analyze(config: DictConfig) -> None:
                 "contribution_version": "l1 (tab:res-concepts)",
                 "small_max_mm2": float(config.gap.small_max_mm2),
                 "large_bin_mm2": str(config.gap.large_bin),
-                "k": int(config.hom.k),
                 "bootstrap_seed": 20261108,
                 "min_foci": int(config.gap.min_foci),
                 "threshold_z_hat": c3i["threshold_z_hat_validation_youden"],
@@ -1260,10 +1201,9 @@ def gap_term_reps(d: dict, sums: Sums, s_mask: NDArray, l_mask: NDArray) -> tupl
 
 def c1_rows(config: DictConfig) -> NDArray[np.bool_]:
     """The nuclei C1 uses: carcinoma of small (< 0.003 mm²) or large (1-3 mm²) binned foci."""
-    ex = dict(np.load(str(config.gap.hom_export)))
-    fid = dict(np.load(foci_ids_path(config)))
-    carc, fbin = ex["y"] == 1, fid["bin"]
-    small = carc & (fbin >= 0) & (fid["area_mm2"] < float(config.gap.small_max_mm2))
+    ex = dict(np.load(foci_path(config)))
+    carc, fbin = ex["y"] == 1, ex["bin"]
+    small = carc & (fbin >= 0) & (ex["area_mm2"] < float(config.gap.small_max_mm2))
     return small | (carc & (fbin == int(ex["large_bin"])))
 
 

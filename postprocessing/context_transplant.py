@@ -22,7 +22,6 @@ No slide ids leave the work folder.
 """
 
 import hashlib
-import importlib.util
 import json
 import os
 import subprocess
@@ -43,6 +42,7 @@ from scipy.spatial import cKDTree
 from tqdm import tqdm
 
 import postprocessing.receptive_field_radboud as rf
+from postprocessing.context_probes_extract import with_context
 
 
 REPO = Path(__file__).parents[1]
@@ -51,12 +51,13 @@ CODE = (
     "postprocessing/context_transplant.py",
     WORKER,
     "postprocessing/context_transplant_analysis.py",
-    "visualization/context_transplant_figure.py",
     "configs/postprocessing/context_transplant.yaml",
     "postprocessing/receptive_field_inference_at_commit.py",
     "postprocessing/receptive_field_radboud.py",
     "configs/postprocessing/receptive_field_radboud.yaml",
-    "scripts/reporting/context_probes_extract.py",
+    "postprocessing/foci_radboud.py",
+    "configs/postprocessing/foci_radboud.yaml",
+    "postprocessing/context_probes_extract.py",
 )
 CONDITIONS = {"F": ("T1", "S1"), "P": ("T2", "S2")}
 DONOR_KIND = {"T1": "carcinoma", "S1": "benign", "T2": "benign", "S2": "carcinoma"}
@@ -85,14 +86,6 @@ def arrays_dir(config: DictConfig) -> Path:
 
 def load_array(config: DictConfig, name: str, mmap: bool = True) -> NDArray:
     return np.load(arrays_dir(config) / f"{name}.npy", mmap_mode="r" if mmap else None)
-
-
-def context_probes_module():
-    path = REPO / "scripts/reporting/context_probes_extract.py"
-    spec = importlib.util.spec_from_file_location("context_probes_extract", path)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
 
 
 def run_worker(
@@ -188,7 +181,6 @@ def model_table(config: DictConfig) -> pd.DataFrame:
     path = base_dir(config, "cache") / "models.csv"
     if path.exists():
         return pd.read_csv(path)
-    cpe = context_probes_module()
     main_runs = rf.model_runs(config)  # asserts the main runs' commit
     root = Path(config.ct.context_models_dir)
     rows = []
@@ -199,15 +191,10 @@ def model_table(config: DictConfig) -> pd.DataFrame:
             else:
                 d = root / ev
                 ckpt, cfg = str(d / "checkpoint.ckpt"), str(d / "config.yaml")
-                if ev in cpe.CONTEXT_OVERRIDE:  # as context_probes_extract.extract
+                if "context" in m:
                     c = yaml.safe_load(Path(cfg).read_text())
                     cfg = str(d / "config_extract.yaml")
-                    Path(cfg).write_text(
-                        yaml.safe_dump(cpe.with_context(c, cpe.CONTEXT_OVERRIDE[ev]))
-                    )
-            # the context_probes_extract table: same commit per eval run
-            ref = {r[2]: r[3] for r in cpe.MODELS + cpe.SOURCE_MODELS}
-            assert ref[ev] == str(commit), (name, ev[:8], commit)
+                    Path(cfg).write_text(yaml.safe_dump(with_context(c, m.context)))
             c = yaml.safe_load(Path(cfg).read_text())
             rows.append(
                 {
@@ -386,16 +373,13 @@ def carcinoma_shares(config: DictConfig, data: dict) -> None:
 
 def stage_prepare(config: DictConfig) -> None:
     data, _ = rf.test_data(config)
-    cpe = context_probes_module()
     root = Path(config.ct.context_models_dir)
-    need = [
-        ev
-        for name in ("self", "knn")
-        for ev in config.ct.models[name].eval_runs
-        if not (root / ev / "checkpoint.ckpt").exists()
-    ]
-    if need:
-        cpe.prepare("context")  # downloads the Q3 checkpoints and configs (context set)
+    for name in ("self", "knn"):
+        for ev in config.ct.models[name].eval_runs:
+            assert (root / ev / "checkpoint.ckpt").exists(), (
+                f"{ev}: run `python -m postprocessing.context_probes_extract "
+                "stages=[prepare]` first"
+            )
     models = model_table(config)
     th = thresholds(config)
     print(models[["name", "eval_run", "commit", "data_context", "use_rope"]])

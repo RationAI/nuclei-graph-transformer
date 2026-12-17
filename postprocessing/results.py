@@ -22,17 +22,17 @@ Confirmed real MLflow key convention (from actual logged runs):
 import json
 import re
 import sys
-from tempfile import TemporaryDirectory
 from dataclasses import dataclass
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import hydra
 import numpy as np
 import pandas as pd
-from mlflow.artifacts import download_artifacts
 from omegaconf import DictConfig
 from rationai.mlkit import autolog, with_cli_args
 from rationai.mlkit.lightning.loggers import MLFlowLogger
+
 
 # --------------------------------------------------------------------------
 # MLflow metric-key configuration:
@@ -133,10 +133,8 @@ def extract_tables(md_text: str) -> list[tuple[str, str, list[str]]]:
 
 def _split_row(line: str) -> list[str]:
     line = line.strip()
-    if line.startswith("|"):
-        line = line[1:]
-    if line.endswith("|"):
-        line = line[:-1]
+    line = line.removeprefix("|")
+    line = line.removesuffix("|")
     return line.split("|")
 
 

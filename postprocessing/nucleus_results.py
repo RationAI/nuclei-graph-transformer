@@ -1,33 +1,12 @@
-r"""tab:res-nucleus: nucleus-level test results of the model on PANDA Radboud.
+"""Nucleus-level test results on PANDA Radboud (tab:res-nucleus).
 
-The model: shape embedding (efd), rotated values (``attention_variant: vrope``), k-NN
-block-sparse attention with k = 24; three seeds. Inference outputs only: the per-nucleus test
-predictions stored in the three evaluation runs (``<run>/artifacts/predictions``). No training,
-no inference.
+Computes the AUPRC and AUROC of the model from the stored test predictions of its three seeds:
+exact metrics per seed, their mean and SD, and percentile intervals over the shared slide
+resamples. The script stops unless every evaluation run loaded the selected checkpoint of a
+training run with the expected configuration.
 
-0. Runs. For each evaluation run: its training run (``mlflow.parentRunId``) must have the
-   expected configuration (``expected_config``), a single checkpoint selected by
-   ``checkpoint_monitor`` (the validation split of the train metadata; the test metadata is not
-   read in fit/validate, see ``CropDataModule.setup``), and the evaluation must load that
-   checkpoint at the training run's ``best/epoch``. Exactly three runs, or the script stops.
-1. Labels as in the existing evaluation (``postprocessing.bootstrap_sources``): annotation
-   supervision left-joined on (slide, nucleus), missing -> 0, every nucleus of an
-   ``is_carcinoma = False`` slide -> 0. Radboud labels are dense (0/1), so no nucleus is ignored.
-2. Metrics: AUPRC (torchmetrics ``binary_average_precision``) and AUROC (``binary_auroc``), exact,
-   over all labelled test nuclei pooled; per seed, then the mean and SD over seeds (predictions
-   are not averaged).
-3. Bootstrap: the canonical slide resamples of Radboud test (``resamples``; stratified by
-   positive / negative slide, B = 2,000; Q2-Q4 use the same file). Per resample, every seed's
-   metric weights each nucleus by its slide's multiplicity, and the three seeds are averaged;
-   percentile CIs. Replicates come from per-slide histograms of the logits of positive and
-   negative nuclei on one uniform grid; the grid is refined until every seed's full-test-set
-   metrics from the histograms match the exact torchmetrics values within ``histogram.tolerance``.
-
-Outputs (``out_dir``, all logged to one MLflow run): ``nucleus_results.csv``, ``runs.csv``,
-``checks.json``, ``report.md``, ``replicates.npz`` and the resamples file. Before logging, every
-text output is checked for credentials in URLs and for slide ids (only ``runs.csv`` /
-``checks.json`` hold run ids; the resamples file holds the public PANDA image ids it needs);
-after logging, the run's tags are checked for credentials.
+Writes `nucleus_results.csv`, `runs.csv`, `checks.json`, `report.md` and `replicates.npz` to
+`out_dir`, all logged to one MLflow run.
 """
 
 import hashlib
@@ -89,7 +68,8 @@ def run_config(client: MlflowClient, run_id: str, tmp: Path) -> dict:
 
 def model_config(cfg: dict) -> dict[str, str]:
     """The model configuration from a resolved run config (authoritative; MLflow params may be
-    missing, e.g. ``attention_variant`` was not logged as a param by some training runs)."""
+    missing, e.g. ``attention_variant`` was not logged as a param by some training runs).
+    """
     net = cfg["model"]["net"]["config"]
     return {
         "embedding_mode": str(cfg["data"]["dataset"]["embedding_mode"]),

@@ -10,16 +10,16 @@ defaults:
   - /callbacks/plot_curves@trainer.callbacks.thresholds: nuclei
   - _self_
 
-checkpoint: mlflow-artifacts:/37/d9728e73e2874ef9a6f1537c7f28c13d/artifacts/checkpoints/epoch=137-step=30084/checkpoint.ckpt
-mlflow_run_id: 3269180884ad4b0285dfb76793bf791f
-mlflow_parent_run_id: d9728e73e2874ef9a6f1537c7f28c13d
+checkpoint: ??? # mlflow-artifacts:/<experiment>/<training run>/artifacts/checkpoints/<epoch-step>/checkpoint.ckpt
+mlflow_run_id: null
+mlflow_parent_run_id: null # training run id
 
 data:
   _target_: nuclei_graph.data.datamodules.crop.CropDataModule
   batch_size: 1
   k: 24 # unused by the model when context={none, dense}
   context: knn # none, dense, knn
-  
+
   split_stratify_col: gleason_score
   split_group_col: null
   split_size: 0.1

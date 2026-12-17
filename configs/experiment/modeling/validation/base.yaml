@@ -6,7 +6,7 @@ defaults:
 
 mode: validate
 
-checkpoint: ???
+checkpoint: ??? # mlflow-artifacts:/<experiment>/<training run>/artifacts/checkpoints/<epoch-step>/checkpoint.ckpt
 
 trainer:
   callbacks: {}

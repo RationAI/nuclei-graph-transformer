@@ -1,0 +1,13 @@
+# @package _global_
+
+# Test activations h of the other two training seeds (postprocessing.logit_gap_seed_activations),
+# the inputs of postprocessing.logit_gap_seeds.
+defaults:
+  - /postprocessing/logit_gap_seeds
+  - _self_
+
+stages: [prepare, extract, verify]
+
+seeds:
+  checked_sections: [model, data, trainer] # training configs: equal to the analysed model's
+  max_r_difference: 2.0e-3 # |r re-extracted - r logged|

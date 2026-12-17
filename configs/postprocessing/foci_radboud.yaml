@@ -1,0 +1,49 @@
+# @package _global_
+
+# Carcinoma foci of PANDA Radboud test (postprocessing.foci_radboud): settings shared by the
+# receptive-field analysis and the focus export of the logit-gap analyses. Not run on its own.
+# Foci = 8-connected components of the Gleason 3-5 mask after a 50 um closing, as
+# focus_size_analysis_radboud. Pixel size: the slide tables' mpp_x = 0.4862 um/px (TIFF header).
+
+defaults:
+  - /data/sources/panda
+  - _self_
+
+# public MLflow (experiment 37); MLFLOW_TRACKING_USERNAME / MLFLOW_TRACKING_PASSWORD from the environment
+mlflow_tracking_uri: ${mlflow_public_uri}
+dataset_label: PANDA Radboud
+
+local_project_path: ${project_path} # the same folder, as mounted here
+
+test_metadata_uri: ${dataset.providers.radboud.metadata.test}
+supervision_dir: ${local_project_path}/nuclei_supervision/PANDA/Radboud/annotation
+label_column: annot_label # dense: missing -> 0, is_carcinoma = False -> 0
+
+geometry:
+  closing_um: 50
+  # nuclei/ and foci/ per slide, as written by stage geometry of focus_size_analysis_radboud
+  test_dir: ${project_path}/evaluation/radboud_small_foci_w2/focus_geometry_test
+
+evaluation:
+  min_focus_nuclei: 5 # foci with fewer carcinoma nuclei are not binned
+  area_bins_mm2: [0.0, 0.001, 0.003, 0.01, 0.03, 0.1, 0.3, 1.0, 3.0, 10.0, 1000.0] # closed area
+  small_bins: 2 # small foci: the two smallest bins (< 0.003 mm²)
+  large_bin: "1-3" # large foci (mm²)
+
+# Proposed model (shape, k-NN, rotated values, k = 24), seeds 0, 1, 2: the evaluation runs hold the
+# stored test predictions
+proposed_model:
+  training_runs: [5401eebe1212414d99b19e903a22db31, 084da1a0f82748049381c84d87b74462, c8f268536be8416f9fe395eea95c458e]
+  eval_runs: [a5ee0cd9d08f4e3e92e5e55d71a1d9a7, 98fc505c09ed41348e5b5b200afd465c, 777fb4134250483bab02ba57ce484ea4]
+  eval_commits: ["96860cec", "96860cec", "96860cec"]
+test_cache_dirs:
+  - ${project_path}/evaluation/radboud_test/predictions
+predictions_artifact: predictions
+logit_clip: 16.0 # float32 probabilities saturate at |logit| ~ 16.6
+
+bootstrap: # canonical stratified slide resamples of Radboud test
+  resamples: ${project_path}/evaluation/radboud_test/q2_sources_bootstrap/bootstrap_resamples_radboud_test.npz
+  resamples_seed: 20261108
+
+metadata:
+  experiment_id: ${mlflow_public_experiment_id}

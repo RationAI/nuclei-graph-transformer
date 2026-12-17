@@ -68,7 +68,6 @@ links:
   sources_table_run: a925ae67
 
 out_dir: ${project_path}/evaluation/radboud_test/q2_sources_concepts
-repo_figures_dir: null # optional copy of res_sources_concepts.{pdf,png}
 
 metadata:
   run_name: "Q2 sources by dominant SAE concept: log-loss differences (Radboud test)"

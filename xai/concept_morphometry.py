@@ -1,28 +1,11 @@
-"""Morphometry of the SAE concepts against their activation (steps 2 and 3).
+"""Morphometry of the concepts against their activation.
 
-For every concept j and measurement (polygon features of all nuclei, hematoxylin OD of the
-random per-slide sample; see `xai.morphometry_features`), on the test nuclei with the
-stored codes:
+For every concept and every measurement of `xai.morphometry_features`: the median over
+quantile bins of the activation, over the most activated and over the inactive nuclei, and the
+Spearman correlation with the activation (slide-bootstrap intervals). With `validation`, the
+polygon features are repeated on the validation nuclei.
 
-- activation curves: the active nuclei (kappa_j > 0) in `n_bins` quantile bins of kappa_j
-  (bin edges from all active nuclei, so all measurements share them), per bin n, the kappa
-  range and the median and quartiles of the measurement; plus a "top" point, the concept's
-  `top_n` most strongly activated nuclei (all OD-measured) and an "inactive" point (kappa_j = 0,
-  median and quartiles, drawn left as "off"); references: the median over all nuclei and over
-  the inactive ones. OD statistics use the random sample only.
-- Spearman rho of kappa_j with the measurement over the active nuclei (OD: of the random
-  sample), with a 95 % percentile CI from `n_bootstrap` resamples of slides. The point
-  estimate is exact; the bootstrap keeps the ranks of the full sample (Pearson of fixed
-  ranks over the resampled slides, from per-slide sums).
-- summary table: frequency, median active vs. all, rho [CI] per measurement, and the
-  measurement with the largest |rho|; a concept "tracks size" if |rho| with the area is at
-  least `size_min_rho` (the axes alone can also mean elongation).
-
-With `validation`, the polygon features' curves and rho are repeated on validation (codes
-from the fixed SAE, forward pass only) and compared with test.
-
-Blinding: concepts are named by their letter in the review deck (`deck_key`) only; nothing
-written or logged names a concept's SAE index.
+Concepts are named only by their letter in the blinded review (`deck_key`).
 """
 
 import json

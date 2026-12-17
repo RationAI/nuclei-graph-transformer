@@ -9,7 +9,7 @@ defaults:
   - /data/sources/prostate_cancer_mmci_tl
   - _self_
 
-mlflow_tracking_uri: http://mlflow.rationai-mlflow:5000/
+mlflow_tracking_uri: ${mlflow_sensitive_uri}
 dataset_label: MMCI TL
 
 # tab:res-nucleus MMCI run with Another pathology ignored (experiment 97): its eval/training runs,
@@ -40,6 +40,7 @@ inference_cache_dir: ${project_path}/evaluation/mmci_inference_predictions
 inference:
   device: cuda # cpu works too (~10x slower; scores differ from GPU by mean |dp| ~ 0.001)
   threads: 20
+  block_mask_fix_commit: 752565f2978de772d4bd27a29823a3f6b1753a84 # the mask of its parent commit is used
 
 # Diagnostics, computed for every patient (per seed, then mean) and interpreted for patients whose
 # calibrated AUPRC (pi0 = 0.275) is more than `clearly_below_margin` below the median of the others.

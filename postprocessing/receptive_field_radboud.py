@@ -1,25 +1,14 @@
-"""Receptive field of the proposed model around small carcinoma foci (PANDA Radboud test, post hoc).
-
-Exploratory, not pre-registered: inference only. The proposed model is ``existing_models.main``
-of small_foci_radboud (shape, k-NN, rotated values; three seeds), run with the code of its
-evaluation runs (``rf.commit``). Foci, focus-size bins and labels are exactly those of
-``postprocessing.small_foci_radboud`` (its ``load_split`` / ``eval_index`` on the test geometry of
-Wave 2, which reproduces Wave 1's test counts).
+"""Receptive field of the model around small carcinoma foci (PANDA Radboud test, post hoc).
 
 Stages:
-    regions: small foci (< 0.003 mm²), large foci (1-3 mm²) and benign-epithelium controls on the
-        negative slides; per region its nuclei, the benign nuclei within 50 um and the crop seed
-        (the region nucleus nearest the region's centroid). Also the nuclei centroids (um).
-    predict: per region and crop size, the logits of the region's nuclei and of the nearby benign
-        nuclei inside a crop grown with the training procedure; the whole-slide logits of every
-        nucleus (``receptive_field_inference_at_commit.py``, sharded on the GPU).
-    radius: per carcinoma nucleus the carcinoma share (by label) within each radius and on the
-        slide, itself excluded.
-    probe: attention distances per layer and input gradients by distance (2,000 nuclei per group).
-    analyze: the tables, seed means with 95% intervals over the canonical slide resamples of
-        Radboud test; one MLflow run (experiment 37) marked post hoc.
+    regions  small foci, large foci and benign epithelium controls, with their nuclei
+    predict  logits in crops of increasing size and on the whole slide
+             (`receptive_field_inference_at_commit.py`, with the evaluation runs' code)
+    radius   share of carcinoma nuclei around each carcinoma nucleus
+    probe    attention and input gradients by distance
+    analyze  tables with slide-bootstrap intervals, logged to one MLflow run
 
-No slide ids leave the work folder: results hold slide counts, region counts and statistics only.
+Foci and size bins are those of `postprocessing.foci_radboud`. Results hold no slide ids.
 """
 
 import hashlib
@@ -44,8 +33,8 @@ from scipy.spatial import cKDTree
 from scipy.stats import rankdata
 from tqdm import tqdm
 
-import postprocessing.small_foci_radboud as w1
-from nuclei_graph.data.foci import nucleus_keys
+import postprocessing.foci_radboud as fr
+from postprocessing.bootstrap_sources import nucleus_keys
 from postprocessing.tile.bootstrap_pixel_vs_nuclei import git_info
 
 
@@ -55,9 +44,8 @@ CODE = (
     "postprocessing/receptive_field_radboud.py",
     INFERENCE,
     "configs/postprocessing/receptive_field_radboud.yaml",
-    "postprocessing/small_foci_radboud.py",
-    "configs/postprocessing/small_foci_radboud.yaml",
-    "configs/postprocessing/small_foci_w2_radboud.yaml",
+    "postprocessing/foci_radboud.py",
+    "configs/postprocessing/foci_radboud.yaml",
 )
 GROUPS = ("small_focus", "large_focus", "benign_control")
 
@@ -69,8 +57,8 @@ def rf_dir(config: DictConfig, name: str) -> Path:
 
 
 def test_data(config: DictConfig) -> tuple[dict, dict]:
-    data = w1.load_split(config, "test")
-    ix = w1.eval_index(config, data)
+    data = fr.load_test(config)
+    ix = fr.focus_index(config, data)
     return data, ix
 
 
@@ -103,7 +91,7 @@ def centroids(config: DictConfig, data: dict) -> NDArray[np.float64]:
         tqdm(data["slides"].itertuples(), total=len(data["slides"]), desc="centroids")
     ):
         nuc = pd.read_parquet(row.slide_nuclei_path, columns=["id", "centroid"])
-        keys = nucleus_keys(nuc["id"].to_numpy())
+        keys = nucleus_keys(nuc["id"])
         order = np.argsort(keys, kind="stable")
         lo, hi = int(starts[s]), int(starts[s + 1])
         assert np.array_equal(keys[order], data["key"][lo:hi]), f"slide {s}: nuclei"
@@ -123,7 +111,7 @@ def check_training(config: DictConfig) -> dict:
     client = MlflowClient()
     tmp = rf_dir(config, "tmp_dir") / "training_configs"
     out = {}
-    for run in config.existing_models[config.rf.model].training_runs:
+    for run in config.proposed_model.training_runs:
         (tmp / run).mkdir(parents=True, exist_ok=True)
         cfg = yaml.safe_load(
             Path(
@@ -268,7 +256,7 @@ def stage_regions(config: DictConfig) -> None:
 
 
 def model_runs(config: DictConfig) -> list[dict]:
-    m = config.existing_models[config.rf.model]
+    m = config.proposed_model
     root = Path(config.rf.checkpoints_dir)
     runs = []
     for train, ev, commit in zip(
@@ -360,7 +348,7 @@ def stage_predict(config: DictConfig) -> None:
     rf = config.rf
     out = rf_dir(config, "predictions_dir")
     assert not any(out.glob("*.parquet")), f"{out}: predictions exist"
-    data = w1.load_split(config, "test")
+    data = fr.load_test(config)
     reg_dir = Path(rf.regions_dir)
     regions = pd.read_parquet(reg_dir / "regions.parquet")
     rows = np.unique(regions["row"].to_numpy())
@@ -489,11 +477,9 @@ def ci(reps: NDArray, level: float) -> tuple[float, float]:
 
 
 def thresholds(config: DictConfig) -> list[float]:
-    name = str(config.rf.model)
-    t = json.loads(Path(config.rf.thresholds).read_text())[name]
-    t_check = json.loads(Path(config.rf.thresholds_check).read_text())[name]
-    assert np.allclose(t, t_check, atol=1e-6) and len(t) == 3, (t, t_check)
-    return [float(v) for v in t]
+    t = [float(v) for v in config.rf.thresholds]
+    assert len(t) == 3, t
+    return t
 
 
 def load_predictions(
@@ -513,7 +499,7 @@ def check_whole(
 ) -> tuple[dict, list[NDArray]]:
     """The job's whole-slide logits against the stored test predictions (same nuclei)."""
     whole = whole.rename(columns={"row": "slide"})
-    stored = w1.existing_scores(config, str(config.rf.model), data)
+    stored = fr.stored_scores(config, data)
     pos = pd.MultiIndex.from_arrays([data["slide"], data["key"]])
     where = pos.get_indexer(pd.MultiIndex.from_arrays([whole["slide"], whole["key"]]))
     assert (where >= 0).all()
@@ -615,7 +601,7 @@ def crop_table(
                     for m in range(3):
                         v = st[f"med_{what}_{m}"].to_numpy()
                         point.append(float(np.median(v)))
-                        reps.append(w1.weighted_median(v, w))
+                        reps.append(fr.weighted_median(v, w))
                         seed_rows.append(
                             {
                                 "group": group,
@@ -1101,9 +1087,9 @@ def stage_analyze(config: DictConfig) -> None:
     (out / "report.md").write_text(report(config, crop_tab, radius_tab, probe, counts))
     print((out / "report.md").read_text())
 
-    m = config.existing_models[rf.model]
+    m = config.proposed_model
     allowed = set(m.training_runs) | set(m.eval_runs)
-    w1.preflight(out, allowed)
+    fr.preflight(out, allowed)
     if not bool(rf.log_mlflow):
         return
     hashes = code_hashes()
@@ -1122,7 +1108,7 @@ def stage_analyze(config: DictConfig) -> None:
             {
                 "post_hoc": True,
                 "split": "test",
-                "model": str(rf.model),
+                "model": "main",
                 "evaluation_commit": str(rf.commit),
                 "bootstrap_seed": int(config.bootstrap.resamples_seed),
                 "control_seed": int(rf.control.seed),

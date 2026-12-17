@@ -39,7 +39,6 @@ links:
   context_table_run_id: 027eeaee99854b09955e608b11b23295
 
 out_dir: ${project_path}/evaluation/radboud_test/q3_context_concepts
-repo_figures_dir: null # optional copy of res_context_concepts.{pdf,png}
 
 metadata:
   run_name: "Q3 context by dominant SAE concept: log-loss differences (Radboud test)"

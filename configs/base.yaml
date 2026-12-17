@@ -5,8 +5,15 @@ defaults:
 
 data_path: /mnt/data
 project_path: /mnt/projects/nuclei_based_wsi_analysis
-mlflow_project_sc: mlflow-artifacts:/97 # sensitive cloud
-mlflow_project_pc: mlflow-artifacts:/37 # public cloud
+remote_project_path: /mnt/projects/nuclei_based_wsi_analysis # the project folder as recorded in stored slide tables and run configs
+public_project_path: /mnt/public_projects/nuclei_based_wsi_analysis # the public project as mounted (read-only) on the sensitive cluster
+
+mlflow_public_uri: https://mlflow.rationai.cloud.e-infra.cz
+mlflow_sensitive_uri: http://mlflow.rationai-mlflow:5000/ # in-cluster address
+mlflow_sensitive_experiment_id: "97"
+mlflow_public_experiment_id: "37"
+mlflow_project_sc: mlflow-artifacts:/${mlflow_sensitive_experiment_id} # sensitive cloud
+mlflow_project_pc: mlflow-artifacts:/${mlflow_public_experiment_id} # public cloud
 
 mlflow_run_id: null # setting this attaches artifacts to an existing run
 mlflow_parent_run_id: "" # setting this creates a nested run in MLflow UI (e.g. for evaluation runs, set this to the training run id)

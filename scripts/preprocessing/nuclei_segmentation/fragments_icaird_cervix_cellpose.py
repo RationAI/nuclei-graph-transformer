@@ -45,13 +45,13 @@ import pyarrow.parquet as pq
 from matplotlib.path import Path as Outline
 from openslide import OpenSlide
 from scipy.spatial import cKDTree
-
 from scripts.preprocessing.nuclei_segmentation.align_stain_features_icaird_cervix_cellpose import (
     OUT as ALIGNED,
 )
 from scripts.preprocessing.nuclei_segmentation.clean_icaird_cervix_cellpose import (
     column,
 )
+
 from scripts.preprocessing.nuclei_segmentation.review_overlays_icaird_cervix_cellpose import (
     OUT as REVIEW,
 )

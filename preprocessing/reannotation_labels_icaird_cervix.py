@@ -1,23 +1,11 @@
 """Test labels of the iCAIRD cervix slides re-annotated by a pathologist.
 
-For each positive test slide with the pathologist's regions (one 
-`annotations/<slide_id>.tiff.json` per slide in `regions_uri`; every object is a carcinoma
-region, the presets carry no class; objects are polygons, rectangles or freeform-tool
- multipolygons (with erased holes), see `region_geometry`), every nucleus of the 
-`nuclei_batch_name` segmentation is labelled `annot_label = 1` when at least
-`min_inside_fraction` of its polygon vertices lie inside the union of the regions 
-(0.75; 1.0 would be the rule of the training labels, `overlap_threshold: 1.0`), else 0.
+A nucleus is labelled 1 when at least `min_inside_fraction` of its polygon vertices lie inside
+the pathologist's regions, else 0. The regions are not exhaustive, so 0 means "not inside a
+region", not "benign": the labels are only valid with `data/supervision=annotation_sparse`, and
+a `_SPARSE_ONLY` marker makes the other supervision modes refuse them.
 
-The regions are not exhaustive: 0 means "not inside a pathologist's region", not "benign".
-The labels are meant for `data/supervision=annotation_sparse` only, which on a positive slide
-supervises the label-1 nuclei and ignores all the others (`SparseAnnotationNucleiSupervision`);
-negative test slides (normal / inflammation, low grade) need no label file, every nucleus of an
-`is_carcinoma = False` slide being supervised as 0.
-
-Writes `<output_path>/<slide_id>.parquet` (slide_id, id, annot_label) per slide and
-`<output_path>/_summary.csv` (per slide: nuclei, nuclei inside the regions, regions) and the
-`_SPARSE_ONLY` marker, with which any other supervision mode refuses the directory. The
-summary and the labels hold slide ids, so only counts are logged.
+Writes `<output_path>/<slide_id>.parquet` and counts per slide in `_summary.csv`.
 """
 
 import hashlib

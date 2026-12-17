@@ -200,7 +200,6 @@ links:
 compute_only: false # true: write the outputs without an MLflow run (no credentials needed)
 log_run: null # postprocessing.disagreement_net: an existing run to add its outputs to
 out_dir: ${project_path}/evaluation/radboud_test/disagreement
-repo_figures_dir: null # optional copy of res_disagreement_{context,sources}.{pdf,png}
 
 metadata:
   run_name: "Disagreement direction contrasts in model-independent groups (Q3, Q4; Radboud test)"

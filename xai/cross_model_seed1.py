@@ -1,42 +1,13 @@
-r"""Concepts across training seeds, SAE seed 1 against SAE seed 1, all latents, all test nuclei.
+"""Concepts across training seeds, with the same SAE seed and all latents.
 
-The analysed SAE (model c8f26853, k = 16, SAE seed 1, training run 4cf1db8f, stable concepts
-A-H of tab:res-concepts) is compared with the SAE of the same seed, k, λ grid and selection
-rule trained on the final representation h of each other training seed of the model
-(`xai.train_sae` in the model's own folder; the seed-1 models of the earlier analysis
-`xai.cross_model_concepts` are reused, they were trained with the code and config of
-4cf1db8f).
+Compares the analysed SAE with the SAE of the same seed and settings trained on each other
+training seed of the model, on all test nuclei: faithfulness of every SAE
+(tab:res-faithfulness) and one-to-one matching of the concepts by the correlation of their
+activations. Decoder directions are not compared across models, as their representation spaces
+are not aligned. The result is also compared with that of `xai.cross_model_concepts`, to separate
+the effect of the SAE seed from that of the sampled nuclei.
 
-Per model, on all PANDA Radboud test nuclei (tab:res-faithfulness, l1 codes, no refit):
-E_h = RE (RMS ‖h - ĥ‖), EV (1 - RE² / total variance of h), E_z = FE (RMS of f - f_A,
-f = wᵀh + β, f_A = wᵀĥ + β), E_lin = MCE (OLS head on the validation codes), Spearman of f
-with f_A, SD ratio std(f_A) / std(f), AUPRC of f_A, and the flip rate at the thesis Youden
-threshold (p ≈ 0.40, the seed-mean validation threshold of `thresholds.json`, shared by all
-seeds): (f ≥ t) ≠ (f_A ≥ t). The metric code is that of `xai.refit_magnitudes` and
-`xai.faithfulness_flips`; the reference row is recomputed from the stored codes and checked
-against the stored table.
-
-Matching: Pearson correlation of the activations of every reference latent with every
-latent of the new SAE over all test nuclei (accumulated in float64); one-to-one Hungarian
-assignment on the 16 x 16 correlation. Decoder directions are not compared across models
-(the representation spaces are not aligned). Per reference concept: the Hungarian partner
-and its r, the best latent and its r (and the reference concept that latent is assigned to
-or correlates with most), the second-best r, the multiple correlation R of the concept's
-activation with all 16 new latents (OLS, a hint of a concept split over several latents),
-the sign of wᵀu of the partner in its own model, its share of Σ_j mean|φ_j| (φ_j = wᵀu_j
-c_j) and its SAE-seed stability in its own model (Hungarian decoder cosine to SAE seeds 0
-and 2 of the same model; decoders are comparable there). Matched: r ≥ `min_correlation`
-and the same sign.
-
-Comparison with the earlier analysis (run d2ad948d, the SAE seed with the lowest holdout RE
-= seed 0 in both models, 2M random test nuclei): its stored seed-0 codes are matched again
-on the 2M nuclei (reproduces its table) and on all nuclei, and every seed-1 partner is
-compared with the earlier partner in the same model by their decoder cosine (same feature if
-≥ `stability_threshold`), which separates the effect of the SAE seed from that of the
-nuclei.
-
-    python -m xai.cross_model_seed1 +experiment=xai/radboud reference.dir=<analysed dir> \
-        "models=[{name, run_id, dir, sae_training_run_id}, ...]"
+    python -m xai.cross_model_seed1 +experiment=xai/radboud_seeds
 """
 
 import json

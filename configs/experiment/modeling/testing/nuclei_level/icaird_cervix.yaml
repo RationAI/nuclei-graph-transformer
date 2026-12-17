@@ -17,7 +17,7 @@ defaults:
   - /data/supervision@data.supervision.eval_strategy: annotation_sparse # never `annotation` here
   - _self_
 
-checkpoint: ???
+checkpoint: ??? # mlflow-artifacts:/<experiment>/<training run>/artifacts/checkpoints/<epoch-step>/checkpoint.ckpt
 
 data:
   _target_: nuclei_graph.data.datamodules.crop.CropDataModule

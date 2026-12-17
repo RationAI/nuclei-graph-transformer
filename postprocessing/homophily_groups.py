@@ -16,7 +16,7 @@ labelled here (dense annotation labels, missing -> 0, as the groups run; trainin
 supervised), which is checked and reported.
 
 Stages:
-    export: focus bins, mask classes and centroids of the test nuclei (homophily_foci_export).
+    export: focus bins, mask classes and centroids of the test nuclei (foci_export).
     test_h: h and h^(2) of every test nucleus.
     train_crops: B, the crops of 5 epochs of the control's (and A1's) training pipeline and the
         homophily of every training nucleus (homophily_train_crops_at_commit, at 8aabc982).
@@ -48,16 +48,15 @@ from tqdm import tqdm
 import postprocessing.disagreement_groups as dg
 from nuclei_graph.meta_archs import nuclei as losses
 from postprocessing.disagreement_analysis import configurations
-from postprocessing.small_foci_radboud import HEX32, weighted_median
+from postprocessing.foci_radboud import HEX32, weighted_median
 from postprocessing.tile.bootstrap_pixel_vs_nuclei import git_info
 
 
 REPO = Path(__file__).parents[1]
 CODE = (
     "postprocessing/homophily_groups.py",
-    "postprocessing/homophily_foci_export.py",
+    "postprocessing/foci_export.py",
     "postprocessing/homophily_train_crops_at_commit.py",
-    "visualization/homophily_figure.py",
     "configs/postprocessing/homophily_groups.yaml",
     *dg.SOURCES,
 )
@@ -136,8 +135,8 @@ def stage_export(config: DictConfig) -> None:
         [
             sys.executable,
             "-m",
-            "postprocessing.homophily_foci_export",
-            str(export_path(config)),
+            "postprocessing.foci_export",
+            f"output_path={export_path(config)}",
         ],
         cwd=REPO,
         check=True,
@@ -626,7 +625,7 @@ def recall_table(config: DictConfig) -> pd.DataFrame:
     client = MlflowClient()
     tmp = out_dir(config, "cache", "recall")
     runs = client.search_runs(
-        ["37"], filter_string="tags.study = 'small_foci'", max_results=1000
+        [str(config.metadata.experiment_id)], filter_string="tags.study = 'small_foci'", max_results=1000
     )
     (w1_run,) = [
         r.info.run_id
@@ -951,15 +950,6 @@ def stage_analyze(config: DictConfig) -> None:
         report(config, deltas, sizes, medians, rho, b_dist, recall, checks)
     )
 
-    from visualization.homophily_figure import figure_a, figure_b
-
-    figure_a(config.hom.style_dir, deltas, out / "figures", bin_labels(config))
-    figure_b(
-        config.hom.style_dir,
-        pd.read_csv(out / "train_homophily_ecdf.csv"),
-        out / "figures",
-    )
-
     allowed = {
         config.hom.groups_run,
         str(config.hom.recall_runs.wave2_test),
@@ -977,7 +967,7 @@ def stage_analyze(config: DictConfig) -> None:
     if not bool(config.hom.get("log_mlflow", True)):
         return
     with mlflow.start_run(
-        experiment_id="37",
+        experiment_id=str(config.metadata.experiment_id),
         run_name=str(config.hom.run_name),
         tags={
             "study": "homophily_groups",

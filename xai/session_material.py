@@ -1,20 +1,12 @@
 """Material for a blinded pathologist review of the concepts of one SAE.
 
 Writes to `output_dir`:
-- `deck.pdf`: an instruction page, a worked example (an unstable concept), one page per
-  stable concept and, optionally, the other unstable concepts. Concepts are relabeled
-  with letters in a random order (fixed seed). A page shows the concept's regions
-  (`regions.parquet` of `xai.concept_material`) in a random order as H&E next to the
-  activation overlay (scale bar, shared color bar without values), and a strip of the
-  nuclei with the highest activation. No concept numbers, weights, importances,
-  activation values or labels appear in the deck.
-- `key.csv` (letters -> concepts and their statistics) and `regions_key.csv` (panels and
-  strip positions -> slides, regions and nuclei); not to be shown in the blind phase.
-- `response_sheet.pdf` and `response_sheet.xlsx`: one row per letter.
-- `overlays/concept_<j>/<slide_id>.tiff`: whole-slide activation masks of `overlays.concepts`
-  in the format of `nuclei_graph.callbacks.masks` (nucleus polygons filled with
-  ceil(255 · min(c_j / color_scale_max, 1)); 0 = no nucleus or inactive), for one carcinoma
-  and one benign-dominant test slide per concept, listed in `overlays/overlays.csv`.
+- `deck.pdf`: instructions, an example and one page per concept with regions and the most
+  activated nuclei. Concepts are named by random letters, with no statistics or labels.
+- `response_sheet.pdf` and `response_sheet.xlsx`: one row per concept.
+- `key.csv` and `regions_key.csv`: the letters and panels mapped back to concepts, slides and
+  nuclei; not shown to the reviewer. The letters (A-H) are used by all later analyses.
+- `overlays/`: whole-slide activation masks of selected concepts.
 """
 
 import io

@@ -1,27 +1,27 @@
 # @package _global_
 
 # Post hoc, exploratory (postprocessing.receptive_field_radboud): the receptive field of the proposed
-# model (shape, k-NN, rotated values; existing_models.main, three seeds) around small carcinoma foci
-# on PANDA Radboud test. Inference only. Foci, bins and labels exactly as small_foci_radboud (50 um
-# closing, >= 5 carcinoma nuclei, small = the two smallest area bins < 0.003 mm², large = 1-3 mm²);
-# the test geometry of Wave 2 (identical to Wave 1's counts).
+# model (shape, k-NN, rotated values; three seeds) around small carcinoma foci on PANDA Radboud test.
+# Inference only. Foci, bins and labels: foci_radboud.yaml (50 um closing, >= 5 carcinoma nuclei,
+# small = the two smallest area bins < 0.003 mm², large = 1-3 mm²).
 #
 #   uv run -m postprocessing.receptive_field_radboud 'stages=[regions,predict,radius,probe,analyze]'
 
 defaults:
-  - /postprocessing/small_foci_w2_radboud
+  - /postprocessing/foci_radboud
   - _self_
 
 stages: [regions]
+inference:
+  device: cuda
 rf_path: ${project_path}/evaluation/radboud_receptive_field
 
 rf:
-  model: main # existing_models.<model>: training runs, evaluation runs, commit (seeds 0, 1, 2)
   commit: 96860cec # the evaluation runs' code (their stored test predictions; Youden thresholds)
   checkpoints_dir: ${project_path}/evaluation/radboud_test/context_probes/models # <eval run>/{checkpoint.ckpt,config.yaml}
-  # validation Youden thresholds of main (re-predicted at 96860cec, = Wave 1 replay)
-  thresholds: ${write_path}/thresholds.json
-  thresholds_check: ${write_path}/wave1_replay/thresholds.json
+  # validation Youden thresholds (logits) of the three seeds, from the training runs' validation nuclei
+  # predicted at 96860cec
+  thresholds: [-0.3369565010070801, -0.4527217745780945, -0.6002875566482544]
   regions_dir: ${rf_path}/regions
   predictions_dir: ${rf_path}/predictions
   probe_dir: ${rf_path}/probe
@@ -63,7 +63,7 @@ rf:
     c8f26853, seeds 0-2; evaluated with the code of their evaluation runs, commit 96860cec) on the
     PANDA Radboud test set. Reported values are means over the three seeds with 95% intervals from the
     canonical stratified slide resamples of Radboud test (seed 20261108, B = 2000). Foci exactly as
-    small_foci_radboud (closed Gleason mask, 50 um closing, >= 5 carcinoma nuclei; small = < 0.003 mm²,
+    foci_radboud (closed Gleason mask, 50 um closing, >= 5 carcinoma nuclei; small = < 0.003 mm²,
     the two smallest area bins; large = 1-3 mm²). (1) Crop intervention: per region a crop grown with
     the training procedure (Delaunay graph, best-first, alpha = 0.8, at most 5N nuclei) from the region
     nucleus nearest the region's centroid, at N = 128 and 256 (below the training range 512-8192),

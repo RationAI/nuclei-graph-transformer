@@ -11,10 +11,10 @@ metadata_uris:
   - ${dataset.mlflow_uris.metadata.test}
 mlflow_artifact_path: prediction_diff_masks
 
-predictions_uri_a: mlflow-artifacts:/97/15afaa140abe4ca3868d43b81d574dbd/artifacts/predictions
-predictions_uri_b: mlflow-artifacts:/97/1be290dbc0104625b83765ed25ff3145/artifacts/predictions
-checkpoint_url_a: mlflow-artifacts:/97/5a0dd9f5b867446ebb465529e2fbc835/artifacts/checkpoints/epoch=1495-step=67320/checkpoint.ckpt
-checkpoint_url_b: mlflow-artifacts:/97/bfb5f7a1a4724bf983c6d39bcb84a616/artifacts/checkpoints/epoch=284-step=12825/checkpoint.ckpt
+predictions_uri_a: ${mlflow_project_sc}/15afaa140abe4ca3868d43b81d574dbd/artifacts/predictions
+predictions_uri_b: ${mlflow_project_sc}/1be290dbc0104625b83765ed25ff3145/artifacts/predictions
+checkpoint_url_a: ${mlflow_project_sc}/5a0dd9f5b867446ebb465529e2fbc835/artifacts/checkpoints/epoch=1495-step=67320/checkpoint.ckpt
+checkpoint_url_b: ${mlflow_project_sc}/bfb5f7a1a4724bf983c6d39bcb84a616/artifacts/checkpoints/epoch=284-step=12825/checkpoint.ckpt
 pred_thr_a: 0.4784
 pred_thr_b: 0.6533
 

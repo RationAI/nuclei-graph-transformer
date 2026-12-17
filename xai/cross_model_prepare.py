@@ -4,7 +4,7 @@ For `xai.cross_model_concepts`: the activations of the new model must cover exac
 nuclei of the analysed model (same validation and test slides, same row order), so its
 `slides.parquet` and `activations/<split>/index.parquet` are copied from the analysed
 model's folder instead of being recomputed. `slides_predict.parquet` is the same table
-with the nuclei paths remapped (`path_map`) for the machine that runs the extraction.
+with the nuclei paths under `inputs_path`, where the project is mounted for the extraction.
 
 The new run is checked against the analysed run: the `model`, `data` and `trainer`
 sections of their resolved training configs must be equal (the training seed may differ;
@@ -12,21 +12,19 @@ the logged params are not used, older runs lack some of them). The run must
 have exactly one checkpoint (`save_top_k: 1`, the lowest validation loss); its URI is
 written to `source.json` for the activation extraction.
 
-    python -m xai.cross_model_prepare <run_id> <reference_dir> <out_dir> [<from>=<to> ...]
+    python -m xai.cross_model_prepare +experiment=xai/radboud_seeds run_id=<run id>
 """
 
 import json
 import shutil
-import sys
 from pathlib import Path
 
+import hydra
 import mlflow
 import pandas as pd
 from mlflow.tracking import MlflowClient
-from omegaconf import OmegaConf
-
-
-CHECKED_SECTIONS = ["model", "data", "trainer"]  # of the resolved training config
+from omegaconf import DictConfig, OmegaConf
+from rationai.mlkit import with_cli_args
 
 
 def checkpoints(
@@ -41,9 +39,18 @@ def checkpoints(
     return out
 
 
-def main(
-    run_id: str, reference_dir: Path, out_dir: Path, path_map: dict[str, str]
-) -> None:
+def prepare(
+    run_id: str,
+    reference_dir: Path,
+    out_dir: Path,
+    checked_sections: list[str],
+    path_map: tuple[str, str] | None = None,
+) -> dict:
+    """Writes the XAI folder `out_dir` of `run_id`; returns the content of `source.json`.
+
+    `path_map` (old, new) replaces the project folder of the nuclei paths in
+    `slides_predict.parquet`.
+    """
     client = MlflowClient()
     reference_id = reference_dir.name
     run, reference = client.get_run(run_id), client.get_run(reference_id)
@@ -59,7 +66,7 @@ def main(
     }
     differences = {
         section: (configs[reference_id].get(section), configs[run_id].get(section))
-        for section in CHECKED_SECTIONS
+        for section in checked_sections
         if configs[reference_id].get(section) != configs[run_id].get(section)
     }
     assert not differences, f"{run_id} differs from {reference_id}: {differences}"
@@ -77,16 +84,15 @@ def main(
         "reference_seed": configs[reference_id].get("seed"),
         "init_checkpoint": configs[run_id].get("checkpoint"),
         "git_commit": run.data.tags.get("mlflow.source.git.commit"),
-        "checked_sections": CHECKED_SECTIONS,
+        "checked_sections": checked_sections,
     }
-    print(json.dumps(source, indent=2))
 
     out_dir.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(reference_dir / "slides.parquet", out_dir / "slides.parquet")
     slides = pd.read_parquet(out_dir / "slides.parquet")
-    for old, new in path_map.items():
+    if path_map is not None:
         slides["slide_nuclei_path"] = slides["slide_nuclei_path"].str.replace(
-            old, new, regex=False
+            *path_map, regex=False
         )
     assert all(Path(p).exists() for p in slides["slide_nuclei_path"]), (
         "Nuclei paths not found"
@@ -99,12 +105,21 @@ def main(
             out_dir / "activations" / split / "index.parquet",
         )
     (out_dir / "source.json").write_text(json.dumps(source, indent=2) + "\n")
+    return source
+
+
+@with_cli_args(["+xai=cross_model_prepare"])
+@hydra.main(config_path="../configs", config_name="xai", version_base=None)
+def main(config: DictConfig) -> None:
+    source = prepare(
+        config.run_id,
+        Path(config.reference.dir),
+        Path(config.prepared_dir),
+        list(config.checked_sections),
+        path_map=(config.project_path, config.inputs_path),
+    )
+    print(json.dumps(source, indent=2))
 
 
 if __name__ == "__main__":
-    main(
-        sys.argv[1],
-        Path(sys.argv[2]),
-        Path(sys.argv[3]),
-        dict(arg.split("=", 1) for arg in sys.argv[4:]),
-    )
+    main()

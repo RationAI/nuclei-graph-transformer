@@ -2,7 +2,7 @@
 
 # Q4 sources (postprocessing.source_probes): linear probes from the final representation h of the
 # k-NN + RoVE models (k = 24) with position only, shape and texture input, three seeds each.
-# h comes from scripts/reporting/context_probes_extract.py --set sources (each evaluation run's
+# h comes from postprocessing/context_probes_extract.py model_set=sources (each evaluation run's
 # code and mask). Nuclei, sample and protocols as postprocessing.context_probes (concepts) and
 # postprocessing.gleason_concepts (G4+5 vs G3; its functions, unchanged).
 

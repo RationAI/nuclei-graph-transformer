@@ -35,10 +35,10 @@ dataset:
       reannotation: ${project_path}/nuclei_supervision/iCAIRD/reannotation
 
   mlflow_uris:
-    # preprocessing/exploration/icaird_cervix/save_metadataset.py
+    # exploration/icaird_cervix/save_metadataset.py
     exploration: ${mlflow_project_pc}/93f193ea5d9a4e3fb5e94c8b5df4bbd0/artifacts/icaird_cervix/slides_metadata.csv
 
-    # scripts/preprocessing/quality_control/blur_exclusion_icaird_cervix.py: slides with
+    # preprocessing/blur_exclusion_icaird_cervix.py: slides with
     # median blur coverage >= 0.2 (rule of PANDA - Radboud); 23 slides, none re-annotated
     qc_exclusion: ${mlflow_project_pc}/59ed1027e0f14a139d54dac6715d20e1/artifacts/qc_exclusion/to_exclude_based_on_qc.csv
 
@@ -68,5 +68,5 @@ dataset:
           carcinoma: ${mlflow_project_pc}/7b33b3027aa142719eb792890ff95d82/artifacts/carcinoma
 
       # preprocessing/tissue_masks/icaird_cervix.py
-      tissue: mlflow-artifacts:/37/fef378b6af1049949495e84c985b0fc4/artifacts/tissue_masks
+      tissue: ${mlflow_project_pc}/fef378b6af1049949495e84c985b0fc4/artifacts/tissue_masks
 

@@ -8,7 +8,7 @@ defaults:
   - /data/sources/prostate_cancer_mmci_tl
   - _self_
 
-mlflow_tracking_uri: http://mlflow.rationai-mlflow:5000/
+mlflow_tracking_uri: ${mlflow_sensitive_uri}
 dataset_label: MMCI TL
 
 source_run: cd46b68f2b414df382c537374ceb6608 # slide-level error analysis: nucleus AUROC of z to reproduce

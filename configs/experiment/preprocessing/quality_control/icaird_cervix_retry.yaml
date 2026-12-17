@@ -1,7 +1,7 @@
 # @package _global_
 
 # Re-runs QC for the slides that failed (QC service timeouts).
-retry_errors_uri: mlflow-artifacts:/37/149a9da90b6046db8ac880b9c4cfc318/artifacts/qc_errors.log
+retry_errors_uri: ${mlflow_project_pc}/149a9da90b6046db8ac880b9c4cfc318/artifacts/qc_errors.log
 
 # Log into the original run: masks land in the same artifact directories, qc_metrics.csv is merged into the existing one.
 mlflow_run_id: 149a9da90b6046db8ac880b9c4cfc318

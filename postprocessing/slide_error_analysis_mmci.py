@@ -1,31 +1,11 @@
-# ruff: noqa: RUF002  (Greek letters / minus signs in report text are intended)
-r"""Slide-level error analysis on the MMCI TL test set: slide-supervised nuclei model vs attention-MIL.
+"""Slide-level error analysis on MMCI: slide-supervised nuclei model against attention-MIL.
 
-Models (stored test predictions only):
+From stored test predictions, writes to `out_dir`: the scores and errors of every model per slide,
+the dependence of the slide score on the share of carcinoma, slide AUROC / AUPRC with
+patient-bootstrap intervals and the paired difference to the Virchow2 model, and the nucleus-level
+metrics of the nuclei model. Each model is used at its own validation threshold.
 
-- the slide-supervised nuclei model (Shape + RoVE + k-NN, k = 44, full slides, sparse supervision),
-  three seeds: per-slide ``graph_prediction`` and per-nucleus ``nuclei_prediction`` of its evaluation
-  runs (``eval_runs``); threshold of each seed = its validation F1 threshold (``threshold_metric``);
-- the classic attention-MIL baselines (Virchow2, PGP; experiment 65): ``tables/sl_predictions.json``
-  and the validation slide threshold of their config (``slide_threshold``).
-
-Outputs (``out_dir``; one run in experiment 97, tag thesis=main). Slides are named by thesis patient
-label and a running number within the patient (``P3 s2``), never by slide id.
-
-1. ``slides_mmci.csv``: per slide the label, nuclei, ignored nuclei (Another pathology and Exclude),
-   carcinoma nuclei and the share of carcinoma among the labelled nuclei, the scores of every model and
-   seed (and the nuclei model's seed mean), and the errors at each threshold.
-2. ``errors_mmci.csv`` (every FN and FP per model and seed) and ``error_counts_mmci.csv``.
-3. ``share_analysis_mmci.csv``: Spearman ρ between a positive slide's carcinoma share and its score
-   (nuclei model: seed mean), and the slide AUROC of the positives with share < ``small_share`` and
-   ≥ ``small_share`` against all negatives (nuclei model: mean of the per-seed AUROCs).
-4. ``intervals_mmci.csv`` and ``paired_difference_mmci.csv``: slide AUROC / AUPRC with percentile CIs over
-   the patient resamples of run ``resamples_run`` (each slide weighted by its patient's multiplicity;
-   the nuclei model as the mean of its seeds' metrics per resample), and nuclei model − MIL Virchow2.
-5. ``nucleus_mmci.csv``: the nuclei model's nucleus AUROC / AUPRC on the test nuclei (Another pathology
-   and Exclude ignored, as run e8682243), exact per seed and the seed mean, with CIs from the same
-   resamples (per-slide logit histograms, checked against the exact metrics).
-6. ``flagged_slides_mmci.csv``: the slides flagged in PC-A-104 (private list), by slide name.
+Slides are named by patient label and running number (`P3 s2`), never by slide id.
 """
 
 import hashlib

@@ -8,7 +8,7 @@ defaults:
 
 # The pathologist's regions (xOpat export, sensitive MLflow, experiment 187, run "review-2026-11");
 # one annotations/<slide_id>.tiff.json per re-annotated slide. 
-regions_tracking_uri: http://mlflow.rationai-mlflow:5000/
+regions_tracking_uri: ${mlflow_sensitive_uri}
 regions_uri: mlflow-artifacts:/187/43a04125fe1b463ab4008ba22f6a372b/artifacts/annotations
 
 nuclei_path: ${dataset.paths.nuclei_seg}

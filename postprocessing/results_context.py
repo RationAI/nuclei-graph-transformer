@@ -1,38 +1,11 @@
-# ruff: noqa: RUF002  (mathematical symbols in text are intended)
-r"""Q3 "How important is tissue context?": tab:res-context, fig:res-context, epithelial nuclei.
+"""Importance of tissue context (tab:res-context), on all and on epithelial nuclei.
 
-PANDA Radboud test set, nucleus level; shape embedding without position encoding, three seeds
-each: self-only, k-NN attention (k = 24) and dense attention, plus the thesis model (k-NN + RoVE)
-as a reference line. Inference outputs only: the test predictions stored in existing evaluation
-runs (experiment 37), via the aligned per-run cache of `postprocessing.bootstrap_sources`. No
-training, no inference.
+Compares self-only, k-NN and dense attention (shape input, no position encoding, three seeds
+each) on the PANDA Radboud test set, from stored predictions and with the statistics and slide
+resamples of `postprocessing.results_sources`. The epithelial subset holds the carcinoma and benign
+epithelium nuclei (classes of `xai.epithelium_separation`) and is its own comparison family.
 
-Statistics as `postprocessing.results_sources` (run 4081f97a, the Q2/Q3 positions run), whose
-helpers, slide resamples (seed 20261108, 2,000, stratified by positive slide; read, not
-redrawn) and logit grid are reused: the point estimate is the mean of the seeds' exact metrics;
-replicates average the seeds within each resample (histogram metrics, nuclei weighted by their
-slide's multiplicity); paired differences are weighted sums within a resample with percentile
-CIs and p = 2 x the smaller tail fraction; Holm over the AUPRC comparisons of a family.
-
-Two subsets, the same resamples:
-- all: every test nucleus (labels as the evaluation: annot_label, missing -> 0). Family = run
-  4081f97a's "context" family: k-NN − self-only, dense − k-NN, dense − self-only (AUPRC). The
-  replicates, configurations and comparisons are compared with 4081f97a's (checks.json).
-- epithelium: carcinoma ∪ benign epithelium by the vertex rule, as `xai.epithelium_separation`
-  (run 0b24e5db): carcinoma = the nucleus label, benign epithelium = ≥ 50 % of the polygon
-  vertices in mask value 2. Its per-slide class cache (id order) is read; the label must equal
-  "class ≥ 3" on every nucleus. A separate family with the same three comparisons. A resample
-  keeps the slide multiplicities of the all-nuclei resample (strata = slides with carcinoma
-  nuclei), so slides without epithelial nuclei contribute nothing.
-
-Per-run checks (checkpoint, schedule, logged metrics) are those of run 4081f97a, copied into
-`runs.csv` with the training runs compared with the config. With an MLflow client, the
-training commit of each run is read and both commits are checked for the block-mask fix
-(`block_mask_fix_commit`, git ancestry).
-
-Outputs in `out_dir` (no slide ids): `configurations.csv`, `comparisons.csv`, `counts.csv`,
-`runs.csv`, `checks.json`, `replicates.npz`, `pr_curves.npz`, `tab_res_context.tex`,
-`tab_res_context_epithelium.tex`, `figures/res_context.{pdf,png}`.
+Writes the comparisons, precision-recall curves and LaTeX tables to `out_dir`, without slide ids.
 """
 
 import json
@@ -66,7 +39,6 @@ from postprocessing.bootstrap_sources import (
     to_logits,
 )
 from postprocessing.results_sources import COMMIT_TAGS, plain, pr_curve
-from visualization.context_figure import save_context_figure
 
 
 REPO = Path(__file__).parents[1]
@@ -236,7 +208,7 @@ def table_rows(
 
 def compute(config: DictConfig, client: MlflowClient | None) -> tuple[Path, dict]:
     out = Path(config.out_dir)
-    (out / "figures").mkdir(parents=True, exist_ok=True)
+    out.mkdir(parents=True, exist_ok=True)
     ref_dir = Path(config.reference_dir)
     b = config.bootstrap
 
@@ -292,7 +264,7 @@ def compute(config: DictConfig, client: MlflowClient | None) -> tuple[Path, dict
     # 4. per subset: histograms, replicates, curves -------------------------------
     ref_checks = json.loads((ref_dir / "checks.json").read_text())
     lo, hi = ref_checks["histogram"]["logit_range_q2"]
-    grid = np.linspace(0, 1, int(config.figure.recall_grid))
+    grid = np.linspace(0, 1, int(config.pr_curves.recall_grid))
     rep = {s: {m: np.empty((len(runs), n_resamples)) for m in METRICS} for s in SUBSETS}
     exact: dict[str, list[dict[str, float]]] = {}
     curves: dict[str, NDArray] = {}
@@ -495,15 +467,11 @@ def compute(config: DictConfig, client: MlflowClient | None) -> tuple[Path, dict
         }
     runs_df.to_csv(out / "runs.csv", index=False)
 
-    # 9. tables, figure, checks ---------------------------------------------------------
+    # 9. tables, checks -----------------------------------------------------------------
     (out / "tab_res_context.tex").write_text(table_rows(conf, comp, config, "all"))
     (out / "tab_res_context_epithelium.tex").write_text(
         table_rows(conf, comp, config, "epithelium")
     )
-    figure_dirs = [out / "figures"]
-    if config.get("repo_figures_dir"):
-        figure_dirs.append(Path(config.repo_figures_dir))
-    save_context_figure(out, figure_dirs)
 
     thesis = conf[(conf["subset"] == "all") & (conf["configuration"] == "thesis")]
     thesis = thesis.set_index("metric")["point"]
@@ -603,8 +571,6 @@ def code_commit() -> str:
             "postprocessing/results_context.py",
             "postprocessing/results_sources.py",
             "postprocessing/bootstrap_sources.py",
-            "visualization/context_figure.py",
-            "visualization/thesis_results_figures.py",
             "configs/postprocessing/results_context.yaml",
         ],
         cwd=REPO,
@@ -661,14 +627,10 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
         "pr_curves.npz",
     ):
         logger.log_artifact(str(out / name))
-    for name in ("res_context.pdf", "res_context.png"):
-        logger.log_artifact(str(out / "figures" / name), "figures")
     for source in (
         "postprocessing/results_context.py",
         "postprocessing/results_sources.py",
         "postprocessing/bootstrap_sources.py",
-        "visualization/context_figure.py",
-        "visualization/thesis_results_figures.py",
         "configs/postprocessing/results_context.yaml",
     ):
         logger.log_artifact(str(REPO / source), "code")

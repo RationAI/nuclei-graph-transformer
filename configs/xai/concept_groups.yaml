@@ -1,0 +1,33 @@
+# @package _global_
+
+# Nuclei grouped by the activation of each concept (xai/concept_groups.py); inputs of concept_morphometry
+defaults:
+  - concept_morphometry
+  - _self_
+
+concepts: [A, B, C, D, E, F, G, H]
+
+# columns of morphometry_<split>.parquet; the OD only on the random OD sample
+measurements: [area_um2, long_axis_um, short_axis_um, circularity, h_od_mean_norm]
+
+# kind: continuous = median and quartiles, share = % of the nuclei with a slide bootstrap interval
+# unit of top - inactive: "%" = relative to inactive, otherwise the plain difference
+attributes:
+  knn8_mean_dist_um: {kind: continuous, unit: "%"}
+  boundary_dist_um: {kind: continuous, unit: um} # positive in stroma, negative inside epithelium
+  stroma: {kind: share, unit: pp}
+  benign_epithelium: {kind: share, unit: pp}
+  cancer_epithelium: {kind: share, unit: pp}
+  epithelium: {kind: share, unit: pp} # benign and cancerous
+  irregularity: {kind: continuous, unit: "%"} # 1 - area / area of the convex hull
+  pleomorphism_cv: {kind: continuous, unit: "%"} # of the area of the 8 nearest neighbours
+  orientation_coherence: {kind: continuous, unit: index} # in [-1, 1]; nuclei with axis ratio > 1.2
+  pleomorphism_incl_self: {kind: continuous, unit: "%"}
+  carcinoma_label: {kind: share, unit: pp}
+
+tables: # <name>_top_vs_inactive.csv -> measurements and attributes
+  context: [knn8_mean_dist_um, boundary_dist_um, stroma, benign_epithelium, cancer_epithelium]
+  label_share: [carcinoma_label]
+  morphometry: [area_um2, long_axis_um, short_axis_um, circularity, h_od_mean_norm, irregularity, pleomorphism_cv, orientation_coherence]
+  nucleus: [area_um2, long_axis_um, short_axis_um, circularity, irregularity]
+  neighbourhood: [knn8_mean_dist_um, pleomorphism_cv, orientation_coherence, boundary_dist_um, stroma, epithelium]

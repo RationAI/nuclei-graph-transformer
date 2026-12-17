@@ -2,4 +2,4 @@
 
 input_path: results_mmci.md
 mlflow_artifact_path: results
-mlflow_tracking_uri: http://mlflow.rationai-mlflow:5000/
+mlflow_tracking_uri: ${mlflow_sensitive_uri}

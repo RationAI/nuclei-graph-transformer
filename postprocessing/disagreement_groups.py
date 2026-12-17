@@ -1,41 +1,13 @@
 # ruff: noqa: RUF001, RUF002, RUF003, ISC004  (mathematical symbols in text are intended)
-r"""Recall and specificity differences between configurations in model-independent groups.
+"""Recall and specificity differences between configurations in groups of nuclei.
 
-PANDA Radboud test set, all 14.7 M nuclei; stored test predictions (seed mean of three seeds) of
-the with-context models of tab:res-sources (Q4: position only, shape, texture; k-NN + RoVE) and
-of the context models of tab:res-context (Q3: self-only, k-NN, dense; no positions in attention).
-Replaces the dominant-concept columns of `postprocessing.disagreement_net` (run cdaf1247).
+Compares the source models (position, shape, texture) and the context models (self-only, k-NN,
+dense) on the PANDA Radboud test set, each at its own validation Youden threshold. Carcinoma nuclei
+are grouped by Gleason pattern and by the share of carcinoma in the slide, benign nuclei by tissue
+compartment and by distance to the nearest carcinoma nucleus.
 
-Operating point. Each configuration is classified at its OWN Youden threshold: the score t
-maximising TPR − FPR of p ≥ t (highest t on ties) for the seed-mean probability of every
-validation nucleus (392 slides). Validation predictions were made with each evaluation run's code
-(see the config); per seed, the Youden threshold is compared with the evaluation run's logged
-`thresholds/val_nuclei_j`, and the seed-mean thresholds with those of focus_size_analysis_radboud.
-
-Groups (one true class each):
-- carcinoma nuclei by Gleason pattern G3 / G4 / G5: label-mask value at the centroid, vertex
-  majority (ties → higher) if the centroid lies outside G3-5 (cache of run fa36b112);
-- carcinoma nuclei by the share of carcinoma nuclei in their slide: < 5 %, 5–20 %, 20–50 %,
-  > 50 % (lower edge inclusive; 50 % exactly falls in the last bin);
-- benign nuclei by compartment: benign epithelium and stroma (vertex rule on the PANDA label
-  masks, ≥ 50 % of the vertices; class cache of xai.epithelium_separation, as tab:res-context);
-  benign nuclei in neither (background, mixed) are counted in checks.json only;
-- benign nuclei on slides with at least one carcinoma nucleus, by the centroid distance to the
-  nearest carcinoma nucleus: ≤ 50 µm, > 50 µm (level-0 centroids, 0.4862 µm/px);
-- overall: every carcinoma nucleus, every benign nucleus.
-
-Per group and pair X vs Y: Δ = share(X correct, Y wrong) − share(Y correct, X wrong) = metric_X −
-metric_Y in percentage points; metric = recall (carcinoma groups) or specificity (benign groups).
-95 % percentile CIs from the shared stratified slide bootstrap (seed 20261108, B = 2,000; saved
-resamples, not redrawn): in each resample the per-slide counts are weighted by the slide's
-multiplicity. p = 2 × the smaller tail fraction of Δ, unadjusted (descriptive). The per-model
-recall / specificity per group get CIs the same way.
-
-Outputs in `out_dir` (no slide ids): `thresholds.csv`, `groups.csv` (sizes), `metrics.csv`
-(per-model recall / specificity), `deltas.csv` (full precision), `groups_table.csv` (rounded, one
-row per pair and group: the table to paste), `report.md`, `checks.json`,
-`figures/res_groups_{sources,context}.{pdf,png}`. `cache/` (per-nucleus distance; no slide ids)
-is not logged.
+Uses stored predictions and the shared slide resamples. Writes `metrics.csv`, `deltas.csv`,
+`groups_table.csv`, `report.md` and others to `out_dir`, without slide ids.
 """
 
 import json
@@ -62,23 +34,48 @@ from postprocessing.bootstrap_sources import (
     load_run,
     nucleus_keys,
 )
-from postprocessing.disagreement_analysis import configurations, test_slides
 from postprocessing.patient_score_quantiles_mmci import youden_threshold
 from postprocessing.results_context import REPO, epithelium_classes
-from visualization.disagreement_groups_figure import save_group_figures
 
 
 SOURCES = (
     "postprocessing/disagreement_groups.py",
-    "visualization/disagreement_groups_figure.py",
     "configs/postprocessing/disagreement_groups.yaml",
-    "postprocessing/disagreement_analysis.py",
     "postprocessing/bootstrap_sources.py",
     "postprocessing/results_context.py",
     "configs/postprocessing/results_context.yaml",
 )
 STROMA, BENIGN_EPI = 1, 2
 METRIC = {"carcinoma": "recall", "benign": "specificity"}
+
+
+def configurations(config: DictConfig) -> dict[str, list[str]]:
+    """Eval runs of every configuration in a pair; Q4 runs checked against tab:res-sources."""
+    reference = OmegaConf.load(REPO / config.sources_config).configurations
+    runs = {}
+    for name, c in config.q4_configurations.items():
+        assert list(c.eval_runs) == list(reference[name].eval_runs), f"{name}: runs differ"
+        runs[name] = list(c.eval_runs)
+    for name in ("self", "knn", "dense"):
+        runs[name] = list(config.configurations[name].eval_runs)
+    for pair in config.pairs:
+        assert pair.x in runs and pair.y in runs, pair.name
+    assert all(len(r) == 3 for r in runs.values()), "three seeds each"
+    return runs
+
+
+def test_slides(config: DictConfig) -> pd.DataFrame:
+    """Test slides sorted by id (the predictions' slide index), from the XAI slide table.
+
+    The slide list must equal that of the saved resamples (which fixes the order); the
+    carcinoma flags and nucleus counts are checked against the predictions and the grouping.
+    """
+    slides = pd.read_parquet(config.epithelium.slides)
+    slides = slides[slides["split"] == "test"][["slide_id", "is_carcinoma"]]
+    slides = slides.sort_values("slide_id", ignore_index=True)
+    saved = np.load(config.resamples)
+    assert saved["slide_ids"].tolist() == slides["slide_id"].tolist(), "slides differ"
+    return slides
 
 
 def code_commit() -> str:
@@ -625,7 +622,7 @@ def markdown(
 
 def compute(config: DictConfig) -> tuple[Path, dict]:
     out = Path(config.out_dir)
-    (out / "figures").mkdir(parents=True, exist_ok=True)
+    out.mkdir(parents=True, exist_ok=True)
     runs = configurations(config)
     runs.pop("thesis", None)
     for pair in config.pairs:
@@ -666,11 +663,6 @@ def compute(config: DictConfig) -> tuple[Path, dict]:
     }
     (out / "checks.json").write_text(json.dumps(checks, indent=1, default=str))
     (out / "report.md").write_text(markdown(config, th, sizes, metrics, deltas, checks))
-
-    dirs = [out / "figures"]
-    if config.get("repo_figures_dir"):
-        dirs.append(Path(config.repo_figures_dir))
-    save_group_figures(out, dirs, OmegaConf.to_container(config.figures))
     return out, checks
 
 
@@ -715,9 +707,6 @@ def logged(config: DictConfig, logger: MLFlowLogger) -> None:
         "checks.json",
     ):
         logger.log_artifact(str(out / name))
-    for stem in config.figures:
-        for ext in ("pdf", "png"):
-            logger.log_artifact(str(out / "figures" / f"{stem}.{ext}"), "figures")
     for source in SOURCES:
         logger.log_artifact(str(REPO / source), "code")
     (out / "config-resolved.yaml").write_text(OmegaConf.to_yaml(config, resolve=True))
@@ -875,7 +864,7 @@ def append_contrasts(config: DictConfig, cdir: Path) -> None:
             client.log_metric(run, f"{stem}/p_holm", float(r.p_holm))
     for name in ("contrasts.csv", "report_contrasts.md"):
         client.log_artifact(run, str(cdir / name), "contrasts")
-    for source in SOURCES[:1] + SOURCES[2:3]:
+    for source in SOURCES[:2]:
         client.log_artifact(run, str(REPO / source), "contrasts/code")
     print("appended to run", run)
 

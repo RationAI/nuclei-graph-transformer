@@ -11,8 +11,8 @@ metadata_uris:
   - ${dataset.providers.radboud.metadata.test}
 mlflow_artifact_path: prediction_masks
 
-predictions_uri: mlflow-artifacts:/37/b3fc5aeedd8046f39c370fb76eab0631/artifacts/predictions
-checkpoint_url: mlflow-artifacts:/37/cdb3ba736846434aa75eb6396b7af9db/artifacts/checkpoints/epoch=226-step=49486/checkpoint.ckpt
+predictions_uri: ${mlflow_project_pc}/b3fc5aeedd8046f39c370fb76eab0631/artifacts/predictions
+checkpoint_url: ${mlflow_project_pc}/cdb3ba736846434aa75eb6396b7af9db/artifacts/checkpoints/epoch=226-step=49486/checkpoint.ckpt
 
 metadata:
   run_name: "Nuclei Masks — Prediction (full resolution), Shape and Relative Positions: ${dataset.name}"

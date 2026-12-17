@@ -1,42 +1,10 @@
-"""Comparison of the TopK SAEs with the 16 concepts of the k = 16 SAE (step 4).
+"""Compares the concepts of the TopK SAEs with those of the analysed SAE.
 
-Concepts of the k = 16 SAE are those of the analysed seed (`reference_seed`), named by
-their review letter and SAE index (`deck_key`). φ = z · wᵀu with u in the units of h
-(TopK: c · W_dec column), on all test nuclei unless stated otherwise.
-
-Undercomplete TopK (m = 16, K = 4) against the k = 16 SAE:
-- `undercomplete_matching.csv`: Hungarian matching of unit-norm decoder directions
-  (signed cosine, as `xai.evaluate_sae.stability`) of every m = 16 seed with every
-  k = 16 seed; matched latent and cosine per k = 16 concept;
-- `undercomplete_stability.csv`: per seed and latent the matched cosine to each other
-  seed; stable at threshold t if ≥ t to both (0.8 is the k = 16 criterion), for both
-  the m = 16 TopK and the k = 16 SAE;
-- `undercomplete_shares.csv`: share of mean |φ| per concept of each m = 16 seed next to
-  its Hungarian match in the k = 16 SAE (seed 1).
-
-Main configuration (m = 1024, K = 16), every seed:
-- `importance.csv`: per latent mean |φ|, its share, rank, frequency and wᵀu; the
-  number of latents carrying 50 / 80 / 90 % of the total mean |φ| in
-  `concentration.csv` (with the k = 16 SAE);
-- `matching.csv`, concept -> latents: the latent with the highest decoder cosine
-  with u_j, the one with the highest Pearson correlation of activations (κ_j and z_l
-  on `subsample` fixed random test nuclei), and the latents contained in the concept,
-  P(κ_j > 0 | z_l > 0) ≥ `containment` (latents active on ≥ `min_active` subsample
-  nuclei); the Pearson correlation of their summed φ with φ_j on the subsample.
-  Category: `match` (cosine > `match_cosine` or correlation > `match_correlation`),
-  else `split` (contained latents), else `none`;
-- `matching_latents.csv`, latents -> concepts: for the `top_latents` latents by mean
-  |φ| the best concept by cosine, by correlation and by containment; `new_pattern`
-  if cosine < `new_cosine` and correlation < `new_correlation` for every concept;
-- `undercomplete_stable_eight.csv`: the matched latent and cosine of each of the
-  stable eight concepts (seed 1) for every m = 16 seed, with mean and minimum;
-- `morphometry/<model>/`: activation curves, Spearman rho with slide bootstrap and
-  medians of the top latents in the format of `xai.concept_morphometry` (polygon
-  features of all test nuclei; hematoxylin OD only where measured: the random
-  per-slide sample, so the `top` point uses the random-sample members of the latent's
-  `top_n` most active nuclei; their number is in `od_top_n.csv`, and points with fewer
-  than `min_od_top_n` are marked `reliable = False` and left blank in the figures), and
-  the validation check (polygon features).
+- TopK SAEs with the same number of latents: matched by decoder direction (Hungarian), with
+  their stability over seeds and contribution shares (`undercomplete_*.csv`).
+- Overcomplete TopK SAEs: importance and concentration of the latents, the latents matching or
+  splitting each concept (`matching.csv`), the concepts matching the most important latents
+  (`matching_latents.csv`) and the morphometry of these latents (`morphometry/`).
 """
 
 import json

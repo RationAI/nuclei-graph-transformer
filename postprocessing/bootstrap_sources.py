@@ -1,43 +1,12 @@
-r"""Q2: shape vs texture vs position only, paired slide-level bootstrap on PANDA Radboud test.
+"""Shape, texture and position: paired slide-level bootstrap on the PANDA Radboud test set.
 
-Inference outputs only: the nucleus-level test predictions stored in the evaluation runs
-(`<run>/artifacts/predictions/<slide_id>.parquet`, columns `id`, `nuclei_prediction`) of
-five configurations with three seeds each (`configurations` in the config). No training,
-no inference; the evaluation code is not changed.
+Computes the AUPRC and AUROC of five configurations (three seeds each) from their stored
+nucleus predictions, with intervals and paired comparisons (Holm-corrected). Replicates come
+from per-slide histograms of the logits, refined until they reproduce the exact metrics.
 
-Labels are those of the existing evaluation (`postprocessing.crop.metrics.load_and_merge_data`):
-the predictions of the test slides are left-joined with the annotation supervision
-(`annot_label`) on (slide_id, id), missing labels become 0, and every nucleus of a slide with
-`is_carcinoma = False` is 0. No nucleus is excluded: the Radboud annotation supervision is
-dense (labels 0/1 only, no ignore list). Nucleus ids (64 hex digits) are keyed by their
-first 16 hex digits (64 bits); uniqueness within each slide is asserted.
-
-Checks: the runs must cover the same nuclei (otherwise everything is evaluated on the
-intersection and the drops are counted); each run's AUROC/AUPRC on its own predictions is
-recomputed (sklearn, the same definitions as torchmetrics' BinaryAUROC and
-BinaryAveragePrecision) and compared with the metrics logged on the run, where there are any.
-
-Metrics: AUPRC (average precision) and AUROC over all test nuclei pooled across slides.
-
-Bootstrap: `n_resamples` resamples of the test slides, drawn with replacement separately
-among positive slides (at least one nucleus labelled carcinoma) and negative slides, made
-once with a fixed seed and saved as a (resamples x slides) matrix of slide multiplicities
-(`resamples_file`); later analyses reuse it. Per replicate, every run's metric weights each
-nucleus by its slide's multiplicity, and the three seeds of a configuration are averaged.
-Point estimate: the seed-averaged exact metric on the full test set; CI: percentiles of the
-replicates. Replicates are computed from per-slide histograms of the predicted logits of
-positive and negative nuclei on a fixed uniform logit grid (within-bin nuclei count as tied);
-the grid is refined until every run's full-test-set AUROC and AUPRC from the histograms match
-the exact values within `histogram.tolerance`.
-
-Paired comparisons: weighted sums of the seed-averaged metrics, within each replicate. p is
-2 x the smaller fraction of replicates on either side of 0 (<= 0 and >= 0), capped at 1;
-Holm across the comparisons, per metric.
-
-Outputs in `out_dir`: `configuration_<name>.csv` (one per configuration) and
-`configurations.csv` (all), `comparisons.csv`, `counts.csv`, `runs.csv`, `checks.json`,
-`tab_res_sources.tex`, `figures/forest_auprc.{pdf,png}`, the resamples and `replicates.npz`
-(every run's replicate metrics). All are logged to one MLflow run.
+The slide resamples are drawn here once and saved (`resamples_file`); later analyses reuse
+them, as well as the labels, per-run cache and metric helpers of this module. Outputs go to
+`out_dir` and one MLflow run.
 """
 
 import json

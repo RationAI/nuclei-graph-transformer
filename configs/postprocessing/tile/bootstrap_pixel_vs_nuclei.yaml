@@ -9,7 +9,7 @@ defaults:
   - _self_
 
 # Experiments 65 and 97 live on this server (not on the default MLFLOW_TRACKING_URI).
-mlflow_tracking_uri: http://mlflow.rationai-mlflow:5000/
+mlflow_tracking_uri: ${mlflow_sensitive_uri}
 
 # QC-filtered 224 px tiles (level 1, stride 112) used by the nucleus evaluation runs and the
 # VGG16 run; the unfiltered tiling is only used to count what the QC exclusions remove.

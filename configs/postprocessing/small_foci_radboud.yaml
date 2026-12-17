@@ -11,7 +11,7 @@ defaults:
   - _self_
 
 # public MLflow (experiment 37); MLFLOW_TRACKING_USERNAME / MLFLOW_TRACKING_PASSWORD from the environment
-mlflow_tracking_uri: https://mlflow.rationai.cloud.e-infra.cz
+mlflow_tracking_uri: ${mlflow_public_uri}
 dataset_label: PANDA Radboud
 
 # geometry (train-table slides), foci_table (training input), predict (validation / test inference of
@@ -19,8 +19,7 @@ dataset_label: PANDA Radboud
 stages: [geometry, foci_table]
 split: validation # predict / evaluate / report: validation or test
 
-remote_project_path: /mnt/projects/nuclei_based_wsi_analysis
-local_project_path: /mnt/public_projects/nuclei_based_wsi_analysis
+local_project_path: ${public_project_path}
 write_path: ${project_path}/evaluation/radboud_small_foci
 
 train_metadata_uri: ${dataset.providers.radboud.metadata.train}
@@ -144,5 +143,5 @@ bootstrap: # step 3: canonical stratified slide resamples of Radboud test (Q2-Q4
 out_dir: ${write_path}/${split}
 log_mlflow: true
 metadata:
-  experiment_id: "37"
+  experiment_id: ${mlflow_public_experiment_id}
   run_name: "small_foci: shared evaluation (${split})"

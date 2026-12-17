@@ -1,34 +1,15 @@
-# ruff: noqa: RUF001, RUF002  (Greek letters / minus signs in report text are intended)
-r"""Per-patient error analysis of the nucleus-level shape model on the MMCI TL test set.
+# ruff: noqa: RUF001  (Greek letters / minus signs in report text are intended)
+"""Per-patient error analysis of the nucleus-level shape model on the MMCI test set.
 
-Model, predictions, labels and patients of run ``results_run`` (dc419c48, tab:res-nucleus MMCI row
-with Another pathology ignored at test; ``postprocessing/nucleus_results_mmci.py``): Shape + RoVE +
-k-NN attention (k = 44, agreement supervision), three seeds, the stored per-nucleus test predictions
-of its evaluation runs, the test label rule (``annot_label``, missing -> 0, benign slides -> 0,
-Another pathology nuclei ignored), P1-P10. Metrics per seed, then the mean of the seeds.
+For the stored test predictions of `results_run`, per patient: calibrated AUPRC, recall and false
+positive rate at the validation threshold with recall 0.90, and whether the patient's carcinoma
+(benign) scores are unusually low (high) compared with the other patients.
 
-1. Calibrated AUPRC (Siblini et al., IDA 2020, arXiv 1909.02827). Per patient and seed, average
-   precision with the calibrated precision TP / (TP + c·FP), c = π(1 − π₀) / (π₀(1 − π)), π the
-   patient's prevalence; π₀ = 0.275 (pooled test prevalence) and 0.5. Average precision is
-   computed exactly as torchmetrics ``binary_average_precision`` (thresholds = None): Σ ΔR · P over
-   the distinct scores. Check: c = 1 reproduces the torchmetrics AUPRC per patient and seed.
-2. Operating point. The threshold with recall ≥ 0.90 (the highest such score) on the validation
-   nuclei, scored by the seed-mean probability. The validation nuclei are not stored by any run, so
-   they are predicted here (``inference.device``) with the three checkpoints of the training runs, on the fixed
-   validation split of the training slides (``split_train_val``, random_state = 42), labelled by
-   the test rule. The stored test predictions were made on GPU before the block-mask fix
-   (``FIX_COMMIT``), so inference uses the pre-fix block mask (read from git) and TF32 matmuls; the
-   reproduction is measured by re-predicting the whole test set and comparing (``rerun_check``).
-   Per test patient and pooled: recall, FPR, TP, FP, FN of the seed-mean test probability.
-3. Diagnostics, for every patient (per seed, then mean): the median score of its carcinoma nuclei
-   vs that of all other patients' carcinoma nuclei (false-negative tendency); the share of its
-   benign nuclei above the other patients' 99th percentile of benign scores vs 1 % (false-positive
-   tendency). Interpreted for patients whose calibrated AUPRC (π₀ = 0.275) is clearly below the
-   others (more than ``clearly_below_margin`` below the median of the other patients).
+Validation predictions are not stored by any run and are made here. The test predictions predate
+a fix of the block mask (`inference.block_mask_fix_commit`), so the mask from before the fix is
+used; the agreement is checked by re-predicting the test set.
 
-Outputs (``out_dir``; logged to a new run in experiment 97 that references ``results_run``):
-``patient_error_analysis_mmci.csv``, ``patient_diagnostics_mmci.csv``, ``checks.json``,
-``report.md``. Private (never logged): the predictions in ``inference_cache_dir``.
+Outputs go to `out_dir` and a new MLflow run; predictions stay in `inference_cache_dir`.
 """
 
 import json
@@ -76,7 +57,6 @@ CODE = (
     "postprocessing/patient_error_analysis_mmci.py",
     "configs/postprocessing/patient_error_analysis_mmci.yaml",
 )
-FIX_COMMIT = "752565f2978de772d4bd27a29823a3f6b1753a84"  # fix: block mask (2026-10-31)
 CKPT_EPOCH = re.compile(r"epoch=(\d+)")
 
 
@@ -122,13 +102,13 @@ def reference(config: DictConfig, client: MlflowClient, tmp: Path) -> dict:
 # --------------------------------------------------------------------------
 
 
-def use_prefix_block_mask() -> None:
-    """Points the collator at the block mask of the commit before ``FIX_COMMIT``.
+def use_prefix_block_mask(fix_commit: str) -> None:
+    """Points the collator at the block mask of the commit before ``fix_commit``.
 
     The evaluated models were trained, and their test predictions made, before the fix.
     """
     src = subprocess.run(
-        ["git", "show", f"{FIX_COMMIT}^:nuclei_graph/data/block_mask.py"],
+        ["git", "show", f"{fix_commit}^:nuclei_graph/data/block_mask.py"],
         cwd=REPO,
         capture_output=True,
         text=True,
@@ -384,7 +364,7 @@ def compute(config: DictConfig, client: MlflowClient) -> tuple[Path, dict, list[
     # as nuclei_graph/__main__.py (TF32 matmuls on GPU, as the stored test predictions)
     torch.set_float32_matmul_precision("high")
     device = str(config.inference.device)
-    use_prefix_block_mask()
+    use_prefix_block_mask(config.inference.block_mask_fix_commit)
     cache = Path(config.inference_cache_dir) / device
     runs = list(
         zip(ref["training_runs"], ref["checkpoint_epochs"], train_cfgs, strict=True)
@@ -593,7 +573,7 @@ def compute(config: DictConfig, client: MlflowClient) -> tuple[Path, dict, list[
         },
         "inference": {
             "device": device,
-            "block_mask": f"pre-fix ({FIX_COMMIT[:8]}^)",
+            "block_mask": f"pre-fix ({config.inference.block_mask_fix_commit[:8]}^)",
             "stored_test_predictions": "GPU (float32 matmul precision 'high'), before the fix",
         },
         "rerun_check": rerun,

@@ -8,7 +8,7 @@ encoding the analysed model's stored h of the sampled rows).
 
 Inputs: the final representations h (output of `final_norm`, float16) of the self-only, k-NN
 (no position encoding) and dense models, three seeds each, extracted with each evaluation run's
-code and mask (scripts/reporting/context_probes_extract.py, whose `check.csv` compares the
+code and mask (postprocessing/context_probes_extract.py, whose `check.csv` compares the
 re-predicted test probabilities with the stored ones), on
 - a fixed uniform random sample of 2,000,000 validation nuclei of the analysed model (seed
   20261119; no slide above `max_slide_share` = 1 % of it, asserted), where the probes are fitted;
@@ -42,14 +42,14 @@ from xai.concept_morphometry import concept_letters
 
 
 REPO = Path(__file__).parents[1]
-PARTS = {  # split -> (rows file, output tag) of scripts/reporting/context_probes_extract.py
+PARTS = {  # split -> (rows file, output tag) of postprocessing/context_probes_extract.py
     "validation": ("sample_validation.parquet", "validation"),
     "test": ("test_rows.parquet", "test_all"),
 }
 SOURCES = (
     "postprocessing/context_probes.py",
     "postprocessing/nucleus_inference_at_commit.py",
-    "scripts/reporting/context_probes_extract.py",
+    "postprocessing/context_probes_extract.py",
     "configs/postprocessing/context_probes.yaml",
 )
 

@@ -31,7 +31,7 @@ import postprocessing.disagreement_groups as dg
 import postprocessing.logit_gap_concepts as lg
 from nuclei_graph.xai.metrics import LinearHead, baseline, concept_logit_weights
 from nuclei_graph.xai.sae import encode, load_autoencoder
-from postprocessing.small_foci_radboud import HEX32
+from postprocessing.foci_radboud import HEX32
 from postprocessing.tile.bootstrap_pixel_vs_nuclei import git_info
 
 
@@ -53,9 +53,9 @@ def fetch(run: str, artifact: str, dst: Path) -> Path:
     return path
 
 
-def child_run(parent: str, name: str) -> str:
+def child_run(experiment_id: str, parent: str, name: str) -> str:
     runs = MlflowClient().search_runs(
-        ["37"],
+        [experiment_id],
         f"tags.mlflow.parentRunId = '{parent}' and attributes.run_name = '{name}'",
     )
     assert len(runs) == 1, (parent, name, len(runs))
@@ -98,7 +98,11 @@ def model_terms(
     cache = Path(str(s.cache_dir)) / model.name
     sae_path = fetch(str(model.sae_run), f"sae/{s.sae_file}", cache)
     head_path = fetch(
-        child_run(str(model.run), "Radboud: XAI Activations"),
+        child_run(
+            config.mlflow_public_experiment_id,
+            str(model.run),
+            "Radboud: XAI Activations",
+        ),
         "activations/head.npz",
         cache,
     )

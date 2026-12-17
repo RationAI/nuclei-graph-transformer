@@ -1,21 +1,9 @@
-"""Script for computing normalized disagreement statistics from prediction-diff masks.
+"""Normalized disagreement between two models, per slide.
 
-Reads the already-rasterized per-slide prediction-diff masks produced by
-`prediction_diff_mask.py` (0 = background/agreement, 255 = disagreement) and,
-for each slide, divides the disagreement area by the foreground area of a
-reference mask (e.g. the annotated/tumor region mask). Slides' annotated
-regions vary widely in size, so raw disagreement pixel counts are not
-comparable across slides; the normalized ratio is.
-
-Masks are matched between the diff and normalization directories by filename
-(both are named after the slide's stem, see `prediction_diff_mask.py` and
-`preprocessing/annotation_masks/prostate_cancer_mmci_tl.py`).
-
-The two masks are not guaranteed to be rasterized at the same pyramid level
-(e.g. diff masks are always level 0, but annotation masks have historically
-been generated at other levels), so foreground area is computed in physical
-units (using each mask's own embedded resolution) rather than raw pixel
-counts, which would only be comparable if both masks shared a pixel grid.
+Divides the area of the disagreement mask (`prediction_diff_mask.py`) by the foreground area of a
+reference mask, such as the annotated carcinoma, so that slides are comparable. Masks are
+matched by file name, and areas are in physical units because the masks may have different
+resolutions.
 """
 
 from pathlib import Path

@@ -31,14 +31,12 @@ from rationai.mlkit import with_cli_args
 from postprocessing.bootstrap_sources import bootstrap_p
 from postprocessing.disagreement_analysis import load_inputs
 from postprocessing.results_context import REPO
-from visualization.disagreement_net_figure import FIGURES, save_net_figures
 
 
 EXTRA = ("benign epithelial", "benign non-epithelial", "all")
 CLASSES = (("carcinoma", 1), ("benign", 0))
 SOURCES = (
     "postprocessing/disagreement_net.py",
-    "visualization/disagreement_net_figure.py",
     "postprocessing/disagreement_analysis.py",
     "configs/postprocessing/disagreement_analysis.yaml",
 )
@@ -146,15 +144,11 @@ def markdown(config: DictConfig, table: pd.DataFrame) -> str:
 
 def compute(config: DictConfig) -> Path:
     out = Path(config.out_dir)
-    (out / "figures").mkdir(parents=True, exist_ok=True)
+    out.mkdir(parents=True, exist_ok=True)
     data = load_inputs(config)
     table = net_table(config, data)
     table.to_csv(out / "net.csv", index=False)
     (out / "net.md").write_text(markdown(config, table))
-    dirs = [out / "figures"]
-    save_net_figures(out, dirs, suffix="_net")
-    if config.get("repo_figures_dir"):
-        save_net_figures(out, [Path(config.repo_figures_dir)], suffix="")
     return out
 
 
@@ -165,9 +159,6 @@ def log(config: DictConfig, out: Path) -> None:
     run = config.log_run
     for name in ("net.csv", "net.md"):
         client.log_artifact(run, str(out / name))
-    for stem in FIGURES:
-        for ext in ("pdf", "png"):
-            client.log_artifact(run, str(out / "figures" / f"{stem}_net.{ext}"), "figures")
     for source in SOURCES:
         client.log_artifact(run, str(REPO / source), "code/net")
     client.set_tag(run, "net_commit", code_commit())

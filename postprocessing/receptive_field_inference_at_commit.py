@@ -1,31 +1,14 @@
-"""Crop and whole-slide logits, attention and input gradients of checkpoints, at a given commit.
+"""Crop and whole-slide logits, attention and gradients with the code of a given commit.
 
-Run by ``postprocessing.receptive_field_radboud`` in subprocesses whose ``PYTHONPATH`` starts
-with a git worktree of the evaluation runs' commit, so that the ``nuclei_graph`` imported here is
-that commit's (asserted with ``--code-root``). The forward pass mirrors
-``postprocessing/nucleus_inference_at_commit.py`` (``PredictionDataset`` geometry and EFD features,
-``GraphCollator(predict=True)``, one sample per batch, TF32 matmuls).
+Run by `postprocessing.receptive_field_radboud` in a subprocess whose `PYTHONPATH` starts with a
+git worktree of the evaluation runs' commit, so that its `nuclei_graph` is imported (checked with
+`--code-root`). Only standard-library and third-party modules are imported at module level. The
+forward pass is that of `nucleus_inference_at_commit.py`. The job file (`--job`, JSON) names the
+slides, runs, device, output folder and mode:
 
-Job (``--job``, JSON): ``slides`` (parquet: ``row`` = slide row of the split, and the dataset's
-metadata columns), ``runs`` (list of {"checkpoint", "config"}), ``device``, ``out_dir``, ``mode``.
-
-``mode = "crops"`` also takes ``regions`` (parquet: region, row, seed_key), ``interest``
-(parquet: region, key) and ``sizes``. Per slide: the whole-slide logits of every nucleus, then
-per region and size N a crop grown by the commit's own ``get_crop_indices`` from the seed nucleus
-(the training procedure with a single valid seed: deterministic), and the crop logits of the
-region's ``interest`` nuclei inside the crop. Outputs per shard: ``whole_<shard>.parquet`` (row,
-key, logit_<m>), ``crops_<shard>.parquet`` (region, size, key, logit_<m>) and
-``crop_meta_<shard>.parquet`` (region, size, crop_n, slide_n, radius_um, seed_in_crop).
-
-``mode = "probe"`` takes ``sample`` (parquet: row, key, group) and ``distance_bins_um``. Per
-sampled nucleus i and layer: the attention probabilities over the keys (head mean), rebuilt as
-softmax(q_i k_j / sqrt(d)) over the keys the block mask admits, with the multiplicity the kernel
-uses (a key block in both the partial and the full list counts twice); checked against the
-attention output at i. Then the input gradient d z_i / d x_j at the output of ``input_proj`` (the
-input tokens), mean |.| over the token's dimensions, summed per distance bin. Outputs:
-``attention_<shard>.parquet`` (row, key, group, layer, model, mean_um, q_um, ...) and
-``gradients_<shard>.parquet`` (row, key, group, model, bin sums and counts).
-Only standard-library and third-party modules are imported at module level.
+- `crops`: logits of every nucleus on the whole slide, and of the nuclei of interest in crops of
+  several sizes grown around each region;
+- `probe`: attention by distance per layer, and input gradients by distance, for sampled nuclei.
 """
 
 import argparse
@@ -39,7 +22,7 @@ from pathlib import Path
 DATA_KEYS = ("block_size", "k", "context")
 
 
-def nucleus_keys(ids):  # as nuclei_graph.data.foci.nucleus_keys
+def nucleus_keys(ids):  # as postprocessing.bootstrap_sources.nucleus_keys
     import numpy as np
 
     ids = np.asarray(ids).astype(str)

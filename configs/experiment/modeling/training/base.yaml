@@ -1,6 +1,7 @@
 # @package _global_
 
 mode: fit
+checkpoint: null # set to resume training from a checkpoint
 
 monitor: ???
 checkpoint_mode: ???

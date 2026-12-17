@@ -38,17 +38,12 @@ from rationai.mlkit.lightning.loggers import MLFlowLogger
 from nuclei_graph.mlflow_utils import tag_parent_run
 from postprocessing.context_concepts import group_table, load_grouped
 from postprocessing.results_context import REPO
-from visualization.sources_concepts_figure import (
-    FIGURE_STEM,
-    save_sources_concepts_figure,
-)
 
 
 SOURCES = (
     "postprocessing/sources_concepts.py",
     "postprocessing/context_concepts.py",
     "postprocessing/bootstrap_sources.py",
-    "visualization/sources_concepts_figure.py",
     "configs/postprocessing/sources_concepts.yaml",
     "configs/postprocessing/context_concepts.yaml",
     "configs/postprocessing/results_context.yaml",
@@ -90,7 +85,7 @@ def check_reference_groups(config: DictConfig, table: pd.DataFrame) -> dict:
 
 def compute(config: DictConfig) -> tuple[Path, dict]:
     out = Path(config.out_dir)
-    (out / "figures").mkdir(parents=True, exist_ok=True)
+    out.mkdir(parents=True, exist_ok=True)
 
     check_runs(config)
     data = load_grouped(config)
@@ -107,11 +102,6 @@ def compute(config: DictConfig) -> tuple[Path, dict]:
     np.savez_compressed(out / "replicates.npz", **diff_reps)  # type: ignore[arg-type]
     np.save(out / "dominant_group.npy", data["group"])
     (out / "checks.json").write_text(json.dumps(checks, indent=1, default=str))
-
-    figure_dirs = [out / "figures"]
-    if config.get("repo_figures_dir"):
-        figure_dirs.append(Path(config.repo_figures_dir))
-    save_sources_concepts_figure(out, figure_dirs)
     return out, checks
 
 
@@ -139,8 +129,6 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
     logger.log_metrics(metrics)
     for name in ("groups.csv", "checks.json", "replicates.npz"):
         logger.log_artifact(str(out / name))
-    for ext in ("pdf", "png"):
-        logger.log_artifact(str(out / "figures" / f"{FIGURE_STEM}.{ext}"), "figures")
     for source in SOURCES:
         logger.log_artifact(str(REPO / source), "code")
     (out / "config-resolved.yaml").write_text(OmegaConf.to_yaml(config, resolve=True))

@@ -1,42 +1,12 @@
-r"""Concept bottleneck of the k = 16 seed-1 SAE: linear probes on nested stable subsets.
+"""Concept bottleneck: linear probes on nested subsets of the stable concepts.
 
-A bottleneck model sees only the activations of a concept subset S; the other concepts
-are dropped (not mean-replaced, as in `xai.concept_subsets`). S starts from the stable
-eight (A–H) and shrinks by dropping the least important remaining stable concept, by the
-L1 validation importance share mean |φ_j| / Σ_k mean |φ_k| (`ranking_variant`), down to
-one concept. All 16 are a reference row. Done separately for the encoder's codes κ (L1)
-and the NNLS refit κ̃ of `xai.refit_magnitudes`, with the same subsets. No retraining of
-the SAE or the model.
+A probe sees only the activations of a concept subset, which shrinks from all stable concepts
+to one by dropping the least important concept. Two probes are fitted on the validation nuclei
+and evaluated on test: logistic regression of the nucleus label and least squares on the model's
+logit. Done for the original and the refitted codes (`xai.refit_magnitudes`), next to the
+mean replacement of `xai.concept_subsets`.
 
-Two linear probes per variant and subset, fitted on all validation nuclei, evaluated on
-all test nuclei:
-
-- label probe (the prediction task): unpenalised logistic regression of the nucleus label
-  on κ_S (`xai.concept_subsets.fit_logistic`). AUROC, AUPRC and log loss on test.
-- logit probe (logit reconstruction): least squares f ≈ β₀ + Σ_{j∈S} β_j κ_j of the
-  model's logit f (OLS, with intercept). On test: MCE_subset = RMSE(f, f̂),
-  MCE_subset / std(f), R², Spearman(f, f̂), class flips sign(f) ≠ sign(f̂) on all nuclei
-  and among |f| < `flip_margin`, AUROC / AUPRC of f̂ against the nucleus labels;
-  MCE_subset on validation (in sample). With all 16 concepts this is the OLS MCE of
-  `xai.refit_magnitudes`.
-
-Reference: the mean replacement ẑ^(S) of `xai.concept_subsets` (FE_mean_replacement and
-`mr_*`), the SAE's own linear path with the dropped concepts at their validation mean.
-The logit probe is the least-squares optimum over all linear readouts of κ_S on
-validation, so its validation MCE_subset is at most FE_mean_replacement there (asserted).
-
-Everything is nucleus level (the explained model is a nucleus classifier): the
-slide-level metrics of `xai.concept_subsets.Faithfulness` are not reported. Every AUPRC
-column has the model's own test AUPRC next to it (`*_AUPRC_model`).
-
-Signs: for every variant, subset and probe, whether each β_j has the sign of the SAE's
-logit weight wᵀu_j (`coefficients.csv`); the concepts where it does not are listed per
-subset in `bottleneck.csv` (`*_sign_mismatch`) and in `checks.json`.
-
-Outputs in `out_bottleneck_dir`: `bottleneck.csv` (one row per variant and subset),
-`coefficients.csv` (both probes' coefficients per concept, next to wᵀu_j),
-`checks.json`, `figures/bottleneck.{pdf,png}`. Concepts are named by their review
-letter if stable, by their SAE index (#j) otherwise.
+Writes `bottleneck.csv`, `coefficients.csv`, `checks.json` and a figure to `out_bottleneck_dir`.
 """
 
 import json

@@ -32,6 +32,7 @@ from rationai.mlkit.lightning.loggers import MLFlowLogger
 from ratiopath.openslide import OpenSlide
 from ratiopath.parsers import GeoJSONParser
 
+
 CLASS_PATTERNS = [
     ("low_grade", r"(?i)^low\s*grade$"),
     ("high_grade", r"(?i)^high\s*grade$"),

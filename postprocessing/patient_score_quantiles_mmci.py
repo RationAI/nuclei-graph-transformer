@@ -1,24 +1,10 @@
 # ruff: noqa: RUF002  (Greek letters / minus signs in report text are intended)
-r"""Per-patient score quantiles and operating points on the MMCI TL test set.
+"""Per-patient score quantiles and operating points on the MMCI test set.
 
-Model, nuclei, labels and P1-P10 of the per-patient error analysis (``parent_run``, d73e1fe0; itself
-built on run dc419c48): Shape + RoVE + k-NN attention (k = 44), three seeds, Another pathology nuclei
-ignored, scores = the seed-mean probability. Nothing is predicted here:
-
-- test: the stored per-nucleus predictions of run dc419c48's evaluation runs (the plotted scores);
-- validation: the GPU predictions (pre-fix block mask, TF32) that ``parent_run`` cached for the fixed
-  validation split of the training slides; the run fails if the cache is missing.
-
-Outputs (``out_dir``; logged to a child run of ``parent_run``):
-
-1. ``patient_score_quantiles_mmci.csv``: one row per patient and class (carcinoma / benign): n,
-   the patient's prevalence and the 5/25/50/75/95th percentiles of the seed-mean test score
-   (``np.quantile``, linear interpolation).
-2. ``thresholds.json``: the recall-0.90 threshold (highest score with validation recall ≥ 0.90; must
-   equal ``parent_run``'s) and the Youden threshold (score t maximising TPR − FPR of s ≥ t over the
-   distinct validation scores; the highest such t on ties), each with validation recall and FPR.
-3. ``patient_operating_points_mmci.csv``: recall and FPR (with TP, FP, FN) per test patient and pooled
-   at both thresholds.
+Uses the stored test predictions and the validation predictions cached by the per-patient error
+analysis (`parent_run`), averaged over the seeds. Writes to `out_dir`, and logs to a child run of
+`parent_run`: score quantiles per patient and class, the recall-0.90 and Youden thresholds of the
+validation nuclei, and recall and false positive rate per patient at both.
 """
 
 import json

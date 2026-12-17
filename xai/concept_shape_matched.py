@@ -1,42 +1,20 @@
-"""Shape-matched control for the concepts' tissue context (no MLflow run).
+"""Tissue context of the concepts' nuclei, controlled for the shape of the nuclei.
 
-For each concept in `violin_concepts`, each of its `top_n` most strongly activated test nuclei
-is matched to the nearest inactive nucleus (kappa_j = 0) of the same slide, with replacement
-(if the slide has no inactive nucleus: globally, see below), in two ways (`match_on`):
+Matches each of the `top_n` most activated nuclei of a concept to the most similar inactive
+nucleus of the same slide, by morphometry (`match_features`) or by the model's shape input (PCA of
+the standardized descriptor). Compares the tissue context of the two sets, with intervals from a
+bootstrap over the slides of the top nuclei.
 
-- `morphometry`: z-standardised area, long axis, short axis and circularity (means and SDs
-  over all test nuclei), Euclidean; globally: among all inactive nuclei;
-- `model_input`: the model's shape input (`NucleiFeatureExtractor.get_efd_features`, order 16:
-  64 EFD coefficients + log s + cos 2psi + sin 2psi = 67), standardised with the means and SDs
-  of a random sample (FIT_PER_SLIDE nuclei per slide; constant inputs, the normalised first
-  harmonic, left out), Euclidean on the first principal components covering >= PCA_VARIANCE
-  of the sample's variance; globally: among the inactive nuclei of that random sample.
+Writes `context_shape_matched.csv`, the balance of the matching (`*_balance.csv`) and the PCA
+summary (`*_pca.json`) to `morphometry_dir`.
 
-For the top and the matched nuclei: the share in stroma (mask = 1) and in epithelium (benign +
-cancerous, mask >= 2), the median 8-NN distance and the median signed boundary distance
-(positive = in stroma, negative = inside epithelium); differences top - matched
-and top - all inactive with 95 % percentile intervals from `n_bootstrap` resamples of the top
-nuclei's slides (a pair stays together; the median of all inactive nuclei is kept fixed).
-
-Writes `context_shape_matched.csv` (with `match_on`), `context_shape_matched_balance.csv`
-(per matching: SMD of the four morphometric features, top vs. matched and vs. all inactive,
-and the largest |SMD| over the non-constant model inputs), `context_shape_matched_pca.json`
-and `figures/context_shape_matched.pdf/png` (stroma share, 8-NN and boundary distance, with
-the definitions of the heatmaps as a footnote; the epithelium share is in the CSV only).
-Concepts by letter only.
+    python -m xai.concept_shape_matched
 """
 
 import json
 from pathlib import Path
 
 import hydra
-import matplotlib
-
-
-matplotlib.use("Agg")
-
-import matplotlib as mpl
-import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 from joblib import Parallel, delayed
@@ -46,27 +24,15 @@ from rationai.mlkit import with_cli_args
 from scipy.spatial import cKDTree
 
 from nuclei_graph.data.datasets.nuclei_features import NucleiFeatureExtractor
-from xai.concept_context_figures import DEFINITIONS
-from xai.concept_morphometry import FIG_W_CM, THESIS_RC, concept_letters
+from xai.concept_morphometry import concept_letters
 from xai.prepare_nuclei import ids_checksum
 
 
-MATCH_FEATURES = ["area_um2", "long_axis_um", "short_axis_um", "circularity"]
-EFD_ORDER = 16  # as in training
-FIT_PER_SLIDE = 300
-PCA_VARIANCE = 0.95
-N_JOBS = 8
-# name -> (axis label, unit, kind)
-OUTCOMES = {
-    "stroma": ("stroma share", "pp", "share"),
-    "epithelium": ("epithelium share (benign + cancerous)", "pp", "share"),
-    "knn8_mean_dist_um": ("8-NN distance", "um", "median"),
-    "boundary_dist_um": (r"boundary distance ($\mu$m; + stroma, $-$ epithelium)", "um", "median"),
-}
-REFERENCES = {  # column -> (legend label, colour)
-    "inactive": ("all inactive nuclei", "#9a9a9a"),
-    "morphometry": ("matched on area, axes, circularity", "#6b9bd1"),
-    "model_input": ("matched on the model's shape input (PCA)", "#0b2f5e"),
+OUTCOMES = {  # name -> (unit, kind)
+    "stroma": ("%", "share"),
+    "epithelium": ("%", "share"),  # benign and cancerous
+    "knn8_mean_dist_um": ("um", "median"),
+    "boundary_dist_um": ("um", "median"),  # positive in stroma, negative inside epithelium
 }
 
 
@@ -75,31 +41,32 @@ def statistic(values: NDArray, kind: str) -> float:
     return float(100 * values.mean() if kind == "share" else np.median(values))
 
 
-def slide_inputs(slide: dict) -> NDArray[np.float32]:
+def slide_inputs(slide: dict, efd_order: int) -> NDArray[np.float32]:
     """The model's 67-d shape input of all of the slide's nuclei, in index order."""
     nuclei = pd.read_parquet(slide["slide_nuclei_path"], columns=["id", "polygon"]).sort_values("id")
     assert ids_checksum(nuclei["id"].to_numpy()) == slide["ids_crc32"], slide["slide_id"]
     polygons = np.array(nuclei["polygon"].tolist(), dtype=np.float32).reshape(len(nuclei), -1, 2)
     extractor = NucleiFeatureExtractor()
-    extractor.efd_order = EFD_ORDER
+    extractor.efd_order = efd_order
     return extractor.get_efd_features(polygons, float(slide["mpp_x"]), float(slide["mpp_y"]))
 
 
-def fit_sample(slide: dict, seed: int) -> tuple[NDArray[np.int64], NDArray[np.float32]]:
+def fit_sample(slide: dict, settings: DictConfig, seed: int) -> tuple[NDArray[np.int64], NDArray[np.float32]]:
     """A random sample of the slide's nuclei: global rows and their 67-d inputs."""
     rng = np.random.default_rng([seed, int(slide["offset"])])
-    inputs = slide_inputs(slide)
-    local = np.sort(rng.choice(len(inputs), size=min(len(inputs), FIT_PER_SLIDE), replace=False))
+    inputs = slide_inputs(slide, settings.efd_order)
+    local = np.sort(rng.choice(len(inputs), size=min(len(inputs), settings.fit_per_slide), replace=False))
     return local + int(slide["offset"]), inputs[local]
 
 
 def match_slide(slide: dict, tops: dict[str, NDArray], inactive: dict[str, NDArray], mean: NDArray,
-                scale: NDArray, keep: NDArray, components: NDArray, extra: dict[str, NDArray]) -> dict:
+                scale: NDArray, keep: NDArray, components: NDArray, extra: dict[str, NDArray],
+                efd_order: int) -> dict:
     """Model-input matches (global rows) of the slide's top nuclei per concept.
 
     Also the standardised inputs of the top, the matched and the `extra` (morphometry-matched) rows.
     """
-    inputs = (slide_inputs(slide)[:, keep] - mean) / scale
+    inputs = (slide_inputs(slide, efd_order)[:, keep] - mean) / scale
     projected = inputs @ components
     offset = int(slide["offset"])
     matched, needed = {}, set()
@@ -135,53 +102,6 @@ def smd(a: NDArray, b: NDArray) -> NDArray:
     return (a.mean(axis=0) - b.mean(axis=0)) / np.sqrt((a.var(axis=0) + b.var(axis=0)) / 2)
 
 
-FIGURE_OUTCOMES = ["stroma", "knn8_mean_dist_um", "boundary_dist_um"]  # the epithelium share: CSV only
-FOOTNOTE = "\n".join([*DEFINITIONS["boundary_dist_um"], *DEFINITIONS["stroma"]])
-
-
-def figure(table: pd.DataFrame, letters: list[str], top_n: int) -> plt.Figure:
-    side = FIG_W_CM / 2.54
-    base = side * 0.7
-    extra = 0.13 * (FOOTNOTE.count("\n") + 1) + 0.1  # inches, for the footnote
-    height = base + extra
-    fig, axes = plt.subplots(len(FIGURE_OUTCOMES), 1, figsize=(side, height), sharex=True)
-    offsets = dict(zip(REFERENCES, (-0.2, 0.0, 0.2), strict=True))
-    for ax, name in zip(axes, FIGURE_OUTCOMES, strict=True):
-        label, unit, _ = OUTCOMES[name]
-        t = table[table["outcome"] == name]
-        for ref, (_, colour) in REFERENCES.items():
-            if ref == "inactive":
-                rows = t[t["match_on"] == "morphometry"].set_index("concept").loc[letters]
-                diff, low, high = rows["diff_inactive"], rows["ci_low_inactive"], rows["ci_high_inactive"]
-            else:
-                rows = t[t["match_on"] == ref].set_index("concept").loc[letters]
-                diff, low, high = rows["diff_matched"], rows["ci_low_matched"], rows["ci_high_matched"]
-            x = np.arange(len(letters)) + offsets[ref]
-            ax.errorbar(x, diff, yerr=[diff - low, high - diff], fmt="o", ms=3, lw=0.8, capsize=0, color=colour,
-                        mec="none")
-        ax.axhline(0, color="black", lw=0.6)
-        ax.grid(axis="y", color="#ececec", lw=0.4)
-        ax.set_axisbelow(True)
-        for i in range(1, len(letters)):
-            ax.axvline(i - 0.5, color="#d9d9d9", lw=0.4, zorder=0)
-        unit_label = "percentage points" if unit == "pp" else r"$\mu\mathrm{m}$"
-        ax.set_title(f"{label[0].upper()}{label[1:]}: top {top_n:,} minus reference ({unit_label})", fontsize=8,
-                     loc="left", pad=3)
-        ax.tick_params(labelsize=7, length=2, width=0.4, pad=1.5)
-        ax.tick_params(axis="x", length=0)
-        for spine in ax.spines.values():
-            spine.set_linewidth(0.4)
-    axes[-1].set_xticks(range(len(letters)), letters, fontsize=8)
-    axes[-1].set_xlim(-0.5, len(letters) - 0.5)
-    handles = [mpl.lines.Line2D([], [], color=c, marker="o", ms=3, lw=0.8) for _, c in REFERENCES.values()]
-    fig.legend(handles, [label for label, _ in REFERENCES.values()], loc="upper center", ncols=3, fontsize=7,
-               frameon=False, borderaxespad=0.2)
-    fig.subplots_adjust(left=0.07, right=0.99, bottom=(0.06 * base + extra) / height, top=1 - 0.1 * base / height,
-                        hspace=0.35)
-    fig.text(0.03, (extra - 0.04) / height, FOOTNOTE, ha="left", va="top", fontsize=6, linespacing=1.3)
-    return fig
-
-
 def morphometry_match(z: NDArray, top: NDArray, inactive: NDArray, slides: pd.DataFrame,
                       slide: NDArray) -> NDArray[np.int64]:
     """Nearest inactive nucleus on the standardised morphometric features.
@@ -203,14 +123,16 @@ def morphometry_match(z: NDArray, top: NDArray, inactive: NDArray, slides: pd.Da
     return matched
 
 
-@with_cli_args(["+xai=concept_morphometry"])
+@with_cli_args(["+xai=concept_shape_matched"])
 @hydra.main(config_path="../configs", config_name="xai", version_base=None)
 def main(config: DictConfig) -> None:
     out = Path(config.morphometry_dir)
     concepts = {letter: j for j, letter in concept_letters(config.deck_key)}
-    letters = list(config.violin_concepts)
+    letters = list(config.concepts)
+    match_features = list(config.match_features)
+    settings = config.model_input
     codes = np.load(Path(config.concept_dir) / "codes_test.npy", mmap_mode="r")
-    morphometry = pd.read_parquet(out / "morphometry_test.parquet", columns=MATCH_FEATURES)
+    morphometry = pd.read_parquet(out / "morphometry_test.parquet", columns=match_features)
     context = pd.read_parquet(out / "context_test.parquet",
                               columns=["compartment", "knn8_mean_dist_um", "boundary_dist_um"])
     slides = pd.read_parquet(config.slides)
@@ -236,14 +158,14 @@ def main(config: DictConfig) -> None:
 
     # 2. model-input match: standardisation and PCA on a random sample, then per slide
     records = slides.to_dict("records")
-    fitted = Parallel(n_jobs=N_JOBS)(delayed(fit_sample)(s, config.seed) for s in records)
+    fitted = Parallel(n_jobs=config.num_jobs)(delayed(fit_sample)(s, settings, config.seed) for s in records)
     sample_rows = np.concatenate([rows for rows, _ in fitted])
     sample = np.concatenate([inputs for _, inputs in fitted])
     keep = sample.std(axis=0) > 1e-6
     mean, scale = sample[:, keep].mean(axis=0), sample[:, keep].std(axis=0)
     _, singular, vt = np.linalg.svd((sample[:, keep] - mean) / scale, full_matrices=False)
     explained = singular**2 / (singular**2).sum()
-    n_components = int(np.searchsorted(np.cumsum(explained), PCA_VARIANCE) + 1)
+    n_components = int(np.searchsorted(np.cumsum(explained), settings.pca_variance) + 1)
     components = vt[:n_components].T
     pca = {"n_inputs": int(keep.size), "n_constant_inputs": int((~keep).sum()), "n_fit": len(sample),
            "n_components": n_components, "explained_variance": float(np.cumsum(explained)[n_components - 1])}
@@ -256,8 +178,8 @@ def main(config: DictConfig) -> None:
         extra = {letter: matched["morphometry"][letter][slide[tops[letter]] == s] for letter in in_slide}
         extra = {letter: e[(e >= lo) & (e < hi)] for letter, e in extra.items()}  # in this slide
         jobs.append((records[s], in_slide, {letter: kappa[letter][lo:hi] == 0 for letter in in_slide}, extra))
-    results = Parallel(n_jobs=N_JOBS, verbose=2)(
-        delayed(match_slide)(s, t, i, mean, scale, keep, components, e) for s, t, i, e in jobs)
+    results = Parallel(n_jobs=config.num_jobs, verbose=2)(
+        delayed(match_slide)(s, t, i, mean, scale, keep, components, e, settings.efd_order) for s, t, i, e in jobs)
     matched["model_input"] = {letter: np.full(len(tops[letter]), -1, dtype=np.int64) for letter in letters}
     for (record, in_slide, _, _), r in zip(jobs, results, strict=True):
         s = slide[int(record["offset"])]
@@ -286,7 +208,7 @@ def main(config: DictConfig) -> None:
     for s in np.unique(slide[elsewhere]) if elsewhere else []:
         lo = int(slides.loc[s, "offset"])
         local = np.array([r for r in elsewhere if slide[r] == s]) - lo
-        values = ((slide_inputs(records[s])[local][:, keep] - mean) / scale).astype(np.float32)
+        values = ((slide_inputs(records[s], settings.efd_order)[local][:, keep] - mean) / scale).astype(np.float32)
         for row, value in zip((local + lo).tolist(), values, strict=True):
             input_of[row] = len(input_values)
             input_values = np.vstack([input_values, value[None]])
@@ -303,16 +225,16 @@ def main(config: DictConfig) -> None:
             balance.append({"concept": letter, "match_on": match_on, "n_unmatched": int((~ok).sum()),
                             "same_slide_share": float((slide[pairs[letter][ok]] == slide[t]).mean()),
                             **{f"smd_{name}": float(smd(features[t, k], features[m, k]))
-                               for k, name in enumerate(MATCH_FEATURES)},
+                               for k, name in enumerate(match_features)},
                             **{f"smd_{name}_vs_all_inactive": float(smd(features[t, k], features[inactive, k]))
-                               for k, name in enumerate(MATCH_FEATURES)},
+                               for k, name in enumerate(match_features)},
                             "max_abs_smd_model_inputs": float(np.abs(smd(inputs_top, inputs_matched)).max())})
-            for name, (_, unit, kind) in OUTCOMES.items():
+            for name, (unit, kind) in OUTCOMES.items():
                 values = outcomes[name]
                 top_stat, matched_stat = statistic(values[t], kind), statistic(values[m], kind)
                 inactive_stat = statistic(values[inactive], kind)
                 rows.append({"concept": letter, "match_on": match_on, "outcome": name,
-                             "unit": "%" if kind == "share" else unit, "n_top": len(t),
+                             "unit": unit, "n_top": len(t),
                              "n_slides": int(np.unique(slide[t]).size), "unique_controls": int(np.unique(m).size),
                              "top": top_stat, "matched": matched_stat, "inactive": inactive_stat,
                              "diff_matched": top_stat - matched_stat, "diff_inactive": top_stat - inactive_stat,
@@ -322,11 +244,6 @@ def main(config: DictConfig) -> None:
     table.to_csv(out / "context_shape_matched.csv", index=False)
     pd.DataFrame(balance).to_csv(out / "context_shape_matched_balance.csv", index=False)
     (out / "context_shape_matched_pca.json").write_text(json.dumps(pca, indent=2))
-    with mpl.rc_context(THESIS_RC):
-        fig = figure(table, letters, config.top_n)
-        fig.savefig(out / "figures" / "context_shape_matched.pdf")
-        fig.savefig(out / "figures" / "context_shape_matched.png", dpi=300)
-        plt.close(fig)
 
 
 if __name__ == "__main__":

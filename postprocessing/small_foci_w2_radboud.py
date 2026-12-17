@@ -197,6 +197,7 @@ def stage_benign_table(config: DictConfig) -> None:
 CODE_W2 = (
     "postprocessing/small_foci_w2_radboud.py",
     "postprocessing/small_foci_radboud.py",
+    "postprocessing/foci_radboud.py",
     "postprocessing/nucleus_inference_at_commit.py",
     "configs/postprocessing/small_foci_w2_radboud.yaml",
     "configs/postprocessing/small_foci_radboud.yaml",

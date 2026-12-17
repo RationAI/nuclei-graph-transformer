@@ -1,51 +1,15 @@
 # ruff: noqa: RUF001, RUF002  (Greek letters / minus signs in report text are intended)
-r"""iCAIRD cervix test results for the thesis (NB-A-114).
+"""Nucleus-level test results on iCAIRD cervix.
 
-Models (three seeds each, k-NN attention with k = 24, rotated values): Shape + RoVE (efd
-embedding) and Position only + RoVE (blank token). Inference outputs only: the per-nucleus test
-predictions stored in the evaluation runs, except shape seed 2, whose evaluation (7f555b52) used
-epoch 567 while the run was still training; that checkpoint was later replaced by epoch 687 (lower
-validation loss), so seed 2 was re-predicted at 687 on test and validation
-(``postprocessing/nucleus_inference_at_commit.py``, model code unchanged since the evaluation
-commits) and 687 is used everywhere (user decision, 2026-11-22). The epoch-567 metrics are reported
-for reference.
+Compares the shape model with the position-only model (three seeds each) from their stored test
+predictions. On positive slides only the nuclei inside the pathologist's regions are scored,
+since the regions are not exhaustive; every nucleus of a negative slide is benign.
 
-0. Runs and test set. From the resolved configs: every evaluation predicts the same test table
-   (mapping run 8ac7be17), with ``annotation_sparse`` on the re-annotation labels, k, context and
-   values as expected; it loads its training run's checkpoint; the two models' training runs use
-   the same train and validation slides. Every prediction set covers exactly the same nuclei
-   (slide, 64-bit id prefix). The script stops otherwise.
-1. Labels (the thesis rule for iCAIRD, as ``annotation_sparse``): on the 60 positive slides only
-   label-1 nuclei (>= 75 % of the polygon inside the pathologist's regions) are scored, as 1; every
-   other nucleus of these slides is ignored (the regions are not exhaustive). Every nucleus of the
-   185 negative (normal / inflammation) slides is 0. Low grade is in no table.
-2. Metrics per seed over the pooled labelled nuclei: AUPRC and AUROC (torchmetrics, exact) and the
-   calibrated AUPRC at reference prevalence π₀ = 0.5 (Siblini et al. 2020; precision
-   TP / (TP + c·FP), c = π(1 − π₀) / (π₀(1 − π)), π the prevalence of the evaluated set; as the
-   PANDA Radboud and MMCI rows); seed mean and SD.
-3. Bootstrap: slides resampled with replacement, positive and negative slides separately,
-   B = 2,000, seed 20261108, generated once and shared by both models (no patient ids exist: one
-   slide per case). Per resample each seed's metric weights each nucleus by its slide's
-   multiplicity (calibrated AUPRC with the resample's prevalence), and the seeds are averaged;
-   95 % percentile intervals. Paired Δ = shape − position only on the same resamples; two-sided
-   p = 2·min(P(Δ* ≤ 0), P(Δ* ≥ 0)). Replicates come from per-slide logit histograms on one uniform
-   grid, refined until every seed's full-test-set metrics match the exact values.
-4. Per-slide picture (shape): Youden threshold (max TPR − FPR over distinct scores, highest t on
-   ties) of the seed-mean probability on the iCAIRD validation nuclei (training supervision, same
-   sparse rule). Per positive slide: carcinoma share = label-1 nuclei / all nuclei of the slide
-   (a lower bound: the regions are not exhaustive), recall at the threshold; FPR cannot be measured
-   on positive slides (no labelled benign nuclei), so it is reported on the negative slides. The
-   per-slide calibrated AUPRC (π₀ = pooled test prevalence) and AUROC rank the slide's carcinoma
-   nuclei against all negative-slide nuclei (per seed, then the mean). Spearman ρ of recall with the
-   share, CI from the positive stratum of the shared resamples.
-5. Settings: the training configs vs the PANDA Radboud model.
+Reports AUPRC, calibrated AUPRC and AUROC with slide-bootstrap intervals and the paired
+difference, recall per slide at the validation Youden threshold, and the settings next to those
+of the PANDA Radboud model. Outputs go to `out_dir` and a new MLflow run, without slide ids.
 
-Outputs (``out_dir``; logged to a new run in experiment 37): ``nucleus_results_icaird.csv``,
-``ladder_icaird.csv``, ``per_slide_icaird.csv`` (anonymous slide index), ``share_bins_icaird.csv``,
-``negative_slides_icaird.csv``, ``spearman_icaird.csv``, ``settings_icaird.csv``, ``runs.csv``,
-``checks.json``, ``report.md``, ``tab_res_nucleus_icaird.tex``, ``replicates.npz`` and
-``bootstrap_resamples_icaird_test.npz`` (multiplicities and strata only). No slide or patient id in
-any output (checked before logging).
+    python -m postprocessing.icaird_test_results
 """
 
 import hashlib
@@ -91,7 +55,9 @@ CODE = (
     "postprocessing/nucleus_inference_lowmem.py",  # the largest validation slide
 )
 METRICS = ("AUPRC", "AUPRC_cal", "AUROC")
-CKPT = re.compile(r"mlflow-artifacts:/37/([0-9a-f]{32})/artifacts/checkpoints/epoch=(\d+)-step=\d+/")
+CKPT = re.compile(
+    r"mlflow-artifacts:/\d+/([0-9a-f]{32})/artifacts/checkpoints/epoch=(\d+)-step=\d+/"
+)
 SLIDE_ID = re.compile(r"IC-CX-\d+")
 
 

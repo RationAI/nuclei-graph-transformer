@@ -1,32 +1,12 @@
-# ruff: noqa: RUF001, RUF002  (mathematical symbols in text are intended)
-r"""Q2 "How much do shape, texture, and position contribute?" on epithelial nuclei only.
+# ruff: noqa: RUF001  (mathematical symbols in text are intended)
+"""Shape, texture and position on epithelial nuclei only (PANDA Radboud test).
 
-PANDA Radboud test set, nucleus level. The five configurations of tab:res-sources, three seeds
-each, as `postprocessing.results_sources` (the "sources" family of runs a925ae67 / 4081f97a):
-position only (blank token, k-NN + RoVE), shape and texture each self-only and with k-NN + RoVE.
-Inference outputs only: the stored test predictions via the aligned per-run cache of
-`postprocessing.bootstrap_sources`. No training, no inference.
+Repeats the comparisons of `postprocessing.results_sources` on the carcinoma and benign epithelium
+nuclei, the subset of `postprocessing.results_context`, with the same resamples and statistics.
+Also compares each difference with its value on all nuclei. The results on all nuclei and the runs
+shared with the context analysis must reproduce the earlier ones (`checks.json`).
 
-Epithelial nuclei are those of the Q3 context run 027eeaee (`postprocessing.results_context`,
-whose `epithelium_classes` is reused): carcinoma (the label) ∪ benign epithelium by the vertex
-rule (class 2 of `xai.epithelium_separation`, run 0b24e5db). Their count and prevalence must equal
-027eeaee's.
-
-Statistics as there: the Q2 slide resamples (seed 20261108, 2,000, stratified by positive slide;
-read, not redrawn) and the 4081f97a logit grid; point = mean of the seeds' exact metrics;
-replicates average the seeds within each resample; paired differences are weighted sums within a
-resample, percentile CIs, p = 2 x the smaller tail fraction; Holm over the eight AUPRC comparisons
-of a subset (all nuclei and epithelial nuclei are separate families). Supporting, outside Holm: the
-epithelial minus the all-nuclei value of a comparison (`subset_contrasts`), paired per resample.
-
-Checks (`checks.json`): all nuclei reproduce 4081f97a's replicates, configurations and sources
-comparisons; the shared runs' epithelial replicates (shape self-only, thesis model) reproduce
-027eeaee's; per-run checks (checkpoint, schedule) are copied from 4081f97a; with an MLflow client,
-the training and evaluation commits are checked for the block-mask fix.
-
-Outputs in `out_dir` (no slide ids): `configurations.csv`, `comparisons.csv`,
-`subset_contrasts.csv`, `counts.csv`, `runs.csv`, `checks.json`, `replicates.npz`,
-`tab_res_sources_epithelium.tex`.
+Writes the comparisons and `tab_res_sources_epithelium.tex` to `out_dir`, without slide ids.
 """
 
 import json

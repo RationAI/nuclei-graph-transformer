@@ -22,8 +22,7 @@ from omegaconf import DictConfig
 
 import postprocessing.context_transplant as ct_mod
 import postprocessing.receptive_field_radboud as rf
-import postprocessing.small_foci_radboud as w1
-from postprocessing.small_foci_radboud import weighted_median
+from postprocessing.foci_radboud import preflight, stored_scores, weighted_median
 from postprocessing.tile.bootstrap_pixel_vs_nuclei import git_info
 
 
@@ -444,7 +443,7 @@ def spill_table(
 def stored_logits(config: DictConfig, data: dict) -> dict[str, NDArray]:
     out = {}
     for name in MODELS:
-        z = w1.existing_scores(config, name, data)
+        z = stored_scores(config, data, list(config.ct.models[name].eval_runs))
         out[name] = np.mean(np.stack(z).astype(np.float64), 0)
     return out
 
@@ -644,9 +643,6 @@ def observe(config: DictConfig) -> None:
     a4 = pd.read_csv(hres / "within_slide_spearman.csv")
     a4.to_csv(out / "o4_a4_within_slide_spearman.csv", index=False)
     (out / "observe_checks.json").write_text(json.dumps(checks, indent=1, default=int))
-    from visualization.context_transplant_figure import o3_figure
-
-    o3_figure(str(ct.style_dir), o3, out / "context_transplant_o3.pdf", labels)
     print(json.dumps(checks, indent=1, default=int))
 
 
@@ -734,12 +730,8 @@ def analyze(config: DictConfig) -> None:
     per_seed = per_seed_table(config, pt, th)
     per_seed.to_csv(res / "scores_per_seed.csv", index=False)
 
-    from visualization.context_transplant_figure import examples_figure, main_figure
-
-    main_figure(str(ct.style_dir), scores, th["mean"]["main"], res / "context_transplant.pdf")
     st_main = target_stats(pt, "main", th["mean"]["main"])
     ex = choose_examples(config, st_main)
-    examples_figure(config, ex, th["mean"]["main"], res / "context_transplant_examples.pdf")
     checks["examples"] = {k: {kk: vv for kk, vv in v.items() if kk != "nuclei"} for k, v in ex.items()}
     (res / "checks.json").write_text(json.dumps(checks, indent=1, default=int))
 
@@ -751,7 +743,7 @@ def analyze(config: DictConfig) -> None:
         if f.is_file():
             (res / f.name).write_bytes(f.read_bytes())
     allowed = allowed_ids(config, models)
-    w1.preflight(res, allowed)
+    preflight(res, allowed)
     if bool(ct.log_mlflow) and int(ct.pilot_units) == 0:
         log_run(config, res, models)
 
@@ -775,8 +767,7 @@ def per_seed_table(config: DictConfig, pt: pd.DataFrame, th: dict) -> pd.DataFra
 
 def allowed_ids(config: DictConfig, models: pd.DataFrame) -> set[str]:
     ids = set(models["eval_run"])
-    for m in config.existing_models.values():
-        ids |= set(m.training_runs) | set(m.eval_runs)
+    ids |= set(config.proposed_model.training_runs)
     ids |= {str(config.ct.rf_run), str(config.ct.homophily_run), str(config.ct.groups_run),
             str(config.gleason.run)}
     return ids

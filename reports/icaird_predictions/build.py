@@ -19,7 +19,16 @@ import sys
 from pathlib import Path
 
 import pandas as pd
-from report_fast import Bullets, Mlflow, Prose, Report, Section, SlideGrid, XopatEndpoint, load_design
+from report_fast import (
+    Bullets,
+    Mlflow,
+    Prose,
+    Report,
+    Section,
+    SlideGrid,
+    XopatEndpoint,
+    load_design,
+)
 from report_fast.provenance import for_page, logged_dir, write_for
 
 

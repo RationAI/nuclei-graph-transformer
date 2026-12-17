@@ -1,28 +1,10 @@
-r"""Case-balanced tile-level metrics on the MMCI TL test set (tab:res-tile / tab:res-tile-diff).
+"""Case-balanced tile-level metrics on the MMCI test set.
 
-Inputs: the stored outputs of the pooled tile-level bootstrap run (`source_run`, e97db5a5;
-`postprocessing/tile/bootstrap_pixel_vs_nuclei.py`), nothing is re-pooled or re-predicted:
-- `aligned_tiles.parquet`: the evaluated test tiles (QC-filtered, joined across sources), the
-  tile label and the scores of VGG-16, Virchow2 and the nucleus models (NB-A-64 pooling, three
-  seeds each);
-- `bootstrap_resamples.npz`: the patient multiplicities of the B = 2000 resamples (seed 20261114);
-- `replicates.npz`: the pooled AUPRC / AUROC replicates, which must be reproduced exactly.
-
-Weights. Pooled: every tile 1. Case-balanced: a tile of patient p and class c weighs
-1 / n(p, c), n = the number of evaluated tiles of that patient and class, as the nucleus-level
-case-balanced run 3f35af1e (`postprocessing/case_balanced.py`); every patient contributes 1 to
-each class it has tiles of. In a resample a patient drawn m times contributes m copies (weights
-recomputed per drawn copy, duplicates as separate cases).
-
-Metrics (weighted, ties = one threshold as torchmetrics): AUPRC (average precision),
-calibrated AUPRC (precision TP / (TP + c FP), c = W_pos / W_neg (1 - pi0) / pi0, so the
-prevalence is pi0 under either weighting) and AUROC (ties half credit), via
-`case_balanced.metrics_from_steps`. Nucleus models: per-seed metrics averaged (per resample too).
-CIs: percentiles of the replicates. Paired differences A - B per resample; p = 2 min tail;
-Holm over the five comparisons of the source run, separately for every metric and weighting.
-
-Per patient (thesis labels P1-P10 only): tiles per class, pooled share, and the AUROC of the
-patient's carcinoma tiles against all benign tiles (the term balancing reweights).
+Re-weights the tiles of the pixel-vs-nuclei bootstrap (`source_run`,
+`bootstrap_pixel_vs_nuclei.py`) so that every patient contributes equally to each class, as
+`postprocessing/case_balanced.py` does for nuclei. Reports AUPRC, calibrated AUPRC and AUROC under
+both weightings, with the same patient resamples and comparisons; the pooled replicates must be
+reproduced exactly. Patients are named P1-P10.
 """
 
 import json

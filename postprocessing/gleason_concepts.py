@@ -1,45 +1,13 @@
-# ruff: noqa: RUF001, RUF002  (mathematical symbols in text are intended)
-r"""Gleason pattern and the SAE concepts of the thesis model; linear probes of h for G4+5 vs G3.
+# ruff: noqa: RUF001  (mathematical symbols in text are intended)
+"""Gleason pattern and the SAE concepts; linear probes for pattern 4+5 against 3.
 
-PANDA Radboud test set. Explained model c8f26853, SAE k = 16, L1, seed 1 (SAE training run
-4cf1db8f), stable concepts A-H (deck key). Stored activations, codes and h only: no training of
-the network, no inference.
+On the PANDA Radboud test nuclei, from stored activations and codes:
+1. how often and how strongly each concept is active per Gleason pattern and in benign
+   epithelium, and how well it separates patterns 4+5 from 3;
+2. linear probes of the final representation for the same separation, for the analysed model and
+   the self-only models. They are fitted and selected on validation nuclei.
 
-Classes. A nucleus is carcinoma by the evaluation label (``annot_label``: ≥ 50 % of its polygon
-vertices in the G3-5 mask; nuclei of ``is_carcinoma = False`` slides are 0; the XAI index label,
-checked against the vertex rule recomputed here on every nucleus of the carcinoma slides). Its
-Gleason pattern is the label-mask value (level 0, channel 0) at its centroid; a carcinoma nucleus
-whose centroid lies outside the G3-5 mask takes the pattern with most of its vertices (ties →
-higher; counted in ``checks.json``). Benign epithelium (reference row) = vertex-rule class 2 of
-``xai.epithelium_separation`` (run 0b24e5db); stroma and benign nuclei are non-carcinoma.
-
-(1) Test, per group G3 / G4 / G5 / G4+5 (carcinoma) and benign epithelium: nuclei, and per
-    stable concept the share of active nuclei (κ > 0) and the mean κ. AUROC of each concept's κ
-    for G4+5 (positive) vs G3 among the carcinoma nuclei (ties count half).
-(2) Linear probes from the final representation h (output of ``final_norm``) to G4+5 vs G3 on
-    carcinoma nuclei: L2 logistic regression on standardized inputs (mean / SD of the fit sample).
-    Validation nuclei = the fixed 2,000,000-nucleus validation sample of tab:res-context-probes
-    (seed 20261119), whose h of the self-only models was extracted there with each evaluation
-    run's code. Its slides with carcinoma nuclei are split (seed ``probe.seed``, stratified by
-    the slide's majority G4+5 vs G3) into fit and held-out slides (``heldout_slide_share``). For
-    each C in ``C_grid`` a probe is fitted on a class-balanced sample of the fit slides (no slide
-    above ``max_slide_share`` of it; per slide and class at most ⌊share · N⌋ nuclei, N per class
-    maximal) and scored by AUROC on every carcinoma nucleus of the held-out slides; the smallest
-    C whose held-out AUROC is within ``selection_tolerance`` of the best one is refitted on the
-    balanced sample of all validation slides. Same samples for every model. Test: AUROC of the probe score on every carcinoma test nucleus. Self-only:
-    the three seeds of tab:res-context (027eeaee), each with its own C; reported as the seed mean
-    of the AUROC. Difference = analysed − self-only seed mean.
-
-Intervals: 95 % percentile intervals from the shared stratified slide bootstrap (Q2 resamples,
-seed 20261108, B = 2,000; read, not redrawn): in each resample a nucleus is weighted by its
-slide's multiplicity. AUROCs per resample come from per-slide histograms on quantile bins of the
-score, refined until the full-data histogram AUROC is within ``histogram.tolerance`` of the exact
-one; shares and means are ratios of the weighted per-slide sums. p (difference) = 2 × the smaller
-tail fraction.
-
-Outputs in ``out_dir`` (no slide ids): ``groups.csv``, ``patterns.csv``, ``concept_auroc.csv``,
-``probe_selection.csv``, ``probes.csv``, ``probe_summary.csv``, ``report.md``, ``checks.json``,
-``replicates.npz``. The per-slide pattern cache (``cache_dir``, named by slide id) is not logged.
+Intervals use the shared slide resamples. Outputs go to `out_dir`, without slide ids.
 """
 
 import json

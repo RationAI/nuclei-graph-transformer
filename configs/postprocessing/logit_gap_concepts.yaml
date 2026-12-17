@@ -1,10 +1,10 @@
 # @package _global_
 
 # POST HOC, EXPLORATORY (postprocessing.logit_gap_concepts): which concepts account for the lower
-# logits of carcinoma nuclei in small foci (follow-up to the local-homophily analysis A/B). No
-# training, no inference through the model, no new autoencoder: stored activations h, stored SAE
-# codes and contributions of the analysed model and SAE; the validation codes are encoded with the
-# analysed SAE (as the stored test codes; the re-encoding of test is checked against them).
+# logits of carcinoma nuclei in small foci. No training, no inference through the model, no new
+# autoencoder: stored activations h, stored SAE codes and contributions of the analysed model and
+# SAE; the validation codes are encoded with the analysed SAE (as the stored test codes; the
+# re-encoding of test is checked against them).
 #
 #   .venv/bin/python -m postprocessing.logit_gap_concepts 'stages=[export,encode,analyze]'
 
@@ -16,10 +16,8 @@ stages: [export]
 
 gap:
   out_dir: ${project_path}/evaluation/radboud_test/logit_gap_concepts
-  # the homophily analysis (A): its export (focus-size bins, mask classes) and h (k = 24)
-  hom_export: ${hom.out_dir}/cache/foci_test.npz
-  hom_h: ${hom.out_dir}/cache/homophily_test.npz
-  homophily_run: null # filled at analysis time from MLflow (tag study=homophily_groups)
+  # foci and focus-size bins: ${gap.out_dir}/cache/foci_test.npz (stage export)
+  hom_h: ${hom.out_dir}/cache/homophily_test.npz # h (k = 24), stage test_h of homophily_groups
 
   # the analysed model and SAE (Section 6.4): thesis model c8f26853 (k-NN + RoVE, seed 3 of the
   # shape model), SAE k = 16, L1, seed 1 (SAE training run 4cf1db8f)
@@ -53,7 +51,7 @@ gap:
 
   # foci (Appendix E.4: 50 um closing, closed area, >= 5 carcinoma nuclei per binned focus)
   small_max_mm2: 0.003 # small: area < 0.003 mm² (the two smallest bins)
-  large_bin: "1-3" # large: the 1-3 mm² bin (recall_large_mFPR of Wave 1 / Wave 2)
+  large_bin: "1-3" # large: the 1-3 mm² bin
   grades: [3, 4]
   min_foci: 20 # per side and stratum
   benign_h_max: 0.5 # C3: FPR over benign nuclei with h < 0.5
@@ -61,8 +59,7 @@ gap:
   colours: {negative: "#4A7FC1", positive: "#D9822B"} # sae_fig.tex conneg / conpos
   run_name: "Logit gap of small foci by concept (POST HOC, exploratory; Radboud test)"
   run_description: >-
-    POST HOC, EXPLORATORY follow-up to the local-homophily analysis (not pre-registered; no
-    training, no new autoencoder, no forward pass of the model). Thesis model c8f26853 (k-NN +
+    POST HOC, EXPLORATORY analysis (not pre-registered; no training, no new autoencoder, no forward pass of the model). Thesis model c8f26853 (k-NN +
     RoVE, the seed analysed in Section 6.4) and its analysed SAE (k = 16, L1, seed 1, training run
     4cf1db8f) with the L1 magnitudes of tab:res-concepts (not the refit 6532785d). φ_ij = κ_ij
     wᵀu_j, ẑ_i = b_0 + Σ_j φ_ij, r_i = z_i − ẑ_i (z_i = class head on the stored h). Stable

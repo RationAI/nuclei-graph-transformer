@@ -1,9 +1,8 @@
 # @package _global_
 
 # Recall / specificity differences between model configurations in model-independent groups of
-# nuclei (postprocessing.disagreement_groups), PANDA Radboud test, all nuclei. Replaces the
-# concept-group comparison of run cdaf1247 (disagreement_net). Stored test predictions, stored
-# validation predictions, the label masks; no training, no inference.
+# nuclei (postprocessing.disagreement_groups), PANDA Radboud test, all nuclei. Stored test
+# predictions, stored validation predictions, the label masks; no training, no inference.
 # Paths, resamples, Q3 configurations and the epithelium cache are those of tab:res-context
 # (results_context); the Q4 configurations are the with-context models of tab:res-sources.
 
@@ -31,9 +30,6 @@ pairs:
   - {name: shape_vs_texture, question: Q4, x: shape_knn, y: texture_knn, x_short: shape, y_short: texture}
   - {name: self_vs_knn, question: Q3, x: self, y: knn, x_short: self-only, y_short: k-NN}
   - {name: knn_vs_dense, question: Q3, x: knn, y: dense, x_short: k-NN, y_short: dense}
-figures: # stem -> pairs, one panel each
-  res_groups_sources: [position_vs_shape, shape_vs_texture]
-  res_groups_context: [self_vs_knn, knn_vs_dense]
 
 # Operating point: each configuration's own Youden threshold (max TPR − FPR, highest t on ties) of
 # the seed-mean probability on every validation nucleus (the training runs' split_train_val,
@@ -88,12 +84,11 @@ gleason:
   cache_dir: ${project_path}/evaluation/radboud_test/gleason_concepts_cache/test
   checks: ${project_path}/evaluation/radboud_test/gleason_concepts/checks.json
 
-# Nucleus centroids (level 0, x/y) of every test slide; slide table paths are those of the public cluster.
-remote_project_path: /mnt/projects/nuclei_based_wsi_analysis
+# Nucleus centroids (level 0, x/y) of every test slide; slide table paths are those of the public cluster
+# (`remote_project_path`).
 
 parent_run_id: c8f268536be8416f9fe395eea95c458e
 links:
-  replaces_run: cdaf1247dde44868b3035b914987c743
   gleason_concepts_run: ${gleason.run}
   context_table_run: 027eeaee99854b09955e608b11b23295
   sources_table_run: a925ae67
@@ -118,7 +113,6 @@ contrasts:
 
 compute_only: false # true: write the outputs without an MLflow run
 out_dir: ${project_path}/evaluation/radboud_test/disagreement_groups
-repo_figures_dir: null # optional copy of res_groups_{sources,context}.{pdf,png}
 
 metadata:
   run_name: "Recall / specificity differences in model-independent groups (Q3, Q4; Radboud test)"

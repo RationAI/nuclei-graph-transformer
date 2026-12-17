@@ -11,7 +11,7 @@ defaults:
   - _self_
 
 # public MLflow (experiment 37); MLFLOW_TRACKING_USERNAME / MLFLOW_TRACKING_PASSWORD from the environment
-mlflow_tracking_uri: https://mlflow.rationai.cloud.e-infra.cz
+mlflow_tracking_uri: ${mlflow_public_uri}
 dataset_label: PANDA Radboud
 
 results_run: 6aa01c0448ec42a49ae5137ceaf4f12e # tab:res-nucleus Radboud (postprocessing.nucleus_results)
@@ -27,8 +27,7 @@ eval_runs:
 
 # The public cluster's project folder (/mnt/projects/nuclei_based_wsi_analysis there, as in the
 # slide tables and run configs) is mounted here; paths under `remote_project_path` are remapped.
-remote_project_path: /mnt/projects/nuclei_based_wsi_analysis
-local_project_path: /mnt/public_projects/nuclei_based_wsi_analysis
+local_project_path: ${public_project_path}
 # The mount above is read-only here (only read: test predictions, labels, nuclei); the outputs, the
 # inference cache and the temporary downloads (checkpoints, git worktree) go to the writable project folder.
 write_path: ${project_path}/evaluation/radboud_test
@@ -67,7 +66,7 @@ out_dir: ${write_path}/slide_error_analysis
 log_mlflow: true
 
 metadata:
-  experiment_id: "37"
+  experiment_id: ${mlflow_public_experiment_id}
   run_name: "Per-slide error analysis: shape, k-NN + rotated values (Radboud test)"
   description: >-
     Per-slide AUPRC, calibrated AUPRC (Siblini et al. 2020; pi0 = 0.385 and 0.275), AUROC, and recall /

@@ -11,7 +11,7 @@ defaults:
   - _self_
 
 # public MLflow (experiment 37); MLFLOW_TRACKING_USERNAME / MLFLOW_TRACKING_PASSWORD from the environment
-mlflow_tracking_uri: https://mlflow.rationai.cloud.e-infra.cz
+mlflow_tracking_uri: ${mlflow_public_uri}
 dataset_label: iCAIRD
 
 metadata_uri: ${dataset.mlflow_uris.metadata.test} # mapping run 8ac7be17: 60 re-annotated positives + 185 negatives
@@ -93,7 +93,7 @@ histogram:
 
 log_mlflow: true
 metadata:
-  experiment_id: "37"
+  experiment_id: ${mlflow_public_experiment_id}
   run_name: "iCAIRD test: tab:res-nucleus, per-slide picture, Q4 position only vs shape"
   description: >-
     iCAIRD cervix test (60 re-annotated positive slides, label-1 nuclei only; 185 normal/inflammation

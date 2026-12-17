@@ -64,8 +64,12 @@ from postprocessing.bootstrap_sources import (
     load_run,
     stratified_resamples,
 )
+from postprocessing.foci_radboud import (
+    preflight,
+    to_logit,
+    weighted_median,
+)
 from postprocessing.focus_geometry_radboud import slide_geometry
-from postprocessing.nucleus_results_mmci import CREDENTIAL_URL
 from postprocessing.patient_error_analysis_mmci import calibrated_ap, calibration
 from postprocessing.patient_score_quantiles_mmci import youden_threshold
 from postprocessing.tile.bootstrap_pixel_vs_nuclei import git_info
@@ -73,12 +77,11 @@ from postprocessing.tile.bootstrap_pixel_vs_nuclei import git_info
 
 REPO = Path(__file__).parents[1]
 INFERENCE = "postprocessing/nucleus_inference_at_commit.py"
-HEX32 = re.compile(r"(?<![0-9a-f])[0-9a-f]{32}(?![0-9a-f])")
 CKPT_EPOCH = re.compile(r"epoch=(\d+)")
 CODE = (
     "postprocessing/small_foci_radboud.py",
+    "postprocessing/foci_radboud.py",
     "postprocessing/nucleus_inference_at_commit.py",
-    "visualization/small_foci_figures.py",
     "configs/postprocessing/small_foci_radboud.yaml",
 )
 
@@ -395,13 +398,6 @@ def eval_index(config: DictConfig, data: dict) -> dict:
 # --------------------------------------------------------------------------
 # Scores: logits per model and seed, aligned to the split's nuclei
 # --------------------------------------------------------------------------
-
-
-def to_logit(p: NDArray, clip: float) -> NDArray[np.float32]:
-    p64 = np.clip(p.astype(np.float64), 1e-300, 1.0)
-    with np.errstate(divide="ignore"):
-        z = np.log(p64) - np.log1p(-p64)
-    return np.clip(z, -clip, clip).astype(np.float32)
 
 
 def aligned(data: dict, df: pd.DataFrame, what: str) -> pd.DataFrame:
@@ -765,21 +761,12 @@ def write_tables(out: Path, tables: dict[str, pd.DataFrame], counts: dict) -> No
 
 
 def stage_evaluate(config: DictConfig) -> None:
-    from visualization.small_foci_figures import recall_fpr_figure
-
     data = load_split(config, config.split)
     ix = eval_index(config, data)
     scores = all_scores(config, data)
     tables = evaluate_models(config, data, ix, scores)
     out = Path(config.write_path) / "results" / config.split
     write_tables(out, tables, split_counts(data, ix))
-    recall_fpr_figure(
-        tables["per_seed"],
-        ix["bin_labels"],
-        ix["band_labels"],
-        out / f"recall_fpr_{config.split}",
-        config.split,
-    )
     print(tables["summary"].drop(columns="label").to_string(index=False))
     if config.split == "validation":
         seed_spread(tables["per_seed"]).to_csv(out / "seed_spread.csv", index=False)
@@ -806,8 +793,6 @@ def stage_evaluate(config: DictConfig) -> None:
 
 
 def stage_fusion(config: DictConfig) -> None:
-    from visualization.small_foci_figures import fusion_figure, recall_fpr_figure
-
     f = config.fusion
     weights = [float(w) for w in f.weights]
     out = Path(config.write_path) / "results" / "fusion"
@@ -848,13 +833,6 @@ def stage_fusion(config: DictConfig) -> None:
         }
         tables = evaluate_models(config, data, ix, scores)
         write_tables(out / split, tables, split_counts(data, ix))
-        recall_fpr_figure(
-            tables["per_seed"],
-            ix["bin_labels"],
-            ix["band_labels"],
-            out / split / f"recall_fpr_fusion_{split}",
-            f"Step 0, {split}",
-        )
         results[split] = tables
         print(f"== fusion, {split}")
         print(tables["summary"].drop(columns="label").to_string(index=False))
@@ -862,7 +840,6 @@ def stage_fusion(config: DictConfig) -> None:
     (out / "selected_weight.json").write_text(
         json.dumps({"w_main": best, "metric": str(f.selection_metric)})
     )
-    fusion_figure(mean_curve, best, out / "weight_curve_validation")
 
 
 # --------------------------------------------------------------------------
@@ -1028,27 +1005,6 @@ def predict_at_commit(
 # --------------------------------------------------------------------------
 # Step 3: test, paired bootstrap over the canonical slide resamples
 # --------------------------------------------------------------------------
-
-
-def weighted_median(values: NDArray, weights: NDArray) -> NDArray:
-    """Median of the multiset with integer `weights` (resamples, n); `values` (n,)."""
-    order = np.argsort(values, kind="stable")
-    v, w = values[order], weights[:, order]
-    cum = np.cumsum(w, axis=1)
-    total = cum[:, -1]
-    lo = np.array(
-        [
-            np.searchsorted(c, (t - 1) // 2, side="right")
-            for c, t in zip(cum, total, strict=True)
-        ]
-    )
-    hi = np.array(
-        [
-            np.searchsorted(c, t // 2, side="right")
-            for c, t in zip(cum, total, strict=True)
-        ]
-    )
-    return (v[lo] + v[hi]) / 2
 
 
 def replicates(
@@ -1428,8 +1384,6 @@ def check_protocol(config: DictConfig, models: list[str]) -> dict:
 
 def stage_test(config: DictConfig) -> None:
     """Step 2: the test set, once, with the protocol fixed by `freeze` (validation thresholds)."""
-    from visualization.small_foci_figures import recall_fpr_figure
-
     b = config.bootstrap
     models = ["main", *[str(m) for m in config.extra.report_models]]
     check_protocol(config, models)
@@ -1447,13 +1401,6 @@ def stage_test(config: DictConfig) -> None:
     tables = evaluate_models(config, data, ix, scores)
     write_tables(out, tables, {**split_counts(data, ix), **extra_counts(data, ix)})
     seed_spread(tables["per_seed"]).to_csv(out / "seed_spread.csv", index=False)
-    recall_fpr_figure(
-        tables["per_seed"],
-        ix["bin_labels"],
-        ix["band_labels"],
-        out / "recall_fpr_test",
-        "test",
-    )
 
     r = np.load(b.resamples)
     assert int(r["seed"]) == int(b.resamples_seed)
@@ -1999,16 +1946,6 @@ def stage_report(config: DictConfig) -> None:
     preflight(res, set(runs["training_run"]) if len(runs) else set())
     if config.log_mlflow:
         log_results(config, res)
-
-
-def preflight(out: Path, allowed: set[str]) -> None:
-    """No credentials and no 32-hex token except run ids in the text outputs (no slide ids)."""
-    for path in out.rglob("*"):
-        if path.suffix in {".csv", ".json", ".md"}:
-            text = path.read_text()
-            assert not CREDENTIAL_URL.search(text), path
-            bad = set(HEX32.findall(text)) - allowed
-            assert not bad, f"{path}: unexpected 32-hex tokens"
 
 
 def log_results(config: DictConfig, res: Path) -> None:

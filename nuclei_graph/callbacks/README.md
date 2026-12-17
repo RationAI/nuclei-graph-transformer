@@ -12,11 +12,20 @@ Most callbacks accept an optional `mlflow_run_id` constructor argument: when set
 3. **ROC/PR Curves** (`plot_curves.py`, [output structure](#curves-output))  
    Computes and logs ROC and Precision-Recall curves, plus optimal-threshold metrics, for graph- and/or nuclei-level validation predictions.
 
-4. **Permutation Feature Importance** (`feature_importances.py`, [output structure](#feature-importances-output))  
-   Measures the AUROC drop from shuffling each EFD feature group on the test set.
+4. **Permutation Feature Importance** (`shape_features_permutation_importances.py`, [output structure](#feature-importances-output))  
+   Measures the AUROC drop from shuffling each EFD feature group on the validation set.
 
 5. **Parent Run Tagging** (`parent_run.py`)  
-   Tags the active MLflow run with `mlflow.parentRunId`, nesting it under an existing run (e.g. the training run a checkpoint came from) in the MLflow UI. 
+   Tags the active MLflow run with `mlflow.parentRunId`, nesting it under an existing run (e.g. the training run a checkpoint came from) in the MLflow UI.
+
+6. **Position Importance** (`position_importance.py`)  
+   Measures how much the test metrics depend on the positions of the nuclei.
+
+7. **Activations** (`activations.py`)  
+   Stores the nucleus representations used by the concept analysis (see [`xai/README.md`](../../xai/README.md)).
+
+8. **Training Helpers** (`ema.py`, `final_checkpoint.py`, `provider_metrics.py`)  
+   Averaging of the weights, saving of the last checkpoint, and validation metrics per data provider.
 
 ## Output Structure Overview
 
@@ -89,13 +98,13 @@ where `<level_name>` is `val_graph` and/or `val_nuclei` (`CropCurvesCallback` lo
 ---
 
 <a id="feature-importances-output"></a>
-### Permutation Feature Importance: `feature_importances.py`
+### Permutation Feature Importance: `shape_features_permutation_importances.py`
 
 **Location**: MLflow artifacts
 
 **Output layout**:
 ```text
-feature_importances.png
+shape_feature_importances.png
 ```
 Bar chart of AUROC decrease per shuffled EFD feature group (EFD orders, scale, rotation).
 

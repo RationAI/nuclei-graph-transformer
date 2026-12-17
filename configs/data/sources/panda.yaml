@@ -38,7 +38,7 @@ dataset:
       tissue: /mnt/projects/prostate_cancer/cancer/tissue_masks/tissue_mask
 
   mlflow_uris:
-    # preprocessing/exploration/panda/save_metadataset.py
+    # exploration/panda/save_metadataset.py
     exploration: ${mlflow_project_pc}/520a6e160a034073b5a03858840d4df2/artifacts/panda/slides_metadata.csv
 
   providers:

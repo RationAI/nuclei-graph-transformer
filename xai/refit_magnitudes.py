@@ -1,42 +1,12 @@
-r"""Unpenalised magnitudes on the encoder's support: NNLS refit of the k = 16 seed-1 SAE codes.
+"""Refits the SAE activations without the L1 penalty (NNLS on the encoder's support).
 
-For every nucleus i (validation and test) the set of active concepts S_i = {j : κ_ij > 0}
-of the SAE encoder is kept and the magnitudes are refitted without the L1 penalty:
+For every validation and test nucleus the set of active concepts is kept and their magnitudes
+are refitted by non-negative least squares, which removes the shrinkage of the L1 penalty. The
+encoder, decoder and stored codes are unchanged. The solver is vectorised over nuclei with the
+same active set and checked against the KKT conditions and scipy.
 
-    κ̃_i = argmin_{κ ≥ 0, κ_j = 0 for j ∉ S_i} ‖h_i - b_D - Σ_j κ_j u_j‖²
-
-(non-negative least squares on the columns u_j, j ∈ S_i). No retraining; the encoder, the
-decoder and the stored codes are unchanged, κ̃ is written to `refit_dir`. κ and S_i are
-the stored codes (GPU encoding, as used by all concept analyses; a CPU re-encoding is
-compared with them in `checks.json`). The support can only shrink (an NNLS coefficient
-may become 0).
-
-Solver: per nucleus, the unconstrained least-squares solution on the passive set P (start
-P = S_i), dropping coefficients ≤ 0 until none is negative; vectorised over nuclei with
-the same P. The result is exact iff the KKT conditions hold (κ̃_P > 0, gradient ≥ 0 on
-S_i \\ P); nuclei that fail are solved with `scipy.optimize.nnls` (Lawson-Hanson). Checked:
-KKT on all nuclei, agreement with scipy on a random sample, and ‖r - Uᵀκ̃‖ ≤ ‖r - Uᵀκ‖
-for every nucleus (the encoder's κ is feasible).
-
-Metrics (as `xai.evaluate_topk_sae`, f the head's logit of h, f_A of the reconstruction;
-on validation and test): RE, explained variance of h (1 - RE² / E‖h - mean(h)‖² of the
-split), FE, FE / std(f), std(f_A) / std(f), Spearman of f with f_A, AUROC / AUPRC of f_A
-(nucleus labels), class flips sign(f) ≠ sign(f_A) overall and among |f| < `flip_margin`,
-MCE (OLS head on the validation codes of the same variant), L0. Next to them: the encoder
-codes (L1) recomputed here, and the stored TopK m = 16 rows of `topk/completeness.csv`
-(test only).
-
-Importance: φ̃_ij = κ̃_ij wᵀu_j; mean |φ_j| = |wᵀu_j| · mean κ_j and its share of Σ_j, for
-the encoder codes and for κ̃, per split; letters from the deck key.
-
-Per concept (`overlap.csv`, the stable concepts first): Spearman of κ_j with κ̃_j over the
-nuclei where the concept is active (κ_j > 0; κ̃_j may be 0), on test and validation; and
-the overlap |T(κ) ∩ T(κ̃)| / `top_n` of the top-`top_n` test nuclei by κ_j and by κ̃_j,
-without a per-slide limit and with at most `max_per_slide` per slide (the gallery rule of
-`xai.concept_material.top_nuclei`, applied to all active nuclei).
-
-Logged as a child run of the explained model: the tables, `checks.json` and the code; κ̃
-(about 1.3 GB) is not logged, its path is in the tag `xai.refit_codes_dir`.
+Writes the refitted codes to `refit_dir`, and the faithfulness metrics, concept importance and
+overlap with the original codes. The codes themselves are not logged to MLflow (size).
 """
 
 import json

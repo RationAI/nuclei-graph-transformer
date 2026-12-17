@@ -7,7 +7,7 @@ defaults:
 metadata_uris:
   - ${dataset.providers.radboud.metadata.test}
 
-diff_masks_uri: mlflow-artifacts:/37/63efb2335075416aaa4e59ae501bc756/artifacts/prediction_diff_masks
+diff_masks_uri: ${mlflow_project_pc}/63efb2335075416aaa4e59ae501bc756/artifacts/prediction_diff_masks
 normalization_masks_uri: ${dataset.paths.masks.carcinoma}
 
 top_n: 10

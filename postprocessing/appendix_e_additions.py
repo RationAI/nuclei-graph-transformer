@@ -31,6 +31,7 @@ from rationai.mlkit import with_cli_args
 import postprocessing.disagreement_groups as dg
 import postprocessing.homophily_groups as hg
 import postprocessing.small_foci_radboud as w1
+from postprocessing.foci_radboud import preflight
 from postprocessing.tile.bootstrap_pixel_vs_nuclei import git_info
 
 
@@ -39,7 +40,7 @@ CODE = (
     "postprocessing/appendix_e_additions.py",
     "configs/postprocessing/appendix_e_additions.yaml",
     "postprocessing/homophily_groups.py",
-    "postprocessing/homophily_foci_export.py",
+    "postprocessing/foci_export.py",
     "configs/postprocessing/homophily_groups.yaml",
     "postprocessing/small_foci_radboud.py",
     "configs/postprocessing/small_foci_radboud.yaml",
@@ -381,7 +382,7 @@ def main(config: DictConfig) -> None:
     def finish(run_id: str) -> None:
         (out / "report.md").write_text(report(config, run_id, git["code_commit"], res))
         # HEX32 does not match inside the 40-digit commit
-        w1.preflight(out, allowed | {run_id})
+        preflight(out, allowed | {run_id})
         print((out / "report.md").read_text())
 
     finish("(not logged)")
@@ -389,7 +390,7 @@ def main(config: DictConfig) -> None:
         return
     assert "dirty" not in git["code_commit"], "commit the code first"
     with mlflow.start_run(
-        experiment_id="37",
+        experiment_id=str(config.metadata.experiment_id),
         run_name=str(ap.run_name),
         tags={
             "study": "appendix_e_additions",

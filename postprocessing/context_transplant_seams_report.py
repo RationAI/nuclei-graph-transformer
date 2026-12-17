@@ -33,8 +33,7 @@ import postprocessing.context_transplant as ct_mod
 import postprocessing.context_transplant_analysis as an
 import postprocessing.context_transplant_seams as cs
 import postprocessing.receptive_field_radboud as rf
-import postprocessing.small_foci_radboud as w1
-from postprocessing.small_foci_radboud import weighted_median
+from postprocessing.foci_radboud import preflight, weighted_median
 from postprocessing.tile.bootstrap_pixel_vs_nuclei import git_info
 
 
@@ -605,15 +604,6 @@ def analyze(config: DictConfig) -> None:
         *([("density_matching.csv", density)] if density is not None else []),
     ):
         df.to_csv(res / name, index=False)
-    from visualization.context_transplant_seams_figure import profile_figure
-
-    profile_figure(
-        str(config.ct.style_dir),
-        prof,
-        [float(r) for r in sc.figure_radii_um],
-        gaps,
-        res / "context_transplant_seams_density.pdf",
-    )
     checks = {
         "identity": idiag | {"verdict": "passed with diagnosis"},
         "s2_within_0.25": sham["s2"]
@@ -655,7 +645,7 @@ def analyze(config: DictConfig) -> None:
     allowed = an.allowed_ids(config, ct_mod.model_table(config))
     if sc.transplant_run:
         allowed.add(str(sc.transplant_run))
-    w1.preflight(res, allowed)
+    preflight(res, allowed)
     if bool(sc.log_mlflow):
         log_run(config, res)
 

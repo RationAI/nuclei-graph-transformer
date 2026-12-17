@@ -4,7 +4,7 @@ r"""Q4 sources: what each input source makes linearly decodable from the final r
 Models: the k-NN + RoVE models (k = 24) of tab:res-sources with position only, shape and texture
 input, three seeds each (evaluation runs of q4_configurations). h = the output of `final_norm`
 (256 dims, float16), extracted with each evaluation run's code and mask
-(scripts/reporting/context_probes_extract.py --set sources; `check_sources.csv` compares the
+(postprocessing/context_probes_extract.py model_set=sources; `check_sources.csv` compares the
 re-predicted test probabilities with the stored ones). The analysed model of the concept analysis
 (c8f26853) is shape seed 3: a reference row from its stored XAI h (as context_probes and
 gleason_concepts); its re-extracted h is probed as well.
@@ -92,7 +92,7 @@ SOURCES = (
     "postprocessing/context_probes.py",
     "postprocessing/gleason_concepts.py",
     "postprocessing/nucleus_inference_at_commit.py",
-    "scripts/reporting/context_probes_extract.py",
+    "postprocessing/context_probes_extract.py",
     "configs/postprocessing/source_probes.yaml",
 )
 BINARY = ("epithelium", "gleason")

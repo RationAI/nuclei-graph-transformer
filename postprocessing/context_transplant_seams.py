@@ -50,8 +50,6 @@ CODE = (
     "postprocessing/context_transplant_seams_extra.py",
     "postprocessing/context_transplant_seams_coverage.py",
     "postprocessing/context_transplant_thesis_numbers.py",
-    "postprocessing/context_transplant_redraw.py",
-    "visualization/context_transplant_seams_figure.py",
     *ct_mod.CODE,
 )
 
@@ -443,7 +441,6 @@ def variant_pairs(config: DictConfig, name: str) -> tuple[pd.DataFrame, pd.DataF
 def stage_sham(config: DictConfig) -> None:
     """Sham diagnosis from the transplant run's stored outputs (no inference)."""
     import postprocessing.context_transplant_seams_sham as sh
-    from visualization.context_transplant_seams_figure import dose_response_figure
 
     level = float(config.rf.ci_level)
     res = seams_dir(config, "results")
@@ -479,13 +476,6 @@ def stage_sham(config: DictConfig) -> None:
         ("sham_dose_response_pooled.csv", reg),
     ):
         df.to_csv(res / name, index=False)
-    dose_response_figure(
-        str(config.ct.style_dir),
-        u,
-        reg,
-        [200.0, 450.0],
-        res / "context_transplant_dose_response.pdf",
-    )
     with pd.option_context("display.width", 250, "display.max_columns", 40):
         for df in (s2, dose, reg):
             print(df.round(4).to_string())
@@ -518,9 +508,6 @@ STAGES = {
     "coverage": lambda c: __import__(
         "postprocessing.context_transplant_seams_coverage", fromlist=["x"]
     ).stage_coverage(c),
-    "figures": lambda c: __import__(
-        "postprocessing.context_transplant_redraw", fromlist=["x"]
-    ).stage_figures(c),
     "analyze": stage_analyze,
 }
 

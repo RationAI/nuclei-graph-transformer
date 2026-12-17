@@ -1,0 +1,17 @@
+# @package _global_
+
+# The analysed model of xai/radboud and the two other training seeds of its configuration
+# (xai.cross_model_prepare, xai.cross_model_concepts, xai.cross_model_seed1).
+defaults:
+  - /experiment/xai/radboud
+  - _self_
+
+models:
+  - name: 5401eebe
+    run_id: 5401eebe1212414d99b19e903a22db31
+    dir: ${project_path}/xai/${.run_id}
+    sae_training_run_id: 561cb53278ab4ae18444dc6187dc42f4
+  - name: 084da1a0
+    run_id: 084da1a0f82748049381c84d87b74462
+    dir: ${project_path}/xai/${.run_id}
+    sae_training_run_id: a3adde3e244b46b78af1ccb47e83f245

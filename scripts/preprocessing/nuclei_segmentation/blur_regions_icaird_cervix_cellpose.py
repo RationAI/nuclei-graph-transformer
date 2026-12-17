@@ -34,10 +34,10 @@ import numpy as np
 import pandas as pd
 import tifffile
 from openslide import OpenSlide
-
 from scripts.preprocessing.nuclei_segmentation.align_stain_features_icaird_cervix_cellpose import (
     OUT as ALIGNED,
 )
+
 from scripts.preprocessing.nuclei_segmentation.fragments_icaird_cervix_cellpose import (
     CLASSES,
     ROOT,

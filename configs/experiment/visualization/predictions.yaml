@@ -1,8 +1,8 @@
 # @package _global_
 
-predictions_uri: mlflow-artifacts:/97/81af4b4069884be39e832fc84855c5b9/artifacts/predictions
-checkpoint_url: https://mlflow.rationai.cloud.trusted.e-infra.cz/#/experiments/97/runs/4858c7f922354ce9a4a4be8d02ceae93
-pred_thr: 0.437 # threshold for determining positive nuclei
+predictions_uri: ??? # mlflow-artifacts:/<experiment>/<prediction run>/artifacts/predictions
+checkpoint_url: ??? # link to the training run
+pred_thr: ??? # threshold for determining positive nuclei
 visualization_mode: 2
 
 metadata:
@@ -10,4 +10,4 @@ metadata:
   description: "Visualization of model predictions as raster masks. [MLflow
     training run](${checkpoint_url})"
   hyperparams:
-    pred_thr: pred_thr
+    pred_thr: ${pred_thr}
