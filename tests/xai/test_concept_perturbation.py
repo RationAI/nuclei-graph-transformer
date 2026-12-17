@@ -23,7 +23,7 @@ from xai.concept_perturbation import (
     crop_around,
     ellipse_polygons,
     first_harmonic,
-    grid_latex,
+    grid_markdown,
     intervention_grid,
     judge,
     make_sample,
@@ -500,4 +500,5 @@ def test_intervention_grid_covers_every_concept_and_intervention():
     grid = intervention_grid(pd.DataFrame(rows), LETTERS)
     assert len(grid) == len(LETTERS) * len(GRID)
     assert (grid["top_pct"] == "-10").all()
-    assert grid_latex(grid, 300).count(r"\\") == 1 + len(grid)
+    md = grid_markdown(grid, CONFIG)
+    assert all(f"| {r.concept} | {r.label} |" in md for r in grid.itertuples())

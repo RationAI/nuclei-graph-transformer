@@ -826,7 +826,6 @@ def compute(config: DictConfig, client: MlflowClient) -> tuple[Path, dict, list[
     (out / "report.md").write_text(
         report(results, ladder, pos, neg, bins, corr, runs, checks, settings_df, config)
     )
-    (out / "tab_res_nucleus_icaird.tex").write_text(latex_row(results.iloc[0]) + "\n")
     return out, checks, slide_ids
 
 
@@ -837,14 +836,6 @@ def compute(config: DictConfig, client: MlflowClient) -> tuple[Path, dict, list[
 
 def ci3(r: pd.Series, m: str) -> str:
     return f"{r[m]:.3f} [{r[f'{m}_ci_lo']:.3f}, {r[f'{m}_ci_hi']:.3f}]"
-
-
-def latex_row(r: pd.Series) -> str:
-    return (
-        f"\\quad iCAIRD & {int(r.test_slides)} & {r.prevalence:.3f} & {r.AUPRC:.3f} "
-        f"[{r.AUPRC_ci_lo:.3f}, {r.AUPRC_ci_hi:.3f}] & {r.AUPRC_cal:.3f} [{r.AUPRC_cal_ci_lo:.3f}, "
-        f"{r.AUPRC_cal_ci_hi:.3f}] & {r.AUROC:.3f} [{r.AUROC_ci_lo:.3f}, {r.AUROC_ci_hi:.3f}] \\\\"
-    )
 
 
 def f3(v: float) -> str:
@@ -886,7 +877,7 @@ def report(
                 + " | ".join(f"{r[f'{m}_seed_{k}']:.3f}" for k in (1, 2, 3))
                 + " |"
             )
-    L += ["", "```latex", latex_row(results.iloc[0]), "```", ""]
+    L.append("")
     for k, v in checks["replaced_evaluations"].items():
         L.append(
             f"Seed 2 uses epoch 687 (re-predicted); the original evaluation `{k[:8]}` (epoch 567) gives AUPRC "
@@ -1009,7 +1000,7 @@ def preflight(out: Path, slide_ids: list[str]) -> None:
     for path in out.iterdir():
         if path.is_dir():
             continue
-        if path.suffix in {".csv", ".json", ".md", ".yaml", ".tex"}:
+        if path.suffix in {".csv", ".json", ".md", ".yaml"}:
             text = path.read_text()
         elif path.suffix == ".npz":
             z = np.load(path)
@@ -1035,7 +1026,6 @@ ARTIFACTS = (
     "runs.csv",
     "checks.json",
     "report.md",
-    "tab_res_nucleus_icaird.tex",
     "replicates.npz",
     "bootstrap_resamples_icaird_test.npz",
 )

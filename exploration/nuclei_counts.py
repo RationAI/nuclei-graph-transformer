@@ -10,9 +10,8 @@ de-duplication, the tissue filter and (iCAIRD) the Cellpose clean-up, as the mod
 Before counting, the slides per split are checked against the thesis tables
 (`expected_slides`, `expected_negative`); the script stops when they differ.
 
-Logged (no slide identifiers): `nuclei_counts.csv` (one row per dataset x split and per dataset),
-`nuclei_counts_by_class.csv` (positive / negative slides), `nuclei_counts_table.tex` (the compact
-table) and `nuclei_counts_rows.tex` (per-split rows for the three dataset tables).
+Logged (no slide identifiers): `nuclei_counts.csv` (one row per dataset x split and per dataset)
+and `nuclei_counts_by_class.csv` (positive / negative slides).
 """
 
 import os
@@ -122,75 +121,6 @@ def summarize(counts: np.ndarray, threshold: int) -> dict[str, float]:
     }
 
 
-def integer(x: float) -> str:
-    """`{,}` as the thousands separator (52{,}300)."""
-    return f"{int(x):,}".replace(",", "{,}")
-
-
-def thousands(x: float) -> str:
-    """Rounded to the nearest hundred, `{,}` as the thousands separator (52{,}300)."""
-    return integer(round(x / 100) * 100)
-
-
-def millions(x: float) -> str:
-    return f"{x / 1e6:.1f}"
-
-
-def compact_table(stats: pd.DataFrame, macros: dict[str, str], caption: str) -> str:
-    rows = []
-    for key, macro in macros.items():
-        r = stats[(stats["dataset_key"] == key) & (stats["split"] == "all")].iloc[0]
-        rows.append(
-            f"    {macro} & {integer(r.slides)} & {millions(r.nuclei_total)}\\,M & "
-            f"{thousands(r.nuclei_median)} [{thousands(r.nuclei_q1)}, "
-            f"{thousands(r.nuclei_q3)}] & {thousands(r.nuclei_max)} \\\\"
-        )
-    return "\n".join(
-        [
-            r"\begin{table}[t]",
-            r"  \centering",
-            r"  \small",
-            f"  \\caption{{{caption}}}",
-            r"  \label{tab:data-nuclei}",
-            r"  \begin{tabular}{lrrcr}",
-            r"    \toprule",
-            (
-                r"    Dataset & Slides & Nuclei & Nuclei per slide, median [Q1, Q3] "
-                r"& Maximum per slide \\"
-            ),
-            r"    \midrule",
-            *rows,
-            r"    \bottomrule",
-            r"  \end{tabular}",
-            r"\end{table}",
-            "",
-        ]
-    )
-
-
-def split_rows(
-    stats: pd.DataFrame, macros: dict[str, str], labels: dict[str, str]
-) -> str:
-    out = [
-        "% Rows for the dataset tables (tab:data-mmci, tab:data-panda, tab:data-icaird).",
-        "% Columns: training & validation & test & all; reorder to the table's columns.",
-    ]
-    for key, macro in macros.items():
-        by_split = stats[stats["dataset_key"] == key].set_index("split")
-        cols = ["train", "valid", "test", "all"]
-        out += [
-            "",
-            f"% {labels[key]} ({macro})",
-            "Nuclei (M) & "
-            + " & ".join(millions(by_split.at[c, "nuclei_total"]) for c in cols)
-            + r" \\",
-            "Nuclei per slide, median & "
-            + " & ".join(thousands(by_split.at[c, "nuclei_median"]) for c in cols)
-            + r" \\",
-        ]
-    return "\n".join(out) + "\n"
-
-
 @with_cli_args(["+exploration=nuclei_counts"])
 @hydra.main(config_path="../configs", config_name="exploration", version_base=None)
 @autolog
@@ -244,20 +174,12 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
 
     stats = pd.DataFrame(stats_rows)
     by_class = pd.DataFrame(class_rows)
-    macros = {k: d.macro for k, d in config.datasets.items()}
-    labels = {k: d.label for k, d in config.datasets.items()}
 
     with TemporaryDirectory() as out:
         stats.drop(columns="dataset_key").to_csv(
             Path(out, "nuclei_counts.csv"), index=False
         )
         by_class.to_csv(Path(out, "nuclei_counts_by_class.csv"), index=False)
-        Path(out, "nuclei_counts_table.tex").write_text(
-            compact_table(stats, macros, " ".join(config.caption.split()))
-        )
-        Path(out, "nuclei_counts_rows.tex").write_text(
-            split_rows(stats, macros, labels)
-        )
         logger.log_artifacts(local_dir=out, artifact_path="nuclei_counts")
 
     with pd.option_context("display.width", 200, "display.max_columns", 20):

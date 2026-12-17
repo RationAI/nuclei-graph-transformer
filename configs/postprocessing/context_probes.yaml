@@ -34,12 +34,6 @@ xai:
 reference:
   model_run: c8f268536be8416f9fe395eea95c458e
 
-table_rows: # configuration -> row label
-  self: nucleus alone
-  knn: local context (k-NN)
-  dense: global context (dense)
-  reference: analysed model (k-NN + RoVE)
-
 parent_run_id: c8f268536be8416f9fe395eea95c458e
 links:
   sae_training_run_id: 4cf1db8f2cff4fef844426e57a387b99

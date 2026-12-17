@@ -4,8 +4,7 @@ Fits a logistic regression of the nucleus label on all concept activations and o
 concept, on the validation nuclei, and reports the drop in test AUROC / AUPRC with paired
 slide-bootstrap intervals. Done for the original and the refitted codes.
 
-Writes `removal.csv`, `bottleneck_all16.csv`, `stable_epithelium_l1.tex` and `checks.json` to
-`out_dir_removal`.
+Writes `removal.csv`, `bottleneck_all16.csv` and `checks.json` to `out_dir_removal`.
 """
 
 import json
@@ -225,29 +224,9 @@ def compute(config: DictConfig) -> tuple[Path, dict]:
     removal = pd.DataFrame(rows)
     removal.to_csv(out / "removal.csv", index=False)
     pd.DataFrame(all16_rows).to_csv(out / "bottleneck_all16.csv", index=False)
-    (out / "stable_epithelium_l1.tex").write_text(latex(removal))
     (out / "checks.json").write_text(json.dumps(checks, indent=2))
     print(json.dumps(checks, indent=2))
     return out, checks
-
-
-def fmt(value: float) -> str:
-    """Three decimals in math mode (a proper minus); no "-0.000"."""
-    return f"${round(value, 3) + 0.0:.3f}$"
-
-
-def latex(removal: pd.DataFrame) -> str:
-    """Stable concepts, κ, epithelial drop of AUPRC with its 95 % CI (three decimals)."""
-    part = removal.query("variant == 'l1' and stable").sort_values("concept")
-    lines = [
-        "% concept & ΔAUPRC epithelium (κ, bottleneck, all 16 minus without j) & 95 % CI",
-    ]
-    for r in part.itertuples(index=False):
-        lines.append(
-            f"{r.concept} & {fmt(r.dAUPRC_epithelium)} & "
-            f"[{fmt(r.dAUPRC_epithelium_ci_low)}, {fmt(r.dAUPRC_epithelium_ci_high)}] \\\\"
-        )
-    return "\n".join(lines) + "\n"
 
 
 def metric_name(concept: str) -> str:
@@ -287,7 +266,6 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
     for name in (
         "removal.csv",
         "bottleneck_all16.csv",
-        "stable_epithelium_l1.tex",
         "checks.json",
     ):
         logger.log_artifact(str(out / name))

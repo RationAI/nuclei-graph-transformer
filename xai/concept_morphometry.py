@@ -45,16 +45,6 @@ MEASUREMENTS = {
     "h_od_mean_norm": ("hematoxylin OD (norm.)", True, False),
     "h_od_integrated_norm": ("integrated OD (norm.)", True, True),  # norm. OD x um^2
 }
-SHORT = {
-    "area_um2": "Area",
-    "perimeter_um": "Perim.",
-    "long_axis_um": "Long ax.",
-    "short_axis_um": "Short ax.",
-    "axis_ratio": "Ratio",
-    "circularity": "Circ.",
-    "h_od_mean_norm": "OD",
-    "h_od_integrated_norm": "Int. OD",
-}
 LINE_COLOR = "#1F5FA8"
 INACTIVE_COLOR = "#7a7a7a"
 # the thesis font, as the other thesis figures: Computer Modern (cmr10 + mathtext cm)
@@ -363,53 +353,6 @@ def summary_table(
     return pd.DataFrame(rows)
 
 
-def latex_tables(summary: pd.DataFrame) -> str:
-    cols = list(MEASUREMENTS)
-
-    def rho(r: pd.Series, c: str) -> str:
-        return f"${r[f'{c}_rho']:.2f}_{{[{r[f'{c}_ci_low']:.2f},\\,{r[f'{c}_ci_high']:.2f}]}}$"
-
-    def med(r: pd.Series, c: str) -> str:
-        digits = 1 if r[f"{c}_median_all"] >= 10 else 2
-        return (
-            f"{r[f'{c}_median_active']:.{digits}f} / {r[f'{c}_median_all']:.{digits}f}"
-        )
-
-    out = []
-    for title, cell, extra in (
-        (
-            "Spearman $\\rho$ [95\\,\\% CI] of $\\kappa_j$ with each measurement (active nuclei)",
-            rho,
-            True,
-        ),
-        ("Median of each measurement: active nuclei / all nuclei", med, False),
-    ):
-        head = (
-            "Concept & Freq.\\ (\\%) & "
-            + " & ".join(SHORT[c] for c in cols)
-            + (" & Size" if extra else "")
-        )
-        lines = [
-            f"% {title}",
-            "\\begin{tabular}{l r " + "r " * len(cols) + ("c" if extra else "") + "}",
-            "\\toprule",
-            head + " \\\\",
-            "\\midrule",
-        ]
-        for _, r in summary.iterrows():
-            cells = [
-                r["concept"],
-                f"{100 * r['frequency']:.1f}",
-                *(cell(r, c) for c in cols),
-            ]
-            if extra:
-                cells.append("\\checkmark" if r["tracks_size"] else "")
-            lines.append(" & ".join(cells) + " \\\\")
-        lines += ["\\bottomrule", "\\end{tabular}", ""]
-        out.append("\n".join(lines))
-    return "\n".join(out)
-
-
 def write_readme(
     path: Path,
     config: DictConfig,
@@ -509,7 +452,7 @@ def write_readme(
         "",
         "- `morphometry_test.parquet`, `morphometry_validation.parquet`: per nucleus (not logged to MLflow; size).",
         "- `codes_validation.npy`: validation codes (local only).",
-        "- `activation_curves.csv`, `spearman.csv`, `summary_table.csv`, `summary_table.tex` (booktabs).",
+        "- `activation_curves.csv`, `spearman.csv`, `summary_table.csv`.",
         "- `activation_curves_validation.csv`, `spearman_validation.csv`, `spearman_test_vs_validation.csv`.",
         (
             "- `figures/curves_<measurement>.pdf/png`, `figures/curves_named_concepts.pdf/png`, "
@@ -569,7 +512,6 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
     spearman.to_csv(out / "spearman.csv", index=False)
     summary = summary_table(spearman, medians, letters, sections, config.size_min_rho)
     summary.to_csv(out / "summary_table.csv", index=False)
-    (out / "summary_table.tex").write_text(latex_tables(summary))
 
     with mpl.rc_context(THESIS_RC):
         for column in MEASUREMENTS:
@@ -646,7 +588,6 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
         "activation_curves.csv",
         "spearman.csv",
         "summary_table.csv",
-        "summary_table.tex",
         "morphometry_features_test.json",
         "morphometry_features_validation.json",
         "od_reference_test.csv",

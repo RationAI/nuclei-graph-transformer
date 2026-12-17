@@ -121,10 +121,10 @@ contrast:
   top_n: 5
   min_effect: 0.1 # |d| below this = negligible (set before the run)
   max_histogram_error: 0.02 # |histogram − exact| quantile (inverted-CDF definition), robust SDs (asserted)
-  table: # appendix_table.tex (draft): one row per pair × group, the two largest |d|
+  table: # appendix_table.csv: per pair × group, the two largest |d|
     exclude: [boundary_dist_um] # quantised (mask level 1, 1.94 µm): lumpy bootstrap medians
     min_measured: 100 # nuclei with a value in each direction (OD: random sample only)
-    labels: {short_axis_um: short axis, long_axis_um: long axis, area_um2: area, axis_ratio: axis ratio, circularity: circularity, irregularity: contour irregularity, h_od_mean_norm: H-OD (norm.), h_od_sd_norm: H-OD SD in nucleus, h_od_p95_p50_norm: "H-OD p95$-$p50 in nucleus", knn8_mean_dist_um: 8-NN distance, pleomorphism_cv: neighbour pleomorphism, orientation_coherence: orientation coherence}
+    labels: {short_axis_um: short axis, long_axis_um: long axis, area_um2: area, axis_ratio: axis ratio, circularity: circularity, irregularity: contour irregularity, h_od_mean_norm: H-OD (norm.), h_od_sd_norm: H-OD SD in nucleus, h_od_p95_p50_norm: H-OD p95−p50 in nucleus, knn8_mean_dist_um: 8-NN distance, pleomorphism_cv: neighbour pleomorphism, orientation_coherence: orientation coherence}
   max_unique_bins: 50000 # features with at most this many distinct values in a group: one bin per value (exact)
   pairs:
     - {pair: shape_vs_position, groups: [benign epithelium, stroma, "< 5 %"]}

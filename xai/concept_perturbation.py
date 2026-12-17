@@ -931,46 +931,6 @@ def fmt(v: float, lo: float, hi: float, scale: float = 100.0, digits: int = 0) -
     )
 
 
-def tex_pct(value: float) -> str:
-    """A signed whole percentage, with a math minus for LaTeX."""
-    return f"{value * 100:+.0f}".replace("-", "$-$")
-
-
-def latex_table(
-    summary: pd.DataFrame, verdicts: pd.DataFrame, group: str, letters: list[str]
-) -> str:
-    """Relative change of κ_j of a target group (%), CI below; hypotheses marked.
-
-    Hypothesis cells carry the predicted direction (arrow), bold when the hypothesis holds.
-    """
-    top = summary[summary["group"] == group].set_index(["concept", "perturbation"])
-    judged = verdicts[verdicts["group"] == group]
-    marks = {(r.concept, r.perturbation): r for r in judged.itertuples()}
-    head = " & ".join(
-        r"\makecell{" + SHORT[p].replace("\n", r" \\ ") + "}" for p in PERTURBATIONS
-    )
-    lines = [
-        r"\begin{tabular}{l" + "r" * len(PERTURBATIONS) + "}",
-        r"\toprule",
-        r"Concept & " + head + r" \\",
-        r"\midrule",
-    ]
-    for letter in letters:
-        cells = []
-        for p in PERTURBATIONS:
-            s = top.loc[(letter, p)]
-            est = tex_pct(s["rel_change"])
-            ci = f"{tex_pct(s['rel_change_lo'])}, {tex_pct(s['rel_change_hi'])}"
-            m = marks.get((letter, p))
-            if m is not None:
-                arrow = r"$\uparrow$" if m.predicted == "rise" else r"$\downarrow$"
-                est = (r"\textbf{" + est + "}" if m.verdict == "holds" else est) + arrow
-            cells.append(r"\makecell{" + est + r" \\ {\scriptsize [" + ci + "]}}")
-        lines.append(letter + " & " + " & ".join(cells) + r" \\")
-    lines += [r"\bottomrule", r"\end{tabular}", ""]
-    return "\n".join(lines)
-
-
 # --- the intervention grid of the thesis (tab:res-interventions) ---
 
 GRID = ("spread", "compress", "nbr_rotate", "own_ellipse", "own_circle")
@@ -979,8 +939,8 @@ GRID_LABELS = {
     "spread": "neighbors spread",
     "compress": "neighbors compressed",
     "nbr_rotate": "neighbors rotated",
-    "own_ellipse": r"own contour $\to$ ellipse",
-    "own_circle": r"own contour $\to$ circle",
+    "own_ellipse": "own contour → ellipse",
+    "own_circle": "own contour → circle",
 }
 
 
@@ -1017,27 +977,6 @@ def intervention_grid(summary: pd.DataFrame, letters: list[str]) -> pd.DataFrame
     return pd.DataFrame(rows)
 
 
-def grid_latex(grid: pd.DataFrame, num_targets: int) -> str:
-    """tab:res-interventions with every stable concept and intervention (thesis style)."""
-
-    def cell(text: str) -> str:
-        return "$" + text + r"\%$"
-
-    lines = [
-        r"\begin{tabular}{@{}llcc@{}}",
-        r"\toprule",
-        rf"Concept & Change of the input & Top {num_targets} & Random active \\",
-    ]
-    for letter, sub in grid.groupby("concept", sort=False):
-        lines.append(r"\midrule")
-        for r in sub.itertuples():
-            lines.append(
-                f"{letter} & {r.label} & {cell(r.top_pct)} & {cell(r.active_pct)} \\\\"
-            )
-    lines += [r"\bottomrule", r"\end{tabular}", ""]
-    return "\n".join(lines)
-
-
 def grid_markdown(grid: pd.DataFrame, config: DictConfig) -> str:
     num = config.targets.num
     lines = [
@@ -1060,8 +999,7 @@ def grid_markdown(grid: pd.DataFrame, config: DictConfig) -> str:
             f"{getattr(r, g + '_rel_change_hi') * 100:+.0f}]"
             for g in GRID_GROUPS
         ]
-        label = r.label.replace(r"$\to$", "→")
-        lines.append(f"| {r.concept} | {label} | {cells[0]} | {cells[1]} |")
+        lines.append(f"| {r.concept} | {r.label} | {cells[0]} | {cells[1]} |")
     return "\n".join(lines) + "\n"
 
 
@@ -1293,18 +1231,11 @@ def report(
     summary.to_csv(out_dir / "perturbation_summary.csv", index=False)
     verdicts.to_csv(out_dir / "hypotheses.csv", index=False)
     (out_dir / "hypotheses.md").write_text(hypotheses_markdown(verdicts, crop_check))
-    for group in JUDGED_GROUPS:
-        (out_dir / f"tab_res_concept_perturbation_{group}.tex").write_text(
-            latex_table(summary, verdicts, group, letters)
-        )
     print(verdicts.to_string())
 
     grid = intervention_grid(summary, letters)
     grid.to_csv(out_dir / "interventions_grid.csv", index=False)
     (out_dir / "interventions_grid.md").write_text(grid_markdown(grid, config))
-    (out_dir / "tab_res_interventions_full.tex").write_text(
-        grid_latex(grid, config.targets.num)
-    )
     print((out_dir / "interventions_grid.md").read_text())
 
     path = figure_dir / "res_concept_perturbation.pdf"

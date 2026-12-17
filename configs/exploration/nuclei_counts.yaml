@@ -14,7 +14,6 @@
 datasets:
   mmci:
     label: MMCI
-    macro: \dMMCI{}
     experiment: nuclei_level/prostate_cancer_mmci_tl
     tracking_uri: ${mlflow_sensitive_uri} # experiment 97
     path_remap: {}
@@ -23,7 +22,6 @@ datasets:
     expected_slides: {train: 720, valid: 84, test: 87}
   radboud:
     label: PANDA Radboud
-    macro: \dRadboud{}
     experiment: nuclei_level/radboud
     tracking_uri: ${mlflow_public_uri} # experiment 37
     # the public cluster's /mnt/projects is mounted read-only at /mnt/public_projects here
@@ -33,7 +31,6 @@ datasets:
     expected_negative: {train: 650, valid: 72, test: 181}
   icaird:
     label: iCAIRD
-    macro: \dICAIRD{}
     experiment: nuclei_level/icaird_cervix
     tracking_uri: ${mlflow_public_uri} # experiment 37
     path_remap: {}
@@ -41,10 +38,6 @@ datasets:
 
 large_slide_threshold: 100000 # share of slides with more nuclei than this
 max_workers: 32 # threads reading the Parquet footers
-
-caption: >-
-  Number of segmented nuclei per dataset, over the slides used
-  (Tables~\ref{tab:data-mmci}, \ref{tab:data-panda}, and~\ref{tab:data-icaird}).
 
 metadata:
   run_name: "Exploration: nuclei per dataset"
