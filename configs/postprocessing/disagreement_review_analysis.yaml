@@ -1,0 +1,16 @@
+# @package _global_
+
+# Analysis of the returned review form (postprocessing/disagreement_review_analysis.py).
+
+review:
+  private_dir: ${project_path}/evaluation/radboud_test/disagreement_review_private # not logged
+  form_csv: ??? # review_form.csv filled in by the reviewer
+  key_csv: ${review.private_dir}/answer_key.csv
+  output_dir: ${review.private_dir}/review_results
+  # sets of items: T>S = only texture correct, S>T = only shape correct, C = controls
+  comparisons: [["T>S", C], ["S>T", C]]
+  resamples: 2000
+  seed: 20261108
+
+metadata:
+  run_name: "Disagreement review: analysis" # not logged
