@@ -22,6 +22,7 @@ import postprocessing.context_transplant as ct_mod
 import postprocessing.context_transplant_analysis as an
 import postprocessing.context_transplant_seams as cs
 import postprocessing.receptive_field_radboud as rf
+from postprocessing.common import markdown_table
 from postprocessing.foci_radboud import preflight, weighted_median
 from postprocessing.tile.bootstrap_pixel_vs_nuclei import git_info
 
@@ -753,7 +754,7 @@ def write_report(
         "",
         "### 2(a) S2 against the unmodified crop",
         "",
-        an.md_table(s2.round(4)),
+        markdown_table(s2.round(4)),
         "",
         "### 2(b) Delivered dose: carcinoma share among the labelled nuclei removed and inserted within R",
         "",
@@ -762,7 +763,7 @@ def write_report(
             "nuclei counted."
         ),
         "",
-        an.md_table(dose.round(4)),
+        markdown_table(dose.round(4)),
         "",
         "### 2(c) Pooled dose-response (POST HOC replacement for the S1 gate)",
         "",
@@ -774,7 +775,7 @@ def write_report(
             "undefined)."
         ),
         "",
-        an.md_table(reg.round(4)),
+        markdown_table(reg.round(4)),
         "",
         (
             f"Note: S2 (Δ share ≈ 0 by construction) moves the pieces by {s2['dmedian_logit'].max():+.2f} to {s2['dmedian_logit'].min():+.2f} logits, while "
@@ -815,7 +816,7 @@ def write_report(
             }
         )
     L += [
-        an.md_table(pd.DataFrame(rows)),
+        markdown_table(pd.DataFrame(rows)),
         "",
         "S2 against the unmodified crop outside ±0.25 logits (point or interval): "
         + (
@@ -847,9 +848,9 @@ def write_report(
                 "of its target type)."
             ),
             "",
-            an.md_table(density_units.round(1)),
+            markdown_table(density_units.round(1)),
             "",
-            an.md_table(
+            markdown_table(
                 pd.DataFrame(
                     [
                         {
@@ -886,11 +887,11 @@ def write_report(
         "",
         "### Inner-seam gap",
         "",
-        an.md_table(gaps.round(3).fillna("")),
+        markdown_table(gaps.round(3).fillna("")),
         "",
         "### Density ratios at the seams",
         "",
-        an.md_table(ratios.round(3).fillna("")),
+        markdown_table(ratios.round(3).fillna("")),
         "",
         (
             "Inside the zone the density follows the donor, not the host (T1 ≈ S2, S1 ≈ T2), and the "
@@ -902,11 +903,11 @@ def write_report(
         "",
         "### Seam spacing (NN distance within 20 um of the seam)",
         "",
-        an.md_table(spacing.round(4).fillna("")),
+        markdown_table(spacing.round(4).fillna("")),
         "",
         f"## Item 2. Identity check (R = {R:g} um, proposed model, seed 0)",
         "",
-        an.md_table(ident.round(5)),
+        markdown_table(ident.round(5)),
         "",
         (
             "identity_no_dmin: d_min disabled (the gate); identity_dmin_0.8: d_min = 0.8 x median NN "

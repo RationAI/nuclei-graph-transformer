@@ -20,6 +20,7 @@ from tqdm import tqdm
 
 import postprocessing.context_transplant as ct_mod
 import postprocessing.context_transplant_analysis as an
+from postprocessing.common import markdown_table
 
 
 MIN_UNITS = 50
@@ -574,9 +575,9 @@ def report_parts(
                     "and donor nuclei inside the hull dilated by the clearance are dropped."
                 ),
                 "",
-                an.md_table(pd.DataFrame(rows)),
+                markdown_table(pd.DataFrame(rows)),
                 "",
-                an.md_table(hdose.round(3)),
+                markdown_table(hdose.round(3)),
                 "",
             ]
         else:
@@ -595,7 +596,7 @@ def report_parts(
                 "nuclei inside the hull in the unmodified crops."
             ),
             "",
-            an.md_table(hg.round(3)),
+            markdown_table(hg.round(3)),
             "",
             *inf,
         ]
@@ -653,13 +654,13 @@ def report_parts(
                 "rule. T2 and S1 with this donor; S2 from the transplant run (same units)."
             ),
             "",
-            an.md_table(dd.round(3)),
+            markdown_table(dd.round(3)),
             "",
-            an.md_table(pd.DataFrame(rows)),
+            markdown_table(pd.DataFrame(rows)),
             "",
             "Delivered (inserted nuclei within R; shares among the labelled inserted nuclei):",
             "",
-            an.md_table(deliv.round(3)),
+            markdown_table(deliv.round(3)),
             "",
         ]
     else:
@@ -701,9 +702,9 @@ def report_parts(
                 "(4); ties and other majorities excluded. Foci: T1 − S1; pieces: T2 − S2."
             ),
             "",
-            an.md_table(gc),
+            markdown_table(gc),
             "",
-            an.md_table(pd.DataFrame(rows)),
+            markdown_table(pd.DataFrame(rows)),
             "",
         ]
     else:
