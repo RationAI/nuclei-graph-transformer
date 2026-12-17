@@ -27,9 +27,11 @@ benign_table:
   allow_dirty: false # the table's run logs the commit of this code
   run_name: "small_foci W2: benign-epithelium table of the Radboud training slides"
 
-# the main model's validation predictions re-predicted at 96860cec
-# (scripts/reporting/small_foci_w2_existing_validation.py): the seed units of the selection rule
+# the main model's validation predictions re-predicted at 96860cec (stage existing_validation): the
+# seed units of the selection rule
 existing_inference_cache: ${write_path}/existing_inference_cache
+# <evaluation run>/{checkpoint.ckpt,config.yaml}, from context_probes_extract model_set=sources
+existing_models_dir: ${project_path}/evaluation/radboud_test/context_probes/models
 
 w2:
   # Wave 2 training runs (seed 0, one each). The first runs (A7 6642738d at c8f1ee38, A4 102b80d9 and

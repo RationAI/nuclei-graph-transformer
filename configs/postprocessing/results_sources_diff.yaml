@@ -1,0 +1,15 @@
+# @package _global_
+
+# Two results of postprocessing.results_sources that differ in the runs of one configuration
+# (postprocessing/results_sources_diff.py), e.g. after a seed was trained again.
+
+old_dir: ??? # output folders of results_sources, with replicates.npz
+new_dir: ???
+output_dir: ???
+
+changed_configuration: position_knn # the others must be unchanged
+configurations: [shape_self, shape_knn, texture_self, texture_knn, position_knn]
+comparison_family: sources
+
+metadata:
+  run_name: "Sources: old vs new results" # not logged

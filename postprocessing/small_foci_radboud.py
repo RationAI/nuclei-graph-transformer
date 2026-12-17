@@ -29,11 +29,8 @@ Stages (``stages``):
 
 import json
 import multiprocessing as mp
-import os
 import re
 import shutil
-import subprocess
-import sys
 from collections import defaultdict
 from itertools import pairwise
 from pathlib import Path
@@ -64,6 +61,7 @@ from postprocessing.bootstrap_sources import (
     load_run,
     stratified_resamples,
 )
+from postprocessing.context_probes_extract import run_job
 from postprocessing.foci_radboud import (
     preflight,
     to_logit,
@@ -76,7 +74,6 @@ from postprocessing.tile.bootstrap_pixel_vs_nuclei import git_info
 
 
 REPO = Path(__file__).parents[1]
-INFERENCE = "postprocessing/nucleus_inference_at_commit.py"
 CKPT_EPOCH = re.compile(r"epoch=(\d+)")
 CODE = (
     "postprocessing/small_foci_radboud.py",
@@ -956,50 +953,18 @@ def predict_at_commit(
     outputs: list[Path],
     tag: str,
 ) -> None:
-    tmp = Path(config.tmp_dir)
-    slides_path = tmp / f"{commit[:8]}_{tag}_slides.parquet"
+    work_dir, name = Path(config.tmp_dir), f"{commit[:8]}_{tag}"
+    work_dir.mkdir(parents=True, exist_ok=True)
+    slides_path = work_dir / f"{name}_slides.parquet"
     slides.to_parquet(slides_path, index=False)
-    job = tmp / f"{commit[:8]}_{tag}_job.json"
-    job.write_text(
-        json.dumps(
-            {
-                "slides": str(slides_path),
-                "runs": runs,
-                "outputs": [str(o) for o in outputs],
-                "device": str(config.inference.device),
-                "logits": True,
-            }
-        )
-    )
-    worktree = tmp / f"code_{commit[:8]}"
-    if not worktree.exists():
-        subprocess.run(
-            ["git", "worktree", "add", "--detach", str(worktree), commit],
-            cwd=REPO,
-            check=True,
-            capture_output=True,
-        )
-    try:
-        env = {**os.environ, "PYTHONPATH": str(worktree)}
-        subprocess.run(
-            [
-                sys.executable,
-                str(REPO / INFERENCE),
-                "--job",
-                str(job),
-                "--code-root",
-                str(worktree),
-            ],
-            cwd=worktree,
-            env=env,
-            check=True,
-        )
-    finally:
-        subprocess.run(
-            ["git", "worktree", "remove", "--force", str(worktree)],
-            cwd=REPO,
-            check=False,
-        )
+    job = {
+        "slides": str(slides_path),
+        "runs": runs,
+        "outputs": [str(o) for o in outputs],
+        "device": str(config.inference.device),
+        "logits": True,
+    }
+    run_job(work_dir, commit, job, name)
 
 
 # --------------------------------------------------------------------------

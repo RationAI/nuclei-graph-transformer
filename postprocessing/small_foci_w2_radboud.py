@@ -322,6 +322,24 @@ def arm_runs(config: DictConfig) -> dict[str, str]:
     return runs
 
 
+def stage_existing_validation(config: DictConfig) -> None:
+    """Validation predictions of the main model, with the code of its evaluation runs."""
+    m = config.existing_models.main
+    (commit,) = set(m.eval_commits)
+    out_dir = Path(config.existing_inference_cache) / commit
+    out_dir.mkdir(parents=True, exist_ok=True)
+    runs, outputs = [], []
+    for train, eval_run in zip(m.training_runs, m.eval_runs, strict=True):
+        model_dir = Path(config.existing_models_dir) / eval_run
+        cfg = yaml.safe_load((model_dir / "config.yaml").read_text())
+        assert f"/{train}/" in cfg["checkpoint"], f"{eval_run[:8]}: other training run"
+        files = {"checkpoint": "checkpoint.ckpt", "config": "config.yaml"}
+        runs.append({k: str(model_dir / name) for k, name in files.items()})
+        outputs.append(out_dir / f"{train}_validation.parquet")
+    slides = w1.validation_slides(config)
+    w1.predict_at_commit(config, commit, slides, runs, outputs, "main_validation")
+
+
 def stage_predict_w2(config: DictConfig) -> None:
     assert config.split == "validation", "Wave 2 is validation only"
     client = MlflowClient()
@@ -1128,6 +1146,7 @@ def stage_test_w2(config: DictConfig) -> None:
 
 STAGES = {
     "benign_table": stage_benign_table,
+    "existing_validation": stage_existing_validation,
     "predict": stage_predict_w2,
     "evaluate": stage_evaluate_w2,
     "test_geometry": stage_test_geometry,
