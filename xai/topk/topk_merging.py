@@ -1,6 +1,6 @@
 """Dominant latents of the TopK autoencoders against the concepts of the L1 autoencoder.
 
-Writes `merging.csv`: per TopK model and seed, the latent with the largest share of |φ| on test, its
+Logs `merging.csv`: per TopK model and seed, the latent with the largest share of |φ| on test, its
 decoder cosine and activation correlation with the concepts `merge_concepts`, and the correlation of
 its φ with the summed φ of the concepts in each set of `merge_sums`.
 
@@ -8,6 +8,7 @@ its φ with the summed φ of the concepts in each set of `merge_sums`.
 """
 
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import hydra
 import numpy as np
@@ -18,12 +19,11 @@ from omegaconf import DictConfig
 from rationai.mlkit import autolog, with_cli_args
 from rationai.mlkit.lightning.loggers import MLFlowLogger
 
-from nuclei_graph.mlflow_utils import tag_parent_run
 from nuclei_graph.xai.activations import load_activations
 from nuclei_graph.xai.metrics import LinearHead, concept_logit_weights
 from nuclei_graph.xai.sae import load_autoencoder
 from nuclei_graph.xai.topk import encode_topk, load_topk
-from xai.common import REPO, code_commit
+from xai.common import tag_run
 from xai.topk.compare_topk_concepts import dense_columns, sparse_importance, unit_rows
 
 
@@ -85,17 +85,8 @@ def merging_rows(
     log_config=False, log_stream=False
 )  # attached to the TopK run: keep its configs/ and console.log
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
-    tag_parent_run(logger.run_id, config.parent_run_id)
-    commit, dirty = code_commit("xai", "nuclei_graph", "configs")
-    logger.experiment.set_tag(
-        logger.run_id,
-        "xai.merging_code_commit",
-        f"{commit}{' (dirty)' if dirty else ''}",
-    )
+    tag_run(config, logger, prefix="merging_")
     torch.set_num_threads(config.num_threads)
-    out = Path(config.output_dir)
-    for source in (__file__, "configs/xai/topk/topk_merging.yaml"):
-        logger.log_artifact(str(REPO / source), "code")
 
     head = LinearHead.from_npz(str(Path(config.activations_dir) / "head.npz"))
     test = load_activations(config.activations_dir, "test")
@@ -138,11 +129,12 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
                 config,
             )
     merging = pd.DataFrame(rows)
-    merging.to_csv(out / "merging.csv", index=False)
     with pd.option_context("display.width", 200, "display.max_columns", 20):
         print(merging.round(3).to_string(index=False))
 
-    logger.log_artifact(str(out / "merging.csv"), "comparison")
+    with TemporaryDirectory() as tmp:
+        merging.to_csv(Path(tmp) / "merging.csv", index=False)
+        logger.log_artifacts(tmp, "comparison")
 
 
 if __name__ == "__main__":

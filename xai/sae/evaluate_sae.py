@@ -3,13 +3,14 @@
 Reports the reconstruction, functional and minimum completeness errors with their bounds,
 explained variance, agreement of the original and reconstructed logits, recalibrated fidelity,
 sparsity, and AUROC / AUPRC of both logits. The head of the minimum completeness error is
-fitted on the validation codes. The run fails after saving if a bound is violated.
+fitted on the validation codes. The run fails after logging if a bound is violated.
 
-Writes `completeness.csv`, `completeness_summary.csv` (over seeds), `stability.csv` (concepts
+Logs `completeness.csv`, `completeness_summary.csv` (over seeds), `stability.csv` (concepts
 matched across seeds) and `pca_spectrum.csv`.
 """
 
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import hydra
 import numpy as np
@@ -18,7 +19,6 @@ from omegaconf import DictConfig
 from rationai.mlkit import autolog, with_cli_args
 from rationai.mlkit.lightning.loggers import MLFlowLogger
 
-from nuclei_graph.mlflow_utils import tag_parent_run
 from nuclei_graph.xai.activations import Activations, load_activations
 from nuclei_graph.xai.metrics import (
     CompletenessAccumulator,
@@ -39,7 +39,7 @@ from nuclei_graph.xai.sae import (
     load_autoencoder,
 )
 from nuclei_graph.xai.stability import matched_cosines
-from xai.common import head_logits
+from xai.common import head_logits, tag_run
 
 
 COMPLETENESS_COLS = ["RE", "FE", "MCE", "L_g_RE", "ATE", "relative_l1_error_h"]
@@ -249,14 +249,8 @@ def stability(models: pd.DataFrame, sae_dir: Path, threshold: float) -> pd.DataF
     return pd.DataFrame(rows)
 
 
-@with_cli_args(["+xai=sae/evaluate_sae"])
-@hydra.main(config_path="../../configs", config_name="xai", version_base=None)
-@autolog
-def main(config: DictConfig, logger: MLFlowLogger) -> None:
-    tag_parent_run(logger.run_id, config.parent_run_id)
-    for key, value in setup_precision(config.matmul_precision).items():
-        logger.experiment.set_tag(logger.run_id, key, value)
-    out_dir = Path(config.out_dir)
+def evaluate(config: DictConfig, logger: MLFlowLogger, out: Path) -> pd.DataFrame:
+    """Evaluates every selected model; returns the completeness table."""
     sae_dir = Path(config.sae_dir)
 
     head = LinearHead.from_npz(str(Path(config.activations_dir) / "head.npz"))
@@ -290,8 +284,6 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
             ],
         }
     )
-    pca_spectrum.to_csv(out_dir / "pca_spectrum.csv", index=False)
-    print(pca_spectrum.to_string(index=False))
 
     manifest = pd.read_csv(sae_dir / "models.csv")
     rows = []
@@ -319,7 +311,7 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
     first += [*RELATIVE_COLS, *RECALIBRATION_COLS, *AGREEMENT_COLS]
     first += ["L0", "dead_fraction", "AUROC_f", "AUROC_fA", "AUPRC_f", "AUPRC_fA"]
     df = df[first + [c for c in df.columns if c not in first]]
-    df.to_csv(config.output_path, index=False)
+    df.to_csv(out / "completeness.csv", index=False)
 
     # PCA baselines (weighted fit on the non-holdout validation slides) next to the
     # spectrum of an unweighted PCA on all validation h
@@ -330,13 +322,13 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
     pca_spectrum["baseline_explained_variance_test"] = pca_spectrum["n_components"].map(
         pca["explained_variance_test"]
     )
-    pca_spectrum.to_csv(out_dir / "pca_spectrum.csv", index=False)
+    pca_spectrum.to_csv(out / "pca_spectrum.csv", index=False)
     print(pca_spectrum.to_string(index=False))
     summary = summarize(df)
-    summary.to_csv(out_dir / "completeness_summary.csv", index=False)
+    summary.to_csv(out / "completeness_summary.csv", index=False)
 
     matches = stability(manifest, sae_dir, config.stability_threshold)
-    matches.to_csv(out_dir / "stability.csv", index=False)
+    matches.to_csv(out / "stability.csv", index=False)
     if len(matches):
         shares = matches.groupby(["k", "seed"])["above_threshold"].mean()
         print(
@@ -358,13 +350,19 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
                 if key not in ("method", "k", "seed") and np.isfinite(float(value))
             }
         )
-    for name in (
-        config.output_path,
-        out_dir / "completeness_summary.csv",
-        out_dir / "stability.csv",
-        out_dir / "pca_spectrum.csv",
-    ):
-        logger.log_artifact(str(name), "completeness")
+    return df
+
+
+@with_cli_args(["+xai=sae/evaluate_sae"])
+@hydra.main(config_path="../../configs", config_name="xai", version_base=None)
+@autolog
+def main(config: DictConfig, logger: MLFlowLogger) -> None:
+    tag_run(config, logger)
+    for key, value in setup_precision(config.matmul_precision).items():
+        logger.experiment.set_tag(logger.run_id, key, value)
+    with TemporaryDirectory() as tmp:
+        df = evaluate(config, logger, Path(tmp))
+        logger.log_artifacts(tmp, "completeness")
 
     violations = df.loc[~df[CHECKS].all(axis=1), ["method", "k", "seed", *CHECKS]]
     logger.log_metrics({"check_violations": len(violations)})

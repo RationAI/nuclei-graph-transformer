@@ -31,6 +31,7 @@ from matplotlib.backends.backend_pdf import PdfPages
 from matplotlib.cm import ScalarMappable
 from matplotlib.colors import Normalize
 from matplotlib.patches import Patch
+from mlflow.artifacts import download_artifacts
 from omegaconf import DictConfig
 from openslide import OpenSlide
 from PIL import Image, ImageDraw
@@ -38,9 +39,9 @@ from rationai.masks import slide_resolution, write_big_tiff
 from rationai.mlkit import autolog, with_cli_args
 from rationai.mlkit.lightning.loggers import MLFlowLogger
 
-from nuclei_graph.mlflow_utils import tag_parent_run
 from nuclei_graph.xai.activations import Activations, load_activations
 from nuclei_graph.xai.runtime import setup_precision
+from xai.common import tag_run
 from xai.review.concept_material import SlideReader, draw_region, nucleus_crop
 
 
@@ -468,11 +469,11 @@ def write_overlay(
 @hydra.main(config_path="../../configs", config_name="xai", version_base=None)
 @autolog
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
-    tag_parent_run(logger.run_id, config.parent_run_id)
+    tag_run(config, logger)
     for key, value in setup_precision(config.matmul_precision).items():
         logger.experiment.set_tag(logger.run_id, key, value)
 
-    concept_dir = Path(config.concept_dir)
+    material = Path(download_artifacts(config.concept_material))
     out_dir = Path(config.output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -483,10 +484,10 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
         .sort_values("offset")
         .set_index("slide_id", drop=False)
     )
-    summary = pd.read_csv(concept_dir / "concept_summary.csv")
-    regions = pd.read_parquet(concept_dir / "regions.parquet")
-    top = pd.read_parquet(concept_dir / "top_nuclei.parquet")
-    codes = np.load(concept_dir / "codes_test.npy", mmap_mode="r")
+    summary = pd.read_csv(material / "concept_summary.csv")
+    regions = pd.read_parquet(material / "regions.parquet")
+    top = pd.read_parquet(material / "top_nuclei.parquet")
+    codes = np.load(Path(config.concept_dir) / "codes_test.npy", mmap_mode="r")
     vmax = summary.set_index("concept")["color_scale_max"]
 
     letters, example = assign_letters(summary, config)

@@ -23,14 +23,12 @@ from xai.prediction.concept_perturbation import (
     crop_around,
     ellipse_polygons,
     first_harmonic,
-    grid_markdown,
     intervention_grid,
     judge,
     make_sample,
     make_variants,
     moment_axis_ratio,
     nearest,
-    pct_text,
     polygon_area,
     predicted_signs,
     rotate_polygons,
@@ -476,13 +474,6 @@ def test_judge_both_groups():
     assert (top[top["predicted"] == "rise"]["verdict"] == "opposite").all()
 
 
-def test_pct_text_as_the_thesis_prints():
-    assert pct_text(-0.2649) == "-26"
-    assert pct_text(0.2210) == "+22"
-    assert pct_text(-0.0012) == "-0.1"
-    assert pct_text(-0.0096) == "-1"
-
-
 def test_intervention_grid_covers_every_concept_and_intervention():
     rows = [
         {
@@ -503,6 +494,5 @@ def test_intervention_grid_covers_every_concept_and_intervention():
     ]
     grid = intervention_grid(pd.DataFrame(rows), LETTERS)
     assert len(grid) == len(LETTERS) * len(GRID)
-    assert (grid["top_pct"] == "-10").all()
-    md = grid_markdown(grid, CONFIG)
-    assert all(f"| {r.concept} | {r.label} |" in md for r in grid.itertuples())
+    assert (grid["top_rel_change"] == -0.1).all()
+    assert (grid["active_n_targets"] == 300).all()

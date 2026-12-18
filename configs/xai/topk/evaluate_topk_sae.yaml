@@ -4,7 +4,7 @@ activations_dir: ${out_dir}/activations
 slides: ${out_dir}/slides.parquet
 sae_dir: ${out_dir}/sae
 topk_dir: ${out_dir}/concepts/topk
-output_path: ${topk_dir}/completeness.csv
+training_grid: ${mlflow_project_pc}/${links.training_run_id}/artifacts/training/training_grid.csv
 reference_models: # the k = 16 SAE, all selected seeds (only read); seed 1 is the analysed one
   0: ${sae_dir}/sae_k16_seed0_l13.pt
   1: ${sae_dir}/sae_k16_seed1_l13.pt

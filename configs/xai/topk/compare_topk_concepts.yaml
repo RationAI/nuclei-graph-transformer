@@ -4,7 +4,6 @@ activations_dir: ${out_dir}/activations
 slides: ${out_dir}/slides.parquet
 sae_dir: ${out_dir}/sae
 topk_dir: ${out_dir}/concepts/topk
-output_dir: ${topk_dir} # matching.csv, importance.csv, undercomplete_*.csv, morphometry/, figures/
 reference_models: # the k = 16 SAE (only read); seed 1 is the analysed one (letters)
   0: ${sae_dir}/sae_k16_seed0_l13.pt
   1: ${sae_dir}/sae_k16_seed1_l13.pt
@@ -31,7 +30,7 @@ morphometry: # as xai.morphometry.concept_morphometry, for the top latents of ev
   features_dir: ${out_dir}/concepts/k16_seed1/morphometry # morphometry_{test,validation}.parquet (read only)
   n_bins: 10
   top_n: 2000
-  min_od_top_n: 50 # OD top point (random-sample members of the top nuclei): fewer = unreliable, blank in figures
+  min_od_top_n: 50 # OD top point (random-sample members of the top nuclei): fewer = unreliable
   n_bootstrap: 1000
   validation: true
 

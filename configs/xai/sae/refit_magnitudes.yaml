@@ -6,10 +6,10 @@ sae_model: ${out_dir}/sae/sae_k16_seed1_l13.pt # the fixed SAE (k = 16, seed 1),
 stored_codes: # only read: the refit's support must match the stored codes
   validation: ${concept_dir}/morphometry/codes_validation.npy
   test: ${concept_dir}/codes_test.npy
-refit_dir: ${concept_dir}/refit_nnls # κ̃ and the outputs
+refit_dir: ${concept_dir}/refit_nnls # κ̃
 deck_key: ${out_dir}/session/key.csv
 stable_concepts: [A, B, C, D, E, F, G, H]
-topk_completeness: ${out_dir}/concepts/topk/completeness.csv
+topk_completeness: ${mlflow_project_pc}/${links.topk_run_id}/artifacts/completeness/completeness.csv
 topk_group: topk_m16_k4
 
 top_n: 2000 # overlap of the top nuclei by κ and by κ̃ (test)
@@ -23,6 +23,7 @@ num_threads: ${oc.decode:${oc.env:XAI_THREADS,10}}
 
 links: # recorded as tags
   sae_training_run_id: 4cf1db8f2cff4fef844426e57a387b99 # selected the SAE (models.csv)
+  topk_run_id: 2f44723c96734627a182b731348ac424 # "XAI: Overcomplete SAE Training"
   concept_morphometry_run_id: 55437ce413794dd6a762129be275aeef
 
 metadata:

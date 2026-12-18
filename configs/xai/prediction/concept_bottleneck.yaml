@@ -11,9 +11,8 @@ codes: # only read
   refit: # κ̃ of xai.sae.refit_magnitudes
     validation: ${concept_dir}/refit_nnls/codes_refit_validation.npy
     test: ${concept_dir}/refit_nnls/codes_refit_test.npy
-refit_metrics: ${concept_dir}/refit_nnls/metrics.csv # check: all-16 logit probe = MCE
-subsets_table: ${concept_dir}/subsets/subsets.csv # check: shared subsets of xai.prediction.concept_subsets
-out_bottleneck_dir: ${concept_dir}/bottleneck
+refit_metrics: ${mlflow_project_pc}/${links.refit_magnitudes_run_id}/artifacts/metrics.csv # check: all-16 logit probe = MCE
+subsets_table: ${mlflow_project_pc}/${links.concept_subsets_run_id}/artifacts/subsets.csv # check: shared subsets of xai.prediction.concept_subsets
 deck_key: ${out_dir}/session/key.csv
 stable_concepts: [A, B, C, D, E, F, G, H]
 stable_indices: [0, 1, 2, 3, 4, 6, 8, 12] # asserted against the deck key

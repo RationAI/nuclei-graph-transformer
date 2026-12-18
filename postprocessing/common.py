@@ -5,9 +5,6 @@ import re
 import subprocess
 from pathlib import Path
 
-import numpy as np
-import pandas as pd
-
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -40,14 +37,3 @@ def preflight(out: Path, private_ids: list[str]) -> None:
     for path in out.iterdir():
         if path.suffix in {".csv", ".json"}:
             assert ids.search(path.read_text()) is None, f"private id in {path.name}"
-
-
-def markdown_table(df: pd.DataFrame, floatfmt: str | None = None) -> str:
-    def cell(value: object) -> str:
-        if floatfmt and isinstance(value, float | np.floating):
-            return format(value, floatfmt)
-        return str(value)
-
-    rows = [map(str, df.columns), ["---"] * len(df.columns)]
-    rows += [map(cell, row) for row in df.itertuples(index=False)]
-    return "\n".join("| " + " | ".join(row) + " |" for row in rows)

@@ -4,7 +4,7 @@ The groups of a concept are its inactive nuclei, the tertiles of its active nucl
 strong) and its `top_n` most activated nuclei. Uses the outputs of `xai.morphometry.morphometry_features` and
 `xai.morphometry.morphometry_context`; the attributes are listed in `configs/xai/morphometry/concept_groups.yaml`.
 
-Writes to `morphometry_dir`: statistics per group (`violin_stats.csv`, `context_stats.csv`), the
+Logs the statistics per group (`violin_stats.csv`, `context_stats.csv`), the
 difference of the top from the inactive nuclei (`*_top_vs_inactive.csv`), Spearman correlations
 (`context_spearman.csv`) and a check on validation (`context_validation_check.csv`).
 
@@ -12,6 +12,7 @@ difference of the top from the inactive nuclei (`*_top_vs_inactive.csv`), Spearm
 """
 
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import hydra
 import numpy as np
@@ -19,10 +20,11 @@ import pandas as pd
 import pyarrow.parquet as pq
 from numpy.typing import NDArray
 from omegaconf import DictConfig
-from rationai.mlkit import with_cli_args
+from rationai.mlkit import autolog, with_cli_args
+from rationai.mlkit.lightning.loggers import MLFlowLogger
 from scipy.stats import spearmanr
 
-from xai.common import concept_letters
+from xai.common import concept_letters, tag_run
 from xai.morphometry.concept_morphometry import MEASUREMENTS, load_split, spearman_ci
 
 
@@ -55,7 +57,7 @@ def measurement_stats(
         kappa = np.asarray(codes[:, index[letter]], dtype=np.float64)
         for column in config.measurements:
             values = morphometry[column].to_numpy(dtype=np.float64)
-            is_od = MEASUREMENTS[column][1]
+            is_od = MEASUREMENTS[column]
             population = random if is_od else np.ones(len(kappa), dtype=bool)
             for group, mask in groups_of(kappa, population, config.top_n).items():
                 v = values[mask]
@@ -75,7 +77,7 @@ def population_stats(morphometry: pd.DataFrame, columns: list[str]) -> pd.DataFr
     rows = []
     for column in columns:
         values = morphometry[column].to_numpy(dtype=np.float64)
-        values = values[random] if MEASUREMENTS[column][1] else values
+        values = values[random] if MEASUREMENTS[column] else values
         q05, q50, q95 = np.quantile(values, [0.05, 0.5, 0.95])
         rows.append({"n": len(values), "median": q50, "q05": q05, "q95": q95})
     return pd.DataFrame(rows, index=pd.Index(columns, name="measurement"))
@@ -242,10 +244,7 @@ def validation_check(
     return check.join(rho_validation.set_index(keys))
 
 
-@with_cli_args(["+xai=morphometry/concept_groups"])
-@hydra.main(config_path="../../configs", config_name="xai", version_base=None)
-def main(config: DictConfig) -> None:
-    out = Path(config.morphometry_dir)
+def compute(config: DictConfig, out: Path) -> None:
     index = {letter: j for j, letter in concept_letters(config.deck_key)}
     letters = list(config.concepts)
 
@@ -300,6 +299,16 @@ def main(config: DictConfig) -> None:
         pd.DataFrame(rho),
         pd.DataFrame(rho_validation),
     ).to_csv(out / "context_validation_check.csv")
+
+
+@with_cli_args(["+xai=morphometry/concept_groups"])
+@hydra.main(config_path="../../configs", config_name="xai", version_base=None)
+@autolog
+def main(config: DictConfig, logger: MLFlowLogger) -> None:
+    tag_run(config, logger)
+    with TemporaryDirectory() as tmp:
+        compute(config, Path(tmp))
+        logger.log_artifacts(tmp)
 
 
 if __name__ == "__main__":

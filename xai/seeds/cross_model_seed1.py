@@ -12,24 +12,25 @@ the effect of the SAE seed from that of the sampled nuclei.
 
 import json
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import hydra
 import numpy as np
 import pandas as pd
 import torch
+from mlflow.artifacts import download_artifacts
 from numpy.typing import NDArray
 from omegaconf import DictConfig
 from rationai.mlkit import autolog, with_cli_args
 from rationai.mlkit.lightning.loggers import MLFlowLogger
 from scipy.optimize import linear_sum_assignment
 
-from nuclei_graph.mlflow_utils import tag_parent_run
 from nuclei_graph.xai.activations import load_activations
 from nuclei_graph.xai.metrics import LinearHead, concept_logit_weights
 from nuclei_graph.xai.runtime import setup_precision
 from nuclei_graph.xai.sae import covariance, encode, load_autoencoder
 from nuclei_graph.xai.stability import matched_cosines
-from xai.common import REPO, code_commit, concept_letters, head_logits
+from xai.common import concept_letters, head_logits, tag_run
 from xai.sae.faithfulness_flips import flip_rows, logit
 from xai.sae.refit_magnitudes import evaluate
 from xai.sae.train_sae import select
@@ -250,12 +251,13 @@ def previous_comparison(
     config: DictConfig,
 ) -> tuple[pd.DataFrame, dict[str, float]]:
     """The earlier seed-0 matching (d2ad948d) redone on its 2M nuclei and on all nuclei."""
-    prev_dir = Path(config.previous.dir)
-    previous = pd.read_csv(prev_dir / "matching.csv")
+    previous = pd.read_csv(download_artifacts(config.previous.matching))
     previous = previous[previous["model"] == name].set_index("letter")
-    concepts = pd.read_csv(prev_dir / "concepts.csv")
+    concepts = pd.read_csv(download_artifacts(config.previous.concepts))
     prev_seed = int(concepts.loc[concepts["model"] == name, "seed"].iloc[0])
-    codes0 = np.load(prev_dir / f"codes_test_{name}.npy", mmap_mode="r")
+    codes0 = np.load(
+        Path(config.previous.codes_dir) / f"codes_test_{name}.npy", mmap_mode="r"
+    )
     sae_dir = model_dir / "sae"
     paths = {
         s: sae_dir / f"sae_k{config.num_concepts}_seed{s}_l1"
@@ -330,33 +332,17 @@ def previous_comparison(
 # --- driver ---
 
 
-@with_cli_args(["+xai=seeds/cross_model_seed1"])
-@hydra.main(config_path="../../configs", config_name="xai", version_base=None)
-@autolog
-def main(config: DictConfig, logger: MLFlowLogger) -> None:
-    tag_parent_run(logger.run_id, config.parent_run_id)
-    client = logger.experiment
-    for key, value in setup_precision(config.matmul_precision).items():
-        client.set_tag(logger.run_id, key, value)
-    commit, dirty = code_commit("xai", "nuclei_graph", "configs")
-    client.set_tag(
-        logger.run_id, "xai.code_commit", f"{commit}{' (dirty)' if dirty else ''}"
-    )
-    client.set_tag(
-        logger.run_id, "xai.reference_sae_run_id", config.reference.sae_training_run_id
-    )
-    client.set_tag(logger.run_id, "xai.previous_run_id", config.previous.run_id)
-    for entry in config.models:
-        client.set_tag(
-            logger.run_id, f"xai.sae_run_id.{entry.name}", entry.sae_training_run_id
-        )
-    out = Path(config.output_dir)
-    out.mkdir(parents=True, exist_ok=True)
+def compare(config: DictConfig, logger: MLFlowLogger, out: Path) -> None:
+    """Writes the tables to `out` and the codes of the other models to `codes_dir`."""
+    codes_dir = Path(config.codes_dir)
+    codes_dir.mkdir(parents=True, exist_ok=True)
     k, seed = config.num_concepts, config.sae_seed
     stable = list(config.stable_concepts)
     checks: dict[str, object] = {}
 
-    youden = json.loads(Path(config.thresholds).read_text())["thresholds"]["youden"]
+    youden = json.loads(Path(download_artifacts(config.thresholds)).read_text())[
+        "thresholds"
+    ]["youden"]
     t_logit = logit(float(youden["threshold"]))
 
     ref_dir = Path(config.reference.dir)
@@ -396,7 +382,7 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
         stability = seed_stability(sae_dir, k, seed, config.stability_threshold)
         results[m["name"]] = (codes, w, shares, stability, labels)
         if m["stored"] is None:
-            np.save(out / f"codes_test_{m['name']}_seed{seed}.npy", codes)
+            np.save(codes_dir / f"codes_test_{m['name']}_seed{seed}.npy", codes)
 
     selection = pd.DataFrame(selection)
     faithfulness = pd.DataFrame(faithfulness)
@@ -404,9 +390,9 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
     faithfulness.to_csv(out / "faithfulness.csv", index=False)
 
     # the reference row against the stored tab:res-faithfulness values
-    stored = pd.read_csv(ref_dir / config.reference.metrics)
+    stored = pd.read_csv(download_artifacts(config.reference.metrics))
     stored = stored.query("variant == 'sae_l1' and split == 'test'").iloc[0]
-    flips = pd.read_csv(config.reference_flips)
+    flips = pd.read_csv(download_artifacts(config.reference_flips))
     stored_flip = flips.query(
         "threshold == 'youden' and band == 'all' and label == 'all'"
     )["sae_k16_seed1_l1"].iloc[0]
@@ -521,19 +507,18 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
             }
         )
     logger.log_metrics({"matched_in_all": int((count == len(config.models)).sum())})
-    for name in (
-        "sae_selection.csv",
-        "faithfulness.csv",
-        "matching.csv",
-        "correlations.csv",
-        "latents.csv",
-        "previous_comparison.csv",
-        "summary.csv",
-        "checks.json",
-    ):
-        logger.log_artifact(str(out / name), "cross_model_seed1")
-    for source in (__file__, "configs/xai/seeds/cross_model_seed1.yaml"):
-        logger.log_artifact(str(REPO / source), "code")
+
+
+@with_cli_args(["+xai=seeds/cross_model_seed1"])
+@hydra.main(config_path="../../configs", config_name="xai", version_base=None)
+@autolog
+def main(config: DictConfig, logger: MLFlowLogger) -> None:
+    tag_run(config, logger)
+    for key, value in setup_precision(config.matmul_precision).items():
+        logger.experiment.set_tag(logger.run_id, key, value)
+    with TemporaryDirectory() as tmp:
+        compare(config, logger, Path(tmp))
+        logger.log_artifacts(tmp, "cross_model_seed1")
 
 
 if __name__ == "__main__":

@@ -9,3 +9,11 @@ mask_level: 1 # for the boundary distance (about 1.94 um/px); the compartment is
 k: 8 # nearest neighbours (same slide, all nuclei)
 min_axis_ratio: 1.2 # orientation coherence: only nuclei (and neighbours) above it
 n_jobs: 8
+
+metadata:
+  run_name: "XAI: Tissue Context of the Nuclei (${split})"
+  hyperparams:
+    split: ${split}
+    k: ${k}
+    mask_level: ${mask_level}
+    min_axis_ratio: ${min_axis_ratio}

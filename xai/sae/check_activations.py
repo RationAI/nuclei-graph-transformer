@@ -8,6 +8,7 @@ evaluated in float64. The runtime is read from the extraction's MLflow run.
 
 import json
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import hydra
 import numpy as np
@@ -17,10 +18,10 @@ from omegaconf import DictConfig
 from rationai.mlkit import autolog, with_cli_args
 from rationai.mlkit.lightning.loggers import MLFlowLogger
 
-from nuclei_graph.mlflow_utils import tag_parent_run
 from nuclei_graph.xai.activations import load_activations
 from nuclei_graph.xai.metrics import LinearHead
 from nuclei_graph.xai.runtime import setup_precision
+from xai.common import tag_run
 
 
 def extraction_runtime(parent_run_id: str, run_name: str) -> tuple[str, float]:
@@ -50,7 +51,7 @@ def zero_row_slides(h: np.ndarray, slides: pd.DataFrame) -> list[str]:
 @hydra.main(config_path="../../configs", config_name="xai", version_base=None)
 @autolog
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
-    tag_parent_run(logger.run_id, config.parent_run_id)
+    tag_run(config, logger)
     for key, value in setup_precision(config.matmul_precision).items():
         logger.experiment.set_tag(logger.run_id, key, value)
 
@@ -114,11 +115,11 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
             }
         )
 
-    path = activations_dir / "check.json"
-    path.write_text(json.dumps(report, indent=2))
+    with TemporaryDirectory() as tmp:
+        (Path(tmp) / "check.json").write_text(json.dumps(report, indent=2))
+        logger.log_artifacts(tmp, "activations")
     print(json.dumps(report, indent=2))
     logger.log_metrics({"extraction_runtime_s": runtime})
-    logger.log_artifact(str(path), "activations")
     assert all(s["sanity_check"]["passed"] for s in report["splits"].values())
 
 

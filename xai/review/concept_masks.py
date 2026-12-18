@@ -35,11 +35,7 @@ from rationai.mlkit import autolog, with_cli_args
 from rationai.mlkit.lightning.loggers import MLFlowLogger
 from ratiopath.openslide import OpenSlide
 
-from nuclei_graph.mlflow_utils import tag_parent_run
-from xai.common import code_commit
-
-
-SCALING_RULE = "0 if c == 0 else max(1, round(255 * min(c / s_j, 1)))"
+from xai.common import tag_run
 
 
 def concept_key(deck_key: str, letters: list[str]) -> pd.DataFrame:
@@ -152,7 +148,7 @@ def process_slide(item: dict[str, Any], records_dir: Path, **kwargs: Any) -> Non
 @hydra.main(config_path="../../configs", config_name="xai", version_base=None)
 @autolog
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
-    tag_parent_run(logger.run_id, config.parent_run_id)
+    tag_run(config, logger)
 
     key = concept_key(config.deck_key, list(config.letters))
     labels = key["label"].tolist()
@@ -234,13 +230,10 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
             & (models["k"] == config.num_concepts)
             & (models["seed"] == config.sae_seed)
         ].iloc[0]
-        commit, dirty = code_commit()
         logger.log_hyperparams(
             {
                 "sae_lambda": float(sae["l1_coeff"]),
                 "sae_model": sae["path"],
-                "code_commit": commit,
-                "code_dirty": dirty,
                 "slides_processed": int((summary["status"] == "ok").sum()),
                 "slides_failed": len(failed),
             }

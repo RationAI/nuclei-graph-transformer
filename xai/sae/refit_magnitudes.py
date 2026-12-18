@@ -5,17 +5,19 @@ are refitted by non-negative least squares, which removes the shrinkage of the L
 encoder, decoder and stored codes are unchanged. The solver is vectorised over nuclei with the
 same active set and checked against the KKT conditions and scipy.
 
-Writes the refitted codes to `refit_dir`, and the faithfulness metrics, concept importance and
-overlap with the original codes. The codes themselves are not logged to MLflow (size).
+Writes the refitted codes to `refit_dir` and logs the faithfulness metrics, the concept
+importance and the overlap with the original codes.
 """
 
 import json
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import hydra
 import numpy as np
 import pandas as pd
 import torch
+from mlflow.artifacts import download_artifacts
 from numpy.typing import NDArray
 from omegaconf import DictConfig
 from rationai.mlkit import autolog, with_cli_args
@@ -23,7 +25,6 @@ from rationai.mlkit.lightning.loggers import MLFlowLogger
 from scipy.optimize import nnls
 from scipy.stats import spearmanr
 
-from nuclei_graph.mlflow_utils import tag_parent_run
 from nuclei_graph.xai.activations import Activations, load_activations
 from nuclei_graph.xai.metrics import (
     CompletenessAccumulator,
@@ -34,7 +35,7 @@ from nuclei_graph.xai.metrics import (
     logit_agreement,
 )
 from nuclei_graph.xai.sae import covariance, encode, load_autoencoder
-from xai.common import REPO, code_commit, concept_letters, head_logits
+from xai.common import concept_letters, head_logits, tag_run
 from xai.topk.evaluate_topk_sae import flip_rates
 
 
@@ -264,22 +265,12 @@ def overlap_table(
     ).reset_index(drop=True)
 
 
-@with_cli_args(["+xai=sae/refit_magnitudes"])
-@hydra.main(config_path="../../configs", config_name="xai", version_base=None)
-@autolog
-def main(config: DictConfig, logger: MLFlowLogger) -> None:
-    tag_parent_run(logger.run_id, config.parent_run_id)
-    client = logger.experiment
-    commit, dirty = code_commit("xai", "nuclei_graph", "configs")
-    client.set_tag(
-        logger.run_id, "xai.code_commit", f"{commit}{' (dirty)' if dirty else ''}"
-    )
-    for key, value in config.links.items():
-        client.set_tag(logger.run_id, f"xai.{key}", value)
-    client.set_tag(logger.run_id, "xai.refit_codes_dir", str(config.refit_dir))
-    torch.set_num_threads(config.num_threads)
-    out = Path(config.refit_dir)
-    out.mkdir(parents=True, exist_ok=True)
+def refit_codes(
+    config: DictConfig, out: Path
+) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    """Refits the codes; returns the metrics, importance and overlap also written to `out`."""
+    refit_dir = Path(config.refit_dir)
+    refit_dir.mkdir(parents=True, exist_ok=True)
     model, meta = load_autoencoder(config.sae_model)
     assert (meta["k"], meta["seed"]) == (16, 1), meta
     decoder = model.decoder_weight.detach().double().numpy()
@@ -321,7 +312,7 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
         checks[f"{split}/share_active_entries_set_to_zero"] = float(
             dropped.sum() / (codes[split] > 0).sum()
         )
-        np.save(out / f"codes_refit_{split}.npy", refit[split])
+        np.save(refit_dir / f"codes_refit_{split}.npy", refit[split])
         print(
             split, json.dumps({k: v for k, v in checks.items() if k.startswith(split)})
         )
@@ -340,8 +331,8 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
             config.chunk_size,
         ):
             rows.append({"variant": variant, **row})
-    topk = pd.read_csv(config.topk_completeness)
-    topk = topk[topk["group"] == config.topk_group].rename(
+    completeness = pd.read_csv(download_artifacts(config.topk_completeness))
+    topk = completeness[completeness["group"] == config.topk_group].rename(
         columns={"explained_variance_test": "explained_variance"}
     )
     for _, t in topk.iterrows():
@@ -365,9 +356,7 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
     metrics.to_csv(out / "metrics.csv", index=False)
 
     # this recomputation against the stored L1 seed-1 row of topk/completeness.csv
-    stored_l1 = (
-        pd.read_csv(config.topk_completeness).set_index("model").loc["k16_l1_seed1"]
-    )
+    stored_l1 = completeness.set_index("model").loc["k16_l1_seed1"]
     mine = metrics.query("variant == 'sae_l1' and split == 'test'").iloc[0]
     checks["l1_test_recomputed_vs_stored"] = {
         c: {"stored": float(stored_l1[c]), "recomputed": float(mine[c])}
@@ -428,6 +417,18 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
         print(view.round(4).to_string())
         print(overlap.to_string(index=False))
     print(json.dumps(checks, indent=2))
+    return metrics, shares, overlap
+
+
+@with_cli_args(["+xai=sae/refit_magnitudes"])
+@hydra.main(config_path="../../configs", config_name="xai", version_base=None)
+@autolog
+def main(config: DictConfig, logger: MLFlowLogger) -> None:
+    tag_run(config, logger)
+    torch.set_num_threads(config.num_threads)
+    with TemporaryDirectory() as tmp:
+        metrics, shares, overlap = refit_codes(config, Path(tmp))
+        logger.log_artifacts(tmp)
 
     for row in metrics.to_dict("records"):
         logger.log_metrics(
@@ -449,7 +450,7 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
             }
         )
     for row in shares.query("split == 'test'").to_dict("records"):
-        if row["letter"] in stable:
+        if row["letter"] in config.stable_concepts:
             logger.log_metrics(
                 {
                     f"test/concept_{row['letter']}/share_abs_phi_l1": row[
@@ -460,10 +461,6 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
                     ],
                 }
             )
-    for name in ("metrics.csv", "importance.csv", "checks.json", "overlap.csv"):
-        logger.log_artifact(str(out / name))
-    for source in (__file__, "configs/xai/sae/refit_magnitudes.yaml"):
-        logger.log_artifact(str(REPO / source), "code")
 
 
 if __name__ == "__main__":

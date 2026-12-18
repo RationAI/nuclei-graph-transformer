@@ -10,25 +10,20 @@ Perturbed crops keep the block partition of the unperturbed crop, since moving n
 otherwise re-sort the k-NN attention blocks; the `*_resort` variants check this choice.
 
 Stages: `check` (crop against whole-slide codes), `run` (resumable, one file per slide),
-`report` (tables and figures). Settings and hypotheses: configs/xai/prediction/concept_perturbation.yaml.
+`analyze` (tables). Settings and hypotheses: configs/xai/prediction/concept_perturbation.yaml.
 
     python -m xai.prediction.concept_perturbation +experiment=xai/radboud
 """
 
 import json
 import math
-import tempfile
 import time
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import hydra
-import matplotlib
-
-
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
 import mlflow
 import numpy as np
 import pandas as pd
@@ -50,11 +45,10 @@ from nuclei_graph.data.block_mask import (
 from nuclei_graph.data.datamodules.collator import GraphCollator
 from nuclei_graph.data.datasets.crop.base import BaseCropDataset
 from nuclei_graph.data.efd import elliptic_fourier_descriptors
-from nuclei_graph.mlflow_utils import tag_parent_run
 from nuclei_graph.nuclei_graph_typing import Sample
 from nuclei_graph.xai.runtime import setup_precision
 from nuclei_graph.xai.sae import load_autoencoder
-from xai.common import FIG_W_CM, THESIS_RC, code_commit, concept_letters
+from xai.common import concept_letters, tag_run
 
 
 NUM_CONCEPTS = 16
@@ -72,27 +66,6 @@ PERTURBATIONS = (
 )
 RESORT = ("spread_resort", "compress_resort", "remove_8nn_resort")
 VARIANTS = ("none", *PERTURBATIONS, *RESORT)
-LABELS = {
-    "spread": "P1 spread x1.5",
-    "compress": "P1 compress x0.75",
-    "nbr_ellipse": "P2 neighbours → ellipse",
-    "own_ellipse": "P3 own → ellipse",
-    "own_circle": "P3 own → circle",
-    "nbr_rotate": "P4 neighbours rotated",
-    "remove_8nn": "P5 8-NN removed",
-    "spread_resort": "P1 spread x1.5 (re-sorted)",
-    "compress_resort": "P1 compress x0.75 (re-sorted)",
-    "remove_8nn_resort": "P5 8-NN removed (re-sorted)",
-}
-SHORT = {
-    "spread": "spread\n$\\times$1.5",
-    "compress": "compress\n$\\times$0.75",
-    "nbr_ellipse": "nbrs $\\to$\nellipse",
-    "own_ellipse": "own $\\to$\nellipse",
-    "own_circle": "own $\\to$\ncircle",
-    "nbr_rotate": "nbrs\nrotated",
-    "remove_8nn": "8-NN\nremoved",
-}
 
 
 @dataclass(frozen=True)
@@ -516,7 +489,7 @@ def collate(
 
 def load_model(config: DictConfig) -> tuple[torch.nn.Module, DictConfig]:
     """The frozen model and the `data` section of its training config."""
-    with tempfile.TemporaryDirectory() as tmp:
+    with TemporaryDirectory() as tmp:
         path = mlflow.artifacts.download_artifacts(config.model_config, dst_path=tmp)
         model_config = OmegaConf.load(path)
         path = mlflow.artifacts.download_artifacts(config.checkpoint, dst_path=tmp)
@@ -921,32 +894,10 @@ def check_crops(
     }
 
 
-# --- report ---
-
-
-def fmt(v: float, lo: float, hi: float, scale: float = 100.0, digits: int = 0) -> str:
-    return (
-        f"{v * scale:+.{digits}f} [{lo * scale:+.{digits}f}, {hi * scale:+.{digits}f}]"
-    )
-
-
 # --- the intervention grid of the thesis (tab:res-interventions) ---
 
 GRID = ("spread", "compress", "nbr_rotate", "own_ellipse", "own_circle")
 GRID_GROUPS = ("top", "active")
-GRID_LABELS = {
-    "spread": "neighbors spread",
-    "compress": "neighbors compressed",
-    "nbr_rotate": "neighbors rotated",
-    "own_ellipse": "own contour → ellipse",
-    "own_circle": "own contour → circle",
-}
-
-
-def pct_text(value: float) -> str:
-    """A relative change in % as the thesis prints it: signed, whole, one decimal below 1 %."""
-    v = value * 100
-    return f"{v:+.1f}" if abs(round(v)) < 1 else f"{v:+.0f}"
 
 
 def intervention_grid(summary: pd.DataFrame, letters: list[str]) -> pd.DataFrame:
@@ -955,18 +906,13 @@ def intervention_grid(summary: pd.DataFrame, letters: list[str]) -> pd.DataFrame
     rows = []
     for letter in letters:
         for p in GRID:
-            row: dict = {
-                "concept": letter,
-                "intervention": p,
-                "label": GRID_LABELS[p],
-            }
+            row: dict = {"concept": letter, "intervention": p}
             for group in GRID_GROUPS:
                 s = by.loc[(group, letter, p)]
                 row |= {
                     f"{group}_rel_change": s["rel_change"],
                     f"{group}_rel_change_lo": s["rel_change_lo"],
                     f"{group}_rel_change_hi": s["rel_change_hi"],
-                    f"{group}_pct": pct_text(s["rel_change"]),
                     f"{group}_d_kappa": s["d_kappa"],
                     f"{group}_off_share": s["off_share"],
                     f"{group}_n_targets": int(s["n_targets"]),
@@ -974,193 +920,6 @@ def intervention_grid(summary: pd.DataFrame, letters: list[str]) -> pd.DataFrame
                 }
             rows.append(row)
     return pd.DataFrame(rows)
-
-
-def grid_markdown(grid: pd.DataFrame, config: DictConfig) -> str:
-    num = config.targets.num
-    lines = [
-        "# Interventions on the input: relative change Σ Δκ_j / Σ κ_j",
-        "",
-        (
-            f"Targets per concept: top = its {num} most activated test nuclei (at most "
-            f"{config.targets.max_per_slide} per slide); active = {num} random test nuclei "
-            f"with κ_j > 0. Model run on the {config.perturbation.crop_size} nuclei nearest "
-            f"to the target; 95 % percentile intervals from {config.n_boot} slide-bootstrap "
-            "resamples."
-        ),
-        "",
-        f"| Concept | Change of the input | Top {num} | Random active |",
-        "|---|---|---|---|",
-    ]
-    for r in grid.itertuples():
-        cells = [
-            f"{getattr(r, g + '_pct')} % [{getattr(r, g + '_rel_change_lo') * 100:+.0f}, "
-            f"{getattr(r, g + '_rel_change_hi') * 100:+.0f}]"
-            for g in GRID_GROUPS
-        ]
-        lines.append(f"| {r.concept} | {r.label} | {cells[0]} | {cells[1]} |")
-    return "\n".join(lines) + "\n"
-
-
-VERDICT_SYMBOL = {
-    "holds": r"\checkmark",
-    "opposite": r"\times",
-    "not supported": r"\circ",
-}
-
-
-def figure(
-    summary: pd.DataFrame,
-    verdicts: pd.DataFrame,
-    letters: list[str],
-    predicted: dict,
-    config: DictConfig,
-    path: Path,
-) -> None:
-    """Relative change of κ_j (Σ Δκ_j / Σ κ_j, %) of the top targets and active controls.
-
-    Hypothesis cells are shaded; above them the predicted direction and the verdicts on
-    the top targets and on the active controls (✓ holds, × opposite, ∘ not supported).
-    """
-    num, cap = config.targets.num, config.targets.max_per_slide
-    style = {  # identity: colour and marker shape
-        "top": ("#2a78d6", "o", "full", rf"top {num} ($\leq${cap} per slide)"),
-        "active": ("#eb6834", "^", "none", f"{num} random active"),
-    }
-    offsets = {"top": -0.14, "active": 0.14}
-    held = {
-        (r.group, r.concept, r.perturbation): r.verdict for r in verdicts.itertuples()
-    }
-    with plt.rc_context(THESIS_RC):
-        fig, axes = plt.subplots(
-            4,
-            2,
-            figsize=(FIG_W_CM / 2.54, 19 / 2.54),
-            sharex=True,
-            layout="constrained",
-        )
-        x = np.arange(len(PERTURBATIONS))
-        for ax, letter in zip(axes.ravel(), letters, strict=True):
-            sub = summary[(summary["concept"] == letter)].set_index(
-                ["group", "perturbation"]
-            )
-            for k, p in enumerate(PERTURBATIONS):
-                if (letter, p) in predicted:
-                    ax.axvspan(k - 0.45, k + 0.45, color="#ececec", lw=0, zorder=0)
-                    arrow = r"\uparrow" if predicted[(letter, p)] > 0 else r"\downarrow"
-                    marks = "".join(
-                        VERDICT_SYMBOL[held[(g, letter, p)]] for g in JUDGED_GROUPS
-                    )
-                    ax.text(
-                        k,
-                        1.0,
-                        rf"${arrow}\,{marks}$",
-                        transform=ax.get_xaxis_transform(),
-                        ha="center",
-                        va="bottom",
-                        fontsize=7,
-                        color="#000000",
-                    )
-            ax.axhline(0, color="#9a9a9a", lw=0.6, zorder=1)
-            for group, (color, marker, fill, _) in style.items():
-                rows = sub.loc[[(group, p) for p in PERTURBATIONS]]
-                y = rows["rel_change"].to_numpy() * 100
-                lo = rows["rel_change_lo"].to_numpy() * 100
-                hi = rows["rel_change_hi"].to_numpy() * 100
-                ax.errorbar(
-                    x + offsets[group],
-                    y,
-                    yerr=[y - lo, hi - y],
-                    fmt=marker,
-                    color=color,
-                    mfc=color if fill == "full" else "white",
-                    ms=3.6,
-                    mew=0.9,
-                    elinewidth=0.9,
-                    capsize=0,
-                    zorder=3,
-                )
-            ax.set_title(f"Concept {letter}", loc="left", fontsize=8, pad=11)
-            ax.set_xlim(-0.6, len(PERTURBATIONS) - 0.4)
-            ax.spines[["top", "right"]].set_visible(False)
-            ax.tick_params(length=2, labelsize=7)
-            ax.grid(axis="y", color="#e6e6e6", lw=0.5, zorder=0)
-            ax.set_axisbelow(True)
-        for ax in axes[-1]:
-            ax.set_xticks(x, [SHORT[p] for p in PERTURBATIONS], fontsize=6.5)
-        for ax in axes[:, 0]:
-            ax.set_ylabel(r"change of $\kappa_j$ (%)", fontsize=7)
-        handles = [
-            plt.Line2D(
-                [],
-                [],
-                ls="",
-                marker=m,
-                color=c,
-                mfc=c if f == "full" else "white",
-                ms=4,
-                mew=0.9,
-                label=lab,
-            )
-            for c, m, f, lab in style.values()
-        ]
-        handles.append(
-            plt.Rectangle(
-                (0, 0),
-                1,
-                1,
-                color="#ececec",
-                label=(
-                    r"hypothesis: $\uparrow\downarrow$ predicted; top, active: "
-                    r"$\checkmark$ holds, $\times$ opposite, $\circ$ n.s."
-                ),
-            )
-        )
-        fig.legend(
-            handles=handles,
-            loc="outside upper center",
-            ncol=3,
-            frameon=False,
-            fontsize=7,
-        )
-        path.parent.mkdir(parents=True, exist_ok=True)
-        fig.savefig(path)
-        fig.savefig(path.with_suffix(".png"), dpi=200)
-        plt.close(fig)
-
-
-def hypotheses_markdown(verdicts: pd.DataFrame, check: dict) -> str:
-    lines = [
-        "# Input perturbations of the stable concepts: hypotheses",
-        "",
-        (
-            f"Crop check ({check['n_targets']} random targets): Pearson r of the 16 "
-            f"codes, crop vs. whole slide = {check['pearson_kappa_all16']:.3f} (logit "
-            f"r = {check['pearson_logit']:.3f}, mean |Δz| = "
-            f"{check['mean_abs_diff_logit']:.3f})."
-        ),
-        "",
-        (
-            "Relative change = Σ Δκ_j / Σ κ_j over the group's targets, 95 % "
-            "slide-bootstrap CI; verdict from the CI of the mean Δκ_j. The top-target "
-            "verdict was specified before the run; the active-control verdict was added "
-            "after it, because the top targets sit at a ceiling (see note.md)."
-        ),
-        "",
-        (
-            "| Concept | Perturbation | Predicted | Group | Relative change | Δz | "
-            "Switch-off | Verdict |"
-        ),
-        "|---|---|---|---|---|---|---|---|",
-    ]
-    for r in verdicts.sort_values(["concept", "perturbation", "group"]).itertuples():
-        lines.append(
-            f"| {r.concept} | {LABELS[r.perturbation]} | {r.predicted} | {r.group} | "
-            f"{fmt(r.rel_change, r.rel_change_lo, r.rel_change_hi)} % | "
-            f"{fmt(r.d_z, r.d_z_lo, r.d_z_hi, scale=1.0, digits=2)} | "
-            f"{r.off_share * 100:.0f} % | {r.verdict} |"
-        )
-    return "\n".join(lines) + "\n"
 
 
 # --- stages ---
@@ -1194,71 +953,57 @@ def check(
     codes: NDArray,
     logits: NDArray,
     concepts: dict[str, int],
+    out: Path,
 ) -> None:
-    out_dir = Path(config.output_dir)
     rng = np.random.default_rng(config.seed)
     rows = np.sort(rng.choice(rows, config.n_check, replace=False))
     start = time.time()
-    raw = run_targets(rows, ("none",), out_dir / "check", config)
+    raw = run_targets(rows, ("none",), Path(config.output_dir) / "check", config)
     result = check_crops(raw, codes, logits, concepts)
     result["seconds"] = time.time() - start
-    (out_dir / "check.json").write_text(json.dumps(result, indent=2))
+    (out / "check.json").write_text(json.dumps(result, indent=2))
     print(json.dumps(result, indent=2))
 
 
-def report(
+def analyze(
     config: DictConfig,
     targets: pd.DataFrame,
     codes: NDArray,
     logits: NDArray,
     concepts: dict[str, int],
+    out: Path,
 ) -> None:
-    out_dir, figure_dir = Path(config.output_dir), Path(config.figure_dir)
-    figure_dir.mkdir(parents=True, exist_ok=True)
-    letters, predicted = list(concepts), predicted_signs(config.hypotheses)
     raw = pd.concat(
-        [pd.read_parquet(p) for p in sorted((out_dir / "raw").glob("slide_*.parquet"))],
+        [
+            pd.read_parquet(p)
+            for p in sorted((Path(config.output_dir) / "raw").glob("slide_*.parquet"))
+        ],
         ignore_index=True,
     )
     assert set(raw["row"]) == set(targets["row"]), "run incomplete"
     assert raw.groupby("row")["variant"].nunique().eq(len(VARIANTS)).all()
-    raw.to_parquet(out_dir / "raw.parquet", index=False)
+    raw.to_parquet(out / "raw.parquet", index=False)
+    targets.to_parquet(out / "targets.parquet", index=False)
 
     summary = summarise(raw, targets, config.n_boot, config.seed)
-    verdicts = judge(summary, predicted)
-    crop_check = json.loads((out_dir / "check.json").read_text())
-    summary.to_csv(out_dir / "perturbation_summary.csv", index=False)
-    verdicts.to_csv(out_dir / "hypotheses.csv", index=False)
-    (out_dir / "hypotheses.md").write_text(hypotheses_markdown(verdicts, crop_check))
+    verdicts = judge(summary, predicted_signs(config.hypotheses))
+    summary.to_csv(out / "perturbation_summary.csv", index=False)
+    verdicts.to_csv(out / "hypotheses.csv", index=False)
     print(verdicts.to_string())
+    grid = intervention_grid(summary, list(concepts))
+    grid.to_csv(out / "interventions_grid.csv", index=False)
+    print(grid.to_string())
 
-    grid = intervention_grid(summary, letters)
-    grid.to_csv(out_dir / "interventions_grid.csv", index=False)
-    (out_dir / "interventions_grid.md").write_text(grid_markdown(grid, config))
-    print((out_dir / "interventions_grid.md").read_text())
-
-    path = figure_dir / "res_concept_perturbation.pdf"
-    figure(summary, verdicts, letters, predicted, config, path)
     unperturbed = raw[raw["variant"] == "none"]
-    stats = {
-        "model_run": config.parent_run_id,
-        "sae_model": Path(config.sae_model).name,
-        "checkpoint": config.checkpoint,
-        "code_commit": code_commit()[0],
-        "targets": OmegaConf.to_container(config.targets),
-        "perturbation": OmegaConf.to_container(config.perturbation),
+    checks = {
         "n_unique_targets": targets["row"].nunique(),
-        "n_boot": config.n_boot,
-        "seed": config.seed,
-        "crop_check": crop_check,
         "crop_check_all_targets": check_crops(raw, codes, logits, concepts),
         "neighbours_within_radius": unperturbed["n_within_radius"].describe().to_dict(),
-        "hypotheses": verdicts.to_dict(orient="records"),
     }
-    (figure_dir / f"{path.stem}_stats.json").write_text(json.dumps(stats, indent=2))
+    (out / "checks.json").write_text(json.dumps(checks, indent=2))
 
 
-def run_stages(config: DictConfig) -> None:
+def run_stages(config: DictConfig, out: Path) -> None:
     out_dir = Path(config.output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     codes = np.load(config.codes, mmap_mode="r")
@@ -1270,26 +1015,23 @@ def run_stages(config: DictConfig) -> None:
     targets = load_targets(config, codes, concepts)
     rows = np.unique(targets["row"].to_numpy())
     if "check" in config.stages:
-        check(config, rows, codes, logits, concepts)
+        check(config, rows, codes, logits, concepts, out)
     if "run" in config.stages:
         run_targets(rows, VARIANTS, out_dir / "raw", config)
-    if "report" in config.stages:
-        report(config, targets, codes, logits, concepts)
+    if "analyze" in config.stages:
+        analyze(config, targets, codes, logits, concepts, out)
 
 
 @with_cli_args(["+xai=prediction/concept_perturbation"])
 @hydra.main(config_path="../../configs", config_name="xai", version_base=None)
 @autolog
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
-    tag_parent_run(logger.run_id, config.parent_run_id)
+    tag_run(config, logger)
     for key, value in setup_precision(config.matmul_precision).items():
         logger.experiment.set_tag(logger.run_id, key, value)
-    run_stages(config)
-    if "report" in config.stages:
-        for path in sorted(Path(config.output_dir).iterdir()):
-            if path.is_file():
-                logger.log_artifact(str(path), "concept_perturbation")
-        logger.log_artifacts(config.figure_dir, "concept_perturbation/figures")
+    with TemporaryDirectory() as tmp:
+        run_stages(config, Path(tmp))
+        logger.log_artifacts(tmp, "concept_perturbation")
 
 
 if __name__ == "__main__":

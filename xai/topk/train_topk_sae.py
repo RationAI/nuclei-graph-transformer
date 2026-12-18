@@ -4,23 +4,16 @@ Same data, sampling and held-out slides as `xai.sae.train_sae`. The config lists
 overcomplete models, the main configuration with several seeds, and controls that match the
 sparsity or the number of latents of the analysed SAE.
 
-Writes the models, `training_grid.csv`, `training_history.csv`, `latent_frequency_holdout.csv`
-and the training curves to `topk_dir`.
+Writes the models to `topk_dir`; logs them with `training_grid.csv`, `training_history.csv`,
+`latent_frequency_holdout.csv` and `data_check.json`.
 """
 
 import hashlib
 import json
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import hydra
-import matplotlib
-
-from xai.common import REPO
-
-
-matplotlib.use("Agg")
-
-import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import torch
@@ -30,7 +23,6 @@ from rationai.mlkit import autolog, with_cli_args
 from rationai.mlkit.lightning.loggers import MLFlowLogger
 from torch import Tensor
 
-from nuclei_graph.mlflow_utils import tag_parent_run
 from nuclei_graph.xai.activations import Activations, load_activations
 from nuclei_graph.xai.metrics import LinearHead
 from nuclei_graph.xai.runtime import setup_precision
@@ -47,7 +39,7 @@ from nuclei_graph.xai.topk import (
     sparse_decode,
     train_topk_sae,
 )
-from xai.common import code_commit
+from xai.common import tag_run
 from xai.sae.train_sae import holdout_split, load_part
 
 
@@ -219,54 +211,10 @@ def runs(config: DictConfig) -> list[tuple[int, int, int]]:
     return main + [r for r in sorted(grid) + controls if r not in main]
 
 
-def plot_curves(history: pd.DataFrame, path: Path) -> None:
-    fig, axes = plt.subplots(1, 3, figsize=(15, 4.2))
-    for name, group in history.groupby("model", sort=False):
-        line = axes[0].plot(group["epoch"], group["val_mse"], label=name)[0]
-        axes[0].plot(group["epoch"], group["train_mse"], ls=":", color=line.get_color())
-        axes[1].plot(group["epoch"], group["train_aux"], color=line.get_color())
-        axes[2].plot(group["epoch"], group["dead_fraction_end"], color=line.get_color())
-    axes[0].set(
-        title="MSE ‖h_n - ĥ_n‖² (solid: holdout, weighted; dotted: train)",
-        xlabel="epoch (2M samples)",
-        yscale="log",
-    )
-    axes[1].set(title="AuxK loss (train)", xlabel="epoch", yscale="symlog")
-    axes[2].set(title="dead fraction (no firing in 1M samples)", xlabel="epoch")
-    axes[0].legend(fontsize=7)
-    fig.tight_layout()
-    fig.savefig(path, dpi=150)
-    plt.close(fig)
-
-
-@with_cli_args(["+xai=topk/train_topk_sae"])
-@hydra.main(config_path="../../configs", config_name="xai", version_base=None)
-@autolog
-def main(config: DictConfig, logger: MLFlowLogger) -> None:
-    tag_parent_run(logger.run_id, config.parent_run_id)
-    client = logger.experiment
-    for key, value in setup_precision(config.matmul_precision).items():
-        client.set_tag(logger.run_id, key, value)
-    torch.set_num_threads(config.num_threads)
-    commit, dirty = code_commit("xai", "nuclei_graph", "configs")
-    client.set_tag(logger.run_id, "xai.reference_sae_run_id", config.reference.run_id)
-    client.set_tag(
-        logger.run_id, "xai.reference_sae_model", Path(config.reference.model).name
-    )
-    client.set_tag(
-        logger.run_id, "xai.code_commit", f"{commit}{' (dirty)' if dirty else ''}"
-    )
-    client.set_tag(logger.run_id, "xai.num_threads", str(config.num_threads))
-    for source in (
-        __file__,
-        "nuclei_graph/xai/topk.py",
-        "configs/xai/topk/train_topk_sae.yaml",
-    ):
-        logger.log_artifact(str(REPO / source), "code")  # may be uncommitted
-    torch.use_deterministic_algorithms(True, warn_only=True)
+def train_grid(config: DictConfig, logger: MLFlowLogger, out: Path) -> None:
+    """Trains every model of the grid; the tables go to `out`, the models to `topk_dir`."""
     topk_dir = Path(config.topk_dir)
     (topk_dir / "models").mkdir(parents=True, exist_ok=True)
-    (topk_dir / "figures").mkdir(exist_ok=True)
 
     slides = pd.read_parquet(config.slides)
     holdout_ids = holdout_split(slides, config.holdout_size, config.seed)
@@ -315,10 +263,9 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
         config, slides, validation, test, holdout_ids, sampler_stats, metrics["RE"]
     )
     check |= {"sampler": sampler_stats, "holdout_total_variance": total_variance}
-    (topk_dir / "data_check.json").write_text(json.dumps(check, indent=2))
+    (out / "data_check.json").write_text(json.dumps(check, indent=2))
     print(json.dumps({k: v for k, v in check.items() if k != "files"}, indent=2))
     logger.log_metrics({"data_check/passed": 1.0})
-    logger.log_artifact(str(topk_dir / "data_check.json"), "training")
 
     training = OmegaConf.to_container(config.training, resolve=True)
     histories = []
@@ -408,26 +355,33 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
             f"FE={metrics['FE']:.3f} L0={metrics['L0']:.2f} dead={metrics['dead_fraction']:.3f} "
             f"best epoch {meta['best_epoch']} of {meta['epochs']}"
         )
-        pd.DataFrame(rows).to_csv(topk_dir / "training_grid.csv", index=False)
 
-    history = pd.concat(histories, ignore_index=True)
-    history.to_csv(topk_dir / "training_history.csv", index=False)
+    pd.DataFrame(rows).to_csv(out / "training_grid.csv", index=False)
+    pd.concat(histories, ignore_index=True).to_csv(
+        out / "training_history.csv", index=False
+    )
     pd.DataFrame(
         [
             {"model": name, "latent": j, "frequency": value}
             for name, freq in frequencies.items()
             for j, value in enumerate(freq)
         ]
-    ).to_csv(topk_dir / "latent_frequency_holdout.csv", index=False)
-    plot_curves(history, topk_dir / "figures" / "training_curves.png")
-    for name in (
-        "training_grid.csv",
-        "training_history.csv",
-        "latent_frequency_holdout.csv",
-        "figures/training_curves.png",
-    ):
-        logger.log_artifact(str(topk_dir / name), "training")
-    logger.log_artifacts(str(topk_dir / "models"), "models")
+    ).to_csv(out / "latent_frequency_holdout.csv", index=False)
+
+
+@with_cli_args(["+xai=topk/train_topk_sae"])
+@hydra.main(config_path="../../configs", config_name="xai", version_base=None)
+@autolog
+def main(config: DictConfig, logger: MLFlowLogger) -> None:
+    tag_run(config, logger)
+    for key, value in setup_precision(config.matmul_precision).items():
+        logger.experiment.set_tag(logger.run_id, key, value)
+    torch.set_num_threads(config.num_threads)
+    torch.use_deterministic_algorithms(True, warn_only=True)
+    with TemporaryDirectory() as tmp:
+        train_grid(config, logger, Path(tmp))
+        logger.log_artifacts(tmp, "training")
+    logger.log_artifacts(str(Path(config.topk_dir) / "models"), "models")
 
 
 if __name__ == "__main__":

@@ -5,14 +5,15 @@ nucleus of the same slide, by morphometry (`match_features`) or by the model's s
 the standardized descriptor). Compares the tissue context of the two sets, with intervals from a
 bootstrap over the slides of the top nuclei.
 
-Writes `context_shape_matched.csv`, the balance of the matching (`*_balance.csv`) and the PCA
-summary (`*_pca.json`) to `morphometry_dir`.
+Logs `context_shape_matched.csv`, the balance of the matching (`*_balance.csv`) and the PCA
+summary (`*_pca.json`).
 
     python -m xai.morphometry.concept_shape_matched
 """
 
 import json
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import hydra
 import numpy as np
@@ -20,11 +21,12 @@ import pandas as pd
 from joblib import Parallel, delayed
 from numpy.typing import NDArray
 from omegaconf import DictConfig
-from rationai.mlkit import with_cli_args
+from rationai.mlkit import autolog, with_cli_args
+from rationai.mlkit.lightning.loggers import MLFlowLogger
 from scipy.spatial import cKDTree
 
 from nuclei_graph.data.datasets.nuclei_features import NucleiFeatureExtractor
-from xai.common import concept_letters, ids_checksum
+from xai.common import concept_letters, ids_checksum, tag_run
 
 
 OUTCOMES = {  # name -> (unit, kind)
@@ -166,20 +168,18 @@ def morphometry_match(
     return matched
 
 
-@with_cli_args(["+xai=morphometry/concept_shape_matched"])
-@hydra.main(config_path="../../configs", config_name="xai", version_base=None)
-def main(config: DictConfig) -> None:
-    out = Path(config.morphometry_dir)
+def compute(config: DictConfig, out: Path) -> None:
+    morphometry_dir = Path(config.morphometry_dir)
     concepts = {letter: j for j, letter in concept_letters(config.deck_key)}
     letters = list(config.concepts)
     match_features = list(config.match_features)
     settings = config.model_input
     codes = np.load(Path(config.concept_dir) / "codes_test.npy", mmap_mode="r")
     morphometry = pd.read_parquet(
-        out / "morphometry_test.parquet", columns=match_features
+        morphometry_dir / "morphometry_test.parquet", columns=match_features
     )
     context = pd.read_parquet(
-        out / "context_test.parquet",
+        morphometry_dir / "context_test.parquet",
         columns=["compartment", "knn8_mean_dist_um", "boundary_dist_um"],
     )
     slides = pd.read_parquet(config.slides)
@@ -391,6 +391,16 @@ def main(config: DictConfig) -> None:
     table.to_csv(out / "context_shape_matched.csv", index=False)
     pd.DataFrame(balance).to_csv(out / "context_shape_matched_balance.csv", index=False)
     (out / "context_shape_matched_pca.json").write_text(json.dumps(pca, indent=2))
+
+
+@with_cli_args(["+xai=morphometry/concept_shape_matched"])
+@hydra.main(config_path="../../configs", config_name="xai", version_base=None)
+@autolog
+def main(config: DictConfig, logger: MLFlowLogger) -> None:
+    tag_run(config, logger)
+    with TemporaryDirectory() as tmp:
+        compute(config, Path(tmp))
+        logger.log_artifacts(tmp)
 
 
 if __name__ == "__main__":

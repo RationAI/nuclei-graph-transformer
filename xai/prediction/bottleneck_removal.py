@@ -4,26 +4,27 @@ Fits a logistic regression of the nucleus label on all concept activations and o
 concept, on the validation nuclei, and reports the drop in test AUROC / AUPRC with paired
 slide-bootstrap intervals. Done for the original and the refitted codes.
 
-Writes `removal.csv`, `bottleneck_all16.csv` and `checks.json` to `out_dir_removal`.
+Logs `removal.csv`, `bottleneck_all16.csv` and `checks.json`.
 """
 
 import json
 import time
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import hydra
 import numpy as np
 import pandas as pd
 import torch
+from mlflow.artifacts import download_artifacts
 from numpy.typing import NDArray
 from omegaconf import DictConfig
 from rationai.mlkit import autolog, with_cli_args
 from rationai.mlkit.lightning.loggers import MLFlowLogger
 
-from nuclei_graph.mlflow_utils import tag_parent_run
 from nuclei_graph.xai.activations import load_activations
 from nuclei_graph.xai.metrics import classification_metrics
-from xai.common import REPO, code_commit
+from xai.common import tag_run
 from xai.prediction.concept_subsets import concept_names, fit_logistic
 from xai.prediction.epithelium_separation import (
     BENIGN,
@@ -84,13 +85,11 @@ def evaluate(
     return {m: np.concatenate(v) for m, v in out.items()}
 
 
-def compute(config: DictConfig) -> tuple[Path, dict]:
+def compute(config: DictConfig, out: Path) -> None:
     torch.set_num_threads(config.num_threads)
     device = torch.device(
         "cuda" if torch.cuda.is_available() and config.device != "cpu" else "cpu"
     )
-    out = Path(config.out_dir_removal)
-    out.mkdir(parents=True, exist_ok=True)
     names, stable = concept_names(config.deck_key, list(config.stable_concepts))
     assert stable == sorted(config.stable_indices), (stable, config.stable_indices)
     k = 16
@@ -119,7 +118,9 @@ def compute(config: DictConfig) -> tuple[Path, dict]:
     )
     ones = torch.ones(1, len(starts), dtype=torch.float64, device=device)
 
-    stored = pd.read_csv(config.subsets_csv).query("subset == 'all'")
+    stored = pd.read_csv(download_artifacts(config.subsets_csv)).query(
+        "subset == 'all'"
+    )
     stored = stored.set_index("variant")
     checks: dict = {
         "device": str(device),
@@ -231,7 +232,6 @@ def compute(config: DictConfig) -> tuple[Path, dict]:
     pd.DataFrame(all16_rows).to_csv(out / "bottleneck_all16.csv", index=False)
     (out / "checks.json").write_text(json.dumps(checks, indent=2))
     print(json.dumps(checks, indent=2))
-    return out, checks
 
 
 def metric_name(concept: str) -> str:
@@ -242,24 +242,20 @@ def metric_name(concept: str) -> str:
 @hydra.main(config_path="../../configs", config_name="xai", version_base=None)
 @autolog
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
-    tag_parent_run(logger.run_id, config.parent_run_id)
-    client = logger.experiment
-    commit, dirty = code_commit("xai", "nuclei_graph", "configs")
-    client.set_tag(
-        logger.run_id, "xai.code_commit", f"{commit}{' (dirty)' if dirty else ''}"
-    )
-    for key, value in config.links.items():
-        if value is not None:
-            client.set_tag(logger.run_id, f"xai.{key}", value)
-    out, _ = compute(config)
-    for row in pd.read_csv(out / "bottleneck_all16.csv").to_dict("records"):
+    tag_run(config, logger)
+    with TemporaryDirectory() as tmp:
+        compute(config, Path(tmp))
+        logger.log_artifacts(tmp)
+        all16 = pd.read_csv(Path(tmp) / "bottleneck_all16.csv")
+        removal = pd.read_csv(Path(tmp) / "removal.csv")
+    for row in all16.to_dict("records"):
         logger.log_metrics(
             {
                 f"test/{row['variant']}/{row['nuclei']}/all16/{m}": float(row[m])
                 for m in METRICS
             }
         )
-    for row in pd.read_csv(out / "removal.csv").to_dict("records"):
+    for row in removal.to_dict("records"):
         prefix = f"test/{row['variant']}/{metric_name(row['concept'])}"
         logger.log_metrics(
             {
@@ -268,14 +264,6 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
                 for subset in ("epithelium", "all")
             }
         )
-    for name in (
-        "removal.csv",
-        "bottleneck_all16.csv",
-        "checks.json",
-    ):
-        logger.log_artifact(str(out / name))
-    for source in (__file__, "configs/xai/prediction/bottleneck_removal.yaml"):
-        logger.log_artifact(str(REPO / source), "code")
 
 
 if __name__ == "__main__":

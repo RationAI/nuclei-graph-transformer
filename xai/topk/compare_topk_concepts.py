@@ -9,17 +9,9 @@
 
 import json
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import hydra
-import matplotlib
-
-from xai.common import REPO
-
-
-matplotlib.use("Agg")
-
-import matplotlib as mpl
-import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import scipy.sparse
@@ -29,21 +21,18 @@ from omegaconf import DictConfig, OmegaConf
 from rationai.mlkit import autolog, with_cli_args
 from rationai.mlkit.lightning.loggers import MLFlowLogger
 
-from nuclei_graph.mlflow_utils import tag_parent_run
 from nuclei_graph.xai.activations import load_activations
 from nuclei_graph.xai.metrics import LinearHead, concept_logit_weights
 from nuclei_graph.xai.runtime import setup_precision
 from nuclei_graph.xai.sae import load_autoencoder
 from nuclei_graph.xai.stability import cosine_similarity, matched_cosines
 from nuclei_graph.xai.topk import encode_topk, load_topk
-from xai.common import THESIS_RC, code_commit
+from xai.common import tag_run
 from xai.morphometry.concept_morphometry import (
     MEASUREMENTS,
     bin_curve,
-    draw_panel,
     spearman_ci,
     summary_row,
-    y_range,
 )
 
 
@@ -280,7 +269,7 @@ def latent_morphometry(
         top = top[kappa[top] > 0]
         for column in measurements:
             values = morphometry[column].to_numpy(dtype=np.float64)
-            od = MEASUREMENTS[column][1]
+            od = MEASUREMENTS[column]
             population = random if od else np.ones(len(kappa), dtype=bool)
             on, off = active & population, ~active & population
             top_measured = top[population[top]]
@@ -329,55 +318,6 @@ def latent_morphometry(
     return pd.DataFrame(curves), pd.DataFrame(spearman), pd.DataFrame(medians)
 
 
-def grid_figure(
-    column: str,
-    curves: pd.DataFrame,
-    spearman: pd.DataFrame,
-    medians: pd.DataFrame,
-    names: list[str],
-    n_bins: int,
-    title: str,
-) -> plt.Figure:
-    """As `xai.morphometry.concept_morphometry.grid_figure`, for any number of latents (5 columns)."""
-    c, s, m = (d[d["measurement"] == column] for d in (curves, spearman, medians))
-    cols = 5
-    rows = int(np.ceil(len(names) / cols))
-    side = 16.0 / 2.54
-    fig, axes = plt.subplots(
-        rows,
-        cols,
-        figsize=(side, side * 0.23 * rows + 0.6),
-        sharex=True,
-        sharey=True,
-        squeeze=False,
-    )
-    for ax, name in zip(axes.flat, names, strict=False):  # empty panels hidden below
-        curve = c[c["latent"] == name].copy()
-        unreliable = curve["reliable"].eq(
-            False
-        )  # OD top point with too few nuclei: blank
-        curve.loc[unreliable, ["median", "q25", "q75"]] = np.nan
-        draw_panel(ax, curve, m[m["latent"] == name].iloc[0], n_bins)
-        rho = s[s["latent"] == name].iloc[0]["rho"]
-        ax.set_title(rf"{name}: $\rho = {rho:.2f}$", fontsize=7, pad=2)
-    for ax in axes.flat[len(names) :]:
-        ax.set_visible(False)
-    axes[0, 0].set_ylim(*y_range(c.dropna(subset=["q25", "q75"]), m))
-    fig.suptitle(title, fontsize=8)
-    fig.supxlabel("activation decile of $z_l$ (top: most active)", fontsize=8)
-    fig.supylabel(f"median {MEASUREMENTS[column][0]}", fontsize=8)
-    height = fig.get_figheight()  # margins in inches, for any number of rows
-    fig.subplots_adjust(
-        left=0.1,
-        right=0.99,
-        bottom=0.5 / height,
-        top=1 - 0.55 / height,
-        wspace=0.12,
-        hspace=0.45,
-    )
-    return fig
-
-
 def morphometry_split(
     config: DictConfig, split: str, columns: list[str]
 ) -> tuple[pd.DataFrame, NDArray]:
@@ -398,31 +338,8 @@ def dense_columns(indices: NDArray, values: NDArray, latents: list[int]) -> NDAr
     return out
 
 
-@with_cli_args(["+xai=topk/compare_topk_concepts"])
-@hydra.main(config_path="../../configs", config_name="xai", version_base=None)
-@autolog(
-    log_config=False, log_stream=False
-)  # attached to the TopK run: keep its configs/ and console.log
-def main(config: DictConfig, logger: MLFlowLogger) -> None:
-    tag_parent_run(logger.run_id, config.parent_run_id)
-    client = logger.experiment
-    for key, value in setup_precision(config.matmul_precision).items():
-        client.set_tag(logger.run_id, key, value)
-    commit, dirty = code_commit("xai", "nuclei_graph", "configs")
-    client.set_tag(
-        logger.run_id,
-        "xai.comparison_code_commit",
-        f"{commit}{' (dirty)' if dirty else ''}",
-    )
-    torch.set_num_threads(config.num_threads)
-    out = Path(config.output_dir)
-    (out / "figures").mkdir(parents=True, exist_ok=True)
-    resolved = out / "compare_topk_concepts_config.yaml"
-    resolved.write_text(OmegaConf.to_yaml(config, resolve=True))
-    logger.log_artifact(str(resolved), "configs_comparison")
-    for source in (__file__, "configs/xai/topk/compare_topk_concepts.yaml"):
-        logger.log_artifact(str(REPO / source), "code")
-
+def compare(config: DictConfig, out: Path) -> pd.DataFrame:
+    """Writes the tables to `out`; returns the number of stable latents per seed."""
     head = LinearHead.from_npz(str(Path(config.activations_dir) / "head.npz"))
     test = load_activations(config.activations_dir, "test")
     key = pd.read_csv(config.deck_key)
@@ -654,7 +571,7 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
     test_morph, test_slide = morphometry_split(
         config, "test", [*MEASUREMENTS, "od_random_sample"]
     )
-    polygon = [c for c, (_, od, _) in MEASUREMENTS.items() if not od]
+    polygon = [c for c, od in MEASUREMENTS.items() if not od]
     if m.validation:
         validation = load_activations(config.activations_dir, "validation")
         val_morph, val_slide = morphometry_split(config, "validation", polygon)
@@ -662,7 +579,7 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
     for s, (indices, values, model) in main_codes.items():
         name = f"topk_m{main_cfg.num_latents}_k{main_cfg.k}_seed{s}"
         morph_dir = out / "morphometry" / name
-        (morph_dir / "figures").mkdir(parents=True, exist_ok=True)
+        morph_dir.mkdir(parents=True, exist_ok=True)
         latents = top_latents[s]
         names = [f"L{l}" for l in latents]
         codes = dense_columns(np.asarray(indices), np.asarray(values), latents)
@@ -673,7 +590,7 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
         od_top = curves[
             (curves["bin"] == "top")
             & curves["measurement"].isin(
-                [col for col, (_, od, _) in MEASUREMENTS.items() if od]
+                [col for col, od in MEASUREMENTS.items() if od]
             )
         ][["latent", "measurement", "n", "reliable"]]
         od_top.to_csv(morph_dir / "od_top_n.csv", index=False)
@@ -684,20 +601,6 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
         )
         spearman.to_csv(morph_dir / "spearman.csv", index=False)
         medians.to_csv(morph_dir / "medians.csv", index=False)
-        with mpl.rc_context(THESIS_RC):
-            for column in MEASUREMENTS:
-                fig = grid_figure(
-                    column,
-                    curves,
-                    spearman,
-                    medians,
-                    names,
-                    m.n_bins,
-                    rf"{name.replace('_', ' ')}: top {len(names)} latents by mean $|\varphi|$",
-                )
-                fig.savefig(morph_dir / "figures" / f"curves_{column}.pdf")
-                fig.savefig(morph_dir / "figures" / f"curves_{column}.png", dpi=200)
-                plt.close(fig)
         if m.validation:
             val_indices, val_values = encode_topk(model, validation.h)
             val_codes = dense_columns(val_indices, val_values, latents)
@@ -740,19 +643,26 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
     (out / "comparison_summary.json").write_text(
         json.dumps(summary, indent=2, default=int)
     )
-    for name in (
-        "undercomplete_matching.csv",
-        "undercomplete_stability.csv",
-        "undercomplete_shares.csv",
-        "undercomplete_stable_eight.csv",
-        "importance.csv",
-        "concentration.csv",
-        "matching.csv",
-        "matching_latents.csv",
-        "comparison_summary.json",
-    ):
-        logger.log_artifact(str(out / name), "comparison")
-    logger.log_artifacts(str(out / "morphometry"), "comparison/morphometry")
+    return stable_counts
+
+
+@with_cli_args(["+xai=topk/compare_topk_concepts"])
+@hydra.main(config_path="../../configs", config_name="xai", version_base=None)
+@autolog(
+    log_config=False, log_stream=False
+)  # attached to the TopK run: keep its configs/ and console.log
+def main(config: DictConfig, logger: MLFlowLogger) -> None:
+    tag_run(config, logger, prefix="comparison_")
+    for key, value in setup_precision(config.matmul_precision).items():
+        logger.experiment.set_tag(logger.run_id, key, value)
+    torch.set_num_threads(config.num_threads)
+    with TemporaryDirectory() as tmp:
+        path = Path(tmp) / "compare_topk_concepts_config.yaml"
+        path.write_text(OmegaConf.to_yaml(config, resolve=True))
+        logger.log_artifact(str(path), "configs_comparison")
+    with TemporaryDirectory() as tmp:
+        stable_counts = compare(config, Path(tmp))
+        logger.log_artifacts(tmp, "comparison")
     for (model, seed), row in stable_counts.iterrows():
         logger.log_metrics(
             {f"comparison/{model}/seed{seed}/{k}": float(v) for k, v in row.items()}

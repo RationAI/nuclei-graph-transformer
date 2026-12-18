@@ -4,10 +4,12 @@ Writes `morphometry_<split>.parquet`, one row per nucleus in the order of
 `activations/<split>/index.parquet`: area, perimeter, axes, axis ratio and circularity of the
 polygon. With `od.enabled`, also the hematoxylin optical density of a subsample (random nuclei
 per slide and the most activated nuclei of each concept), normalised by the slide's median.
+Logs the settings with the numbers of nuclei, and the reference OD of the slides.
 """
 
 import json
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import hydra
 import numpy as np
@@ -16,12 +18,13 @@ import pyarrow.parquet as pq
 from joblib import Parallel, delayed
 from numpy.typing import NDArray
 from omegaconf import DictConfig
-from rationai.mlkit import with_cli_args
+from rationai.mlkit import autolog, with_cli_args
+from rationai.mlkit.lightning.loggers import MLFlowLogger
 from ratiopath.openslide import OpenSlide
 from skimage.color import rgb2hed
 from skimage.draw import polygon2mask
 
-from xai.common import ids_checksum
+from xai.common import ids_checksum, tag_run
 
 
 POLYGON_COLUMNS = [
@@ -139,9 +142,8 @@ def od_subsample(
     return random, top_lists
 
 
-@with_cli_args(["+xai=morphometry/morphometry_features"])
-@hydra.main(config_path="../../configs", config_name="xai", version_base=None)
-def main(config: DictConfig) -> None:
+def extract(config: DictConfig, out: Path) -> None:
+    """Writes the parquet file to `output_dir`, the summary to `out`."""
     out_dir = Path(config.output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     split = config.split
@@ -222,11 +224,9 @@ def main(config: DictConfig) -> None:
             "od_random_sample": random,
             "od_top_lists": top_lists.astype(np.int8),
         }
-        (out_dir / f"od_reference_{split}.csv").write_text(
-            pd.DataFrame(
-                {"slide_id": slides["slide_id"], "median_h_od_mean_random": reference}
-            ).to_csv(index=False)
-        )
+        pd.DataFrame(
+            {"slide_id": slides["slide_id"], "median_h_od_mean_random": reference}
+        ).to_csv(out / f"od_reference_{split}.csv", index=False)
         summary |= {
             "od": dict(config.od),
             "n_od_measured": int(measured.sum()),
@@ -237,9 +237,19 @@ def main(config: DictConfig) -> None:
     pd.DataFrame(table).to_parquet(
         out_dir / f"morphometry_{split}.parquet", index=False
     )
-    (out_dir / f"morphometry_features_{split}.json").write_text(
+    (out / f"morphometry_features_{split}.json").write_text(
         json.dumps(summary, indent=2)
     )
+
+
+@with_cli_args(["+xai=morphometry/morphometry_features"])
+@hydra.main(config_path="../../configs", config_name="xai", version_base=None)
+@autolog
+def main(config: DictConfig, logger: MLFlowLogger) -> None:
+    tag_run(config, logger)
+    with TemporaryDirectory() as tmp:
+        extract(config, Path(tmp))
+        logger.log_artifacts(tmp)
 
 
 if __name__ == "__main__":

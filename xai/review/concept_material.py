@@ -1,6 +1,6 @@
 """Material for interpreting the concepts of one SAE (no naming of concepts).
 
-On all test nuclei it writes:
+On all test nuclei it logs:
 - `concept_summary.csv`, one row per concept;
 - `regions.parquet` and `concept_maps/concept_<j>.png`: per concept, `regions.num_high`
   square regions with high mean activation from different slides (the best
@@ -9,10 +9,13 @@ On all test nuclei it writes:
   concept activation (shared color scale per concept, inactive = light gray);
 - `top_nuclei.parquet` and `gallery/concept_<j>.png`: the highest-activating nuclei
   (at most `max_per_slide` per slide) with a small context view.
+
+The codes, contributions and boundary distances of all nuclei stay in `output_dir` (`*_test.npy`).
 """
 
 from functools import lru_cache
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import hydra
 import matplotlib
@@ -35,7 +38,6 @@ from rationai.mlkit.lightning.loggers import MLFlowLogger
 from ratiopath.openslide import OpenSlide
 
 from nuclei_graph.data.datasets.crop.prediction import PredictionDataset
-from nuclei_graph.mlflow_utils import tag_parent_run
 from nuclei_graph.nuclei_graph_typing import Box, SlideSize
 from nuclei_graph.xai.activations import Activations, load_activations
 from nuclei_graph.xai.metrics import LinearHead, concept_logit_weights
@@ -43,6 +45,7 @@ from nuclei_graph.xai.runtime import setup_precision
 from nuclei_graph.xai.sae import ConceptAutoencoder, encode, load_autoencoder
 from nuclei_graph.xai.stability import matched_cosines
 from nuclei_graph.xai.tissue import TissueMask
+from xai.common import tag_run
 
 
 def select_model(config: DictConfig) -> tuple[ConceptAutoencoder, dict]:
@@ -586,78 +589,8 @@ def render_gallery(
     return canvas
 
 
-README = """# Concept material: k={k}, seed {seed}
-
-Sparse autoencoder `{model}` (λ = {l1:g}), selected for k={k} as the seed with the
-lowest held-out validation RE. MLflow run: `{run_id}` (child of `{parent}`).
-All statistics are over all {n:,} test nuclei, unweighted.
-
-| File | Content |
-|---|---|
-| `concept_summary.csv` | One row per concept, see below |
-| `codes_test.npy` | Concept codes c (n x k, float32), rows aligned with `activations/test/index.parquet` |
-| `contrib_test.npy` | Exact contributions φ_j = (wᵀu_j) c_j (n x k, float32), same rows; b + Σ_j φ_j = f_A with b = {baseline:.6f} |
-| `boundary_distance_um_test.npy` | Distance of every test nucleus to the tissue-mask boundary (µm, float32; 0 outside tissue), same rows |
-| `top_nuclei.parquet` | Per concept, the {top_n} test nuclei with the highest c_j, at most {max_per_slide} per slide |
-| `regions.parquet` | The regions shown in the concept maps, with their statistics |
-| `region_rejections.csv` | Per concept: windows with positive mean activation, and how many the nuclei rule and the tissue rule rejected |
-| `concept_maps/concept_<j>.png` | H&E (left) and nucleus polygons filled by c_j (right) for each region |
-| `gallery/concept_<j>.png` | The top {gallery_num} nuclei (as in `top_nuclei.parquet`) with {gallery_um:g} µm context, nucleus outlined |
-| `regions_v1.parquet`, `region_rejections_v1.csv`, `concept_maps_v1/` | Supplementary: the first version, chosen without the tissue rule (step 1 below) |
-
-## `concept_summary.csv`
-
-| Column | Meaning |
-|---|---|
-| `activation_frequency` | Share of nuclei with c_j > 0 |
-| `mean_c_carcinoma`, `mean_c_benign` | Mean c_j over carcinoma / benign nuclei (dense annotation labels) |
-| `logit_weight`, `logit_weight_sign` | wᵀu_j and its sign (the direction of the concept's effect on the logit) |
-| `cosine_u_w` | Cosine between the decoder direction u_j and the head weights w |
-| `mean_abs_phi`, `share_abs_phi` | Mean abs(φ_j) and its share of Σ_j mean abs(φ_j) (importance) |
-| `carcinoma_share_active` | Share of carcinoma nuclei among the nuclei with c_j > 0 |
-| `spearman_c_f` | Spearman correlation of c_j with the logit f, over all nuclei |
-| `boundary_activation_share` | Share of Σ c_j on nuclei within {boundary_um:g} µm of the tissue-mask boundary (for reference: {near_boundary_share_nuclei:.1%} of all nuclei, {near_boundary_share_activation_all:.1%} of the activation of all concepts) |
-| `color_scale_max` | Upper end of the concept's color scale in the maps |
-| `best_match_cosine_seed<s>`, `matched_concept_seed<s>` | Hungarian-matched decoder cosine to the other seeds' SAEs; `unstable` = cosine < {stability_threshold} for any other seed |
-
-## Tissue mask
-
-`{tissue_masks}/<slide_id>.tiff` (0/255, aligned with level 0 of the WSI), read at
-the coarsest pyramid level with ≤ {mask_um_per_px:g} µm/px. The boundary distance is the
-Euclidean distance transform of the mask (the image border counts as boundary).
-
-## How the regions were chosen
-
-1. Every test slide is covered by {size:g} x {size:g} µm windows on a {stride:g} µm grid
-   (nucleus centroids). For high regions, a window qualifies if it contains at least
-   {min_nuclei} nuclei **and** at least {min_tissue:.0%} of its area is tissue in the tissue mask.
-2. For each concept and slide, the candidates are the qualifying window with the
-   highest mean c_j among carcinoma-majority windows (≥ 50 % carcinoma nuclei by
-   the dense annotation labels), the same among benign-majority windows, and the
-   window with at least {min_nuclei} nuclei with the lowest mean c_j (most nuclei on ties).
-3. High regions ({num_high}, from different slides, mean c_j > 0): first the best
-   carcinoma-majority candidate, then the best benign-majority candidate from
-   another slide, then the best remaining candidates of either kind. If fewer than
-   {num_high} qualify, the densest non-qualifying windows with positive mean activation
-   (from other slides) fill the rest; they are marked `fallback` in `regions.parquet`,
-   with `sparse` (< {min_nuclei} nuclei) and/or `low_tissue` (tissue < {min_tissue:.0%}), and
-   "(FALLBACK: …)" in the maps.
-4. Absent region: from a slide not used above, the window with at least {min_nuclei} nuclei
-   and the lowest mean c_j ("absent" if c_j = 0 for all its nuclei, otherwise
-   "lowest"); the tissue rule is not applied.
-5. The color scale of a concept is shared by its regions: 0 to the {quantile} quantile of
-   the positive c_j over all test nuclei; inactive nuclei (c_j = 0) are light gray.
-"""
-
-
-@with_cli_args(["+xai=review/concept_material"])
-@hydra.main(config_path="../../configs", config_name="xai", version_base=None)
-@autolog
-def main(config: DictConfig, logger: MLFlowLogger) -> None:
-    tag_parent_run(logger.run_id, config.parent_run_id)
-    for key, value in setup_precision(config.matmul_precision).items():
-        logger.experiment.set_tag(logger.run_id, key, value)
-
+def make_material(config: DictConfig, logger: MLFlowLogger, out: Path) -> None:
+    """Writes the tables and images to `out/<model>/`, the arrays to `output_dir/<model>/`."""
     head = LinearHead.from_npz(str(Path(config.activations_dir) / "head.npz"))
     test = load_activations(config.activations_dir, "test")
     slides = pd.read_parquet(config.slides)
@@ -670,8 +603,10 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
     codes = encode(model.to(config.device), test.h).numpy()
     U = model.decoder_weight.detach().double().cpu().numpy()
 
-    out_dir = Path(config.output_dir) / f"k{meta['k']}_seed{meta['seed']}"
-    out_dir.mkdir(parents=True, exist_ok=True)
+    name = f"k{meta['k']}_seed{meta['seed']}"
+    array_dir, out_dir = Path(config.output_dir) / name, out / name
+    array_dir.mkdir(parents=True, exist_ok=True)
+    out_dir.mkdir()
 
     # tissue mask: boundary distance of every test nucleus, cell tissue fractions
     x = test.index["centroid_x_um"].to_numpy()
@@ -696,7 +631,7 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
         slide_id: cells
         for slide_id, (_, cells) in zip(slides["slide_id"], tissue, strict=True)
     }
-    np.save(out_dir / "boundary_distance_um_test.npy", boundary_distance)
+    np.save(array_dir / "boundary_distance_um_test.npy", boundary_distance)
     near_boundary = boundary_distance <= config.tissue.boundary_um
     f = np.concatenate([head(test.z(chunk)) for chunk in test.chunks()])
     baseline_near = {
@@ -721,9 +656,9 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
     summary = pd.concat([summary, seed_stability(config, meta, U)], axis=1)
     summary.to_csv(out_dir / "concept_summary.csv", index=False)
     logger.log_metrics({"unstable_concepts": int(summary["unstable"].sum())})
-    np.save(out_dir / "codes_test.npy", codes.astype(np.float32))
+    np.save(array_dir / "codes_test.npy", codes.astype(np.float32))
     np.save(
-        out_dir / "contrib_test.npy",
+        array_dir / "contrib_test.npy",
         (codes * concept_logit_weights(U, head)).astype(np.float32),
     )
 
@@ -782,40 +717,17 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
                 out_dir / "gallery" / f"concept_{j:02d}.png"
             )
 
-    (out_dir / "README.md").write_text(
-        README.format(
-            k=meta["k"],
-            seed=meta["seed"],
-            model=meta["path"],
-            l1=meta["l1_coeff"],
-            run_id=logger.run_id,
-            parent=config.parent_run_id,
-            n=len(test),
-            baseline=float(head(model.decoder_bias.detach().double().cpu().numpy())),
-            top_n=config.top_n,
-            max_per_slide=config.max_per_slide,
-            min_nuclei=config.regions.min_nuclei,
-            gallery_num=config.gallery.num,
-            gallery_um=config.gallery.size_um,
-            size=config.regions.size_um,
-            stride=config.regions.stride_um,
-            num_high=config.regions.num_high,
-            quantile=config.regions.vmax_quantile,
-            stability_threshold=config.stability_threshold,
-            min_tissue=config.regions.min_tissue_fraction,
-            boundary_um=config.tissue.boundary_um,
-            tissue_masks=config.tissue.masks,
-            mask_um_per_px=config.tissue.target_um_per_px,
-            **baseline_near,
-        )
-    )
-    # the per-nucleus arrays are large, they stay in `output_dir`
-    for path in out_dir.iterdir():
-        if path.suffix != ".npy":
-            if path.is_dir():
-                logger.log_artifacts(str(path), f"{out_dir.name}/{path.name}")
-            else:
-                logger.log_artifact(str(path), out_dir.name)
+
+@with_cli_args(["+xai=review/concept_material"])
+@hydra.main(config_path="../../configs", config_name="xai", version_base=None)
+@autolog
+def main(config: DictConfig, logger: MLFlowLogger) -> None:
+    tag_run(config, logger)
+    for key, value in setup_precision(config.matmul_precision).items():
+        logger.experiment.set_tag(logger.run_id, key, value)
+    with TemporaryDirectory() as tmp:
+        make_material(config, logger, Path(tmp))
+        logger.log_artifacts(tmp)
 
 
 if __name__ == "__main__":

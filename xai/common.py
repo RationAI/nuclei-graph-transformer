@@ -1,52 +1,25 @@
 """Helpers shared by the concept analyses."""
 
-import subprocess
 import zlib
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
+from omegaconf import DictConfig
+from rationai.mlkit.lightning.loggers import MLFlowLogger
 
+from nuclei_graph.mlflow_utils import tag_parent_run
 from nuclei_graph.xai.activations import Activations
 from nuclei_graph.xai.metrics import LinearHead
+from postprocessing.common import code_commit
 
 
-REPO = Path(__file__).resolve().parents[1]
-
-THESIS_RC = {
-    "font.family": "serif",
-    "font.serif": ["cmr10"],
-    "mathtext.fontset": "cm",
-    "axes.formatter.use_mathtext": True,
-    "axes.unicode_minus": False,
-    "font.size": 8,
-    "pdf.fonttype": 42,
-}
-FIG_W_CM = 16.0
-
-
-def code_commit(*paths: str) -> tuple[str, bool]:
-    """HEAD and whether tracked files have uncommitted changes.
-
-    With `paths` (relative to the repository root), only files under them count.
-    """
-    repo = Path(__file__).parent
-    commit = subprocess.run(
-        ["git", "rev-parse", "HEAD"],
-        cwd=repo,
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.strip()
-    dirty = subprocess.run(
-        ["git", "status", "--porcelain", "--untracked-files=no", "--"]
-        + [f":(top){path}" for path in paths],
-        cwd=repo,
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.strip()
-    return commit, bool(dirty)
+def tag_run(config: DictConfig, logger: MLFlowLogger, prefix: str = "") -> None:
+    """Tags the run with its parent (the explained model), the code and the linked runs."""
+    tag_parent_run(logger.run_id, config.parent_run_id)
+    tags = {f"{prefix}code_commit": code_commit("xai", "nuclei_graph", "configs")}
+    tags |= {key: value for key, value in config.get("links", {}).items() if value}
+    for key, value in tags.items():
+        logger.experiment.set_tag(logger.run_id, f"xai.{key}", value)
 
 
 def concept_letters(deck_key: str) -> list[tuple[int, str]]:

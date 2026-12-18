@@ -2,15 +2,17 @@
 
 # Concepts of the analysed model (parent_run_id) in independently trained models (other
 # training seeds), see xai/seeds/cross_model_concepts.py. Each model's `dir` holds its own
-# activations, sae/ and completeness.csv (xai.sae.train_sae, xai.sae.evaluate_sae).
+# activations and sae/ (xai.sae.train_sae).
 num_concepts: 16
 reference:
   dir: ${out_dir} # the analysed model
   sae: sae_k16_seed1_l13.pt
   codes: concepts/k16_seed1/codes_test.npy
   morphometry: concepts/k16_seed1/morphometry # per-nucleus measures of the test nuclei (model-independent)
-models: ??? # list of {name, run_id, dir}
-output_dir: ${project_path}/xai/${parent_run_id}/cross_model
+  signature: ${.dir}/concepts/k16_seed1/morphometry/concept_signature.csv # the stored signature (check)
+  completeness: ${.dir}/completeness.csv # xai.sae.evaluate_sae
+models: ??? # list of {name, run_id, dir, completeness}
+codes_dir: ${project_path}/xai/${parent_run_id}/cross_model # test codes of the other models
 
 stability_threshold: 0.8 # Hungarian decoder cosine to both other seeds of the same model
 subsample: 2000000 # fixed random test nuclei (seed: `seed`), as xai.topk.compare_topk_concepts

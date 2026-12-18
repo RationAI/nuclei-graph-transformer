@@ -31,3 +31,6 @@ tables: # <name>_top_vs_inactive.csv -> measurements and attributes
   morphometry: [area_um2, long_axis_um, short_axis_um, circularity, h_od_mean_norm, irregularity, pleomorphism_cv, orientation_coherence]
   nucleus: [area_um2, long_axis_um, short_axis_um, circularity, irregularity]
   neighbourhood: [knn8_mean_dist_um, pleomorphism_cv, orientation_coherence, boundary_dist_um, stroma, epithelium]
+
+metadata:
+  run_name: "XAI: Nuclei by Concept Activation"

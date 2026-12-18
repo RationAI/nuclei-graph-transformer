@@ -12,12 +12,11 @@ codes: # only read
   refit: # κ̃ of xai.sae.refit_magnitudes
     validation: ${concept_dir}/refit_nnls/codes_refit_validation.npy
     test: ${concept_dir}/refit_nnls/codes_refit_test.npy
-subsets_csv: ${concept_dir}/subsets/subsets.csv # the all-16 bottleneck of xai.prediction.concept_subsets (check)
+subsets_csv: ${mlflow_project_pc}/${links.concept_subsets_run_id}/artifacts/subsets.csv # the all-16 bottleneck of xai.prediction.concept_subsets (check)
 epithelium_classes_test: ${concept_dir}/epithelium_separation/classes_test.npy # xai.prediction.epithelium_separation
 deck_key: ${out_dir}/session/key.csv
 stable_concepts: [A, B, C, D, E, F, G, H]
 stable_indices: [0, 1, 2, 3, 4, 6, 8, 12] # asserted against the deck key
-out_dir_removal: ${concept_dir}/bottleneck_removal
 
 bootstrap: 1000 # slide-level resamples of the test slides, shared by all scores
 batch: 6 # resamples per GPU pass (peak ≈ 4 full-length float64 (batch, n) tensors)
@@ -28,6 +27,7 @@ num_threads: ${oc.decode:${oc.env:XAI_THREADS,10}}
 links: # recorded as tags
   sae_training_run_id: 4cf1db8f2cff4fef844426e57a387b99
   refit_magnitudes_run_id: 6532785defde40c7a9669fa4ff6c5774 # "XAI: SAE magnitude refit (NNLS)"
+  concept_subsets_run_id: 571ede3adf42451a9d83e8ef27eab307 # "XAI: SAE concept subsets"
   epithelium_separation_run_id: 0b24e5db2f6e42d3b9c797af2b83a3de # the epithelial classes
 
 metadata:

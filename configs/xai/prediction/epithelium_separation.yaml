@@ -14,11 +14,11 @@ codes: # only read
   refit: # κ̃ of xai.sae.refit_magnitudes
     validation: ${concept_dir}/refit_nnls/codes_refit_validation.npy
     test: ${concept_dir}/refit_nnls/codes_refit_test.npy
-subsets_checks: ${concept_dir}/subsets/checks.json # all-nuclei AUROC / AUPRC of ẑ (check)
+subsets_checks: ${mlflow_project_pc}/${links.concept_subsets_run_id}/artifacts/checks.json # all-nuclei AUROC / AUPRC of ẑ (check)
 deck_key: ${out_dir}/session/key.csv
 stable_concepts: [A, B, C, D, E, F, G, H]
 stable_indices: [0, 1, 2, 3, 4, 6, 8, 12] # asserted against the deck key
-out_epithelium_dir: ${concept_dir}/epithelium_separation
+classes_dir: ${concept_dir}/epithelium_separation # nucleus classes, per split and slide
 
 # nucleus classes from the Radboud label masks (0 background, 1 stroma, 2 benign epithelium,
 # 3-5 Gleason pattern), level 0, by the thesis vertex rule
@@ -35,6 +35,7 @@ num_threads: ${oc.decode:${oc.env:XAI_THREADS,10}}
 links: # recorded as tags
   sae_training_run_id: 4cf1db8f2cff4fef844426e57a387b99
   refit_magnitudes_run_id: 6532785defde40c7a9669fa4ff6c5774 # "XAI: SAE magnitude refit (NNLS)"
+  concept_subsets_run_id: 571ede3adf42451a9d83e8ef27eab307 # "XAI: SAE concept subsets"
 
 metadata:
   run_name: "XAI: SAE concepts, carcinoma vs benign epithelium"

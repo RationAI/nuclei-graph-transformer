@@ -48,6 +48,9 @@ reference: # the k = 16 SAE (unchanged; only read)
   holdout_nuclei: 682722
   check_rows: 100000 # random test rows: stored codes vs. a CPU forward pass
 
+links: # recorded as tags
+  reference_sae_run_id: ${reference.run_id}
+
 metadata:
   run_name: "XAI: Overcomplete SAE Training"
   hyperparams:

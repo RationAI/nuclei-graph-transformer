@@ -6,27 +6,20 @@ deletion curves) two questions are answered on the test nuclei:
   other concepts replaced by their validation mean;
 - information: a logistic regression of the nucleus label on the activations of the subset.
 
-Done for the original and the refitted codes (`xai.sae.refit_magnitudes`). Writes `subsets.csv`,
-`curves.csv`, `ranking.csv`, `checks.json` and a figure to `out_dir`.
+Done for the original and the refitted codes (`xai.sae.refit_magnitudes`). Logs `subsets.csv`,
+`curves.csv`, `ranking.csv` and `checks.json`.
 """
 
 import json
 import time
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import hydra
-import matplotlib
-
-from xai.common import REPO
-
-
-matplotlib.use("Agg")
-
-import matplotlib as mpl
-import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import torch
+from mlflow.artifacts import download_artifacts
 from numpy.typing import NDArray
 from omegaconf import DictConfig
 from rationai.mlkit import autolog, with_cli_args
@@ -34,7 +27,6 @@ from rationai.mlkit.lightning.loggers import MLFlowLogger
 from scipy.stats import rankdata
 from sklearn.linear_model import LogisticRegression
 
-from nuclei_graph.mlflow_utils import tag_parent_run
 from nuclei_graph.xai.activations import load_activations
 from nuclei_graph.xai.metrics import (
     LinearHead,
@@ -43,13 +35,11 @@ from nuclei_graph.xai.metrics import (
     concept_logit_weights,
 )
 from nuclei_graph.xai.sae import load_autoencoder
-from xai.common import FIG_W_CM, THESIS_RC, code_commit, concept_letters, head_logits
+from xai.common import concept_letters, head_logits, tag_run
 
 
 SPLITS = ("validation", "test")
 VARIANTS = {"l1": "L1 codes κ", "refit": "refit codes κ̃"}
-COLORS = {"l1": "#2a78d6", "refit": "#eb6834"}
-REFERENCE_COLOR = "#7a7a7a"
 
 
 # --- subsets ---
@@ -324,88 +314,14 @@ class SubsetEvaluator:
         return self.cache[subset]
 
 
-# --- figure ---
-
-
-def figure(curves: pd.DataFrame, auroc_f: float, order_names: list[str]) -> plt.Figure:
-    """Insertion and deletion: nucleus AUROC (mean replacement and refit head) and FE."""
-    side = FIG_W_CM / 2.54
-    fig, axes = plt.subplots(2, 2, figsize=(side, side * 0.66), sharex=True)
-    curves = curves[curves["m"] >= 1]
-    for col, kind in enumerate(("insertion", "deletion")):
-        part = curves[curves["curve"] == kind]
-        ax_auc, ax_fe = axes[0, col], axes[1, col]
-        ax_auc.axhline(auroc_f, color=REFERENCE_COLOR, lw=0.8, ls=":", zorder=1)
-        for variant in VARIANTS:
-            v = part[part["variant"] == variant].sort_values("m")
-            c = COLORS[variant]
-            ax_auc.plot(v["m"], v["AUROC"], color=c, lw=1.2, marker="o", ms=2.5)
-            ax_auc.plot(v["m"], v["head_AUROC"], color=c, lw=1.0, ls="--")
-            ax_fe.plot(v["m"], v["FE"], color=c, lw=1.2, marker="o", ms=2.5)
-        title = (
-            "insertion: top $m$ kept, rest mean-replaced"
-            if kind == "insertion"
-            else "deletion: top $m$ mean-replaced"
-        )
-        ax_auc.set_title(title, fontsize=8, pad=3)
-        verb = "added" if kind == "insertion" else "removed"
-        ax_fe.set_xlabel(f"$m$ (concept {verb} at $m$; L1 validation ranking)")
-        ax_fe.set_xticks(
-            range(1, len(order_names) + 1),
-            [f"{m}\n{name}" for m, name in enumerate(order_names, 1)],
-        )
-        ax_fe.tick_params(axis="x", labelsize=6)
-        ax_fe.set_ylim(bottom=0)
-    axes[0, 0].sharey(axes[0, 1])
-    axes[1, 0].sharey(axes[1, 1])
-    axes[0, 0].set_ylabel("nucleus AUROC (test)")
-    axes[1, 0].set_ylabel(r"FE $=$ RMSE$(f, \hat z^{(S)})$")
-    for ax in axes.flat:
-        ax.grid(True, color="#e6e6e6", lw=0.5)
-        ax.set_axisbelow(True)
-        for spine in ("top", "right"):
-            ax.spines[spine].set_visible(False)
-    handles = [
-        mpl.lines.Line2D([], [], color=COLORS["l1"], lw=1.2, marker="o", ms=2.5),
-        mpl.lines.Line2D([], [], color=COLORS["refit"], lw=1.2, marker="o", ms=2.5),
-        mpl.lines.Line2D([], [], color="#333333", lw=1.2),
-        mpl.lines.Line2D([], [], color="#333333", lw=1.0, ls="--"),
-        mpl.lines.Line2D([], [], color=REFERENCE_COLOR, lw=0.8, ls=":"),
-    ]
-    labels = [
-        r"L1 codes $\kappa$",
-        r"refit codes $\tilde\kappa$",
-        r"mean replacement $\hat z^{(S)}$",
-        "refit logistic head on $S$",
-        f"model $f$ (AUROC {auroc_f:.3f})",
-    ]
-    fig.legend(
-        handles,
-        labels,
-        loc="upper center",
-        ncol=5,
-        frameon=False,
-        fontsize=7,
-        handlelength=2.2,
-        columnspacing=1.2,
-        bbox_to_anchor=(0.5, 1.0),
-    )
-    fig.subplots_adjust(
-        left=0.08, right=0.99, bottom=0.14, top=0.88, wspace=0.12, hspace=0.12
-    )
-    return fig
-
-
 # --- main ---
 
 
-def compute(config: DictConfig) -> tuple[Path, dict[str, object]]:
+def compute(config: DictConfig, out: Path) -> None:
     torch.set_num_threads(config.num_threads)
     device = torch.device(
         "cuda" if torch.cuda.is_available() and config.device != "cpu" else "cpu"
     )
-    out = Path(config.out_subsets_dir)
-    (out / "figures").mkdir(parents=True, exist_ok=True)
     model, meta = load_autoencoder(config.sae_model)
     assert (meta["k"], meta["seed"]) == (16, 1), meta
     decoder = model.decoder_weight.detach().double().numpy()
@@ -519,7 +435,9 @@ def compute(config: DictConfig) -> tuple[Path, dict[str, object]]:
     ranking = pd.DataFrame(ranking_rows)
 
     # the full subset is the SAE's reconstruction: compare with xai.sae.refit_magnitudes
-    stored = pd.read_csv(config.refit_metrics).query("split == 'test'")
+    stored = pd.read_csv(download_artifacts(config.refit_metrics)).query(
+        "split == 'test'"
+    )
     stored = stored.set_index("variant")
     for variant, key in (("l1", "sae_l1"), ("refit", "sae_l1_nnls_refit")):
         mine = named.query("variant == @variant and subset == 'all'").iloc[0]
@@ -535,7 +453,9 @@ def compute(config: DictConfig) -> tuple[Path, dict[str, object]]:
                 ("flip_rate_small_logit", "flip_rate_small_logit"),
             )
         }
-    importance = pd.read_csv(config.refit_importance).query("split == 'validation'")
+    importance = pd.read_csv(download_artifacts(config.refit_importance)).query(
+        "split == 'validation'"
+    )
     importance = importance.set_index("concept")
     for variant, column in (
         ("l1", "share_abs_phi_l1"),
@@ -552,30 +472,18 @@ def compute(config: DictConfig) -> tuple[Path, dict[str, object]]:
     curves.to_csv(out / "curves.csv", index=False)
     ranking.to_csv(out / "ranking.csv", index=False)
     (out / "checks.json").write_text(json.dumps(checks, indent=2))
-    with mpl.rc_context(THESIS_RC):
-        fig = figure(curves, model_nucleus["AUROC"], [names[j] for j in order])
-        fig.savefig(out / "figures" / "insertion_deletion.pdf")
-        fig.savefig(out / "figures" / "insertion_deletion.png", dpi=300)
-        plt.close(fig)
     print(json.dumps(checks, indent=2))
-    return out, checks
 
 
 @with_cli_args(["+xai=prediction/concept_subsets"])
 @hydra.main(config_path="../../configs", config_name="xai", version_base=None)
 @autolog
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
-    tag_parent_run(logger.run_id, config.parent_run_id)
-    client = logger.experiment
-    commit, dirty = code_commit("xai", "nuclei_graph", "configs")
-    client.set_tag(
-        logger.run_id, "xai.code_commit", f"{commit}{' (dirty)' if dirty else ''}"
-    )
-    for key, value in config.links.items():
-        if value is not None:
-            client.set_tag(logger.run_id, f"xai.{key}", value)
-    out, _ = compute(config)
-    named = pd.read_csv(out / "subsets.csv")
+    tag_run(config, logger)
+    with TemporaryDirectory() as tmp:
+        compute(config, Path(tmp))
+        logger.log_artifacts(tmp)
+        named = pd.read_csv(Path(tmp) / "subsets.csv")
     for row in named.to_dict("records"):
         logger.log_metrics(
             {
@@ -586,12 +494,6 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
                 and np.isfinite(float(value))
             }
         )
-    for name in ("subsets.csv", "curves.csv", "ranking.csv", "checks.json"):
-        logger.log_artifact(str(out / name))
-    for name in ("insertion_deletion.pdf", "insertion_deletion.png"):
-        logger.log_artifact(str(out / "figures" / name), "figures")
-    for source in (__file__, "configs/xai/prediction/concept_subsets.yaml"):
-        logger.log_artifact(str(REPO / source), "code")
 
 
 if __name__ == "__main__":

@@ -2,15 +2,14 @@
 
 # Causal test of the concepts' morphometry: input perturbations around single nuclei
 # (tab:res-interventions), see xai/prediction/concept_perturbation.py.
-stages: [check, run, report]
+stages: [check, run, analyze]
 
 activations_dir: ${out_dir}/activations
 slides: ${out_dir}/slides.parquet
 codes: ${out_dir}/concepts/k16_seed1/codes_test.npy # κ on the whole slides
 sae_model: ${out_dir}/sae/sae_k16_seed1_l13.pt
 deck_key: ${out_dir}/session/key.csv # letter <-> SAE index
-output_dir: ${project_path}/evaluation/radboud_test/concepts/perturbation
-figure_dir: ${output_dir}/figures
+output_dir: ${project_path}/evaluation/radboud_test/concepts/perturbation # per-slide model outputs
 
 # the explained model, with the attention mask it was trained and its activations extracted with
 checkpoint: ${mlflow_project_pc}/${parent_run_id}/artifacts/checkpoints/epoch=179-step=39240/checkpoint.ckpt

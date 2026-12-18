@@ -6,35 +6,29 @@ rendered exactly as the review material (`xai.review.concept_material`: same reg
 rule, color scale and gallery settings). The images name latents by their index only
 (no matched concept), so they can later be blinded like the review deck.
 
-Outputs in `output_dir/<model>/`: `latent_summary.csv`, `top_nuclei.parquet`,
+Logged per model: `latent_summary.csv`, `top_nuclei.parquet`,
 `regions.parquet`, `region_rejections.csv`, `concept_maps/latent_<l>.png`,
 `gallery/latent_<l>.png`.
 """
 
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import hydra
-import matplotlib
-
-from xai.common import REPO
-
-
-matplotlib.use("Agg")
-
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import torch
 from joblib import Parallel, delayed
+from mlflow.artifacts import download_artifacts
 from omegaconf import DictConfig
 from rationai.mlkit import autolog, with_cli_args
 from rationai.mlkit.lightning.loggers import MLFlowLogger
 
-from nuclei_graph.mlflow_utils import tag_parent_run
 from nuclei_graph.xai.activations import load_activations
 from nuclei_graph.xai.metrics import LinearHead, concept_logit_weights
 from nuclei_graph.xai.topk import load_topk
-from xai.common import code_commit
+from xai.common import tag_run
 from xai.review.concept_material import (
     SlideReader,
     region_candidates,
@@ -47,22 +41,10 @@ from xai.review.concept_material import (
 from xai.topk.compare_topk_concepts import dense_columns, sparse_importance
 
 
-@with_cli_args(["+xai=topk/topk_latent_material"])
-@hydra.main(config_path="../../configs", config_name="xai", version_base=None)
-@autolog(
-    log_config=False, log_stream=False
-)  # attached to the TopK run: keep its configs/ and console.log
-def main(config: DictConfig, logger: MLFlowLogger) -> None:
-    tag_parent_run(logger.run_id, config.parent_run_id)
-    commit, dirty = code_commit("xai", "nuclei_graph", "configs")
-    logger.experiment.set_tag(
-        logger.run_id,
-        "xai.latent_material_code_commit",
-        f"{commit}{' (dirty)' if dirty else ''}",
-    )
-    torch.set_num_threads(config.num_threads)
+def make_material(config: DictConfig, out: Path) -> int:
+    """Writes the material to `out/<model>/`; returns the number of fallback regions."""
     topk_dir = Path(config.topk_dir)
-    grid = pd.read_csv(topk_dir / "training_grid.csv")
+    grid = pd.read_csv(download_artifacts(config.training_grid))
     main_rows = grid[
         (grid["num_latents"] == config.main.num_latents) & (grid["k"] == config.main.k)
     ]
@@ -70,11 +52,9 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
     if seed is None:
         seed = int(main_rows.loc[main_rows["RE"].idxmin(), "seed"])
     name = f"topk_m{config.main.num_latents}_k{config.main.k}_seed{seed}"
-    out_dir = Path(config.output_dir) / name
+    out_dir = out / name
     (out_dir / "concept_maps").mkdir(parents=True, exist_ok=True)
     (out_dir / "gallery").mkdir(exist_ok=True)
-    for source in (__file__, "configs/xai/topk/topk_latent_material.yaml"):
-        logger.log_artifact(str(REPO / source), "code")
 
     head = LinearHead.from_npz(str(Path(config.activations_dir) / "head.npz"))
     test = load_activations(config.activations_dir, "test")
@@ -178,15 +158,21 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
             )
         print(f"latent {latent} (rank {row['rank']}): {len(latent_regions)} regions")
 
-    fallback = regions.groupby("latent")["fallback"].sum()
-    logger.log_metrics({"latent_material/fallback_regions": float(fallback.sum())})
-    for path in out_dir.iterdir():
-        if path.is_dir():
-            logger.log_artifacts(
-                str(path), f"comparison/latent_material/{name}/{path.name}"
-            )
-        else:
-            logger.log_artifact(str(path), f"comparison/latent_material/{name}")
+    return int(regions["fallback"].sum())
+
+
+@with_cli_args(["+xai=topk/topk_latent_material"])
+@hydra.main(config_path="../../configs", config_name="xai", version_base=None)
+@autolog(
+    log_config=False, log_stream=False
+)  # attached to the TopK run: keep its configs/ and console.log
+def main(config: DictConfig, logger: MLFlowLogger) -> None:
+    tag_run(config, logger, prefix="latent_material_")
+    torch.set_num_threads(config.num_threads)
+    with TemporaryDirectory() as tmp:
+        fallback = make_material(config, Path(tmp))
+        logger.log_artifacts(tmp, "comparison/latent_material")
+    logger.log_metrics({"latent_material/fallback_regions": float(fallback)})
 
 
 if __name__ == "__main__":

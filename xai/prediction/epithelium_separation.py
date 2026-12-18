@@ -6,25 +6,26 @@ the original and the refitted codes, the difference of the class means of the re
 logit is split over the concepts (with slide-bootstrap intervals). On test, each concept is also
 removed in turn and the drop in AUROC / AUPRC is measured, within the epithelium and overall.
 
-Writes `concepts.csv`, `class_means.csv`, `baselines.csv`, `counts.csv` and `checks.json` to
-`out_epithelium_dir`, and the nucleus classes used by other analyses (`classes_<split>.npy`).
+Logs `concepts.csv`, `class_means.csv`, `baselines.csv`, `counts.csv` and `checks.json`. The
+nucleus classes, also used by other analyses, stay in `classes_dir` (`classes_<split>.npy`).
 """
 
 import json
 import time
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import hydra
 import numpy as np
 import pandas as pd
 from joblib import Parallel, delayed
+from mlflow.artifacts import download_artifacts
 from numpy.typing import NDArray
 from omegaconf import DictConfig
 from openslide import OpenSlide
 from rationai.mlkit import autolog, with_cli_args
 from rationai.mlkit.lightning.loggers import MLFlowLogger
 
-from nuclei_graph.mlflow_utils import tag_parent_run
 from nuclei_graph.xai.activations import load_activations
 from nuclei_graph.xai.metrics import (
     LinearHead,
@@ -34,7 +35,7 @@ from nuclei_graph.xai.metrics import (
 )
 from nuclei_graph.xai.sae import load_autoencoder
 from postprocessing.focus_geometry_radboud import read_mask, vertex_classes
-from xai.common import REPO, code_commit, head_logits, ids_checksum
+from xai.common import head_logits, ids_checksum, tag_run
 from xai.prediction.concept_subsets import concept_names
 
 
@@ -206,9 +207,9 @@ def percentile_ci(reps: NDArray) -> tuple[NDArray, NDArray]:
 # --- main ---
 
 
-def compute(config: DictConfig) -> tuple[Path, dict]:
-    out = Path(config.out_epithelium_dir)
-    out.mkdir(parents=True, exist_ok=True)
+def compute(config: DictConfig, out: Path) -> None:
+    classes_dir = Path(config.classes_dir)
+    classes_dir.mkdir(parents=True, exist_ok=True)
     model, meta = load_autoencoder(config.sae_model)
     assert (meta["k"], meta["seed"]) == (16, 1), meta
     decoder = model.decoder_weight.detach().double().numpy()
@@ -231,9 +232,9 @@ def compute(config: DictConfig) -> tuple[Path, dict]:
     for split in SPLITS:
         data[split] = load_activations(config.activations_dir, split)
         labels = data[split].labels
-        cls, class_checks = split_classes(config, slides, split, out)
+        cls, class_checks = split_classes(config, slides, split, classes_dir)
         assert len(cls) == len(labels)
-        np.save(out / f"classes_{split}.npy", cls)
+        np.save(classes_dir / f"classes_{split}.npy", cls)
         if split == "test" and config.test_geometry_dir is not None:
             class_checks["vs_focus_geometry"] = stored_geometry_check(
                 config, slides, cls
@@ -282,7 +283,9 @@ def compute(config: DictConfig) -> tuple[Path, dict]:
         ),
         "all": classification_metrics(y_test, z["test"]),
     }
-    subsets_checks = json.loads(Path(config.subsets_checks).read_text())
+    subsets_checks = json.loads(
+        Path(download_artifacts(config.subsets_checks)).read_text()
+    )
     checks["model_all_vs_concept_subsets"] = {
         "AUROC": [model_metrics["all"]["AUROC"], subsets_checks["model_test_AUROC"]],
         "AUPRC": [model_metrics["all"]["AUPRC"], subsets_checks["model_test_AUPRC"]],
@@ -443,7 +446,6 @@ def compute(config: DictConfig) -> tuple[Path, dict]:
     counts.to_csv(out / "counts.csv", index=False)
     (out / "checks.json").write_text(json.dumps(checks, indent=2))
     print(json.dumps(checks, indent=2))
-    return out, checks
 
 
 def metric_name(concept: str) -> str:
@@ -454,48 +456,30 @@ def metric_name(concept: str) -> str:
 @hydra.main(config_path="../../configs", config_name="xai", version_base=None)
 @autolog
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
-    tag_parent_run(logger.run_id, config.parent_run_id)
-    client = logger.experiment
-    commit, dirty = code_commit("xai", "nuclei_graph", "configs", "postprocessing")
-    client.set_tag(
-        logger.run_id, "xai.code_commit", f"{commit}{' (dirty)' if dirty else ''}"
-    )
-    for key, value in config.links.items():
-        if value is not None:
-            client.set_tag(logger.run_id, f"xai.{key}", value)
-    out, _ = compute(config)
-    for row in pd.read_csv(out / "counts.csv").to_dict("records"):
+    tag_run(config, logger)
+    with TemporaryDirectory() as tmp:
+        compute(config, Path(tmp))
+        logger.log_artifacts(tmp)
+        counts = pd.read_csv(Path(tmp) / "counts.csv")
+        baselines = pd.read_csv(Path(tmp) / "baselines.csv")
+        concepts = pd.read_csv(Path(tmp) / "concepts.csv")
+    for row in counts.to_dict("records"):
         logger.log_metrics(
             {f"{row['split']}/{k}": float(v) for k, v in row.items() if k != "split"}
         )
-    for row in pd.read_csv(out / "baselines.csv").to_dict("records"):
+    for row in baselines.to_dict("records"):
         logger.log_metrics(
             {
                 f"test/{row['variant']}/{row['nuclei']}/{row['score']}/{m}": row[m]
                 for m in ("AUROC", "AUPRC")
             }
         )
-    concepts = pd.read_csv(out / "concepts.csv")
     for row in concepts.to_dict("records"):
         prefix = f"{row['split']}/{row['variant']}/{metric_name(row['concept'])}"
         keys = ["delta_epithelium", "share_epithelium", "delta_all"]
         if row["split"] == "test":
             keys += ["dAUPRC_epithelium", "dAUPRC_all"]
         logger.log_metrics({f"{prefix}/{key}": float(row[key]) for key in keys})
-    for name in (
-        "concepts.csv",
-        "class_means.csv",
-        "baselines.csv",
-        "counts.csv",
-        "checks.json",
-    ):
-        logger.log_artifact(str(out / name))
-    for source in (
-        __file__,
-        "configs/xai/prediction/epithelium_separation.yaml",
-        "postprocessing/focus_geometry_radboud.py",
-    ):
-        logger.log_artifact(str(REPO / source), "code")
 
 
 if __name__ == "__main__":

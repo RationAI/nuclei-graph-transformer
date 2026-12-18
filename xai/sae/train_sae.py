@@ -20,7 +20,6 @@ from rationai.mlkit.lightning.loggers import MLFlowLogger
 from ratiopath.model_selection import train_test_split
 from torch import Tensor
 
-from nuclei_graph.mlflow_utils import tag_parent_run
 from nuclei_graph.xai.activations import Activations, load_activations
 from nuclei_graph.xai.runtime import setup_precision
 from nuclei_graph.xai.sae import (
@@ -32,6 +31,7 @@ from nuclei_graph.xai.sae import (
     train_sae,
 )
 from nuclei_graph.xai.sampling import balanced_slide_capped_weights
+from xai.common import tag_run
 
 
 def holdout_split(slides: pd.DataFrame, size: float, seed: int) -> pd.Series:
@@ -92,7 +92,7 @@ def load_part(
 @hydra.main(config_path="../../configs", config_name="xai", version_base=None)
 @autolog
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
-    tag_parent_run(logger.run_id, config.parent_run_id)
+    tag_run(config, logger)
     for key, value in setup_precision(config.matmul_precision).items():
         logger.experiment.set_tag(logger.run_id, key, value)
     torch.use_deterministic_algorithms(True, warn_only=True)

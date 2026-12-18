@@ -11,3 +11,10 @@ od: # hematoxylin optical density, on a subsample (reads level 0 of the slides)
   enabled: true
   max_per_slide: 500 # random nuclei per slide (seed: `seed`)
   top_per_concept: 2000 # plus each concept's most strongly activated test nuclei
+
+metadata:
+  run_name: "XAI: Nucleus Morphometry (${split})"
+  hyperparams:
+    split: ${split}
+    od: ${od}
+    seed: ${seed}

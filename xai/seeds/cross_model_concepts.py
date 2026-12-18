@@ -12,10 +12,12 @@ Also reports the faithfulness, the stable concepts and the contribution shares o
 """
 
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import hydra
 import numpy as np
 import pandas as pd
+from mlflow.artifacts import download_artifacts
 from numpy.typing import NDArray
 from omegaconf import DictConfig
 from rationai.mlkit import autolog, with_cli_args
@@ -23,12 +25,12 @@ from rationai.mlkit.lightning.loggers import MLFlowLogger
 from scipy.optimize import linear_sum_assignment
 from scipy.stats import spearmanr
 
-from nuclei_graph.mlflow_utils import tag_parent_run
 from nuclei_graph.xai.activations import load_activations
 from nuclei_graph.xai.metrics import LinearHead, concept_logit_weights
 from nuclei_graph.xai.runtime import setup_precision
 from nuclei_graph.xai.sae import encode, load_autoencoder
 from nuclei_graph.xai.stability import matched_cosines
+from xai.common import tag_run
 
 
 # fig:res-signature: attribute -> unit ("%" relative difference of medians, "um" / "Δ"
@@ -247,15 +249,10 @@ def model_codes(
     return codes, w, test
 
 
-@with_cli_args(["+xai=seeds/cross_model_concepts"])
-@hydra.main(config_path="../../configs", config_name="xai", version_base=None)
-@autolog
-def main(config: DictConfig, logger: MLFlowLogger) -> None:
-    tag_parent_run(logger.run_id, config.parent_run_id)
-    for key, value in setup_precision(config.matmul_precision).items():
-        logger.experiment.set_tag(logger.run_id, key, value)
-    out = Path(config.output_dir)
-    out.mkdir(parents=True, exist_ok=True)
+def compare(config: DictConfig, logger: MLFlowLogger, out: Path) -> None:
+    """Writes the tables to `out` and the codes of the other models to `codes_dir`."""
+    codes_dir = Path(config.codes_dir)
+    codes_dir.mkdir(parents=True, exist_ok=True)
     k = config.num_concepts
 
     # reference: the analysed model
@@ -281,8 +278,7 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
     features = load_features(ref_dir / config.reference.morphometry)
     signatures = {"reference": signature_table(ref_codes, features, config.top_n)}
     stored = pd.read_csv(
-        ref_dir / config.reference.morphometry / "concept_signature.csv",
-        index_col="concept",
+        download_artifacts(config.reference.signature), index_col="concept"
     )
     recomputed = (
         signatures["reference"]
@@ -325,9 +321,9 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
         stability.insert(0, "model", name)
         stability.insert(1, "seed", seed)
         stability_rows.append(stability)
-        np.save(out / f"codes_test_{name}.npy", codes)
+        np.save(codes_dir / f"codes_test_{name}.npy", codes)
 
-        completeness = pd.read_csv(model_dir / "completeness.csv")
+        completeness = pd.read_csv(download_artifacts(entry.completeness))
         completeness = completeness[
             (completeness["method"] == "sae") & (completeness["k"] == k)
         ]
@@ -348,7 +344,7 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
         del codes
 
     # reference row of tab:res-faithfulness, for the table
-    ref_completeness = pd.read_csv(ref_dir / "completeness.csv")
+    ref_completeness = pd.read_csv(download_artifacts(config.reference.completeness))
     ref_completeness = ref_completeness[
         (ref_completeness["method"] == "sae") & (ref_completeness["k"] == k)
     ]
@@ -416,15 +412,18 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
         f"\nA-H matched in all new models: {int(both.sum())} of {len(both)}: {', '.join(both.index[both])}"
     )
     logger.log_metrics({"matched_in_all": int(both.sum())})
-    for path in (
-        "faithfulness.csv",
-        "signatures.csv",
-        "matching.csv",
-        "correlations.csv",
-        "concepts.csv",
-        "summary.csv",
-    ):
-        logger.log_artifact(str(out / path), "cross_model")
+
+
+@with_cli_args(["+xai=seeds/cross_model_concepts"])
+@hydra.main(config_path="../../configs", config_name="xai", version_base=None)
+@autolog
+def main(config: DictConfig, logger: MLFlowLogger) -> None:
+    tag_run(config, logger)
+    for key, value in setup_precision(config.matmul_precision).items():
+        logger.experiment.set_tag(logger.run_id, key, value)
+    with TemporaryDirectory() as tmp:
+        compare(config, logger, Path(tmp))
+        logger.log_artifacts(tmp, "cross_model")
 
 
 if __name__ == "__main__":

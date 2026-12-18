@@ -11,7 +11,7 @@ reference:
   codes: # the stored codes (GPU encoding) used by every concept analysis
     validation: concepts/k16_seed1/morphometry/codes_validation.npy
     test: concepts/k16_seed1/codes_test.npy
-  metrics: concepts/k16_seed1/refit_nnls/metrics.csv # tab:res-faithfulness, sae_l1 row (check)
+  metrics: ${mlflow_project_pc}/6532785defde40c7a9669fa4ff6c5774/artifacts/metrics.csv # tab:res-faithfulness, sae_l1 row (check)
   deck_key: session/key.csv # letters A-H
 stable_concepts: [G, B, H, A, F, E, D, C] # tab:res-concepts order
 models: ??? # list of {name, run_id, dir, sae_training_run_id}
@@ -22,10 +22,11 @@ reference_flips: ${project_path}/evaluation/radboud_test/faithfulness/flips/fait
 
 # the earlier analysis (run d2ad948d: the SAE seed with the lowest holdout RE, 2M test nuclei)
 previous:
-  run_id: d2ad948db48d4b20a9b8220541a14c55
-  dir: ${project_path}/xai/${parent_run_id}/cross_model
+  matching: ${mlflow_project_pc}/${links.previous_run_id}/artifacts/cross_model/matching.csv
+  concepts: ${mlflow_project_pc}/${links.previous_run_id}/artifacts/cross_model/concepts.csv
+  codes_dir: ${project_path}/xai/${parent_run_id}/cross_model
   subsample: 2000000 # with `seed`, as that run
-output_dir: ${project_path}/xai/${parent_run_id}/cross_model_seed1
+codes_dir: ${project_path}/xai/${parent_run_id}/cross_model_seed1 # test codes of the other models
 
 # the λ selection rule of xai.sae.train_sae (configs/xai/sae/train_sae.yaml), re-checked on lambda_grid.csv
 selection:
@@ -38,6 +39,10 @@ stability_threshold: 0.8 # Hungarian decoder cosine to the other SAE seeds of th
 flip_margin: 1.0 # as xai.sae.refit_magnitudes (only for its |f| < 1 column)
 chunk_size: 524288
 device: ${oc.env:XAI_DEVICE,cuda}
+
+links: # recorded as tags
+  reference_sae_run_id: ${reference.sae_training_run_id}
+  previous_run_id: d2ad948db48d4b20a9b8220541a14c55
 
 metadata:
   run_name: "XAI: Concepts Across Model Seeds (SAE seed 1, all latents)"

@@ -6,32 +6,24 @@ and evaluated on test: logistic regression of the nucleus label and least square
 logit. Done for the original and the refitted codes (`xai.sae.refit_magnitudes`), next to the
 mean replacement of `xai.prediction.concept_subsets`.
 
-Writes `bottleneck.csv`, `coefficients.csv`, `checks.json` and a figure to `out_bottleneck_dir`.
+Logs `bottleneck.csv`, `coefficients.csv` and `checks.json`.
 """
 
 import json
 import time
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import hydra
-import matplotlib
-
-from xai.common import REPO
-
-
-matplotlib.use("Agg")
-
-import matplotlib as mpl
-import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import torch
+from mlflow.artifacts import download_artifacts
 from numpy.typing import NDArray
 from omegaconf import DictConfig
 from rationai.mlkit import autolog, with_cli_args
 from rationai.mlkit.lightning.loggers import MLFlowLogger
 
-from nuclei_graph.mlflow_utils import tag_parent_run
 from nuclei_graph.xai.activations import load_activations
 from nuclei_graph.xai.metrics import (
     LinearHead,
@@ -41,10 +33,8 @@ from nuclei_graph.xai.metrics import (
     fit_ols,
 )
 from nuclei_graph.xai.sae import load_autoencoder
-from xai.common import FIG_W_CM, THESIS_RC, code_commit, head_logits
+from xai.common import head_logits, tag_run
 from xai.prediction.concept_subsets import (
-    COLORS,
-    REFERENCE_COLOR,
     SPLITS,
     VARIANTS,
     Faithfulness,
@@ -181,76 +171,14 @@ class Probes:
 # --- figure ---
 
 
-def figure(
-    table: pd.DataFrame, auroc_f: float, ticks: list[tuple[int, str]]
-) -> plt.Figure:
-    """Label probe AUROC and logit probe MCE_subset (mean replacement FE) against |S|.
-
-    The logit probe's AUROC is within about 0.001 of the label probe's; it is in the CSV.
-    """
-    side = FIG_W_CM / 2.54
-    fig, (ax_auc, ax_fe) = plt.subplots(1, 2, figsize=(side, side * 0.42))
-    nested = table[table["subset"] != "all"]
-    ax_auc.axhline(auroc_f, color=REFERENCE_COLOR, lw=0.8, ls=":", zorder=1)
-    for variant in VARIANTS:
-        v = nested[nested["variant"] == variant].sort_values("m")
-        c = COLORS[variant]
-        ax_auc.plot(v["m"], v["label_AUROC"], color=c, lw=1.2, marker="o", ms=2.5)
-        ax_fe.plot(v["m"], v["FE_mean_replacement"], color=c, lw=0.9, ls=":", zorder=2)
-        ax_fe.plot(v["m"], v["MCE_subset"], color=c, lw=1.2, marker="o", ms=2.5)
-    ax_auc.set_ylabel("nucleus AUROC (test)")
-    ax_fe.set_ylabel(
-        r"$\mathrm{MCE}_\mathrm{subset} = \mathrm{RMSE}(f, \hat f)$ (test)"
-    )
-    ax_fe.set_ylim(bottom=0)
-    for ax in (ax_auc, ax_fe):
-        ax.set_xticks([m for m, _ in ticks], [label for _, label in ticks])
-        ax.tick_params(axis="x", labelsize=6)
-        ax.invert_xaxis()
-        ax.set_xlabel(r"$|S|$ (stable concepts kept; concept dropped)")
-        ax.grid(True, color="#e6e6e6", lw=0.5)
-        ax.set_axisbelow(True)
-        for spine in ("top", "right"):
-            ax.spines[spine].set_visible(False)
-    ax_auc.set_title("prediction task: label probe", fontsize=8, pad=3)
-    ax_fe.set_title("logit reconstruction: logit probe", fontsize=8, pad=3)
-    handles = [
-        mpl.lines.Line2D([], [], color=COLORS["l1"], lw=1.2, marker="o", ms=2.5),
-        mpl.lines.Line2D([], [], color=COLORS["refit"], lw=1.2, marker="o", ms=2.5),
-        mpl.lines.Line2D([], [], color="#333333", lw=0.9, ls=":"),
-        mpl.lines.Line2D([], [], color=REFERENCE_COLOR, lw=0.8, ls=":"),
-    ]
-    labels = [
-        r"L1 codes $\kappa$",
-        r"refit codes $\tilde\kappa$",
-        r"$\mathrm{FE}_\mathrm{mean\ replacement}$ of $\hat z^{(S)}$ (reference)",
-        f"model $f$ (AUROC {auroc_f:.4f})",
-    ]
-    fig.legend(
-        handles,
-        labels,
-        loc="upper center",
-        ncol=4,
-        frameon=False,
-        fontsize=7,
-        handlelength=2.2,
-        columnspacing=1.2,
-        bbox_to_anchor=(0.5, 1.0),
-    )
-    fig.subplots_adjust(left=0.08, right=0.99, bottom=0.2, top=0.82, wspace=0.22)
-    return fig
-
-
 # --- main ---
 
 
-def compute(config: DictConfig) -> tuple[Path, dict[str, object]]:
+def compute(config: DictConfig, out: Path) -> None:
     torch.set_num_threads(config.num_threads)
     device = torch.device(
         "cuda" if torch.cuda.is_available() and config.device != "cpu" else "cpu"
     )
-    out = Path(config.out_bottleneck_dir)
-    (out / "figures").mkdir(parents=True, exist_ok=True)
     model, meta = load_autoencoder(config.sae_model)
     assert (meta["k"], meta["seed"]) == (16, 1), meta
     decoder = model.decoder_weight.detach().double().numpy()
@@ -392,7 +320,9 @@ def compute(config: DictConfig) -> tuple[Path, dict[str, object]]:
     coefficients = pd.DataFrame(coefficient_rows)
 
     # cross-checks with the earlier analyses
-    stored = pd.read_csv(config.refit_metrics).query("split == 'test'")
+    stored = pd.read_csv(download_artifacts(config.refit_metrics)).query(
+        "split == 'test'"
+    )
     stored = stored.set_index("variant")
     for variant, key in (("l1", "sae_l1"), ("refit", "sae_l1_nnls_refit")):
         mine = table.query("variant == @variant and subset == 'all'").iloc[0]
@@ -402,7 +332,7 @@ def compute(config: DictConfig) -> tuple[Path, dict[str, object]]:
         checks[f"{variant}/all16_FE_mean_replacement_minus_stored_FE"] = float(
             mine["FE_mean_replacement"] - stored.loc[key, "FE"]
         )
-    previous = pd.read_csv(config.subsets_table)
+    previous = pd.read_csv(download_artifacts(config.subsets_table))
     same = {
         "stable8": "stable",
         "stable4": "top4",
@@ -439,31 +369,18 @@ def compute(config: DictConfig) -> tuple[Path, dict[str, object]]:
     table.to_csv(out / "bottleneck.csv", index=False)
     coefficients.to_csv(out / "coefficients.csv", index=False)
     (out / "checks.json").write_text(json.dumps(checks, indent=2))
-    ticks = [(m, f"{m}" if d is None else f"{m}\n$-${names[d]}") for m, _, d in nested]
-    with mpl.rc_context(THESIS_RC):
-        fig = figure(table, model_nucleus["AUROC"], ticks)
-        fig.savefig(out / "figures" / "bottleneck.pdf")
-        fig.savefig(out / "figures" / "bottleneck.png", dpi=300)
-        plt.close(fig)
     print(json.dumps(checks, indent=2))
-    return out, checks
 
 
 @with_cli_args(["+xai=prediction/concept_bottleneck"])
 @hydra.main(config_path="../../configs", config_name="xai", version_base=None)
 @autolog
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
-    tag_parent_run(logger.run_id, config.parent_run_id)
-    client = logger.experiment
-    commit, dirty = code_commit("xai", "nuclei_graph", "configs")
-    client.set_tag(
-        logger.run_id, "xai.code_commit", f"{commit}{' (dirty)' if dirty else ''}"
-    )
-    for key, value in config.links.items():
-        if value is not None:
-            client.set_tag(logger.run_id, f"xai.{key}", value)
-    out, _ = compute(config)
-    table = pd.read_csv(out / "bottleneck.csv")
+    tag_run(config, logger)
+    with TemporaryDirectory() as tmp:
+        compute(config, Path(tmp))
+        logger.log_artifacts(tmp)
+        table = pd.read_csv(Path(tmp) / "bottleneck.csv")
     skip = ("variant", "subset", "concepts", "dropped", "m")
     skip += tuple(
         c
@@ -478,12 +395,6 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
                 if key not in skip and "_fit_" not in key and np.isfinite(float(value))
             }
         )
-    for name in ("bottleneck.csv", "coefficients.csv", "checks.json"):
-        logger.log_artifact(str(out / name))
-    for name in ("bottleneck.pdf", "bottleneck.png"):
-        logger.log_artifact(str(out / "figures" / name), "figures")
-    for source in (__file__, "configs/xai/prediction/concept_bottleneck.yaml"):
-        logger.log_artifact(str(REPO / source), "code")
 
 
 if __name__ == "__main__":

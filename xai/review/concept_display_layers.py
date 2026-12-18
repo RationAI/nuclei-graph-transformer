@@ -28,9 +28,8 @@ from rationai.mlkit.lightning.loggers import MLFlowLogger
 from ratiopath.openslide import OpenSlide
 from scipy.ndimage import gaussian_filter
 
-from nuclei_graph.mlflow_utils import tag_parent_run
 from nuclei_graph.xai.tissue import TissueMask
-from xai.common import code_commit
+from xai.common import tag_run
 from xai.review.concept_masks import concept_key, pixel_values, render_slide
 
 
@@ -155,7 +154,7 @@ def render_display_slide(
 @hydra.main(config_path="../../configs", config_name="xai", version_base=None)
 @autolog
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
-    tag_parent_run(logger.run_id, config.parent_run_id)
+    tag_run(config, logger)
 
     key = concept_key(config.deck_key, list(config.letters))
     labels = key["label"].tolist()
@@ -257,10 +256,7 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
                 indent=2,
             )
         )
-        commit, dirty = code_commit()
-        logger.log_hyperparams(
-            {"code_commit": commit, "code_dirty": dirty, "slides": len(items)}
-        )
+        logger.log_hyperparams({"slides": len(items)})
         logger.log_artifacts(str(display_dir), "display_masks")
         logger.log_artifacts(str(regions_dir), "regions_masks")
         logger.log_artifact(str(Path(tmp) / "scales.json"))

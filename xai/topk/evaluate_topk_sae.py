@@ -4,26 +4,18 @@ Uses the metrics of `xai.sae.evaluate_sae` and adds latent frequencies, class fl
 metrics of the aggregated nucleus logits. `slide_attention_untrained.csv` is not reported: the
 attention head of a nucleus-level model is never trained.
 
-Writes one row per model, summaries over seeds and comparisons; the codes of the main
-configuration are stored sparsely in `codes/<model>/`. The run fails after saving if a bound
+Logs one row per model, summaries over seeds and comparisons; the codes of the main
+configuration are stored sparsely in `topk_dir/codes/<model>/`. The run fails after logging if a bound
 between the completeness metrics is violated.
 """
 
 import json
-import tempfile
 from dataclasses import dataclass
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import hydra
-import matplotlib
 import mlflow
-
-from xai.common import REPO
-
-
-matplotlib.use("Agg")
-
-import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import scipy.sparse
@@ -34,7 +26,6 @@ from rationai.mlkit import autolog, with_cli_args
 from rationai.mlkit.lightning.loggers import MLFlowLogger
 from scipy.stats import spearmanr
 
-from nuclei_graph.mlflow_utils import tag_parent_run
 from nuclei_graph.xai.activations import Activations, load_activations
 from nuclei_graph.xai.metrics import (
     CompletenessAccumulator,
@@ -48,7 +39,7 @@ from nuclei_graph.xai.metrics import (
 from nuclei_graph.xai.runtime import setup_precision
 from nuclei_graph.xai.sae import ConceptAutoencoder, encode, load_autoencoder
 from nuclei_graph.xai.topk import TopKAutoencoder, dense_codes, encode_topk, load_topk
-from xai.common import code_commit, head_logits
+from xai.common import head_logits, tag_run
 from xai.sae.evaluate_sae import recalibrated_fidelity, reference_statistics
 
 
@@ -118,7 +109,7 @@ class AttentionHead:
     @classmethod
     def from_checkpoint(cls, uri: str, head: LinearHead) -> "AttentionHead":
         """Downloads the checkpoint; asserts that its class head is `head`."""
-        with tempfile.TemporaryDirectory() as tmp:
+        with TemporaryDirectory() as tmp:
             path = mlflow.artifacts.download_artifacts(artifact_uri=uri, dst_path=tmp)
             state = torch.load(path, map_location="cpu", weights_only=False)[
                 "state_dict"
@@ -405,42 +396,9 @@ def comparisons(
     return pd.DataFrame(rows)
 
 
-def plot_frequencies(frequencies: dict[str, NDArray], path: Path) -> None:
-    fig, ax = plt.subplots(figsize=(7, 4.2))
-    bins = np.linspace(-7, 0, 57)
-    for name, frequency in frequencies.items():
-        values = np.log10(np.clip(frequency, 1e-7, None))
-        ax.hist(values, bins=bins, histtype="step", density=True, label=name)
-    ax.set(
-        xlabel="log10 latent frequency on test (share of nuclei active; dead at -7)",
-        ylabel="density over latents",
-    )
-    ax.legend(fontsize=6)
-    fig.tight_layout()
-    fig.savefig(path, dpi=150)
-    plt.close(fig)
-
-
-@with_cli_args(["+xai=topk/evaluate_topk_sae"])
-@hydra.main(config_path="../../configs", config_name="xai", version_base=None)
-@autolog
-def main(config: DictConfig, logger: MLFlowLogger) -> None:
-    tag_parent_run(logger.run_id, config.parent_run_id)
-    client = logger.experiment
-    for key, value in setup_precision(config.matmul_precision).items():
-        client.set_tag(logger.run_id, key, value)
-    commit, dirty = code_commit("xai", "nuclei_graph", "configs")
-    client.set_tag(
-        logger.run_id, "xai.code_commit", f"{commit}{' (dirty)' if dirty else ''}"
-    )
-    for key, value in config.links.items():
-        client.set_tag(logger.run_id, f"xai.{key}", value)
-    for source in (__file__, "configs/xai/topk/evaluate_topk_sae.yaml"):
-        logger.log_artifact(str(REPO / source), "code")
-    torch.set_num_threads(config.num_threads)
+def evaluate(config: DictConfig, logger: MLFlowLogger, out: Path) -> pd.DataFrame:
+    """Evaluates every model; returns the completeness table."""
     topk_dir = Path(config.topk_dir)
-    (topk_dir / "figures").mkdir(exist_ok=True)
-
     head = LinearHead.from_npz(str(Path(config.activations_dir) / "head.npz"))
     data = {
         split: load_activations(config.activations_dir, split)
@@ -503,7 +461,7 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
     reference = reference_statistics(data, f, holdout)
     logger.log_metrics({f"reference/{key}": value for key, value in reference.items()})
 
-    grid = pd.read_csv(topk_dir / "training_grid.csv")
+    grid = pd.read_csv(mlflow.artifacts.download_artifacts(config.training_grid))
     entries = [
         (f"k16_l1_seed{seed}", path) for seed, path in config.reference_models.items()
     ]
@@ -555,10 +513,10 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
             config.main.k,
         )
         if main and not config.limit_rows:
-            out = topk_dir / "codes" / name
-            out.mkdir(parents=True, exist_ok=True)
-            np.save(out / "codes_test_indices.npy", codes["test"][0])
-            np.save(out / "codes_test_values.npy", codes["test"][1])
+            codes_dir = topk_dir / "codes" / name
+            codes_dir.mkdir(parents=True, exist_ok=True)
+            np.save(codes_dir / "codes_test_indices.npy", codes["test"][0])
+            np.save(codes_dir / "codes_test_values.npy", codes["test"][1])
         print(
             {
                 key: rows[-1][key]
@@ -572,7 +530,7 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
     untrained = [c for c in df.columns if c.startswith("untrained_attn")]
     df[["model", "method", "num_latents", "k", "seed", *untrained]].assign(
         note="untrained head, not reported", **attention_stats
-    ).to_csv(topk_dir / "slide_attention_untrained.csv", index=False)
+    ).to_csv(out / "slide_attention_untrained.csv", index=False)
     df = df.drop(columns=untrained)
     first = [
         "model",
@@ -601,23 +559,24 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
     ]
     df = df[first + [c for c in df.columns if c not in first]]
     df.insert(1, "group", df.apply(group_name, axis=1))
-    df.to_csv(config.output_path, index=False)
+    df.to_csv(out / "completeness.csv", index=False)
     summary = seed_summary(df)
-    summary.to_csv(topk_dir / "completeness_summary.csv", index=False)
+    summary.to_csv(out / "completeness_summary.csv", index=False)
     main_group = f"topk_m{config.main.num_latents}_k{config.main.k}"
     pairs = comparisons(summary, OmegaConf.to_container(config.comparisons), main_group)
-    pairs.to_csv(topk_dir / "comparisons.csv", index=False)
+    pairs.to_csv(out / "comparisons.csv", index=False)
     pd.DataFrame(
         [
             {"model": name, "latent": j, "frequency": value}
             for name, freq in frequencies.items()
             for j, value in enumerate(freq)
         ]
-    ).to_csv(topk_dir / "latent_frequency_test.csv", index=False)
-    plot_frequencies(frequencies, topk_dir / "figures" / "latent_frequency_test.png")
+    ).to_csv(out / "latent_frequency_test.csv", index=False)
 
     # the k = 16 SAE: this CPU evaluation against xai.sae.evaluate_sae (GPU, TF32)
-    stored = pd.read_csv(config.reference_completeness)
+    stored = pd.read_csv(
+        mlflow.artifacts.download_artifacts(config.reference_completeness)
+    )
     stored = stored[(stored["method"] == "sae") & (stored["k"] == 16)].set_index("seed")
     recomputed = df[df["method"] == "sae_l1"].set_index("seed")
     check = {
@@ -637,7 +596,7 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
         }
         for col in REFERENCE_COLS
     }
-    (topk_dir / "reference_check.json").write_text(json.dumps(check, indent=2))
+    (out / "reference_check.json").write_text(json.dumps(check, indent=2))
     print(json.dumps(check, indent=2))
 
     with pd.option_context("display.width", 250, "display.max_columns", 40):
@@ -650,16 +609,20 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
                 if key not in ("model", "group", "method") and np.isfinite(float(value))
             }
         )
-    for name in (
-        config.output_path,
-        topk_dir / "completeness_summary.csv",
-        topk_dir / "comparisons.csv",
-        topk_dir / "slide_attention_untrained.csv",
-        topk_dir / "latent_frequency_test.csv",
-        topk_dir / "reference_check.json",
-        topk_dir / "figures" / "latent_frequency_test.png",
-    ):
-        logger.log_artifact(str(name), "completeness")
+    return df
+
+
+@with_cli_args(["+xai=topk/evaluate_topk_sae"])
+@hydra.main(config_path="../../configs", config_name="xai", version_base=None)
+@autolog
+def main(config: DictConfig, logger: MLFlowLogger) -> None:
+    tag_run(config, logger)
+    for key, value in setup_precision(config.matmul_precision).items():
+        logger.experiment.set_tag(logger.run_id, key, value)
+    torch.set_num_threads(config.num_threads)
+    with TemporaryDirectory() as tmp:
+        df = evaluate(config, logger, Path(tmp))
+        logger.log_artifacts(tmp, "completeness")
 
     violations = df.loc[~df[CHECKS].all(axis=1), ["model", *CHECKS]]
     logger.log_metrics({"check_violations": len(violations)})

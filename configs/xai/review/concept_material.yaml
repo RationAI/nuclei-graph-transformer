@@ -5,7 +5,7 @@ sae_dir: ${out_dir}/sae
 slides: ${out_dir}/slides.parquet
 num_concepts: 16
 sae_seed: null # null = the seed with the lowest holdout (validation) RE
-output_dir: ${out_dir}/concepts
+output_dir: ${out_dir}/concepts # per-nucleus arrays
 device: ${oc.env:XAI_DEVICE,cuda} # for encoding
 
 top_n: 50 # top_nuclei.parquet

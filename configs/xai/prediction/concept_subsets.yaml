@@ -11,9 +11,8 @@ codes: # only read
   refit: # κ̃ of xai.sae.refit_magnitudes
     validation: ${concept_dir}/refit_nnls/codes_refit_validation.npy
     test: ${concept_dir}/refit_nnls/codes_refit_test.npy
-refit_metrics: ${concept_dir}/refit_nnls/metrics.csv # checks of the full subset
-refit_importance: ${concept_dir}/refit_nnls/importance.csv # checks of the shares
-out_subsets_dir: ${concept_dir}/subsets
+refit_metrics: ${mlflow_project_pc}/${links.refit_magnitudes_run_id}/artifacts/metrics.csv # checks of the full subset
+refit_importance: ${mlflow_project_pc}/${links.refit_magnitudes_run_id}/artifacts/importance.csv # checks of the shares
 deck_key: ${out_dir}/session/key.csv
 stable_concepts: [A, B, C, D, E, F, G, H]
 stable_indices: [0, 1, 2, 3, 4, 6, 8, 12] # asserted against the deck key

@@ -9,6 +9,7 @@ orientation among the neighbours.
 
 import json
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import hydra
 import numpy as np
@@ -20,11 +21,12 @@ import zarr
 from joblib import Parallel, delayed
 from numpy.typing import NDArray
 from omegaconf import DictConfig
-from rationai.mlkit import with_cli_args
+from rationai.mlkit import autolog, with_cli_args
+from rationai.mlkit.lightning.loggers import MLFlowLogger
 from scipy.ndimage import distance_transform_edt
 from scipy.spatial import cKDTree
 
-from xai.common import ids_checksum
+from xai.common import ids_checksum, tag_run
 from xai.morphometry.morphometry_features import polygon_features
 
 
@@ -133,9 +135,8 @@ def process_slide(
     }
 
 
-@with_cli_args(["+xai=morphometry/morphometry_context"])
-@hydra.main(config_path="../../configs", config_name="xai", version_base=None)
-def main(config: DictConfig) -> None:
+def extract(config: DictConfig, out: Path) -> None:
+    """Writes the parquet file to `output_dir`, the summary to `out`."""
     out_dir = Path(config.output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     split = config.split
@@ -215,7 +216,17 @@ def main(config: DictConfig) -> None:
             (side(table["compartment"]) == side(coarse))[known].mean()
         ),
     }
-    (out_dir / f"context_{split}.json").write_text(json.dumps(summary, indent=2))
+    (out / f"context_{split}.json").write_text(json.dumps(summary, indent=2))
+
+
+@with_cli_args(["+xai=morphometry/morphometry_context"])
+@hydra.main(config_path="../../configs", config_name="xai", version_base=None)
+@autolog
+def main(config: DictConfig, logger: MLFlowLogger) -> None:
+    tag_run(config, logger)
+    with TemporaryDirectory() as tmp:
+        extract(config, Path(tmp))
+        logger.log_artifacts(tmp)
 
 
 if __name__ == "__main__":

@@ -10,21 +10,23 @@ SAE codes, the refitted codes and a PCA baseline. Only stored activations and co
 
 import json
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import hydra
 import numpy as np
 import pandas as pd
+from mlflow.artifacts import download_artifacts
 from numpy.typing import NDArray
 from omegaconf import DictConfig
 from rationai.mlkit import autolog, with_cli_args
 from rationai.mlkit.lightning.loggers import MLFlowLogger
 
-from nuclei_graph.mlflow_utils import tag_parent_run
 from nuclei_graph.xai.activations import Activations, load_activations
 from nuclei_graph.xai.metrics import LinearHead
 from nuclei_graph.xai.runtime import setup_precision
 from nuclei_graph.xai.sae import encode, load_autoencoder
 from postprocessing.patient_score_quantiles_mmci import youden_threshold
+from xai.common import tag_run
 
 
 ALL = "all"
@@ -110,7 +112,9 @@ def flip_rows(
 
 def compare_with_refit(table: pd.DataFrame, config: DictConfig) -> dict:
     """[stored, recomputed] flip rates at t = 0 of the variants of `xai.sae.refit_magnitudes`."""
-    stored = pd.read_csv(config.refit_metrics).query("split == 'test'")
+    stored = pd.read_csv(download_artifacts(config.refit_metrics)).query(
+        "split == 'test'"
+    )
     stored = stored.set_index("variant")
     mine = table.query("threshold == 'zero' and z == 'head_h' and label == 'all'")
     mine = mine.set_index(["variant", "band"])
@@ -144,7 +148,7 @@ def evaluate(config: DictConfig) -> tuple[pd.DataFrame, pd.DataFrame, dict]:
         "head_h": head_logits(head, test, config.chunk_size),
         "stored_logits": np.asarray(test.logits, np.float64),
     }
-    youden = json.loads(Path(config.youden_thresholds).read_text())
+    youden = json.loads(Path(download_artifacts(config.youden_thresholds)).read_text())
     youden = youden["thresholds"]["youden"]
     p_youden = float(youden["threshold"])
     thresholds = {
@@ -222,7 +226,7 @@ def evaluate(config: DictConfig) -> tuple[pd.DataFrame, pd.DataFrame, dict]:
 @hydra.main(config_path="../../configs", config_name="xai", version_base=None)
 @autolog
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
-    tag_parent_run(logger.run_id, config.parent_run_id)
+    tag_run(config, logger)
     for key, value in setup_precision(config.matmul_precision).items():
         logger.experiment.set_tag(logger.run_id, key, value)
 
@@ -230,12 +234,12 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
     print(rates.to_string(float_format=lambda x: f"{x:.4f}"))
     print(json.dumps(info, indent=2))
 
-    out_dir = Path(config.output_dir)
-    out_dir.mkdir(parents=True, exist_ok=True)
-    table.to_csv(out_dir / "faithfulness_flips.csv", index=False)
-    rates.to_csv(out_dir / "faithfulness_flips_table.csv")
-    (out_dir / "faithfulness_flips_info.json").write_text(json.dumps(info, indent=2))
-    logger.log_artifacts(str(out_dir), "faithfulness_flips")
+    with TemporaryDirectory() as tmp:
+        out = Path(tmp)
+        table.to_csv(out / "faithfulness_flips.csv", index=False)
+        rates.to_csv(out / "faithfulness_flips_table.csv")
+        (out / "faithfulness_flips_info.json").write_text(json.dumps(info, indent=2))
+        logger.log_artifacts(tmp, "faithfulness_flips")
 
 
 if __name__ == "__main__":
