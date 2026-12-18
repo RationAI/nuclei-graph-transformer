@@ -27,7 +27,7 @@ from nuclei_graph.mlflow_utils import tag_parent_run
 from nuclei_graph.xai.sae import encode, load_autoencoder
 from postprocessing.bootstrap_sources import nucleus_keys
 from postprocessing.common import REPO, code_commit
-from xai.concept_morphometry import concept_letters
+from xai.common import concept_letters
 
 
 PARTS = {  # split -> (rows file, output tag) of postprocessing/context_probes_extract.py

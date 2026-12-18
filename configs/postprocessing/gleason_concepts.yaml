@@ -36,7 +36,7 @@ xai:
   code_check_rows: 200000 # carcinoma test rows: stored κ vs encoding the stored h
   code_tolerance: 5.0e-3 # stored test codes were encoded in TF32 (context_probes)
 
-# Benign epithelium (reference row): vertex-rule classes of xai.epithelium_separation (run 0b24e5db),
+# Benign epithelium (reference row): vertex-rule classes of xai.prediction.epithelium_separation (run 0b24e5db),
 # as in tab:res-context / tab:res-sources-epithelium (class 2 = benign epithelium).
 epithelium:
   classes_dir: ${project_path}/evaluation/xai_epithelium_separation/classes/test

@@ -26,7 +26,7 @@ from nuclei_graph.xai.metrics import LinearHead, concept_logit_weights
 from nuclei_graph.xai.sae import load_autoencoder
 from postprocessing.foci_radboud import preflight
 from postprocessing.tile.bootstrap_pixel_vs_nuclei import git_info
-from xai.concept_morphometry import concept_letters
+from xai.common import concept_letters
 
 
 CODE = (

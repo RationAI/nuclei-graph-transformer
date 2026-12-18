@@ -22,7 +22,7 @@ data:
   context: knn # none, dense, knn
 
   metadata:
-    predict: ${xai_out_dir}/slides.parquet # validation + test slides, from xai.prepare_nuclei
+    predict: ${xai_out_dir}/slides.parquet # validation + test slides, from xai.sae.prepare_nuclei
   dataset:
     efd_order: 16
     patch_size: 40

@@ -82,7 +82,7 @@ epithelium_run: 44ffd16586d84e70967d5a4e5051594a
 epithelium_counts_reference: ${reference_dir}/44ffd165/counts.csv
 
 # Per-slide label caches (vertex rule, PANDA label masks at level 0): epithelium classes as
-# xai.epithelium_separation (classes/<slide>.npy) and Gleason patterns as gleason_concepts
+# xai.prediction.epithelium_separation (classes/<slide>.npy) and Gleason patterns as gleason_concepts
 # (gleason/<slide>.npz); rebuilt here when missing (one mask read per slide). Pattern counts are
 # asserted equal to run fa36b112, group sizes and disagreement counts to the group run.
 label_caches:
@@ -155,14 +155,14 @@ hypotheses:
     expect: {h_od_mean_norm: 1, circularity: 1, irregularity: -1}
 
 # H-OD spread within the polygon on the random per-slide OD sample (chromatin-texture proxy),
-# pixels as xai.morphometry_features; cached, not logged.
+# pixels as xai.morphometry.morphometry_features; cached, not logged.
 od_spread:
   enabled: true
   cache: ${out_dir}/cache/od_spread_random_sample.npy
   workers: 6
 
-# Morphometry: the continuous attributes of the thesis concept signature (xai.concept_morphometry,
-# xai.morphometry_context); rows in the order of the XAI index (matched by slide and nucleus key).
+# Morphometry: the continuous attributes of the thesis concept signature (xai.morphometry.concept_morphometry,
+# xai.morphometry.morphometry_context); rows in the order of the XAI index (matched by slide and nucleus key).
 xai:
   index: ${xai_dir}/activations/test/index.parquet
 xai_dir: ${inputs_path}/xai/c8f268536be8416f9fe395eea95c458e

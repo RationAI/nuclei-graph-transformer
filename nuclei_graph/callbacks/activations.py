@@ -19,7 +19,7 @@ class ActivationsCallback(Callback):
 
     A forward hook on `net.final_norm` (and optionally on every `net.layers[l]`)
     records the activations of all nuclei in the whole-slide prediction pipeline.
-    `slides_path` (from `xai.prepare_nuclei`) gives every slide's `split`, `offset`,
+    `slides_path` (from `xai.sae.prepare_nuclei`) gives every slide's `split`, `offset`,
     `n_nuclei` and `ids_crc32`; per split, the callback writes memory-mapped
     `h.npy` (n, d), `logits.npy` (n,) and optional `layers.npy` (n, L, d) whose rows
     follow `<split>/index.parquet` (slides contiguous, nuclei in id order).

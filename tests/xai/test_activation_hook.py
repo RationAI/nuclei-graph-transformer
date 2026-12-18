@@ -13,7 +13,7 @@ from nuclei_graph.data.datamodules.collator import GraphCollator
 from nuclei_graph.meta_archs.nuclei import NucleiModelMetaArch
 from nuclei_graph.modeling.models import Transformer
 from nuclei_graph.nuclei_graph_typing import Sample
-from xai.prepare_nuclei import ids_checksum
+from xai.common import ids_checksum
 
 
 EFD_ORDER = 2
@@ -70,7 +70,7 @@ def test_hook_reproduces_logits(
     rng = np.random.default_rng(0)
     samples = [make_sample(s, n, rng) for s, n in SLIDES.items()]
 
-    # slides table as written by xai.prepare_nuclei: index rows in id order
+    # slides table as written by xai.sae.prepare_nuclei: index rows in id order
     slides = pd.DataFrame(
         {
             "slide_id": list(SLIDES),

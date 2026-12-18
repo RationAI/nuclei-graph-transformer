@@ -1,7 +1,7 @@
 r"""Re-extracted test activations h of the other two training seeds (for postprocessing.logit_gap_seeds).
 
-The h of the recurrence analysis (xai.cross_model_seed1) were not kept. They are extracted again here, test nuclei
-only, with the same pipeline: `xai.cross_model_prepare` (identical model/data/trainer configs, the
+The h of the recurrence analysis (xai.seeds.cross_model_seed1) were not kept. They are extracted again here, test nuclei
+only, with the same pipeline: `xai.seeds.cross_model_prepare` (identical model/data/trainer configs, the
 single checkpoint, the analysed model's slide table and index), then the activations callback
 (`+experiment/modeling/prediction=nuclei_level/radboud_activations`). A forward pass, no training.
 
@@ -29,8 +29,8 @@ from rationai.mlkit import with_cli_args
 
 from nuclei_graph.xai.sae import encode, load_autoencoder
 from postprocessing.logit_gap_seeds import fetch
-from xai.concept_morphometry import concept_letters
-from xai.cross_model_prepare import prepare as prepare_model
+from xai.common import concept_letters
+from xai.seeds.cross_model_prepare import prepare as prepare_model
 
 
 REPO = Path(__file__).parents[1]

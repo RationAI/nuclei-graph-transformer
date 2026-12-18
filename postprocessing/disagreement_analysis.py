@@ -163,13 +163,13 @@ def read_mask_single_thread(path: Path) -> NDArray[np.uint8]:
 def slide_label_cache(job: dict) -> int:
     """Vertex-rule class of every nucleus (id order) and, on carcinoma slides, the pattern cache.
 
-    Same files as xai.epithelium_separation (`<slide>.npy`) and gleason_concepts (`<slide>.npz`:
+    Same files as xai.prediction.epithelium_separation (`<slide>.npy`) and gleason_concepts (`<slide>.npz`:
     key, centroid mask value, y_rule, vertex-majority pattern), from one read of the mask.
     """
     from openslide import OpenSlide
 
     from postprocessing.focus_geometry_radboud import vertex_classes
-    from xai.prepare_nuclei import ids_checksum
+    from xai.common import ids_checksum
 
     cls_path, pat_path = Path(job["classes"]), Path(job["gleason"])
     if cls_path.exists() and (pat_path.exists() or not job["carcinoma"]):
@@ -366,13 +366,13 @@ def load_inputs(config: DictConfig) -> dict:
 def slide_od_stats(job: dict) -> NDArray[np.float64]:
     """Per row: mean, SD, 50th and 95th percentile of H-OD over the polygon's pixels (level 0).
 
-    Pixels and deconvolution exactly as xai.morphometry_features.hematoxylin_means.
+    Pixels and deconvolution exactly as xai.morphometry.morphometry_features.hematoxylin_means.
     """
     from ratiopath.openslide import OpenSlide
     from skimage.color import rgb2hed
     from skimage.draw import polygon2mask
 
-    from xai.prepare_nuclei import ids_checksum
+    from xai.common import ids_checksum
 
     nuclei = pd.read_parquet(job["nuclei_path"], columns=["id", "polygon"])
     nuclei = nuclei.sort_values("id").reset_index(drop=True)

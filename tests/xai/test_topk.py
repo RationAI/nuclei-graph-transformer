@@ -88,7 +88,7 @@ def test_training_reduces_holdout_mse() -> None:
 
 def test_sparse_ols_head_equals_fit_ols() -> None:
     from nuclei_graph.xai.metrics import fit_ols
-    from xai.evaluate_topk_sae import ols_head
+    from xai.topk.evaluate_topk_sae import ols_head
 
     z, head = data()
     torch.manual_seed(0)
@@ -103,7 +103,7 @@ def test_sparse_ols_head_equals_fit_ols() -> None:
 
 def test_slide_pool_equals_model_pooling() -> None:
     from nuclei_graph.modeling.models.transformer import Transformer
-    from xai.evaluate_topk_sae import slide_pool
+    from xai.topk.evaluate_topk_sae import slide_pool
 
     rng = np.random.default_rng(0)
     lengths = [5, 1, 12]

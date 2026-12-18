@@ -3,7 +3,7 @@
 Compares self-only, k-NN and dense attention (shape input, no position encoding, three seeds
 each) on the PANDA Radboud test set, from stored predictions and with the statistics and slide
 resamples of `postprocessing.results_sources`. The epithelial subset holds the carcinoma and benign
-epithelium nuclei (classes of `xai.epithelium_separation`) and is its own comparison family.
+epithelium nuclei (classes of `xai.prediction.epithelium_separation`) and is its own comparison family.
 
 Writes the comparisons and precision-recall curves to `out_dir`, without slide ids.
 """
@@ -433,7 +433,7 @@ def compute(config: DictConfig, client: MlflowClient | None) -> tuple[Path, dict
         "is_carcinoma = False -> 0 (as the evaluation and run 4081f97a)",
         "epithelium": {
             "rule": "carcinoma = label 1; benign epithelium = vertex-rule class 2 "
-            "(>= 50 % of polygon vertices in mask value 2); xai.epithelium_separation (0b24e5db)",
+            "(>= 50 % of polygon vertices in mask value 2); xai.prediction.epithelium_separation (0b24e5db)",
             "classes_dir": str(config.epithelium.classes_dir),
             **label_vs_class,
             "n_epithelial_equals_xai_counts": True,

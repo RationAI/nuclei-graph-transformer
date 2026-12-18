@@ -37,7 +37,7 @@ from postprocessing.focus_geometry_radboud import (
     vertex_classes,
 )
 from postprocessing.results_context import epithelium_classes
-from xai.concept_morphometry import concept_letters
+from xai.common import concept_letters
 
 
 SOURCES = (

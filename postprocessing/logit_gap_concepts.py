@@ -38,7 +38,7 @@ from postprocessing.bootstrap_sources import nucleus_keys
 from postprocessing.foci_radboud import HEX32
 from postprocessing.patient_score_quantiles_mmci import youden_threshold
 from postprocessing.tile.bootstrap_pixel_vs_nuclei import git_info
-from xai.concept_morphometry import concept_letters
+from xai.common import concept_letters
 
 
 REPO = Path(__file__).parents[1]

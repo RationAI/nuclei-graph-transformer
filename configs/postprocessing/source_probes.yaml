@@ -14,7 +14,7 @@ inputs_path: ${project_path} # the public project is the project mount here
 label_masks_dir: ${dataset.paths.masks.annotation} # 0 bg, 1 stroma, 2 benign, 3-5 Gleason; level 0
 overlap_threshold: 0.5 # vertex rule of the thesis labels (checked against the stored labels)
 workers: 14 # gleason_concepts pattern cache
-n_jobs: 14 # xai.epithelium_separation class cache
+n_jobs: 14 # xai.prediction.epithelium_separation class cache
 path_remap: null
 
 # Nuclei (validation sample, test rows, slide tables) and h: the extraction work folder.

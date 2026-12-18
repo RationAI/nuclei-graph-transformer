@@ -13,17 +13,17 @@ steps use the repo's TF32 matmul precision (`matmul_precision: high`).
 
 | Step | Command | Output |
 |---|---|---|
-| 1. Nuclei index (CPU) | `python -m xai.prepare_nuclei +experiment=xai/radboud` | `slides.parquet`, `activations/<split>/index.parquet`, `concept_sample.parquet` (probe analysis only) |
+| 1. Nuclei index (CPU) | `python -m xai.sae.prepare_nuclei +experiment=xai/radboud` | `slides.parquet`, `activations/<split>/index.parquet`, `concept_sample.parquet` (probe analysis only) |
 | 2. Activations (GPU) | `python -m nuclei_graph '~experiment/modeling/training' '+experiment/modeling/prediction=nuclei_level/radboud_activations'` | `activations/head.npz`, `activations/<split>/{h,logits}.npy`, per-slide `done/` markers (resumable) |
-| 2b. Checks | `python -m xai.check_activations +experiment=xai/radboud` | `activations/check.json` |
-| 3. Autoencoders (GPU) | `python -m xai.train_sae +experiment=xai/radboud` | `sae/*.pt`, `sae/lambda_grid.csv`, `sae/models.csv`, `sae/holdout_slides.csv` |
-| 4. Completeness (GPU) | `python -m xai.evaluate_sae +experiment=xai/radboud` | `completeness.csv`, `completeness_summary.csv`, `stability.csv`, `pca_spectrum.csv` |
-| 4b. Decision flips (CPU) | `python -m xai.faithfulness_flips +experiment=xai/radboud` | `<project_path>/evaluation/radboud_test/faithfulness/flips/` (needs the refit of `xai.refit_magnitudes`) |
-| 5. Concept material | `python -m xai.concept_material +experiment=xai/radboud num_concepts=16` | `concepts/k<k>_seed<s>/…` (own `README.md`) |
-| 6. Session material | `python -m xai.session_material +experiment=xai/radboud` | `session/`: blinded deck, response sheets, key, whole-slide concept overlays |
+| 2b. Checks | `python -m xai.sae.check_activations +experiment=xai/radboud` | `activations/check.json` |
+| 3. Autoencoders (GPU) | `python -m xai.sae.train_sae +experiment=xai/radboud` | `sae/*.pt`, `sae/lambda_grid.csv`, `sae/models.csv`, `sae/holdout_slides.csv` |
+| 4. Completeness (GPU) | `python -m xai.sae.evaluate_sae +experiment=xai/radboud` | `completeness.csv`, `completeness_summary.csv`, `stability.csv`, `pca_spectrum.csv` |
+| 4b. Decision flips (CPU) | `python -m xai.sae.faithfulness_flips +experiment=xai/radboud` | `<project_path>/evaluation/radboud_test/faithfulness/flips/` (needs the refit of `xai.sae.refit_magnitudes`) |
+| 5. Concept material | `python -m xai.review.concept_material +experiment=xai/radboud num_concepts=16` | `concepts/k<k>_seed<s>/…` (own `README.md`) |
+| 6. Session material | `python -m xai.review.session_material +experiment=xai/radboud` | `session/`: blinded deck, response sheets, key, whole-slide concept overlays |
 | 7. Other training seeds | see [below](#other-training-seeds-step-7) | per new model `<project_path>/xai/<run_id>/` (steps 2–4), and `cross_model/` of the analysed model (own `README.md`) |
-| 7b. SAE seed 1, all latents | `python -m xai.cross_model_seed1 +experiment=xai/radboud_seeds` | `cross_model_seed1/` of the analysed model |
-| 8. Input perturbations (GPU) | `python -m xai.concept_perturbation +experiment=xai/radboud` | `<project_path>/evaluation/radboud_test/concepts/perturbation/` |
+| 7b. SAE seed 1, all latents | `python -m xai.seeds.cross_model_seed1 +experiment=xai/radboud_seeds` | `cross_model_seed1/` of the analysed model |
+| 8. Input perturbations (GPU) | `python -m xai.prediction.concept_perturbation +experiment=xai/radboud` | `<project_path>/evaluation/radboud_test/concepts/perturbation/` |
 
 - **Steps 1–2.** Every nucleus of the validation slides (the training run's own split)
   and the test slides is indexed. `h` is stored as float16 and `logits` as float32
@@ -48,8 +48,8 @@ steps use the repo's TF32 matmul precision (`matmul_precision: high`).
   written like `nuclei_graph.callbacks.masks` (polygons filled with
   ceil(255 · min(c_j / color_scale_max, 1)), level 0).
 - **Step 7.** The same SAE on other training seeds of the model, on the analysed model's
-  nuclei (index copied, `xai.cross_model_prepare`); concepts matched to A–H by the Pearson
-  correlation of activations on 2M fixed test nuclei (`xai.cross_model_concepts`), not by
+  nuclei (index copied, `xai.seeds.cross_model_prepare`); concepts matched to A–H by the Pearson
+  correlation of activations on 2M fixed test nuclei (`xai.seeds.cross_model_concepts`), not by
   decoder directions (the representation spaces are not aligned).
 - **Step 7b.** As step 7 with SAE seed 1 in every model (the analysed SAE's seed), all 16
   latents on all test nuclei, the full tab:res-faithfulness set (the reference row is
@@ -60,9 +60,9 @@ Further analyses of the trained autoencoder, each with its method and outputs in
 
 | Question | Modules |
 |---|---|
-| What do the concepts look like? | `morphometry_features`, `morphometry_context`, then `concept_morphometry`, `concept_groups`, `concept_shape_matched` |
-| How far does the prediction depend on them? | `refit_magnitudes`, `concept_subsets`, `concept_bottleneck`, `bottleneck_removal`, `epithelium_separation` |
-| Does a larger TopK autoencoder find others? | `train_topk_sae`, `evaluate_topk_sae`, `compare_topk_concepts`, `topk_latent_material`, `topk_merging` |
+| What do the concepts look like? (`morphometry/`) | `morphometry_features`, `morphometry_context`, then `concept_morphometry`, `concept_groups`, `concept_shape_matched` |
+| How far does the prediction depend on them? (`prediction/`) | `concept_subsets`, `concept_bottleneck`, `bottleneck_removal`, `epithelium_separation` (all after `sae/refit_magnitudes`) |
+| Does a larger TopK autoencoder find others? (`topk/`) | `train_topk_sae`, `evaluate_topk_sae`, `compare_topk_concepts`, `topk_latent_material`, `topk_merging` |
 
 Set `XAI_DEVICE=cpu` to run steps 3–5 without a GPU.
 
@@ -72,21 +72,21 @@ Set `XAI_DEVICE=cpu` to run steps 3–5 without a GPU.
 run ids:
 
 ```bash
-python -m xai.cross_model_prepare +experiment=xai/radboud_seeds run_id=<run_id>
+python -m xai.seeds.cross_model_prepare +experiment=xai/radboud_seeds run_id=<run_id>
 python -m nuclei_graph '~experiment/modeling/training' \
     '+experiment/modeling/prediction=nuclei_level/radboud_activations' \
     mlflow_parent_run_id=<run_id> \
     "checkpoint='<checkpoint of source.json>'" \
     'data.metadata.predict=${xai_out_dir}/slides_predict.parquet'
-python -m xai.check_activations +experiment=xai/radboud parent_run_id=<run_id>
-python -m xai.train_sae +experiment=xai/radboud parent_run_id=<run_id> 'num_concepts=[16]'
-python -m xai.evaluate_sae +experiment=xai/radboud parent_run_id=<run_id>
+python -m xai.sae.check_activations +experiment=xai/radboud parent_run_id=<run_id>
+python -m xai.sae.train_sae +experiment=xai/radboud parent_run_id=<run_id> 'num_concepts=[16]'
+python -m xai.sae.evaluate_sae +experiment=xai/radboud parent_run_id=<run_id>
 ```
 
 `source.json` is written by the first command to `${project_path}/xai/<run_id>/`. The concepts
 are then matched to those of the analysed model:
 
 ```bash
-python -m xai.cross_model_concepts +experiment=xai/radboud_seeds
-python -m xai.cross_model_seed1 +experiment=xai/radboud_seeds
+python -m xai.seeds.cross_model_concepts +experiment=xai/radboud_seeds
+python -m xai.seeds.cross_model_seed1 +experiment=xai/radboud_seeds
 ``` 

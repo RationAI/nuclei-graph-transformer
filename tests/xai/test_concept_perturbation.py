@@ -1,4 +1,4 @@
-"""xai.concept_perturbation: geometry of the perturbations, crops, order, statistics."""
+"""xai.prediction.concept_perturbation: geometry of the perturbations, crops, order, statistics."""
 
 from pathlib import Path
 
@@ -9,7 +9,7 @@ import torch
 from omegaconf import OmegaConf
 
 from nuclei_graph.data.datamodules.collator import GraphCollator
-from xai.concept_perturbation import (
+from xai.prediction.concept_perturbation import (
     GRID,
     PERTURBATIONS,
     RESORT,
@@ -45,7 +45,11 @@ from xai.concept_perturbation import (
 
 V = 64  # vertices per polygon, as the nuclei tables
 CONFIG = OmegaConf.load(
-    Path(__file__).parents[2] / "configs" / "xai" / "concept_perturbation.yaml"
+    Path(__file__).parents[2]
+    / "configs"
+    / "xai"
+    / "prediction"
+    / "concept_perturbation.yaml"
 )
 SETTINGS = Perturbation(**CONFIG.perturbation)
 PREDICTED = predicted_signs(CONFIG.hypotheses)
@@ -420,7 +424,7 @@ def test_hypotheses_name_known_perturbations():
 def test_legacy_mask_counts_pure_pairs_twice(rng):
     """Same block pairs as the current mask; pure pairs in both lists, mixed ones once."""
     from nuclei_graph.data.block_mask import create_ragged_block_quantized_knn_mask
-    from xai.concept_perturbation import legacy_knn_block_mask
+    from xai.prediction.concept_perturbation import legacy_knn_block_mask
 
     pos = rng.uniform(0, 500, (700, 2)).astype(np.float32)
     collator = GraphCollator(block_size=128, k=24, predict=True, build_block_mask=False)

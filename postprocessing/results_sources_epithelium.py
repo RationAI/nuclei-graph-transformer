@@ -1,4 +1,3 @@
-
 """Shape, texture and position on epithelial nuclei only (PANDA Radboud test).
 
 Repeats the comparisons of `postprocessing.results_sources` on the carcinoma and benign epithelium

@@ -16,7 +16,7 @@ submit_job(
         "export MLFLOW_TRACKING_PASSWORD='...'",
         "export MLFLOW_TRACKING_URI='https://mlflow.rationai.cloud.e-infra.cz/'",
         "uv sync --frozen",
-        "uv run python -m xai.evaluate_sae +experiment=xai/radboud",
+        "uv run python -m xai.sae.evaluate_sae +experiment=xai/radboud",
     ],
     storage=[storage.secure.DATA, storage.secure.PROJECTS],
 )

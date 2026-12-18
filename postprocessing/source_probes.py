@@ -47,7 +47,7 @@ from postprocessing.gleason_concepts import (
     read_rows,
     stable_order,
 )
-from xai.epithelium_separation import split_classes
+from xai.prediction.epithelium_separation import split_classes
 
 
 SOURCES = (

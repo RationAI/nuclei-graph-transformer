@@ -140,14 +140,14 @@ The config of each analysis in [`configs/postprocessing/`](configs/postprocessin
 
 Explains a trained nucleus-level model by decomposing its last representation into a small set of concepts.
 
-| Purpose | Modules |
+| Folder | Purpose |
 |---|---|
-| Activations | `prepare_nuclei.py`, `check_activations.py` |
-| Autoencoders and their faithfulness | `train_sae.py`, `evaluate_sae.py`, `refit_magnitudes.py`, `faithfulness_flips.py` |
-| Interpretation and pathologist review | `concept_material.py`, `session_material.py`, `concept_masks.py`, `concept_display_layers.py` |
-| Meaning of the concepts | `morphometry_*.py`, `concept_morphometry.py`, `concept_groups.py`, `concept_shape_matched.py`, `concept_perturbation.py`, `epithelium_separation.py` |
-| Role of the concepts in the prediction | `concept_subsets.py`, `concept_bottleneck.py`, `bottleneck_removal.py` |
-| Other model seeds and larger autoencoders | `cross_model_*.py`, `*_topk_*.py` |
+| `sae/` | Activations, the autoencoders and their faithfulness |
+| `review/` | Material for interpreting the concepts, the blinded pathologist review and concept masks |
+| `morphometry/` | Shape, staining and tissue context of the nuclei of each concept |
+| `prediction/` | Role of the concepts in the prediction, and input perturbations |
+| `topk/` | Larger TopK autoencoders |
+| `seeds/` | Concepts in other training seeds of the model |
 
 The steps in order, with commands and outputs: [`xai/README.md`](xai/README.md).
 

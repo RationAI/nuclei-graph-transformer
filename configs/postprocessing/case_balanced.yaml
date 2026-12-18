@@ -60,7 +60,7 @@ radboud:
   reference_context_dir: ${project_path}/evaluation/radboud_test/q3_context
   reference_sources_epithelium_dir: ${project_path}/evaluation/radboud_test/q2_sources_epithelium
   reference_nucleus_results: ${public_project_path}/evaluation/radboud_test/nucleus_results/nucleus_results.csv
-  # epithelial nuclei as 027eeaee: carcinoma ∪ benign epithelium (vertex rule, xai.epithelium_separation 0b24e5db)
+  # epithelial nuclei as 027eeaee: carcinoma ∪ benign epithelium (vertex rule, xai.prediction.epithelium_separation 0b24e5db)
   epithelium:
     classes_dir: ${project_path}/evaluation/xai_epithelium_separation/classes/test
     counts: ${project_path}/evaluation/xai_epithelium_separation/counts.csv

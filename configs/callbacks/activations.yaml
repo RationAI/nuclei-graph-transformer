@@ -1,7 +1,7 @@
 # @package _global_
 
 _target_: nuclei_graph.callbacks.activations.ActivationsCallback
-slides_path: ${xai_out_dir}/slides.parquet # from xai.prepare_nuclei
+slides_path: ${xai_out_dir}/slides.parquet # from xai.sae.prepare_nuclei
 output_dir: ${xai_out_dir}/activations
 h_dtype: float16
 logits_dtype: float32 # float16 resolution (~5e-3 at |logit| ~ 8) is too coarse for FE

@@ -1,7 +1,7 @@
 # @package _global_
 
 # The analysed model of xai/radboud and the two other training seeds of its configuration
-# (xai.cross_model_prepare, xai.cross_model_concepts, xai.cross_model_seed1).
+# (xai.seeds.cross_model_prepare, xai.seeds.cross_model_concepts, xai.seeds.cross_model_seed1).
 defaults:
   - /experiment/xai/radboud
   - _self_

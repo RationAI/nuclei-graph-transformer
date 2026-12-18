@@ -66,7 +66,7 @@ comparisons:
     weights: {dense: 1, self: -1}
 reference_comparisons: {knn_vs_self: knn_vs_self, dense_vs_knn: dense_vs_knn, dense_vs_self: dense_vs_self}
 
-# Epithelial nuclei: carcinoma ∪ benign epithelium by the vertex rule (xai.epithelium_separation,
+# Epithelial nuclei: carcinoma ∪ benign epithelium by the vertex rule (xai.prediction.epithelium_separation,
 # MLflow run 0b24e5db). Its per-slide class cache (index = id order) is read, not recomputed.
 epithelium:
   classes_dir: ${project_path}/evaluation/xai_epithelium_separation/classes/test

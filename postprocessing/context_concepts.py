@@ -34,7 +34,7 @@ from postprocessing.bootstrap_sources import (
 )
 from postprocessing.common import REPO, code_commit
 from postprocessing.results_context import load_slides
-from xai.concept_morphometry import concept_letters
+from xai.common import concept_letters
 
 
 OTHER = "other"

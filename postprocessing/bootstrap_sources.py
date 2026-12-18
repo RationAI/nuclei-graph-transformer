@@ -43,7 +43,7 @@ SOURCES = (
 
 METRICS = ("AUPRC", "AUROC")
 LOGGED_KEYS = {m: f"test_thresholded/nuclei_{m}" for m in METRICS}
-THESIS_RC = {  # as xai.concept_morphometry
+THESIS_RC = {  # as xai.morphometry.concept_morphometry
     "font.family": "serif",
     "font.serif": ["cmr10"],
     "mathtext.fontset": "cm",
