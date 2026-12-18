@@ -6,7 +6,8 @@ Removes, slide by slide, from the original objects (`batches.original`):
     3. empty cells: large outlines with little hematoxylin, also compared with a ring around them.
 
 Writes the kept nuclei (`batches.cleaned`) and the removed ones with the reason
-(`batches.removed`), with counts per slide. Finished slides are skipped on a rerun.
+(`batches.removed`), and logs the counts per slide. Finished slides are skipped
+on a rerun; their counts are kept in `batches.removed`/_slides.csv.
 
     python -m preprocessing.icaird_cervix_cellpose.clean
 """
@@ -17,6 +18,7 @@ import time
 from functools import partial
 from multiprocessing import Pool
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import cv2
 import hydra
@@ -26,7 +28,8 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 from omegaconf import DictConfig, OmegaConf
 from openslide import OpenSlide
-from rationai.mlkit import with_cli_args
+from rationai.mlkit import autolog, with_cli_args
+from rationai.mlkit.lightning.loggers import MLFlowLogger
 from scipy.spatial import cKDTree
 from skimage.color import rgb2hed
 
@@ -280,7 +283,6 @@ def summarise(table: pd.DataFrame, config: DictConfig) -> dict:
         for k in ("red_blood_cells", "blood_regions", "empty_cells")
     }
     return {
-        "date": time.strftime("%Y-%m-%d %H:%M:%S"),
         "slides": len(table),
         "batches": OmegaConf.to_container(config.batches),
         "features": config.features.original,
@@ -302,14 +304,13 @@ def summarise(table: pd.DataFrame, config: DictConfig) -> dict:
             and removed == {r: totals[r] for r in REASONS if totals[r]}
             and kept + sum(removed.values()) == original
         ),
-        "order": "that of batches.original, per file",
-        "script": "preprocessing.icaird_cervix_cellpose.clean",
     }
 
 
-@with_cli_args(["+preprocessing=icaird_cervix_cellpose"])
+@with_cli_args(["+preprocessing=icaird_cervix_cellpose", "step=clean"])
 @hydra.main(config_path="../../configs", config_name="preprocessing", version_base=None)
-def main(config: DictConfig) -> None:
+@autolog
+def main(config: DictConfig, logger: MLFlowLogger) -> None:
     OmegaConf.resolve(config)
     cleaned_dir, removed_dir = (
         Path(config.batches.cleaned),
@@ -350,9 +351,11 @@ def main(config: DictConfig) -> None:
         return
 
     summary = summarise(table, config)
-    text = json.dumps(summary, indent=1, ensure_ascii=False)
-    (cleaned_dir / "_cleanup.json").write_text(text)
-    print(text)
+    print(json.dumps(summary, indent=1))
+    with TemporaryDirectory() as tmp:
+        table.to_csv(Path(tmp) / "slides.csv", index=False)
+        (Path(tmp) / "cleanup.json").write_text(json.dumps(summary, indent=1))
+        logger.log_artifacts(tmp)
     if not summary["totals_add_up"]:
         raise SystemExit("the totals do not add up")
 

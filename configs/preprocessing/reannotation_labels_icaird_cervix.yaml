@@ -8,7 +8,6 @@ defaults:
 
 # The pathologist's regions (xOpat export, sensitive MLflow, experiment 187, run "review-2026-11");
 # one annotations/<slide_id>.tiff.json per re-annotated slide. 
-regions_tracking_uri: ${mlflow_sensitive_uri}
 regions_uri: mlflow-artifacts:/187/43a04125fe1b463ab4008ba22f6a372b/artifacts/annotations
 
 nuclei_path: ${dataset.paths.nuclei_seg}
@@ -18,12 +17,17 @@ label_column: annot_label
 min_inside_fraction: 0.75
 output_path: ${dataset.paths.supervision.reannotation}
 max_workers: 8
-log_mlflow: true
+
+logger: {tracking_uri: "${mlflow_sensitive_uri}"}
 
 metadata:
-  experiment_name: Nuclei Graph — Transformer
   run_name: "🏷️ Nuclei Re-annotation Labeling: ${dataset.name} test"
   description: >-
     Test labels of the iCAIRD cervix slides re-annotated by a pathologist: annot_label = 1 for nuclei
     with at least ${min_inside_fraction} of their polygon vertices inside the pathologist's regions, else 0 (= unlabelled; the regions are not exhaustive).
     For annotation_sparse supervision only.
+  hyperparams:
+    regions_uri: ${regions_uri}
+    nuclei_batch_name: ${nuclei_batch_name}
+    min_inside_fraction: ${min_inside_fraction}
+    output_path: ${output_path}

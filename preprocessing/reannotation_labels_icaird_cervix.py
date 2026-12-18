@@ -5,22 +5,24 @@ the pathologist's regions, else 0. The regions are not exhaustive, so 0 means "n
 region", not "benign": the labels are only valid with `data/supervision=annotation_sparse`, and
 a `_SPARSE_ONLY` marker makes the other supervision modes refuse them.
 
-Writes `<output_path>/<slide_id>.parquet` and counts per slide in `_summary.csv`.
+Writes `<output_path>/<slide_id>.parquet` and counts per slide in `_summary.csv`; logs the counts
+and the checksums of the region files.
 """
 
 import hashlib
 import json
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import hydra
-import mlflow
 import numpy as np
 import pandas as pd
 import shapely
 from mlflow.artifacts import download_artifacts
-from omegaconf import DictConfig, OmegaConf
-from rationai.mlkit import with_cli_args
+from omegaconf import DictConfig
+from rationai.mlkit import autolog, with_cli_args
+from rationai.mlkit.lightning.loggers import MLFlowLogger
 
 from nuclei_graph.data.supervision import SPARSE_ONLY_MARKER
 
@@ -103,8 +105,8 @@ def label_slide(
 
 @with_cli_args(["+preprocessing=reannotation_labels_icaird_cervix"])
 @hydra.main(config_path="../configs", config_name="preprocessing", version_base=None)
-def main(config: DictConfig) -> None:
-    mlflow.set_tracking_uri(config.regions_tracking_uri)
+@autolog
+def main(config: DictConfig, logger: MLFlowLogger) -> None:
     regions_dir = Path(download_artifacts(config.regions_uri))
     slide_ids = sorted(
         p.name.removesuffix(".tiff.json") for p in regions_dir.glob("*.tiff.json")
@@ -157,25 +159,11 @@ def main(config: DictConfig) -> None:
     }
     print(json.dumps(counts, indent=1))
 
-    if not config.log_mlflow:
-        print(f"log_mlflow=false: labels in {output_dir}")
-        return
-    mlflow.set_experiment(config.metadata.experiment_name)
-    with mlflow.start_run(run_name=config.metadata.run_name):
-        mlflow.set_tag("mlflow.note.content", config.metadata.description)
-        mlflow.log_params(
-            {
-                "regions_uri": config.regions_uri,
-                "nuclei_batch_name": config.nuclei_batch_name,
-                "rule": "annot_label = 1 iff >= min_inside_fraction of the polygon vertices "
-                "inside the regions' union",
-                "min_inside_fraction": config.min_inside_fraction,
-                "output_path": str(output_dir),
-            }
-        )
-        mlflow.log_metrics(counts)
-        mlflow.log_table(region_files, "region_files.json")
-        mlflow.log_text(OmegaConf.to_yaml(config, resolve=True), "config-resolved.yaml")
+    logger.log_metrics(counts)
+    with TemporaryDirectory() as tmp:
+        summary.to_csv(Path(tmp) / "labels_by_slide.csv", index=False)
+        region_files.to_csv(Path(tmp) / "region_files.csv", index=False)
+        logger.log_artifacts(tmp)
 
 
 if __name__ == "__main__":

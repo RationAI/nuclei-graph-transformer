@@ -28,7 +28,7 @@ metadata:
   run_name: "📁 Metadataset Mapping: ${dataset.name}"
   description: |
     Slides of the train, valid and test splits mapped to their nuclei in the
-    `${dataset.nuclei_batch}` batch (cleaned Cellpose segmentation, see its `_cleanup.json`).
+    `${dataset.nuclei_batch}` batch (cleaned Cellpose segmentation).
     No low-grade slides in train, valid or test; slides excluded for blur (QC, rule of
     PANDA - Radboud) and slides with no nuclei are left out everywhere; the test set is the 60
     slides re-annotated by a pathologist (IC-CX-01301-01 and IC-CX-02435-01, removed at the review,

@@ -11,8 +11,8 @@ reannotated_slides_uri: ${dataset.mlflow_uris.reannotated_test_slides} # must no
 nuclei_dir: ${dataset.paths.nuclei_seg}/${dataset.nuclei_batch}
 features_dir: ${project_path}/nuclei_segmentation/icaird_cervix_review/stain/objects_cleaned # preprocessing.icaird_cervix_cellpose.align_stain_features
 qc_run_id: 149a9da90b6046db8ac880b9c4cfc318 # QC Masks: iCAIRD Cervix
-qc_dir: ${project_path}/nuclei_segmentation/icaird_cervix_review/qc_blur # its masks and qc_metrics.csv
-output_dir: ${qc_dir}/exclusion
+qc_metrics_uri: runs:/${qc_run_id}/qc_metrics.csv
+qc_dir: ${project_path}/nuclei_segmentation/icaird_cervix_review/qc_blur # its masks
 num_workers: 8
 
 max_median_blur: 0.2 # excluded: median blurred fraction of the tissue tiles at or above it
@@ -25,7 +25,9 @@ metadata:
   run_name: "🚫 QC Slide Exclusion (blur): ${dataset.name}"
   description: >-
     median_coverage(Piqe) >= ${max_median_blur}: the median blurred fraction of the tissue tiles;
-    the blur part of the rule of PANDA - Radboud.
+    the blur part of the rule of PANDA - Radboud
+    (RationAI/prostate-cancer notebooks/preprocessing/slide_level_qc_aggregation.ipynb); its residual
+    (>= 0.3), folding (>= 0.3) and missing-QC exclusions are not applied. Only slides are excluded.
   hyperparams:
     max_median_blur: ${max_median_blur}
     qc_run: ${qc_run_id}

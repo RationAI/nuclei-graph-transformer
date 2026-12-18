@@ -2,7 +2,7 @@
 
 Measures the mean RGB, hematoxylin and eosin under each polygon at level 1 and writes them
 per slide to `features.original`/<slide_id>.npz, in the order of the parquet files and their
-rows, with a summary per slide in slides.csv.
+rows, and logs a summary per slide (slides.csv).
 
     python -m preprocessing.icaird_cervix_cellpose.stain_features
 """
@@ -10,6 +10,7 @@ rows, with a summary per slide in slides.csv.
 from functools import partial
 from multiprocessing import Pool
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import cv2
 import hydra
@@ -18,7 +19,8 @@ import pandas as pd
 import pyarrow.parquet as pq
 from omegaconf import DictConfig, OmegaConf
 from openslide import OpenSlide
-from rationai.mlkit import with_cli_args
+from rationai.mlkit import autolog, with_cli_args
+from rationai.mlkit.lightning.loggers import MLFlowLogger
 from skimage.color import rgb2hed
 
 from preprocessing.icaird_cervix_cellpose.common import (
@@ -126,9 +128,10 @@ def process(slide_id: str, config: DictConfig) -> dict:
     }
 
 
-@with_cli_args(["+preprocessing=icaird_cervix_cellpose"])
+@with_cli_args(["+preprocessing=icaird_cervix_cellpose", "step=stain_features"])
 @hydra.main(config_path="../../configs", config_name="preprocessing", version_base=None)
-def main(config: DictConfig) -> None:
+@autolog
+def main(config: DictConfig, logger: MLFlowLogger) -> None:
     OmegaConf.resolve(config)
     Path(config.features.original).mkdir(parents=True, exist_ok=True)
     slides = config.slides or slide_ids(config.batches.original)
@@ -140,9 +143,9 @@ def main(config: DictConfig) -> None:
             if i % 100 == 0 or config.slides:
                 print(f"{i}/{len(slides)} {row}", flush=True)
     table = pd.DataFrame(rows).sort_values("slide_id")
-    name = "slides_subset.csv" if config.slides else "slides.csv"
-    table.to_csv(Path(config.stain_dir) / name, index=False)
-    print(f"wrote {name}")
+    with TemporaryDirectory() as tmp:
+        table.to_csv(Path(tmp) / "slides.csv", index=False)
+        logger.log_artifacts(tmp)
 
 
 if __name__ == "__main__":

@@ -5,17 +5,17 @@ fraction comes from the metrics of the quality control run; for slides without m
 recomputed from the blur masks, on the tiles that hold nuclei. The script stops if a slide
 re-annotated by the pathologist would be excluded.
 
-Writes and logs to_exclude_based_on_qc.csv (an input of the metadata mapping),
-blur_by_slide.csv and blur_exclusion.json.
+Logs to_exclude_based_on_qc.csv (an input of the metadata mapping), blur_by_slide.csv and
+blur_exclusion.json.
 
     python -m preprocessing.blur_exclusion_icaird_cervix
 """
 
 import json
-import time
 from functools import partial
 from multiprocessing import Pool
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import hydra
 import numpy as np
@@ -59,14 +59,13 @@ def tile_coverage(slide_id: str, config: DictConfig) -> dict:
 @autolog
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
     OmegaConf.resolve(config)
-    qc_dir, out_dir = Path(config.qc_dir), Path(config.output_dir)
-    out_dir.mkdir(parents=True, exist_ok=True)
+    qc_dir = Path(config.qc_dir)
 
     slides = pd.read_csv(download_artifacts(config.metadata_uri))
     reannotated = set(
         pd.read_csv(download_artifacts(config.reannotated_slides_uri)).slide_id
     )
-    metrics = pd.read_csv(qc_dir / "qc_metrics.csv").rename(
+    metrics = pd.read_csv(download_artifacts(config.qc_metrics_uri)).rename(
         columns={"slide_name": "slide_id"}
     )
     metrics = metrics.rename(
@@ -91,26 +90,14 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
     )
     table["excluded"] = table.median_coverage_piqe >= config.max_median_blur
     table = table.sort_values(["excluded", "median_coverage_piqe"], ascending=False)
-    table.to_csv(out_dir / "blur_by_slide.csv", index=False)
 
     excluded = table[table.excluded]
     if excluded.reannotated_test_slide.any():
         raise SystemExit(
             f"re-annotated slides meet the rule: {excluded[excluded.reannotated_test_slide].slide_id.tolist()}"
         )
-    excluded.drop(columns=["excluded"]).to_csv(
-        out_dir / "to_exclude_based_on_qc.csv", index=False
-    )
     no_qc = table[table.coverage_from == "no_qc"]
     summary = {
-        "date": time.strftime("%Y-%m-%d %H:%M:%S"),
-        "rule": f"median_coverage(Piqe) >= {config.max_median_blur}: the median blurred fraction of the tissue tiles",
-        "rule_source": (
-            "RationAI/prostate-cancer notebooks/preprocessing/slide_level_qc_aggregation.ipynb, which made "
-            "PANDA - Radboud/to_exclude_based_on_qc.csv; its residual (>= 0.3), folding (>= 0.3) and "
-            "missing-QC exclusions are not applied"
-        ),
-        "level": "slides only; no objects removed",
         "qc_run": config.qc_run_id,
         "slides": len(table),
         "coverage_from": table.coverage_from.value_counts().to_dict(),
@@ -126,9 +113,7 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
         "slides_without_qc_reannotated": no_qc[
             no_qc.reannotated_test_slide
         ].slide_id.tolist(),
-        "script": "preprocessing.blur_exclusion_icaird_cervix",
     }
-    (out_dir / "blur_exclusion.json").write_text(json.dumps(summary, indent=1))
     print(
         excluded[
             [
@@ -146,12 +131,14 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
         .to_string(index=False)
     )
     print(json.dumps(summary, indent=1))
-    for name in (
-        "to_exclude_based_on_qc.csv",
-        "blur_by_slide.csv",
-        "blur_exclusion.json",
-    ):
-        logger.log_artifact(str(out_dir / name), "qc_exclusion")
+    with TemporaryDirectory() as tmp:
+        out = Path(tmp)
+        table.to_csv(out / "blur_by_slide.csv", index=False)
+        excluded.drop(columns=["excluded"]).to_csv(
+            out / "to_exclude_based_on_qc.csv", index=False
+        )
+        (out / "blur_exclusion.json").write_text(json.dumps(summary, indent=1))
+        logger.log_artifacts(tmp, "qc_exclusion")
 
 
 if __name__ == "__main__":

@@ -5,10 +5,11 @@ tiles are at the tile level, but stay in the model input as context. Another pat
 from the pipeline's ignore files, Exclude from the annotation polygons (by nucleus centroid).
 
 Writes `<output_path>/<slide_id>.parquet` for every slide with an ignored nucleus and counts
-per slide in `_summary.csv`.
+per slide in `_summary.csv`; logs the counts per split.
 """
 
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import hydra
 import numpy as np
@@ -16,7 +17,8 @@ import pandas as pd
 import shapely
 from mlflow.artifacts import download_artifacts
 from omegaconf import DictConfig
-from rationai.mlkit import with_cli_args
+from rationai.mlkit import autolog, with_cli_args
+from rationai.mlkit.lightning.loggers import MLFlowLogger
 from ratiopath.parsers import ASAPParser
 from shapely import MultiPolygon
 from shapely.ops import unary_union
@@ -45,7 +47,8 @@ def id_mask(path: Path, ids: np.ndarray, column: str) -> np.ndarray:
 
 @with_cli_args(["+preprocessing=ignore_labels_mmci"])
 @hydra.main(config_path="../configs", config_name="preprocessing", version_base=None)
-def main(config: DictConfig) -> None:
+@autolog
+def main(config: DictConfig, logger: MLFlowLogger) -> None:
     meta = pd.concat(
         [
             pd.read_parquet(download_artifacts(uri)).assign(split=split)
@@ -109,16 +112,16 @@ def main(config: DictConfig) -> None:
     assert test["ignored_labelled_1"].sum() == 0, (
         "an ignored test nucleus is labelled 1"
     )
-    for split, s in summary.groupby("split"):
-        print(
-            f"{split}: {(s['ignored'] > 0).sum()} of {len(s)} slides with ignored nuclei; "
-            f"Another pathology {s['another_pathology'].sum():,} "
-            f"({(s['another_pathology'] > 0).sum()} slides), Exclude {s['exclude'].sum():,} "
-            f"({(s['exclude'] > 0).sum()} slides), both {s['both'].sum():,}, "
-            f"ignored {s['ignored'].sum():,} (labelled 1: Another pathology "
-            f"{s['another_pathology_labelled_1'].sum()}, Exclude {s['exclude_labelled_1'].sum()})"
+    counts = summary.drop(columns="slide_id").groupby("split").sum()
+    for name in ("another_pathology", "exclude", "ignored"):
+        counts[f"slides_with_{name}"] = (
+            (summary[name] > 0).groupby(summary["split"]).sum()
         )
-    print(f"files in {out}")
+    counts.insert(0, "slides", summary.groupby("split").size())
+    print(counts.T.to_string())
+    with TemporaryDirectory() as tmp:
+        counts.to_csv(Path(tmp) / "ignored_by_split.csv")
+        logger.log_artifacts(tmp)
 
 
 if __name__ == "__main__":

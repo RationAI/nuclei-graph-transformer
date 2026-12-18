@@ -1,23 +1,23 @@
 """Stain features of the cleaned iCAIRD cervix segmentation, row for row.
 
 Picks the rows of `features.original` that clean.py kept, by nucleus id, and writes them per
-slide to `features.cleaned`, in the order of the cleaned parquet files.
+slide to `features.cleaned`, in the order of the cleaned parquet files. Logs the counts per slide.
 
     python -m preprocessing.icaird_cervix_cellpose.align_stain_features
 """
 
-import json
-import time
 from functools import partial
 from multiprocessing import Pool
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import hydra
 import numpy as np
 import pandas as pd
 import pyarrow.parquet as pq
 from omegaconf import DictConfig, OmegaConf
-from rationai.mlkit import with_cli_args
+from rationai.mlkit import autolog, with_cli_args
+from rationai.mlkit.lightning.loggers import MLFlowLogger
 
 from preprocessing.icaird_cervix_cellpose.common import (
     FEATURES,
@@ -68,26 +68,21 @@ def align(slide_id: str, config: DictConfig) -> dict:
     return {"slide_id": slide_id, "objects": len(obj)}
 
 
-@with_cli_args(["+preprocessing=icaird_cervix_cellpose"])
+@with_cli_args(["+preprocessing=icaird_cervix_cellpose", "step=align_stain_features"])
 @hydra.main(config_path="../../configs", config_name="preprocessing", version_base=None)
-def main(config: DictConfig) -> None:
+@autolog
+def main(config: DictConfig, logger: MLFlowLogger) -> None:
     OmegaConf.resolve(config)
     out_dir = Path(config.features.cleaned)
     out_dir.mkdir(parents=True, exist_ok=True)
     slides = config.slides or slide_ids(config.batches.cleaned)
     with Pool(config.num_workers, maxtasksperchild=50) as pool:
         rows = pool.map(partial(align, config=config), slides, chunksize=4)
-    summary = {
-        "date": time.strftime("%Y-%m-%d %H:%M:%S"),
-        "slides": len(rows),
-        "objects": sum(r["objects"] for r in rows),
-        "order": "batch order: parquet files sorted by name, rows in file order",
-        "features": config.features.original,
-        "script": "preprocessing.icaird_cervix_cellpose.align_stain_features",
-    }
-    if not config.slides:
-        (out_dir / "_summary.json").write_text(json.dumps(summary, indent=1))
-    print(json.dumps(summary, indent=1))
+    table = pd.DataFrame(rows)
+    print(f"{table['objects'].sum():,} objects of {len(table)} slides")
+    with TemporaryDirectory() as tmp:
+        table.to_csv(Path(tmp) / "slides.csv", index=False)
+        logger.log_artifacts(tmp)
 
 
 if __name__ == "__main__":

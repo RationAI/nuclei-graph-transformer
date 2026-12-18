@@ -55,5 +55,10 @@ empty_cells: # outlines without hematoxylin
   pad_px: 20
   block_px: 1024 # candidates of a block share one slide read
 
+step: ??? # set by each script
+
 metadata:
-  run_name: "Nuclei Clean-up (Cellpose): ${dataset.name}" # not logged
+  run_name: "🧹 Nuclei Clean-up (Cellpose), ${step}: ${dataset.name}"
+  hyperparams:
+    batches: ${batches}
+    slides: ${slides}

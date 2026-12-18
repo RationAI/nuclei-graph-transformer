@@ -3,7 +3,7 @@
 Red blood cells are the objects with a red mean colour and almost no hematoxylin. A blood
 region is where they dominate the other objects on a smoothed 25 µm grid. clean.py removes
 every object inside these regions; this module writes the regions as masks for viewing
-(`masks/<slide_id>.tiff`) with counts per slide (`slides.csv`).
+(`masks/<slide_id>.tiff`) and logs the counts per slide (`slides.csv`).
 
     python -m preprocessing.icaird_cervix_cellpose.blood_regions
 """
@@ -11,6 +11,7 @@ every object inside these regions; this module writes the regions as masks for v
 from functools import partial
 from multiprocessing import Pool
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import cv2
 import hydra
@@ -20,7 +21,8 @@ import pyvips
 from omegaconf import DictConfig, OmegaConf
 from openslide import OpenSlide
 from rationai.masks import write_big_tiff
-from rationai.mlkit import with_cli_args
+from rationai.mlkit import autolog, with_cli_args
+from rationai.mlkit.lightning.loggers import MLFlowLogger
 from scipy.ndimage import binary_dilation, gaussian_filter, label
 
 from preprocessing.icaird_cervix_cellpose.common import open_slide, slide_ids
@@ -115,9 +117,10 @@ def process(slide_id: str, config: DictConfig) -> dict:
     }
 
 
-@with_cli_args(["+preprocessing=icaird_cervix_cellpose"])
+@with_cli_args(["+preprocessing=icaird_cervix_cellpose", "step=blood_regions"])
 @hydra.main(config_path="../../configs", config_name="preprocessing", version_base=None)
-def main(config: DictConfig) -> None:
+@autolog
+def main(config: DictConfig, logger: MLFlowLogger) -> None:
     OmegaConf.resolve(config)
     out_dir = Path(config.blood_regions.output_dir)
     (out_dir / "masks").mkdir(parents=True, exist_ok=True)
@@ -125,7 +128,9 @@ def main(config: DictConfig) -> None:
     with Pool(config.num_workers, maxtasksperchild=50) as pool:
         rows = pool.map(partial(process, config=config), slides, chunksize=4)
     table = pd.DataFrame(rows).sort_values("slide_id")
-    table.to_csv(out_dir / "slides.csv", index=False)
+    with TemporaryDirectory() as tmp:
+        table.to_csv(Path(tmp) / "slides.csv", index=False)
+        logger.log_artifacts(tmp)
     print(
         f"{(table.region_mm2 > 0).sum()} of {len(table)} slides have blood regions, "
         f"{table.region_mm2.sum():.1f} mm² in all; RBC objects {table.rbc.sum():,}, "
