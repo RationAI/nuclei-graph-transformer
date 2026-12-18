@@ -57,7 +57,7 @@ The steps of each dataset, in order. The job scripts are in `scripts/preprocessi
    Generates tissue masks with a fixed saturation threshold suited to the lightly stained slides.
 
 4. **Nuclei Segmentation** (`nuclei_segmentation.py`, [output structure](#nuclei-segmentation-output))  
-   Segments nuclei. The Cellpose output (`cervix_cellpose_original`) is then cleaned of red blood cells by `icaird_cervix_cellpose/` (the modules and their order are listed in `configs/preprocessing/icaird_cervix_cellpose.yaml`). `icaird_cervix_cellpose/checks/` compares the result with the original and the LSP-DETR segmentation and draws overlays for review.
+   Segments nuclei. The Cellpose output (`cervix_cellpose_original`) is then cleaned of red blood cells by `icaird_cervix_cellpose/` (the modules and their order are listed in `configs/preprocessing/icaird_cervix_cellpose.yaml`).
 
 5. **Annotation Masks** (`annotation_masks/icaird_cervix_carcinoma.py`, `annotation_masks/icaird_cervix_per_class.py`, [output structure](#icaird-annotation-masks-output))  
    Generates binary masks from the QuPath GeoJSON annotations: one carcinoma mask (high grade and malignant merged), and one mask per annotation class.

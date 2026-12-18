@@ -86,8 +86,8 @@ Output formats: [`exploration/README.md`](exploration/README.md).
 
 | Purpose | Modules |
 |---|---|
-| Slide conversion and quality control | `isyntax2tif.py`, `qc_analysis.py`, `qc_outlier_analysis.py`, `blur_exclusion_icaird_cervix.py`, `tissue_masks/` |
-| Nuclei | `nuclei_segmentation.py` (segmentation), `icaird_cervix_cellpose/` (clean-up of the iCAIRD segmentation and its `checks/`), `nuclei_standardization.py` (conversion of existing segmentations), `nuclei_patches.py` (image patches of nuclei) |
+| Slide conversion and quality control | `isyntax2tif.py`, `qc_analysis.py`, `blur_exclusion_icaird_cervix.py`, `tissue_masks/` |
+| Nuclei | `nuclei_segmentation.py` (segmentation), `icaird_cervix_cellpose/` (clean-up of the iCAIRD segmentation), `nuclei_standardization.py` (conversion of existing segmentations), `nuclei_patches.py` (image patches of nuclei) |
 | Masks | `annotation_masks/` (pathologists' annotations), `merge_cam_masks.py` (class activation maps), `roi_sampling/` (regions for re-annotation) |
 | Nucleus labels | `unipolar_heatmap_labels.py` (from any mask), `cam_labels.py`, `ignore_labels_mmci.py`, `reannotation_labels_icaird_cervix.py` |
 | Splits and slide tables | `data_split.py`, `metadata_mapping/` (links each slide to its nuclei; the input of training) |
