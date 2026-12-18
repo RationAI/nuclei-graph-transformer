@@ -36,7 +36,7 @@ exploration ──> preprocessing ──> nuclei_graph ──> postprocessing
 | PANDA, Radboud subset (public) | prostate | `panda` | main dataset; comparison of model variants and concept analysis |
 | MMCI (in-house) | prostate | `prostate_cancer_mmci_tl` | comparison with pixel-based models trained on the same data |
 | iCAIRD (public) | cervix | `icaird_cervix` | the approach on a second organ |
-| BEETLE, HunCRC (public) | breast, colorectum | `beetle`, `huncrc` | prepared only (slide tables, masks); no models are trained on them |
+| HunCRC (public) | colorectum | `huncrc` | prepared only (slide table); no models are trained on it |
 
 Models are trained and evaluated on each dataset separately. The files in [`configs/data/sources/`](configs/data/sources) list the inputs and intermediate outputs of each dataset, with a comment naming the script that produced them.
 
