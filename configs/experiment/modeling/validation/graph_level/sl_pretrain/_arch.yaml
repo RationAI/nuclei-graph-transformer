@@ -13,7 +13,6 @@ data:
 model:
   net:
     config:
-      pooling: attention
       dim: 256
       hidden_dim: 1024
       num_heads: 8

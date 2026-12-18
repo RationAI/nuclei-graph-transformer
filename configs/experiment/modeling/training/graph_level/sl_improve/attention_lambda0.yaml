@@ -9,9 +9,6 @@ defaults:
 
 model:
   neg_instance_weight: 0.0 # λ (control)
-  net:
-    config:
-      pooling: attention
 
 metadata:
   run_name: "SL k=44 attention + λ=0 (control)"

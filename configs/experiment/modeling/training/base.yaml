@@ -70,7 +70,6 @@ metadata:
     context: ${oc.select:model.net.config.context,knn}
     use_rope: ${oc.select:model.net.config.use_rope,true}
     attention_variant: ${oc.select:model.net.config.attention_variant,standard}
-    pooling: ${oc.select:model.net.config.pooling,attention}
     neg_instance_weight: ${oc.select:model.neg_instance_weight,null}
     pseudo_pos_weight: ${oc.select:model.pseudo_pos_weight,null}
     neg_crop_prob: ${oc.select:data.dataset.neg_crop_prob,null}

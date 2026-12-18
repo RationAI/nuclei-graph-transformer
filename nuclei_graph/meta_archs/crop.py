@@ -150,8 +150,6 @@ class CropModelMetaArch(LightningModule):
             prog_bar=True,
             batch_size=targets_graph.size(0),
         )
-        if getattr(self.net, "pooling", None) == "lse":
-            self.log("train/lse_r", self.net.lse_r, on_step=True, on_epoch=False)
 
         loss = loss_graph
         seq_lens = batch["seq_lens"].tolist()

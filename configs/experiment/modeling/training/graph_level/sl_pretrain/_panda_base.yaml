@@ -80,7 +80,6 @@ model:
   graph_metrics_all_slides: true # slides without nucleus labels (Karolinska) count in the slide metrics
   net:
     config:
-      pooling: attention
       dim: 256
       hidden_dim: 1024
       num_heads: 8

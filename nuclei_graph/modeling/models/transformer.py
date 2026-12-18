@@ -1,7 +1,4 @@
-import math
-
 import torch
-import torch.nn.functional as F
 from timm.layers.drop import DropPath
 from torch import Tensor, nn
 from torch.nn.attention.flex_attention import BlockMask
@@ -13,7 +10,6 @@ from nuclei_graph.modeling.layers.attention import RelativePositionValueAttentio
 from nuclei_graph.nuclei_graph_typing import (
     CONTEXT_MODES,
     EMBEDDING_MODES,
-    GRAPH_POOLING_MODES,
     Outputs,
 )
 
@@ -143,17 +139,11 @@ class Transformer(nn.Module):
         self.final_norm = nn.RMSNorm(config.dim)
         self.class_head = nn.Linear(config.dim, config.num_classes)
 
-        self.pooling = config.get("pooling", "attention")
-        assert self.pooling in GRAPH_POOLING_MODES, f"Invalid pooling: {self.pooling}"
-        if self.pooling == "attention":
-            self.attn_head = nn.Sequential(
-                nn.Linear(config.dim, config.dim // 2),
-                nn.Tanh(),
-                nn.Linear(config.dim // 2, 1),
-            )
-        elif self.pooling == "lse":
-            # r = softplus(rho) > 0, initialized at r = 1
-            self.lse_rho = nn.Parameter(torch.tensor(math.log(math.expm1(1.0))))
+        self.attn_head = nn.Sequential(
+            nn.Linear(config.dim, config.dim // 2),
+            nn.Tanh(),
+            nn.Linear(config.dim // 2, 1),
+        )
 
         # self-evidence head (study small_foci, B1): a linear logit of each nucleus's own input
         # embedding, added to the context logit; created last (and only when enabled), so the
@@ -230,29 +220,6 @@ class Transformer(nn.Module):
 
         return torch.stack(pooled_list), torch.cat(attn_weights_list)
 
-    @property
-    def lse_r(self) -> Tensor:
-        return F.softplus(self.lse_rho)
-
-    def pool_lse(
-        self, logits: Tensor, seq_lens_list: list[int]
-    ) -> tuple[Tensor, Tensor]:
-        """Pools nuclei logits into the graph logit by LogSumExp with a learnable r.
-
-        z = 1/r * log(1/n * sum_i exp(r * z_i)), which goes from the mean (r -> 0) to the
-        max (r -> inf). The returned weights softmax(r * z_i) are dz/dz_i.
-        """
-        r = self.lse_r
-        pooled_list = []
-        weights_list = []
-
-        for _x in torch.split(logits, seq_lens_list):
-            n = _x.shape[0]
-            pooled_list.append((torch.logsumexp(r * _x, dim=0) - math.log(n)) / r)
-            weights_list.append(torch.softmax(r * _x, dim=0))
-
-        return torch.stack(pooled_list), torch.cat(weights_list)
-
     def forward(
         self,
         x: Tensor,
@@ -293,13 +260,10 @@ class Transformer(nn.Module):
             nuclei_logits = context_logits + self_logits
 
         seq_lens_list = seq_lens.tolist()
-        if self.pooling == "attention":
-            attn_scores = self.attn_head(x)
-            graph_logits, attn_weights = self.pool(
-                nuclei_logits, attn_scores, seq_lens_list
-            )
-        else:
-            graph_logits, attn_weights = self.pool_lse(nuclei_logits, seq_lens_list)
+        attn_scores = self.attn_head(x)
+        graph_logits, attn_weights = self.pool(
+            nuclei_logits, attn_scores, seq_lens_list
+        )
 
         outputs = Outputs(
             graph=graph_logits,

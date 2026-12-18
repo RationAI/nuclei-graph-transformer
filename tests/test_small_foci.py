@@ -427,7 +427,6 @@ def net_config(**extra) -> dict:
             "context": "none",  # self-only (needs the standard variant): B1 is independent of it
             "use_rope": True,
             "attention_variant": "standard",
-            "pooling": "attention",
             **extra,
         }
     )

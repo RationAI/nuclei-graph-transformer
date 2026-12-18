@@ -39,7 +39,6 @@ model:
       num_layers: 4
       drop_path_rate: 0.25
       attention_variant: vrope # vrope, standard, rel_value
-      pooling: ??? # attention, lse (must match the checkpoint)
       embedding_mode: ${data.dataset.embedding_mode}
 
 metadata:
