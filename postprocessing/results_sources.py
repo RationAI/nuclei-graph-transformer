@@ -6,7 +6,7 @@ the AUPRC comparisons of a family, and the AUROC is supporting.
 
 Every evaluation run is checked: the nuclei covered, the logged metrics, the checkpoint used and
 the learning rate schedule across resumed trainings (`checks.csv`). Also writes precision-recall
-curves. Outputs go to `out_dir` and one MLflow run.
+curves. Everything is logged to one MLflow run.
 """
 
 import json
@@ -24,7 +24,7 @@ from mlflow.artifacts import download_artifacts
 from mlflow.exceptions import MlflowException
 from mlflow.tracking import MlflowClient
 from numpy.typing import NDArray
-from omegaconf import DictConfig, OmegaConf
+from omegaconf import DictConfig
 from rationai.mlkit import autolog, with_cli_args
 from rationai.mlkit.lightning.loggers import MLFlowLogger
 from tqdm import tqdm
@@ -248,11 +248,9 @@ POSITION_CONFIGS = (
 # --------------------------------------------------------------------------
 
 
-def compute(config: DictConfig, client: MlflowClient) -> tuple[Path, dict]:
-    out = Path(config.out_dir)
-    out.mkdir(parents=True, exist_ok=True)
+def compute(config: DictConfig, client: MlflowClient, out: Path) -> dict:
     cache = Path(config.cache_dir)
-    q2_dir = Path(config.q2_dir)
+    q2_dir = Path(download_artifacts(config.q2_uri))
     b = config.bootstrap
 
     slides = pd.read_parquet(download_artifacts(config.metadata_uri))[
@@ -277,7 +275,7 @@ def compute(config: DictConfig, client: MlflowClient) -> tuple[Path, dict]:
     assert len({r for _, _, r in runs}) == len(runs), "a run is listed twice"
 
     # 1. nuclei, reproduction, checkpoints --------------------------------------
-    saved = np.load(config.resamples)
+    saved = np.load(q2_dir / config.resamples_file)
     reference = None
     probs_list, run_rows = [], []
     for name, seed_i, run_id in runs:
@@ -520,7 +518,7 @@ def compute(config: DictConfig, client: MlflowClient) -> tuple[Path, dict]:
         "labels": "annot_label left-joined on (slide_id, id), missing -> 0, is_carcinoma = False -> 0 "
         "(postprocessing.crop.metrics.load_and_merge_data); no nucleus excluded",
         "resamples": {
-            "file": str(config.resamples),
+            "file": f"{config.q2_uri}/{config.resamples_file}",
             "n_resamples": n_resamples,
             "seed": int(saved["seed"]),
             "slides_identical": True,
@@ -597,7 +595,7 @@ def compute(config: DictConfig, client: MlflowClient) -> tuple[Path, dict]:
         },
     }
     (out / "checks.json").write_text(json.dumps(checks, indent=1, default=str))
-    return out, checks
+    return checks
 
 
 @with_cli_args(["+postprocessing=results_sources"])
@@ -612,44 +610,26 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
             f"eval_runs.{name}",
             ",".join(config.configurations[name].eval_runs),
         )
-    out, checks = compute(config, client)
+    with TemporaryDirectory() as tmp:
+        out = Path(tmp)
+        checks = compute(config, client, out)
+        logger.log_artifacts(tmp)
 
-    conf = pd.read_csv(out / "configurations.csv")
-    comp = pd.read_csv(out / "comparisons.csv")
-    metrics = {f"counts/{k}": float(v) for k, v in checks["counts"].items()}
-    metrics["histogram/n_bins"] = checks["histogram"]["n_bins"]
-    metrics["histogram/max_abs_error"] = checks["histogram"]["max_abs_error"]
-    for r in conf.itertuples():
-        for key in ("point", "ci_lo", "ci_hi", "seed_sd"):
-            metrics[f"test/{r.configuration}/{r.metric}_{key}"] = getattr(r, key)
-    for r in comp.itertuples():
-        for key in ("difference", "ci_lo", "ci_hi", "p", "p_holm"):
-            if pd.notna(getattr(r, key)):
-                metrics[f"diff/{r.family}/{r.comparison}/{r.metric}_{key}"] = getattr(
-                    r, key
-                )
-    logger.log_metrics(metrics)
-
-    for name in (
-        *sorted(p.name for p in out.glob("*.csv")),
-        "checks.json",
-        "replicates.npz",
-        "pr_curves.npz",
-    ):
-        logger.log_artifact(str(out / name))
-    for source in (
-        __file__,
-        "postprocessing/bootstrap_sources.py",
-        "configs/postprocessing/results_sources.yaml",
-    ):
-        logger.log_artifact(str(Path(__file__).parents[1] / source), "code")
-    (out / "config-resolved.yaml").write_text(OmegaConf.to_yaml(config, resolve=True))
-    logger.log_artifact(str(out / "config-resolved.yaml"), "code")
-    # run checks made outside this script (e.g. the positions preflight and the re-prediction
-    # of runs evaluated at another commit); run ids and numbers only
-    for path in config.get("run_checks") or []:
-        if Path(path).exists():
-            logger.log_artifact(str(path), "run_checks")
+        conf = pd.read_csv(out / "configurations.csv")
+        comp = pd.read_csv(out / "comparisons.csv")
+        metrics = {f"counts/{k}": float(v) for k, v in checks["counts"].items()}
+        metrics["histogram/n_bins"] = checks["histogram"]["n_bins"]
+        metrics["histogram/max_abs_error"] = checks["histogram"]["max_abs_error"]
+        for r in conf.itertuples():
+            for key in ("point", "ci_lo", "ci_hi", "seed_sd"):
+                metrics[f"test/{r.configuration}/{r.metric}_{key}"] = getattr(r, key)
+        for r in comp.itertuples():
+            for key in ("difference", "ci_lo", "ci_hi", "p", "p_holm"):
+                if pd.notna(getattr(r, key)):
+                    metrics[f"diff/{r.family}/{r.comparison}/{r.metric}_{key}"] = (
+                        getattr(r, key)
+                    )
+        logger.log_metrics(metrics)
 
 
 if __name__ == "__main__":

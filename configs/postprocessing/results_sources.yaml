@@ -14,10 +14,10 @@ supervision_dir: ${dataset.providers.radboud.supervision.annotation}
 label_column: annot_label # as postprocessing/crop/metrics (configs/experiment/postprocessing/crop/metrics/radboud.yaml)
 predictions_artifact: predictions
 
-# Saved by the Q2 run (MLflow run 205c2bea1a104839b258ac89a93cef2d); not redrawn.
+# Outputs and resamples of the Q2 run (postprocessing.bootstrap_sources); not redrawn.
 q2_third_shape_model_run: 777fb4134250483bab02ba57ce484ea4 # shape seed 3 of that analysis
-q2_dir: ${project_path}/evaluation/radboud_test/q2_sources_bootstrap
-resamples: ${q2_dir}/bootstrap_resamples_radboud_test.npz
+q2_uri: ${mlflow_project_pc}/205c2bea1a104839b258ac89a93cef2d/artifacts
+resamples_file: bootstrap_resamples_radboud_test.npz
 
 # Evaluation runs (experiment 37) holding the test predictions; k = 24, three seeds each.
 configurations:
@@ -143,20 +143,12 @@ pr_curves: # saved to pr_curves.npz
 
 block_mask_fix_date: "2026-10-30" # knn/dense flex BlockMask double count fixed
 
-# Saved checks of the positions configurations, logged with the run: runs, configs, checkpoints
-# and commits (preflight_runs.csv), and runs evaluated at another commit than 96860cec,
-# re-predicted on the 24-slide test sample at 96860cec and at their own commit (commit_check.csv).
-run_checks:
-  - ${project_path}/evaluation/radboud_test/positions_ablation/preflight_runs.csv
-  - ${project_path}/evaluation/radboud_test/positions_ablation/commit_check.csv
-
 cache_dir: ${project_path}/evaluation/radboud_test/predictions # aligned predictions, one parquet per run
-out_dir: ${project_path}/evaluation/radboud_test/q2_q3_results
 
 metadata:
   run_name: "Q2/Q3 results: sources, context, positions (Radboud test)"
   hyperparams:
-    resamples: ${resamples}
+    resamples: ${q2_uri}/${resamples_file}
     ci_level: ${bootstrap.ci_level}
     alpha: ${bootstrap.alpha}
     histogram_tolerance: ${histogram.tolerance}

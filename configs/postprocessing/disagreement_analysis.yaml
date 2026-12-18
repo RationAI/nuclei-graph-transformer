@@ -31,7 +31,7 @@ sources_config: configs/postprocessing/results_sources.yaml
 # Youden value) for every configuration is kept as a sensitivity check (operating_point = fixed);
 # part B (disagreement_review_material) used it.
 threshold: 0.40
-youden_thresholds: ${reference_dir}/f666d5c2/thresholds.csv
+youden_thresholds: ${groups_reference.uri}/thresholds.csv
 strong_disagreement: 0.5 # |p_X − p_Y| at least this
 # X > Y = X correct and Y wrong (seed-mean probabilities, p >= t = carcinoma)
 pairs:
@@ -68,18 +68,9 @@ concepts:
   run: 3c6e64a5e1d34530b8806f516fe07524
   dir: ${project_path}/evaluation/radboud_test/q2_sources_concepts
 
-# Artifacts of earlier runs, downloaded to reference_dir/<run[:8]>/ (thresholds and exact checks)
-reference_dir: ${out_dir}/reference
-references:
-  - [f666d5c2a59f4947ad43f2cfddaee407, thresholds.csv] # own Youden thresholds (fig:res-groups-sources)
-  - [f666d5c2a59f4947ad43f2cfddaee407, groups.csv]
-  - [f666d5c2a59f4947ad43f2cfddaee407, deltas.csv]
-  - [fa36b112e0724fc3a194d3ffdbd18985, checks.json] # Gleason pattern counts
-  - [44ffd16586d84e70967d5a4e5051594a, counts.csv] # epithelial count
-
 # Epithelial nuclei of run 44ffd165 (carcinoma ∪ benign epithelium by the vertex rule); its count is asserted.
 epithelium_run: 44ffd16586d84e70967d5a4e5051594a
-epithelium_counts_reference: ${reference_dir}/44ffd165/counts.csv
+epithelium_counts_reference: ${mlflow_project_pc}/${epithelium_run}/artifacts/counts.csv
 
 # Per-slide label caches (vertex rule, PANDA label masks at level 0): epithelium classes as
 # xai.prediction.epithelium_separation (classes/<slide>.npy) and Gleason patterns as gleason_concepts
@@ -87,7 +78,7 @@ epithelium_counts_reference: ${reference_dir}/44ffd165/counts.csv
 # asserted equal to run fa36b112, group sizes and disagreement counts to the group run.
 label_caches:
   rebuild: true
-  dir: ${out_dir}/cache/labels
+  dir: ${project_path}/evaluation/radboud_test/disagreement/cache/labels
   label_masks_dir: ${dataset.paths.masks.annotation}
   overlap_threshold: 0.5
   workers: 3 # each holds a level-0 label mask (several GB)
@@ -96,7 +87,7 @@ epithelium:
 gleason:
   run: fa36b112e0724fc3a194d3ffdbd18985
   cache_dir: ${label_caches.dir}/gleason
-  checks: ${reference_dir}/fa36b112/checks.json
+  checks: ${mlflow_project_pc}/${gleason.run}/artifacts/checks.json
 
 # Groups and pairs of the group run (postprocessing.disagreement_groups, f666d5c2); its group sizes
 # and X>Y / Y>X counts at the own Youden thresholds are asserted (pairs in its orientation).
@@ -105,8 +96,9 @@ groups:
   share_labels: ["< 5 %", "5–20 %", "20–50 %", "> 50 %"]
 groups_reference:
   run: f666d5c2a59f4947ad43f2cfddaee407
-  sizes: ${reference_dir}/f666d5c2/groups.csv
-  deltas: ${reference_dir}/f666d5c2/deltas.csv
+  uri: ${mlflow_project_pc}/${groups_reference.run}/artifacts
+  sizes: ${groups_reference.uri}/groups.csv
+  deltas: ${groups_reference.uri}/deltas.csv
   pairs:
     - {name: position_vs_shape, x: position_knn, y: shape_knn}
     - {name: shape_vs_texture, x: shape_knn, y: texture_knn}
@@ -158,7 +150,7 @@ hypotheses:
 # pixels as xai.morphometry.morphometry_features; cached, not logged.
 od_spread:
   enabled: true
-  cache: ${out_dir}/cache/od_spread_random_sample.npy
+  cache: ${project_path}/evaluation/radboud_test/disagreement/cache/od_spread_random_sample.npy
   workers: 6
 
 # Morphometry: the continuous attributes of the thesis concept signature (xai.morphometry.concept_morphometry,
@@ -197,9 +189,6 @@ links:
   thresholds_run: f666d5c2a59f4947ad43f2cfddaee407
   replaces_run: cdaf1247dde44868b3035b914987c743
 
-compute_only: false # true: write the outputs without an MLflow run (no credentials needed)
-log_run: null # postprocessing.disagreement_net: an existing run to add its outputs to
-out_dir: ${project_path}/evaluation/radboud_test/disagreement
 
 metadata:
   run_name: "Disagreement direction contrasts in model-independent groups (Q3, Q4; Radboud test)"

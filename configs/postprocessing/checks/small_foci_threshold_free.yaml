@@ -9,15 +9,13 @@ defaults:
   - _self_
 
 models: {self: self-only, knn: k-NN}
-group_dir: ${project_path}/evaluation/radboud_test/disagreement_groups # outputs of run f666d5c2
+group_uri: ${mlflow_project_pc}/${links.group_run}/artifacts
 resamples_seed: 20261108 # asserted against the saved resamples
 workers: 24 # pair counts per benign slide
 
 links:
   group_run: f666d5c2a59f4947ad43f2cfddaee407
 
-compute_only: false # true: write the outputs without an MLflow run
-out_dir: ${project_path}/evaluation/radboud_test/small_foci_threshold_free
 
 metadata:
   run_name: small_foci_threshold_free

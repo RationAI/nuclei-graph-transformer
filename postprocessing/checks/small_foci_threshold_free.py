@@ -1,4 +1,4 @@
-# ruff: noqa: RUF001, RUF002, RUF003, ISC004  (mathematical symbols in text are intended)
+# ruff: noqa: RUF002, RUF003  (mathematical symbols in text are intended)
 """Check: does local context rank small-focus carcinoma nuclei lower without a threshold?
 
 The groups run f666d5c2 reports recall at each model's own Youden threshold: k-NN − self-only is
@@ -10,19 +10,20 @@ AUROC against the benign nuclei of the bin's slides, and recall at the own Youde
 (carcinoma slide, benign slide); CIs and paired k-NN − self-only p values from the saved stratified
 slide resamples, Holm over the AUROC differences.
 
-Writes `results.csv`, `differences.csv`, `report.md` and `checks.json` to `out_dir` and logs them
-in a run nested under the thesis model (`compute_only=true`: files only).
+Logs `results.csv`, `differences.csv` and `checks.json` to a run nested under the thesis model.
 """
 
 import json
 import multiprocessing as mp
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import hydra
 import numpy as np
 import pandas as pd
+from mlflow.artifacts import download_artifacts
 from numpy.typing import NDArray
-from omegaconf import DictConfig, OmegaConf
+from omegaconf import DictConfig
 from rationai.mlkit import autolog, with_cli_args
 from rationai.mlkit.lightning.loggers import MLFlowLogger
 from sklearn.metrics import roc_auc_score
@@ -30,7 +31,7 @@ from tqdm import tqdm
 
 from nuclei_graph.mlflow_utils import tag_parent_run
 from postprocessing.bootstrap_sources import bootstrap_p, holm
-from postprocessing.common import REPO, code_commit
+from postprocessing.common import code_commit
 from postprocessing.disagreement_groups import load_test, metric_slug
 
 
@@ -40,7 +41,6 @@ SOURCES = (
     "postprocessing/disagreement_groups.py",
     "configs/postprocessing/disagreement_groups.yaml",
 )
-OUTPUTS = ("results.csv", "differences.csv", "report.md", "checks.json")
 
 
 # --------------------------------------------------------------------------
@@ -119,7 +119,7 @@ def share_bins(
     b = np.clip(
         np.searchsorted(edges, per_c / per_n, side="right") - 1, 0, len(edges) - 2
     )
-    stored = pd.read_csv(Path(config.group_dir) / "groups.csv")
+    stored = pd.read_csv(download_artifacts(f"{config.group_uri}/groups.csv"))
     stored = stored[stored["section"] == "carcinoma share of slide"]
     bins = []
     for i, label in enumerate(config.groups.share_labels):
@@ -132,10 +132,8 @@ def share_bins(
     return bins
 
 
-def compute(config: DictConfig) -> tuple[Path, dict]:
-    out = Path(config.out_dir)
-    out.mkdir(parents=True, exist_ok=True)
-    group_dir = Path(config.group_dir)
+def compute(config: DictConfig, out: Path) -> dict:
+    group_dir = Path(download_artifacts(config.group_uri))
     level = float(config.bootstrap.ci_level)
     models = list(config.models)
     runs = {m: list(config.configurations[m].eval_runs) for m in models}
@@ -144,7 +142,7 @@ def compute(config: DictConfig) -> tuple[Path, dict]:
     n_slides = len(data["slides"])
     carc, ben = y == 1, y == 0
 
-    saved = np.load(config.resamples)
+    saved = np.load(download_artifacts(config.resamples))
     w = saved["multiplicities"].astype(np.float64)
     assert w.shape[1] == n_slides and int(saved["seed"]) == config.resamples_seed
     per_c = np.bincount(slide, weights=carc, minlength=n_slides)
@@ -233,8 +231,7 @@ def compute(config: DictConfig) -> tuple[Path, dict]:
     checks["recall_matches_group_run"] = True
     checks["code_commit"] = code_commit(*SOURCES)
     (out / "checks.json").write_text(json.dumps(checks, indent=1, default=str))
-    (out / "report.md").write_text(report(config, res, dif, checks, th, len(w)))
-    return out, checks
+    return checks
 
 
 def differences(
@@ -277,125 +274,40 @@ def differences(
     return dif
 
 
-def fmt_p(p: float, n: int) -> str:
-    return f"< {2 / n:.3f}" if p == 0 else f"{p:.3f}"
-
-
-def report(
-    config: DictConfig,
-    res: pd.DataFrame,
-    dif: pd.DataFrame,
-    checks: dict,
-    th: pd.DataFrame,
-    n: int,
-) -> str:
-    o = checks["overall_auroc_seed_mean_probability"]
-    short = dict(config.models)
-    lines = [
-        "# Small foci without a threshold: self-only vs k-NN (PANDA Radboud test)",
-        "",
-        "Shape embedding, no position encoding; probability = mean of three seeds per nucleus. "
-        "Carcinoma nuclei binned by the carcinoma share of their slide (as run f666d5c2). "
-        "AUROC pooled = bin's carcinoma nuclei vs all "
-        f"{checks['benign_nuclei']:,} benign nuclei; AUROC same-slide = vs the benign nuclei of "
-        "the bin's slides only. Recall at each model's own seed-mean validation Youden threshold "
-        f"(self-only {th.loc['self', 'threshold']:.4f}, k-NN {th.loc['knn', 'threshold']:.4f}). "
-        f"95 % percentile CIs: stratified slide bootstrap (B = {n:,}, seed {config.resamples_seed}, "
-        "shared across models). Overall AUROC (all carcinoma vs all benign, seed-mean probability): "
-        f"self-only {o['self']:.4f}, k-NN {o['knn']:.4f}.",
-        "",
-        "## Per model",
-        "",
-        "| bin | carcinoma nuclei (slides) | model | AUROC vs all benign | "
-        "AUROC vs same-slide benign | recall at own Youden (%) |",
-        "|---|---:|---|---|---|---|",
-    ]
-    order = {lab: i for i, lab in enumerate(res["bin"].unique())} | {
-        "self": 0,
-        "knn": 1,
-    }
-    for r in res.sort_values(["bin", "model"], key=lambda s: s.map(order)).itertuples():
-        lines.append(
-            f"| {r.bin} | {r.carcinoma_nuclei:,} ({r.slides}) | {short[r.model]} | "
-            f"{r.auroc_pooled:.3f} [{r.auroc_pooled_lo:.3f}, {r.auroc_pooled_hi:.3f}] | "
-            f"{r.auroc_same:.3f} [{r.auroc_same_lo:.3f}, {r.auroc_same_hi:.3f}] | "
-            f"{r.recall_pct:.1f} [{r.recall_lo:.1f}, {r.recall_hi:.1f}] |"
-        )
-    lines += [
-        "",
-        "## Paired difference k-NN − self-only",
-        "",
-        "Two-sided bootstrap p = 2 × the smaller tail fraction; p (Holm) over the eight AUROC "
-        "differences (p = 0 enters as 1/B, so those adjusted values are upper bounds). Recall "
-        "differences reproduce f666d5c2 (sign flipped).",
-        "",
-        "| bin | metric | k-NN | self-only | k-NN − self-only [95 % CI] | p | p (Holm) |",
-        "|---|---|---:|---:|---|---:|---:|",
-    ]
-    name = {
-        "auroc_pooled": "AUROC vs all benign",
-        "auroc_same": "AUROC vs same-slide benign",
-        "recall_pct": "recall (%) at own Youden",
-    }
-    for r in dif.itertuples():
-        f = ".1f" if r.metric == "recall_pct" else ".3f"
-        sf = "+" + f
-        if np.isnan(r.p_holm_auroc):
-            ph = "–"
-        else:
-            ph = f"≤ {r.p_holm_auroc:.3f}" if r.p == 0 else f"{r.p_holm_auroc:.3f}"
-        lines.append(
-            f"| {r.bin} | {name[r.metric]} | {r.knn:{f}} | {r.self:{f}} | "
-            f"{r.difference:{sf}} [{r.ci_lo:{sf}}, {r.ci_hi:{sf}}] | "
-            f"{fmt_p(r.p, r.resamples_used)} | {ph} |"
-        )
-    return "\n".join(lines) + "\n"
-
-
 # --------------------------------------------------------------------------
 # Logging
 # --------------------------------------------------------------------------
-
-
-@autolog
-def logged(config: DictConfig, logger: MLFlowLogger) -> None:
-    tag_parent_run(logger.run_id, config.parent_run_id)
-    client = logger.experiment
-    for key, value in config.links.items():
-        client.set_tag(logger.run_id, key, value)
-    out, checks = compute(config)
-    client.set_tag(logger.run_id, "code_commit", checks["code_commit"])
-    for m in config.models:
-        client.log_param(
-            logger.run_id, f"{m}_eval_runs", ",".join(checks["eval_runs"][m])
-        )
-
-    metrics = {}
-    for r in pd.read_csv(out / "results.csv").itertuples():
-        for k in ("auroc_pooled", "auroc_same", "recall_pct"):
-            metrics[f"{r.model}/{metric_slug(r.bin)}/{k}"] = float(getattr(r, k))
-    for r in pd.read_csv(out / "differences.csv").itertuples():
-        stem = f"knn_minus_self/{metric_slug(r.bin)}/{r.metric}"
-        for k in ("difference", "ci_lo", "ci_hi", "p"):
-            metrics[f"{stem}/{k}"] = float(getattr(r, k))
-    logger.log_metrics(metrics)
-    for name in OUTPUTS:
-        logger.log_artifact(str(out / name))
-    for source in SOURCES:
-        logger.log_artifact(str(REPO / source), "code")
-    (out / "config-resolved.yaml").write_text(OmegaConf.to_yaml(config, resolve=True))
-    logger.log_artifact(str(out / "config-resolved.yaml"), "code")
 
 
 @with_cli_args(["+postprocessing=checks/small_foci_threshold_free"])
 @hydra.main(
     config_path="../../configs", config_name="postprocessing", version_base=None
 )
-def main(config: DictConfig) -> None:
-    if config.compute_only:
-        compute(config)
-    else:
-        logged(config)
+@autolog
+def main(config: DictConfig, logger: MLFlowLogger) -> None:
+    tag_parent_run(logger.run_id, config.parent_run_id)
+    client = logger.experiment
+    for key, value in config.links.items():
+        client.set_tag(logger.run_id, key, value)
+    with TemporaryDirectory() as tmp:
+        out = Path(tmp)
+        checks = compute(config, out)
+        logger.log_artifacts(tmp)
+        client.set_tag(logger.run_id, "code_commit", checks["code_commit"])
+        for m in config.models:
+            client.log_param(
+                logger.run_id, f"{m}_eval_runs", ",".join(checks["eval_runs"][m])
+            )
+
+        metrics = {}
+        for r in pd.read_csv(out / "results.csv").itertuples():
+            for k in ("auroc_pooled", "auroc_same", "recall_pct"):
+                metrics[f"{r.model}/{metric_slug(r.bin)}/{k}"] = float(getattr(r, k))
+        for r in pd.read_csv(out / "differences.csv").itertuples():
+            stem = f"knn_minus_self/{metric_slug(r.bin)}/{r.metric}"
+            for k in ("difference", "ci_lo", "ci_hi", "p"):
+                metrics[f"{stem}/{k}"] = float(getattr(r, k))
+        logger.log_metrics(metrics)
 
 
 if __name__ == "__main__":

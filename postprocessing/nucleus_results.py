@@ -5,14 +5,13 @@ exact metrics per seed, their mean and SD, and percentile intervals over the sha
 resamples. The script stops unless every evaluation run loaded the selected checkpoint of a
 training run with the expected configuration.
 
-Writes `nucleus_results.csv`, `runs.csv`, `checks.json`, `report.md` and `replicates.npz` to
-`out_dir`, all logged to one MLflow run.
+Logs `nucleus_results.csv`, `runs.csv`, `checks.json` and `replicates.npz` to one MLflow run.
 """
 
 import json
 import re
-import shutil
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import hydra
 import numpy as np
@@ -22,7 +21,7 @@ import yaml
 from mlflow.artifacts import download_artifacts
 from mlflow.tracking import MlflowClient
 from numpy.typing import NDArray
-from omegaconf import DictConfig, OmegaConf
+from omegaconf import DictConfig
 from rationai.mlkit import autolog, with_cli_args
 from rationai.mlkit.lightning.loggers import MLFlowLogger
 from torchmetrics.functional.classification import (
@@ -190,12 +189,9 @@ def exact_metrics(y: NDArray, p: NDArray) -> dict[str, float]:
     }
 
 
-def compute(config: DictConfig, client: MlflowClient) -> tuple[Path, dict]:
-    out = Path(config.out_dir)
-    out.mkdir(parents=True, exist_ok=True)
-    tmp = out / "_tmp"
-    runs = check_runs(config, client, tmp)
-    shutil.rmtree(tmp, ignore_errors=True)
+def compute(config: DictConfig, client: MlflowClient, out: Path) -> dict:
+    with TemporaryDirectory() as tmp:
+        runs = check_runs(config, client, Path(tmp))
     print(runs.T.to_string())
 
     slides = pd.read_parquet(download_artifacts(config.metadata_uri))[
@@ -252,7 +248,7 @@ def compute(config: DictConfig, client: MlflowClient) -> tuple[Path, dict]:
     print("exact (torchmetrics):", exact)
 
     # canonical resamples -----------------------------------------------------
-    resamples = Path(config.resamples)
+    resamples = Path(download_artifacts(config.resamples))
     r = np.load(resamples)
     assert int(r["seed"]) == int(config.resamples_seed)
     assert list(r["slide_ids"]) == slide_ids, (
@@ -331,8 +327,6 @@ def compute(config: DictConfig, client: MlflowClient) -> tuple[Path, dict]:
     results = pd.DataFrame([row])
     results.to_csv(out / "nucleus_results.csv", index=False)
     runs.to_csv(out / "runs.csv", index=False)
-    shutil.copyfile(resamples, out / resamples.name)
-    assert sha256(out / resamples.name) == sha256(resamples)
 
     checks = {
         "counts": counts,
@@ -343,7 +337,7 @@ def compute(config: DictConfig, client: MlflowClient) -> tuple[Path, dict]:
         "per seed over all labelled test nuclei pooled; seed mean and SD (ddof=1)",
         "resamples": {
             "file": resamples.name,
-            "source": str(resamples),
+            "source": str(config.resamples),
             "sha256": sha256(resamples),
             "seed": int(r["seed"]),
             "n_resamples": len(weights),
@@ -359,10 +353,8 @@ def compute(config: DictConfig, client: MlflowClient) -> tuple[Path, dict]:
         },
     }
     (out / "checks.json").write_text(json.dumps(checks, indent=1, default=str))
-    (out / "report.md").write_text(
-        report(results.iloc[0], runs, counts, checks, config)
-    )
-    return out, checks
+    preflight(out, slide_ids)
+    return checks
 
 
 # --------------------------------------------------------------------------
@@ -370,96 +362,11 @@ def compute(config: DictConfig, client: MlflowClient) -> tuple[Path, dict]:
 # --------------------------------------------------------------------------
 
 
-def report(
-    res: pd.Series, runs: pd.DataFrame, counts: dict, checks: dict, config: DictConfig
-) -> str:
-    ci = f"{config.ci_level:.0%}"
-    lines = [
-        f"# tab:res-nucleus: {config.dataset_label} test",
-        "",
-        "Model: shape embedding (efd), rotated values (`vrope`), k-NN attention, k = 24; three seeds.",
-        "",
-        "## Runs (step 0)",
-        "",
-        "| Seed | Training run | Evaluation run | Config (embedding, values, attention, k) | Checkpoint (best validation loss) | Training |",
-        "| --- | --- | --- | --- | --- | --- |",
-    ]
-    for r in runs.itertuples():
-        values = (
-            "rotated values"
-            if r.attention_variant == "vrope" and r.use_rope == "True"
-            else r.attention_variant
-        )
-        status = (
-            r.training_status
-            if r.training_status == "FINISHED"
-            else f"{r.training_status} (did not finish)"
-        )
-        training = f"{status}, last epoch {r.last_logged_epoch} of {r.max_epochs}"
-        if isinstance(r.training_resumed_from, str) and r.training_resumed_from:
-            training += f", resumed from {r.training_resumed_from[:8]}"
-        lines.append(
-            f"| {r.seed} | `{r.training_run}` | `{r.eval_run}` | {r.embedding_mode}, {values}, "
-            f"{r.context}, {r.k} | epoch {r.checkpoint_epoch} | {training} |"
-        )
-    trained_before = runs["trained_before_block_mask_fix"].all()
-    lines += [
-        "",
-        (
-            f"Checkpoints are selected on `{config.checkpoint_monitor}` of the validation split of the "
-            "training metadata only; each evaluation loads its training run's single checkpoint, at its best "
-            "validation epoch."
-        ),
-        f"All three were trained before the block-mask fix ({config.block_mask_fix_date})"
-        if trained_before
-        else "Block-mask fix: see runs.csv.",
-        "and evaluated after it."
-        if trained_before and not runs["evaluated_before_block_mask_fix"].any()
-        else "",
-        "",
-        "## Labels",
-        "",
-        "| Test slides | Positive / negative slides | Labelled nuclei | Positive nuclei | Ignored nuclei | Prevalence |",
-        "| --- | --- | --- | --- | --- | --- |",
-        (
-            f"| {counts['test_slides']} | {counts['positive_slides']} / {counts['negative_slides']} | "
-            f"{counts['labeled_nuclei']:,} | {counts['positive_nuclei']:,} | {counts['ignored_nuclei']} | "
-            f"{counts['prevalence']:.4f} |"
-        ),
-        "",
-        "## Results",
-        "",
-        f"| Metric | Seed mean [{ci} CI] | Seeds | SD over seeds |",
-        "| --- | --- | --- | --- |",
-    ]
-    for m in METRICS:
-        seeds = ", ".join(f"{res[f'{m}_seed_{k}']:.4f}" for k in (1, 2, 3))
-        lines.append(
-            f"| {m} | {res[m]:.4f} [{res[f'{m}_ci_lo']:.4f}, {res[f'{m}_ci_hi']:.4f}] | {seeds} | "
-            f"{res[f'{m}_seed_sd']:.4f} |"
-        )
-    h, rs = checks["histogram"], checks["resamples"]
-    lines += [
-        "",
-        (
-            f"CIs: percentile, B = {rs['n_resamples']:,} slide resamples stratified by positive/negative slide "
-            f"(canonical file `{rs['file']}`, seed {rs['seed']}, sha256 {rs['sha256'][:16]}…), seed-averaged metric "
-            "per resample."
-        ),
-        (
-            f"Histogram check: {h['n_bins']:,} bins over the logit range; max |histogram − exact torchmetrics| = "
-            f"{h['max_abs_error']:.1e} (tolerance {h['tolerance']:.0e})."
-        ),
-        "",
-    ]
-    return "\n".join(lines)
-
-
 def preflight(out: Path, slide_ids: list[str]) -> None:
-    """No credentials in any text output; no slide ids outside the resamples file."""
+    """No credentials and no slide ids in any text output."""
     ids = set(slide_ids)
     for path in out.iterdir():
-        if path.suffix not in {".csv", ".json", ".md", ".yaml"}:
+        if path.suffix not in {".csv", ".json"}:
             continue
         text = path.read_text()
         assert not CREDENTIAL_URL.search(text), f"credential URL in {path.name}"
@@ -472,45 +379,27 @@ def preflight(out: Path, slide_ids: list[str]) -> None:
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
     client = logger.experiment
     client.set_tag(logger.run_id, "code_commit", code_commit(*CODE, untracked=True))
-    out, checks = compute(config, client)
-
-    runs = pd.read_csv(out / "runs.csv")
-    params = {"resamples_sha256": checks["resamples"]["sha256"]}
-    for r in runs.itertuples():
-        params |= {
-            f"eval_run_{r.seed}": r.eval_run,
-            f"training_run_{r.seed}": r.training_run,
-        }
-    logger.log_hyperparams(params)
-    res = pd.read_csv(out / "nucleus_results.csv").iloc[0]
-    logger.log_metrics(
-        {
-            f"test/{k}": float(res[k])
-            for k in res.index
-            if k not in {"dataset", "patients"} and pd.notna(res[k])
-        }
-        | {"histogram/max_abs_error": checks["histogram"]["max_abs_error"]}
-    )
-
-    (out / "config-resolved.yaml").write_text(OmegaConf.to_yaml(config, resolve=True))
-    slide_ids = list(np.load(Path(config.resamples))["slide_ids"])
-    preflight(out, slide_ids)
-    for name in (
-        "nucleus_results.csv",
-        "runs.csv",
-        "checks.json",
-        "report.md",
-        "replicates.npz",
-        Path(config.resamples).name,
-    ):
-        logger.log_artifact(str(out / name))
-    logger.log_artifact(str(out / "config-resolved.yaml"), "code")
-    for source in CODE:
-        logger.log_artifact(str(Path(__file__).parents[1] / source), "code")
-
-    tags = client.get_run(logger.run_id).data.tags
-    leaked = [k for k, v in tags.items() if CREDENTIAL_URL.search(v)]
-    assert not leaked, f"credential URL in run tags {leaked}"
+    with TemporaryDirectory() as tmp:
+        out = Path(tmp)
+        checks = compute(config, client, out)
+        logger.log_artifacts(tmp)
+        runs = pd.read_csv(out / "runs.csv")
+        params = {"resamples_sha256": checks["resamples"]["sha256"]}
+        for r in runs.itertuples():
+            params |= {
+                f"eval_run_{r.seed}": r.eval_run,
+                f"training_run_{r.seed}": r.training_run,
+            }
+        logger.log_hyperparams(params)
+        res = pd.read_csv(out / "nucleus_results.csv").iloc[0]
+        logger.log_metrics(
+            {
+                f"test/{k}": float(res[k])
+                for k in res.index
+                if k not in {"dataset", "patients"} and pd.notna(res[k])
+            }
+            | {"histogram/max_abs_error": checks["histogram"]["max_abs_error"]}
+        )
 
 
 if __name__ == "__main__":

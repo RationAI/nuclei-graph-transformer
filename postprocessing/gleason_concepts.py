@@ -7,19 +7,21 @@ On the PANDA Radboud test nuclei, from stored activations and codes:
 2. linear probes of the final representation for the same separation, for the analysed model and
    the self-only models. They are fitted and selected on validation nuclei.
 
-Intervals use the shared slide resamples. Outputs go to `out_dir`, without slide ids.
+Intervals use the shared slide resamples. Everything is logged to MLflow, without slide ids.
 """
 
 import json
 import multiprocessing as mp
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import hydra
 import numpy as np
 import pandas as pd
 import torch
+from mlflow.artifacts import download_artifacts
 from numpy.typing import NDArray
-from omegaconf import DictConfig, OmegaConf
+from omegaconf import DictConfig
 from openslide import OpenSlide
 from rationai.mlkit import autolog, with_cli_args
 from rationai.mlkit.lightning.loggers import MLFlowLogger
@@ -30,7 +32,7 @@ from tqdm import tqdm
 from nuclei_graph.mlflow_utils import tag_parent_run
 from nuclei_graph.xai.sae import encode, load_autoencoder
 from postprocessing.bootstrap_sources import bootstrap_p, hist_metrics
-from postprocessing.common import REPO, code_commit
+from postprocessing.common import code_commit
 from postprocessing.focus_geometry_radboud import (
     nucleus_keys,
     read_mask,
@@ -271,7 +273,7 @@ class Resamples:
     def __init__(
         self, config: DictConfig, slides: pd.DataFrame, slide: NDArray, y: NDArray
     ) -> None:
-        saved = np.load(config.resamples)
+        saved = np.load(download_artifacts(config.resamples))
         assert saved["slide_ids"].tolist() == slides["slide_id"].tolist(), (
             "resamples: slides"
         )
@@ -649,113 +651,12 @@ def probes(
 # --------------------------------------------------------------------------
 
 
-def report(
-    config: DictConfig,
-    groups: pd.DataFrame,
-    pats: pd.DataFrame,
-    auc: pd.DataFrame,
-    table: pd.DataFrame,
-    summary: pd.DataFrame,
-    names: list[str],
-    checks: dict,
-    boot: Resamples,
-) -> str:
-    def ci(v: float, lo: float, hi: float, f: str = ".3f") -> str:
-        return f"{v:{f}} [{lo:{f}}, {hi:{f}}]"
-
-    head = "| group | nuclei | " + " | ".join(names) + " |"
-    sep = "|---|---:|" + "---:|" * len(names)
-    lines = [
-        "# Gleason pattern and the SAE concepts A–H (PANDA Radboud test)",
-        "",
-        (
-            "Explained model c8f26853, SAE k = 16 L1 seed 1 (4cf1db8f). Carcinoma nuclei by the "
-            "evaluation label; pattern = label-mask value at the centroid "
-            f"({checks['test']['carcinoma_centroid_outside_G3_5']:,} carcinoma nuclei with the centroid "
-            "outside G3–5 take their vertex-majority pattern). Benign epithelium = vertex-rule class 2. "
-            f"Intervals: 95 % percentile, stratified slide bootstrap (B = {len(boot.weights):,}, seed {boot.seed})."
-        ),
-        "",
-        "## (1) Share of active nuclei (κ > 0)",
-        "",
-        head,
-        sep,
-    ]
-    n = groups.set_index("group")["n_nuclei"]
-    for g in GROUPS:
-        q = pats[pats.group == g].set_index("concept")
-        lines.append(
-            f"| {g} | {n[g]:,} | "
-            + " | ".join(f"{q.loc[c, 'share_active']:.3f}" for c in names)
-            + " |"
-        )
-    lines += [
-        "",
-        "## (1) Mean activation κ (all nuclei of the group, inactive = 0)",
-        "",
-        head,
-        sep,
-    ]
-    for g in GROUPS:
-        q = pats[pats.group == g].set_index("concept")
-        lines.append(
-            f"| {g} | {n[g]:,} | "
-            + " | ".join(f"{q.loc[c, 'mean_kappa']:.3f}" for c in names)
-            + " |"
-        )
-    a = auc.iloc[0]
-    lines += [
-        "",
-        f"## (1) AUROC of κ for G4+5 (n = {a.n_g45:,}) vs G3 (n = {a.n_g3:,}), carcinoma nuclei",
-        "",
-        "> 0.5: higher activation in G4+5.",
-        "",
-        "| concept | AUROC [95 % CI] |",
-        "|---|---|",
-    ]
-    for r in auc.itertuples():
-        lines.append(f"| {r.concept} | {ci(r.auroc_g45_vs_g3, r.ci_lo, r.ci_hi)} |")
-    pc = checks["probe"]
-    lines += [
-        "",
-        "## (2) Linear probe h → G4+5 vs G3 (test carcinoma nuclei)",
-        "",
-        (
-            "L2 logistic regression on standardized h; C chosen by AUROC on "
-            f"{pc['heldout_slides']} held-out validation slides ({pc['heldout_nuclei']:,} carcinoma nuclei), "
-            f"refitted on a balanced sample of {pc['final_sample']:,} validation nuclei from "
-            f"{pc['final_sample_slides']} slides (max slide share {pc['final_sample_max_slide_share']:.4f}). "
-            f"Test: {pc['test_carcinoma_nuclei']:,} carcinoma nuclei (G4+5 share {pc['test_g45_share']:.3f})."
-        ),
-        "",
-        "| model | seed | C | held-out AUROC | test AUROC [95 % CI] |",
-        "|---|---:|---:|---:|---|",
-    ]
-    for r in table.itertuples():
-        lines.append(
-            f"| {r.model} | {r.seed} | {r.C:g} | {r.heldout_auroc:.4f} | {ci(r.test_auroc, r.ci_lo, r.ci_hi, '.4f')} |"
-        )
-    lines += ["", "| quantity | AUROC [95 % CI] | p |", "|---|---|---|"]
-    for r in summary.itertuples():
-        p = (
-            ""
-            if np.isnan(r.p)
-            else (f"< {2 / len(boot.weights):.4f}" if r.p == 0 else f"{r.p:.4f}")
-        )
-        lines.append(
-            f"| {r.quantity} | {ci(r.auroc, r.ci_lo, r.ci_hi, '+.4f' if '−' in r.quantity else '.4f')} | {p} |"
-        )
-    return "\n".join(lines) + "\n"
-
-
 # --------------------------------------------------------------------------
 # Main
 # --------------------------------------------------------------------------
 
 
-def compute(config: DictConfig) -> tuple[Path, dict]:
-    out = Path(config.out_dir)
-    out.mkdir(parents=True, exist_ok=True)
+def compute(config: DictConfig, out: Path) -> None:
     order, names = stable_order(config)
 
     test = load_split(config, "test")
@@ -810,63 +711,36 @@ def compute(config: DictConfig) -> tuple[Path, dict]:
     summary.to_csv(out / "probe_summary.csv", index=False)
     np.savez_compressed(out / "replicates.npz", **part1["reps"], **probe_reps)  # type: ignore[arg-type]
     (out / "checks.json").write_text(json.dumps(checks, indent=1, default=str))
-    (out / "report.md").write_text(
-        report(config, groups, pats, auc, table, summary, names, checks, boot)
-    )
-    return out, checks
 
 
-OUTPUTS = (
-    "groups.csv",
-    "patterns.csv",
-    "concept_auroc.csv",
-    "probe_selection.csv",
-    "probes.csv",
-    "probe_summary.csv",
-    "report.md",
-    "checks.json",
-    "replicates.npz",
-)
-
-
+@with_cli_args(["+postprocessing=gleason_concepts"])
+@hydra.main(config_path="../configs", config_name="postprocessing", version_base=None)
 @autolog
-def logged(config: DictConfig, logger: MLFlowLogger) -> None:
+def main(config: DictConfig, logger: MLFlowLogger) -> None:
     tag_parent_run(logger.run_id, config.parent_run_id)
     client = logger.experiment
     client.set_tag(logger.run_id, "code_commit", code_commit(*SOURCES))
     for key, value in config.links.items():
         client.set_tag(logger.run_id, key, value)
-    out, _ = compute(config)
-    metrics = {}
-    for r in pd.read_csv(out / "concept_auroc.csv").itertuples():
-        metrics[f"concept_auroc/{r.concept}"] = r.auroc_g45_vs_g3
-        metrics[f"concept_auroc/{r.concept}/ci_lo"] = r.ci_lo
-        metrics[f"concept_auroc/{r.concept}/ci_hi"] = r.ci_hi
-    for r in pd.read_csv(out / "probes.csv").itertuples():
-        metrics[f"probe_auroc/{r.model}/seed{r.seed}"] = r.test_auroc
-    s = pd.read_csv(out / "probe_summary.csv")
-    for key, r in zip(
-        ("analysed", "self_mean", "difference"), s.itertuples(), strict=True
-    ):
-        metrics[f"probe_auroc/{key}"] = r.auroc
-        metrics[f"probe_auroc/{key}/ci_lo"] = r.ci_lo
-        metrics[f"probe_auroc/{key}/ci_hi"] = r.ci_hi
-    logger.log_metrics(metrics)
-    for name in OUTPUTS:
-        logger.log_artifact(str(out / name))
-    for source in SOURCES:
-        logger.log_artifact(str(REPO / source), "code")
-    (out / "config-resolved.yaml").write_text(OmegaConf.to_yaml(config, resolve=True))
-    logger.log_artifact(str(out / "config-resolved.yaml"), "code")
-
-
-@with_cli_args(["+postprocessing=gleason_concepts"])
-@hydra.main(config_path="../configs", config_name="postprocessing", version_base=None)
-def main(config: DictConfig) -> None:
-    if config.compute_only:
-        compute(config)
-    else:
-        logged(config)
+    with TemporaryDirectory() as tmp:
+        out = Path(tmp)
+        compute(config, out)
+        logger.log_artifacts(tmp)
+        metrics = {}
+        for r in pd.read_csv(out / "concept_auroc.csv").itertuples():
+            metrics[f"concept_auroc/{r.concept}"] = r.auroc_g45_vs_g3
+            metrics[f"concept_auroc/{r.concept}/ci_lo"] = r.ci_lo
+            metrics[f"concept_auroc/{r.concept}/ci_hi"] = r.ci_hi
+        for r in pd.read_csv(out / "probes.csv").itertuples():
+            metrics[f"probe_auroc/{r.model}/seed{r.seed}"] = r.test_auroc
+        s = pd.read_csv(out / "probe_summary.csv")
+        for key, r in zip(
+            ("analysed", "self_mean", "difference"), s.itertuples(), strict=True
+        ):
+            metrics[f"probe_auroc/{key}"] = r.auroc
+            metrics[f"probe_auroc/{key}/ci_lo"] = r.ci_lo
+            metrics[f"probe_auroc/{key}/ci_hi"] = r.ci_hi
+        logger.log_metrics(metrics)
 
 
 if __name__ == "__main__":

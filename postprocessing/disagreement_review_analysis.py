@@ -6,8 +6,7 @@ Joins the filled review form with the answer key of disagreement_review_material
     basis_interior.csv   how often the nucleus interior was the basis of the call, per pair of
                          item sets, with slide-bootstrap intervals, Wilcoxon and Fisher tests;
     agreement.csv        the reviewer's calls against the labels, and the certainty, per set;
-    repeats.csv          each repeated item against its original;
-    summary.md           these tables.
+    repeats.csv          each repeated item against its original.
 
     python -m postprocessing.disagreement_review_analysis review.form_csv=<filled form>
 """
@@ -20,8 +19,6 @@ import pandas as pd
 from omegaconf import DictConfig, OmegaConf
 from rationai.mlkit import with_cli_args
 from scipy.stats import fisher_exact, wilcoxon
-
-from postprocessing.common import markdown_table
 
 
 BASIS = ("basis_interior", "basis_geometry", "basis_arrangement")
@@ -179,26 +176,6 @@ def analyse(
     }
 
 
-def markdown(res: dict[str, pd.DataFrame]) -> str:
-    out = ["# Blinded review: texture vs shape disagreements", ""]
-    for name in ("basis_interior", "agreement", "repeats"):
-        out += [f"## {name}", "", markdown_table(res[name], ".3f"), ""]
-    rep = res["repeats"]
-    if len(rep):
-        out.append(
-            f"Repeat consistency: same carcinoma call on {int(rep['same_call'].sum())} of "
-            f"{len(rep)} repeat items."
-        )
-    out += [
-        "",
-        "## All items",
-        "",
-        markdown_table(res["items"].drop(columns=["slide_id", "x", "y"]), ".3f"),
-        "",
-    ]
-    return "\n".join(out)
-
-
 @with_cli_args(["+postprocessing=disagreement_review_analysis"])
 @hydra.main(config_path="../configs", config_name="postprocessing", version_base=None)
 def main(config: DictConfig) -> None:
@@ -211,8 +188,7 @@ def main(config: DictConfig) -> None:
     out.mkdir(parents=True, exist_ok=True)
     for name, table in results.items():
         table.to_csv(out / f"{name}.csv", index=False)
-    (out / "summary.md").write_text(markdown(results))
-    print(out / "summary.md")
+    print(out)
 
 
 if __name__ == "__main__":

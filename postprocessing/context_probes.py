@@ -6,27 +6,28 @@ final representation to the concept's activation, fitted on a fixed sample of va
 scored by R² on every test nucleus. The representations come from
 `postprocessing.context_probes_extract`; the analysed model's own serve as the reference.
 
-Writes `probes.csv`, `configurations.csv` and `checks.json` to `out_dir`, without slide ids.
+Logs `probes.csv`, `configurations.csv` and `checks.json`, without slide ids.
 
     python -m postprocessing.context_probes
 """
 
 import json
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import hydra
 import numpy as np
 import pandas as pd
 import torch
 from numpy.typing import NDArray
-from omegaconf import DictConfig, OmegaConf
+from omegaconf import DictConfig
 from rationai.mlkit import autolog, with_cli_args
 from rationai.mlkit.lightning.loggers import MLFlowLogger
 
 from nuclei_graph.mlflow_utils import tag_parent_run
 from nuclei_graph.xai.sae import encode, load_autoencoder
 from postprocessing.bootstrap_sources import nucleus_keys
-from postprocessing.common import REPO, code_commit
+from postprocessing.common import code_commit
 from xai.common import concept_letters
 
 
@@ -62,9 +63,7 @@ def r2(h: NDArray, kappa: NDArray, coef: NDArray, chunk: int = 2_000_000) -> NDA
     return 1 - ss_res / ss_tot
 
 
-def compute(config: DictConfig) -> tuple[Path, dict]:
-    out = Path(config.out_dir)
-    out.mkdir(parents=True, exist_ok=True)
+def compute(config: DictConfig, out: Path) -> None:
     work = Path(config.work_dir)
     x = config.xai
 
@@ -180,7 +179,6 @@ def compute(config: DictConfig) -> tuple[Path, dict]:
         ),
     }
     (out / "checks.json").write_text(json.dumps(checks, indent=1))
-    return out, checks
 
 
 @with_cli_args(["+postprocessing=context_probes"])
@@ -192,25 +190,20 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
     client.set_tag(logger.run_id, "code_commit", code_commit(*SOURCES))
     for key, value in config.links.items():
         client.set_tag(logger.run_id, key, value)
-    out, _ = compute(config)
-    conf = pd.read_csv(out / "configurations.csv")
-    logger.log_metrics(
-        {f"r2_test/{r.configuration}/{r.concept}": r.mean for r in conf.itertuples()}
-    )
-    for name in (
-        "probes.csv",
-        "configurations.csv",
-        "checks.json",
-    ):
-        logger.log_artifact(str(out / name))
-    work = Path(config.work_dir)
-    for name in ("models.csv", "check.csv", "pilot.csv", "sample.json"):
-        if (work / name).exists():
-            logger.log_artifact(str(work / name), "extraction")
-    for source in SOURCES:
-        logger.log_artifact(str(REPO / source), "code")
-    (out / "config-resolved.yaml").write_text(OmegaConf.to_yaml(config, resolve=True))
-    logger.log_artifact(str(out / "config-resolved.yaml"), "code")
+    with TemporaryDirectory() as tmp:
+        out = Path(tmp)
+        compute(config, out)
+        logger.log_artifacts(tmp)
+        for name in ("models.csv", "check.csv", "pilot.csv", "sample.json"):
+            if (path := Path(config.work_dir) / name).exists():
+                logger.log_artifact(str(path), "extraction")
+        conf = pd.read_csv(out / "configurations.csv")
+        logger.log_metrics(
+            {
+                f"r2_test/{r.configuration}/{r.concept}": r.mean
+                for r in conf.itertuples()
+            }
+        )
 
 
 if __name__ == "__main__":

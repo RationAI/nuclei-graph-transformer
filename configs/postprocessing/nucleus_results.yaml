@@ -32,7 +32,7 @@ block_mask_fix_date: "2026-10-30" # nuclei_graph/data/block_mask.py double-count
 
 # Canonical slide resamples of Radboud test (made by postprocessing.bootstrap_sources, Q2);
 # Q2, Q3 and Q4 reuse this file, so it is reused here unchanged, not redrawn.
-resamples: ${project_path}/evaluation/radboud_test/q2_sources_bootstrap/bootstrap_resamples_radboud_test.npz
+resamples: ${mlflow_project_pc}/205c2bea1a104839b258ac89a93cef2d/artifacts/bootstrap_resamples_radboud_test.npz
 resamples_seed: 20261108
 ci_level: 0.95
 
@@ -42,7 +42,6 @@ histogram:
   tolerance: 1.0e-4 # |histogram − exact torchmetrics| for every run's full-test-set AUROC and AUPRC
 
 cache_dir: ${project_path}/evaluation/radboud_test/predictions # aligned predictions, one parquet per run (Q2)
-out_dir: ${project_path}/evaluation/radboud_test/nucleus_results
 
 metadata:
   run_name: "tab:res-nucleus: shape, k-NN + rotated values (Radboud test)"

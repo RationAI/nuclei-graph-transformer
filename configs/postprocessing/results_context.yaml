@@ -21,9 +21,9 @@ predictions_artifact: predictions
 # Run 4081f97a7b3040a8a257599e1860d76c (Q2/Q3 positions): its replicates, configurations,
 # comparisons and per-run checks are compared with the ones recomputed here.
 reference_run: 4081f97a7b3040a8a257599e1860d76c
-reference_dir: ${project_path}/evaluation/radboud_test/q2_q3_positions
+reference_uri: ${mlflow_project_pc}/${reference_run}/artifacts
 # Saved by the Q2 run (205c2bea); seed 20261108, 2,000 resamples stratified by positive slide.
-resamples: ${inputs_path}/evaluation/radboud_test/q2_sources_bootstrap/bootstrap_resamples_radboud_test.npz
+resamples: ${mlflow_project_pc}/205c2bea1a104839b258ac89a93cef2d/artifacts/bootstrap_resamples_radboud_test.npz
 
 # Shape embedding (NB-A-51), no position encoding, k = 24 (NB-A-68); three seeds each.
 configurations:
@@ -70,7 +70,7 @@ reference_comparisons: {knn_vs_self: knn_vs_self, dense_vs_knn: dense_vs_knn, de
 # MLflow run 0b24e5db). Its per-slide class cache (index = id order) is read, not recomputed.
 epithelium:
   classes_dir: ${project_path}/evaluation/xai_epithelium_separation/classes/test
-  counts: ${project_path}/evaluation/xai_epithelium_separation/counts.csv
+  counts: ${mlflow_project_pc}/0b24e5db2f6e42d3b9c797af2b83a3de/artifacts/counts.csv
   slides: ${inputs_path}/xai/c8f268536be8416f9fe395eea95c458e/slides.parquet
 
 bootstrap:
@@ -86,7 +86,6 @@ block_mask_fix_commit: 752565f2 # "fix: block mask" (k-NN / dense flex BlockMask
 thesis_reference: {AUPRC: 0.904, AUROC: 0.942} # tab:res-nucleus, three decimals
 
 cache_dir: ${project_path}/evaluation/radboud_test/predictions # aligned predictions, one parquet per run
-out_dir: ${project_path}/evaluation/radboud_test/q3_context
 
 metadata:
   run_name: "Q3 context: self-only vs k-NN vs dense (Radboud test, all and epithelial nuclei)"

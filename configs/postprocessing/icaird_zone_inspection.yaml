@@ -13,12 +13,11 @@ defaults:
 # lowgrade_job: slide table + inference job of the low-grade test slides (needs a GPU to run)
 # zones: per-nucleus zone and signed distance on the positive test slides (cache, no slide ids)
 # analysis: tables, distance curves, heatmap slide selection
-# followup (alone): second threshold + lesion extent vs detection, appended to the zone-inspection run
+# followup: second threshold + lesion extent vs detection
 stages: [zones, analysis]
-compute_only: false # true: write the outputs without an MLflow run
 workers: 32
 
-results_dir: ${project_path}/evaluation/icaird_test/results # run b973c17b (tab:res-nucleus iCAIRD)
+results_uri: ${mlflow_project_pc}/b973c17b033140f687f8bd93fe22aed6/artifacts # tab:res-nucleus iCAIRD
 test_slides: ${project_path}/evaluation/icaird_test/inference/test_slides.parquet # 245, the mapping run's test table
 reannotation_labels: ${dataset.paths.supervision.reannotation} # annot_label: zone 1 must reproduce it
 # The pathologist's regions: xOpat exports of sensitive exp 187, run 43a04125 (annotations/), local
@@ -34,8 +33,8 @@ test_predictions:
   - ${project_path}/evaluation/icaird_test/predictions/98f53183f3064eb19f6d121e08445369.parquet
   - ${project_path}/evaluation/icaird_test/inference/f1778db59b254b658f79d73fe15897ed_test.parquet # seed 2 at epoch 687
   - ${project_path}/evaluation/icaird_test/predictions/38cb840775cb40c4958fa1896270f399.parquet
-threshold_key: threshold.youden_threshold # dotted path in ${results_dir}/checks.json: seed-mean validation Youden threshold
-resamples: ${results_dir}/bootstrap_resamples_icaird_test.npz # B = 2,000, seed 20261108, stratified
+threshold_key: threshold.youden_threshold # dotted path in ${results_uri}/checks.json: seed-mean validation Youden threshold
+resamples: ${results_uri}/bootstrap_resamples_icaird_test.npz # B = 2,000, seed 20261108, stratified
 
 # Validation set of the operating points (as icaird_test_results, run b973c17b): seed-mean predictions
 # of the three shape checkpoints, training supervision (annotation_sparse) as labels.
@@ -52,7 +51,6 @@ validation:
   negative_quantile: 0.95 # t2 = this quantile of the scores of all validation negative-slide nuclei
 
 followup:
-  run_id: null # null: run_id.txt of out_dir (the zone-inspection run, 11869f06)
   bootstrap_seed: 20261108 # fresh within-subcategory resamples for the Spearman CIs
   n_resamples: 2000
   extent_edges: [1000, 10000, 100000] # box_stats.csv: bins of the nuclei inside the coarse annotation
@@ -79,7 +77,7 @@ radboud:
   # 50 um closing (gland masks -> foci), stride 4 x 0.4862 um
   geometry_dir: ${project_path}/evaluation/radboud_test/focus_geometry/nuclei
   sd_column: sd_50
-  resamples: ${radboud.inputs_path}/evaluation/radboud_test/q2_sources_bootstrap/bootstrap_resamples_radboud_test.npz
+  resamples: ${mlflow_project_pc}/205c2bea1a104839b258ac89a93cef2d/artifacts/bootstrap_resamples_radboud_test.npz
 
 distance:
   bin_um: 25
@@ -95,7 +93,8 @@ heatmaps: # example slides (heatmap_selection.csv)
   min_zone3_nuclei: 20000 # enough tissue outside the coarse annotation to judge spread
 
 parent_run_id: b973c17b033140f687f8bd93fe22aed6 # iCAIRD test results
-out_dir: ${project_path}/evaluation/icaird_test/zone_inspection
+cache_dir: ${project_path}/evaluation/icaird_test/zone_inspection/cache # zones/<row>.parquet (per nucleus), tissue masks
+private_dir: ${project_path}/evaluation/icaird_test/zone_inspection/private # slide names -> slide ids; never logged
 
 metadata:
   run_name: "iCAIRD zone inspection: where the nucleus model calls carcinoma (shape + RoVE, seed mean)"

@@ -13,14 +13,14 @@ The concepts are defined on shape seed 3, so it is left out of target 2; `compar
 includes it in 1a and 1b. `source_run_id` recombines the scores and replicates of a logged run
 without refitting. The AUROCs get intervals from the shared slide resamples.
 
-Writes the scores, contrasts and `report.md` to `out_dir`.
+Logs the scores and contrasts.
 
     python -m postprocessing.source_probes
 """
 
 import json
-import tempfile
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import hydra
 import mlflow
@@ -28,7 +28,7 @@ import numpy as np
 import pandas as pd
 import torch
 from numpy.typing import NDArray
-from omegaconf import DictConfig, OmegaConf
+from omegaconf import DictConfig
 from rationai.mlkit import autolog, with_cli_args
 from rationai.mlkit.lightning.loggers import MLFlowLogger
 from sklearn.metrics import roc_auc_score
@@ -36,7 +36,7 @@ from sklearn.metrics import roc_auc_score
 from nuclei_graph.mlflow_utils import tag_parent_run
 from nuclei_graph.xai.sae import encode, load_autoencoder
 from postprocessing.bootstrap_sources import bootstrap_p
-from postprocessing.common import REPO, code_commit
+from postprocessing.common import code_commit
 from postprocessing.context_probes import ols_fit, r2
 from postprocessing.gleason_concepts import (
     H_TAG,
@@ -370,12 +370,10 @@ def summarise(
     return sources, pd.DataFrame(con), diffs
 
 
-def recombine(config: DictConfig) -> tuple[Path, dict]:
+def recombine(config: DictConfig, out: Path) -> None:
     """The summaries of a logged run with the shape seeds of `comparison_shape_seeds`."""
     mode = config.comparison_shape_seeds
-    out = Path(config.out_dir) / f"recombined_{mode}"
-    out.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory() as tmp:
+    with TemporaryDirectory() as tmp:
 
         def fetch(name: str) -> str:
             return mlflow.artifacts.download_artifacts(
@@ -385,7 +383,7 @@ def recombine(config: DictConfig) -> tuple[Path, dict]:
         def table(name: str) -> pd.DataFrame:
             return pd.read_csv(fetch(name), float_precision="round_trip")
 
-        probes, concepts = table("probes.csv"), table("concepts.csv")
+        probes = table("probes.csv")
         logged_sources, logged_contrasts = table("sources.csv"), table("contrasts.csv")
         with np.load(fetch("replicates.npz")) as z:
             reps = {k: z[k] for k in z.files}
@@ -434,20 +432,12 @@ def recombine(config: DictConfig) -> tuple[Path, dict]:
     for t, r in checks["recombination"]["seed_3_test_auroc"].items():
         assert abs(r["reextracted_minus_stored"]) <= config.seed_3_tolerance, t
 
-    per_concept = concept_means(concepts)
     sources.to_csv(out / "sources.csv", index=False)
     contrasts.to_csv(out / "contrasts.csv", index=False)
     (out / "checks.json").write_text(json.dumps(checks, indent=1, default=str))
-    (out / "report.md").write_text(
-        report(config, sources, contrasts, per_concept, checks["concepts"], checks)
-        + comparison_report(config, base, base_con, sources, contrasts, checks)
-    )
-    return out, checks
 
 
-def compute(config: DictConfig) -> tuple[Path, dict]:
-    out = Path(config.out_dir)
-    out.mkdir(parents=True, exist_ok=True)
+def compute(config: DictConfig, out: Path) -> None:
     data, bin_, checks = targets(config)
     val, test, names = data["val"], data["test"], data["names"]
     boot = Resamples(config, test["slides"], test["slide"], test["y"])
@@ -582,184 +572,12 @@ def compute(config: DictConfig) -> tuple[Path, dict]:
     contrasts.to_csv(out / "contrasts.csv", index=False)
     np.savez_compressed(out / "replicates.npz", **reps)  # type: ignore[arg-type]
     (out / "checks.json").write_text(json.dumps(checks, indent=1, default=str))
-    (out / "report.md").write_text(
-        report(config, sources, contrasts, per_concept, names, checks)
-    )
-    return out, checks
 
 
-def row_labels(shape_seeds: str) -> dict[str, str]:
-    if shape_seeds == "non_analysed":
-        return ROW_LABELS
-    return ROW_LABELS | {"shape": "shape (seeds 1--3; $R^2$: seeds 1--2)"}
-
-
-ROW_LABELS = {
-    "position": "position only",
-    "shape": "shape (seeds 1--2)",
-    REFERENCE: "shape (analysed model, reference)",
-    "texture": "texture",
-}
-
-
-def interval(r) -> str:
-    return f"{r.difference:+.4f} [{r.ci_lo:+.4f}, {r.ci_hi:+.4f}]"
-
-
-def p_text(p: float, b: int) -> str:
-    return f"< {2 / b:.4f}" if p == 0 else f"{p:.4f}"
-
-
-def comparison_report(
-    config: DictConfig,
-    base: pd.DataFrame,
-    base_con: pd.DataFrame,
-    s: pd.DataFrame,
-    con: pd.DataFrame,
-    checks: dict,
-) -> str:
-    """Recombination: the logged comparison next to the new one, and seed 3 from both h."""
-    mode, b = config.comparison_shape_seeds, checks["resamples"]["n"]
-    lines = [
-        "",
-        f"## Recombination of run {config.source_run_id}",
-        "",
-        (
-            f"No probe was refitted; same {b:,} bootstrap resamples (seed"
-            f" {checks['resamples']['seed']}). The logged sources, contrasts and difference"
-            " replicates are reproduced from the per-seed values (tolerance 1e-12). Every row"
-            " except shape for epithelium and Gleason is identical to the logged run."
-        ),
-        "",
-        "| target | shape seeds | mean ± SD [95 % CI] | seed 1 | seed 2 | seed 3 |",
-        "|---|---|---|---|---|---|",
-    ]
-    for t in BINARY:
-        for name, table in (("non_analysed", base), (mode, s)):
-            r = table[(table.group == "shape") & (table.target == t)].iloc[0]
-            seeds = [r.get(f"seed_{i}", np.nan) for i in (1, 2, 3)]
-            lines.append(
-                f"| {t} | {name} ({r['seeds']}) | {r['mean']:.4f} ± {r['sd']:.4f}"
-                f" [{r['ci_lo']:.4f}, {r['ci_hi']:.4f}] | "
-                + " | ".join("–" if np.isnan(v) else f"{v:.4f}" for v in seeds)
-                + " |"
-            )
-    lines += [
-        "",
-        f"| target | contrast | non_analysed (logged) | p | {mode} | p |",
-        "|---|---|---|---|---|---|",
-    ]
-    for o, r in zip(base_con.itertuples(), con.itertuples(), strict=True):
-        assert (o.target, o.contrast) == (r.target, r.contrast)
-        lines.append(
-            f"| {r.target} | {r.contrast} | {interval(o)} | {p_text(o.p, b)}"
-            f" | {interval(r)} | {p_text(r.p, b)} |"
-        )
-    lines += [
-        "",
-        "| shape seed 3, test AUROC | stored h | re-extracted h | difference |",
-        "|---|---|---|---|",
-    ]
-    for t, r in checks["recombination"]["seed_3_test_auroc"].items():
-        lines.append(
-            f"| {t} | {r['stored_h']:.5f} | {r['reextracted_h']:.5f}"
-            f" | {r['reextracted_minus_stored']:+.1e} |"
-        )
-    return "\n".join(lines) + "\n"
-
-
-def report(
-    config: DictConfig,
-    s: pd.DataFrame,
-    con: pd.DataFrame,
-    per_concept: pd.DataFrame,
-    names: list[str],
-    checks: dict,
-) -> str:
-    labels = row_labels(config.comparison_shape_seeds)
-    shape = (
-        "seeds 1-2"
-        if config.comparison_shape_seeds == "non_analysed"
-        else "seeds 1-3 for the AUROCs, seed 3 from its re-extracted h; seeds 1-2 for every R²"
-    )
-    lines = [
-        "# Q4 sources: linear probes of h (PANDA Radboud test)",
-        "",
-        (
-            f"Mean ± SD over seeds (shape: {shape}; the analysed model c8f26853 = shape seed 3 is"
-            " a reference row from its stored h). Brackets: 95 % slide-bootstrap interval of the"
-            " seed mean."
-        ),
-        "",
-        "| input | epithelium AUROC | Gleason AUROC | log area R² | H-OD R² | mean concept R² |",
-        "|---|---|---|---|---|---|",
-    ]
-    for g in ("position", "shape", REFERENCE, "texture", REEXTRACTED):
-        cells = []
-        for t in TARGETS:
-            r = s[(s.group == g) & (s.target == t)].iloc[0]
-            c = f"{r['mean']:.3f}" + ("" if np.isnan(r["sd"]) else f" ± {r['sd']:.3f}")
-            if t in BINARY:
-                c += f" [{r['ci_lo']:.3f}, {r['ci_hi']:.3f}]"
-            cells.append(c)
-        label = labels.get(g, "check: analysed model, re-extracted h")
-        lines.append(f"| {label} | " + " | ".join(cells) + " |")
-    lines += [
-        "",
-        "## Paired differences of seed means",
-        "",
-        "| target | contrast | difference [95 % CI] | p |",
-        "|---|---|---|---|",
-    ]
-    b = checks["resamples"]["n"]
-    lines += [
-        f"| {r.target} | {r.contrast} | {interval(r)} | {p_text(r.p, b)} |"
-        for r in con.itertuples()
-    ]
-    pc = per_concept.pivot(index="group", columns="concept", values="mean")[names]
-    lines += [
-        "",
-        "## Concept R² (seed mean)",
-        "",
-        "| input | " + " | ".join(names) + " |",
-        "|---|" + "---:|" * len(names),
-    ]
-    for g in ("position", "shape", REFERENCE, "texture", REEXTRACTED):
-        lines.append(
-            f"| {ROW_LABELS.get(g, g)} | "
-            + " | ".join(f"{pc.loc[g, c]:.3f}" for c in names)
-            + " |"
-        )
-    return "\n".join(lines) + "\n"
-
-
-OUTPUTS = (
-    "probes.csv",
-    "concepts.csv",
-    "concepts_by_source.csv",
-    "probe_selection.csv",
-    "sources.csv",
-    "contrasts.csv",
-    "report.md",
-    "checks.json",
-    "replicates.npz",
-)
-
-
-RECOMBINED = (
-    "sources.csv",
-    "contrasts.csv",
-    "report.md",
-    "checks.json",
-)
-
-
-def run(config: DictConfig) -> tuple[Path, dict]:
-    return recombine(config) if config.source_run_id else compute(config)
-
-
+@with_cli_args(["+postprocessing=source_probes"])
+@hydra.main(config_path="../configs", config_name="postprocessing", version_base=None)
 @autolog
-def logged(config: DictConfig, logger: MLFlowLogger) -> None:
+def main(config: DictConfig, logger: MLFlowLogger) -> None:
     tag_parent_run(logger.run_id, config.parent_run_id)
     client = logger.experiment
     parent = client.get_run(config.analysed.eval_run).data.tags["mlflow.parentRunId"]
@@ -769,32 +587,22 @@ def logged(config: DictConfig, logger: MLFlowLogger) -> None:
     client.log_param(logger.run_id, "code_commit", commit)
     for key, value in config.links.items():
         client.set_tag(logger.run_id, key, value)
-    out, _ = run(config)
-    s = pd.read_csv(out / "sources.csv")
-    metrics = {f"{r.target}/{r.group}": r.mean for r in s.itertuples()}
-    for r in pd.read_csv(out / "contrasts.csv").itertuples():
-        name = r.contrast.replace(" − ", "_minus_")
-        metrics[f"difference/{r.target}/{name}"] = r.difference
-    logger.log_metrics(metrics)
-    for name in RECOMBINED if config.source_run_id else OUTPUTS:
-        logger.log_artifact(str(out / name))
-    if not config.source_run_id:
-        work = Path(config.probe_inputs_dir)
-        for name in ("models_sources.csv", "check_sources.csv", "sample.json"):
-            logger.log_artifact(str(work / name), "extraction")
-    for source in SOURCES:
-        logger.log_artifact(str(REPO / source), "code")
-    (out / "config-resolved.yaml").write_text(OmegaConf.to_yaml(config, resolve=True))
-    logger.log_artifact(str(out / "config-resolved.yaml"), "code")
-
-
-@with_cli_args(["+postprocessing=source_probes"])
-@hydra.main(config_path="../configs", config_name="postprocessing", version_base=None)
-def main(config: DictConfig) -> None:
-    if config.compute_only:
-        run(config)
-    else:
-        logged(config)
+    with TemporaryDirectory() as tmp:
+        out = Path(tmp)
+        if config.source_run_id:
+            recombine(config, out)
+        else:
+            compute(config, out)
+            for name in ("models_sources.csv", "check_sources.csv", "sample.json"):
+                path = Path(config.probe_inputs_dir) / name
+                logger.log_artifact(str(path), "extraction")
+        logger.log_artifacts(tmp)
+        s = pd.read_csv(out / "sources.csv")
+        metrics = {f"{r.target}/{r.group}": r.mean for r in s.itertuples()}
+        for r in pd.read_csv(out / "contrasts.csv").itertuples():
+            name = r.contrast.replace(" − ", "_minus_")
+            metrics[f"difference/{r.target}/{name}"] = r.difference
+        logger.log_metrics(metrics)
 
 
 if __name__ == "__main__":

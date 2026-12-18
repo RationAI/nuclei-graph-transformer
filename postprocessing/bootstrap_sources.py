@@ -5,8 +5,8 @@ nucleus predictions, with intervals and paired comparisons (Holm-corrected). Rep
 from per-slide histograms of the logits, refined until they reproduce the exact metrics.
 
 The slide resamples are drawn here once and saved (`resamples_file`); later analyses reuse
-them, as well as the labels, per-run cache and metric helpers of this module. Outputs go to
-`out_dir` and one MLflow run.
+them, as well as the labels, per-run cache and metric helpers of this module. Everything is
+logged to one MLflow run.
 """
 
 import json
@@ -14,18 +14,12 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import hydra
-import matplotlib
-
-
-matplotlib.use("Agg")
-
-import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 from mlflow.artifacts import download_artifacts
 from mlflow.tracking import MlflowClient
 from numpy.typing import NDArray
-from omegaconf import DictConfig, OmegaConf
+from omegaconf import DictConfig
 from rationai.mlkit import autolog, with_cli_args
 from rationai.mlkit.lightning.loggers import MLFlowLogger
 from sklearn.metrics import average_precision_score, roc_auc_score
@@ -43,17 +37,6 @@ SOURCES = (
 
 METRICS = ("AUPRC", "AUROC")
 LOGGED_KEYS = {m: f"test_thresholded/nuclei_{m}" for m in METRICS}
-THESIS_RC = {  # as xai.morphometry.concept_morphometry
-    "font.family": "serif",
-    "font.serif": ["cmr10"],
-    "mathtext.fontset": "cm",
-    "axes.formatter.use_mathtext": True,
-    "axes.unicode_minus": False,
-    "font.size": 8,
-    "pdf.fonttype": 42,
-}
-FIG_W_CM = 16.0
-INK, MUTED, MARK = "#1f1f1f", "#8a8a8a", "#2a5c8f"
 
 
 # --------------------------------------------------------------------------
@@ -263,75 +246,6 @@ def fmt_p(p: float, n_resamples: int) -> str:
     return f"<{2 / n_resamples:.3f}" if p == 0 else f"{p:.4f}"
 
 
-def forest_figure(comp: pd.DataFrame, ci_level: float) -> plt.Figure:
-    rows = comp[comp["metric"] == "AUPRC"].reset_index(drop=True)
-    with plt.rc_context(THESIS_RC):
-        fig, ax = plt.subplots(figsize=(FIG_W_CM / 2.54, 0.62 * len(rows) / 2.54 + 1.0))
-        y = np.arange(len(rows))[::-1]
-        ax.axvline(0, color=MUTED, lw=0.8, ls=(0, (3, 2)), zorder=1)
-        for yi, r in zip(y, rows.itertuples(), strict=True):
-            ax.errorbar(
-                r.difference,
-                yi,
-                xerr=[[r.difference - r.ci_lo], [r.ci_hi - r.difference]],
-                fmt="o",
-                ms=3.5,
-                mew=1.0,
-                elinewidth=1.2,
-                capsize=2.5,
-                capthick=1.2,
-                zorder=3,
-                color=MARK,
-                mfc=MARK if r.significant else "white",
-            )
-        ax.set_yticks(y, rows["label"])
-        ax.tick_params(axis="y", length=0)
-        ax.set_xlabel(
-            rf"$\Delta$AUPRC (seed-averaged, {ci_level:.0%} paired bootstrap CI)"
-        )
-        ax.grid(axis="x", color="#e6e6e6", lw=0.6, zorder=0)
-        ax.set_axisbelow(True)
-        for side in ("top", "right", "left"):
-            ax.spines[side].set_visible(False)
-        ax.set_ylim(-0.6, len(rows) - 0.4)
-        text_x = 1.02
-        ax.text(
-            text_x,
-            1.0,
-            r"$\Delta$ [CI]   $p_\mathrm{Holm}$",
-            transform=ax.transAxes,
-            ha="left",
-            va="bottom",
-            color=INK,
-            fontsize=7,
-        )
-        for yi, r in zip(y, rows.itertuples(), strict=True):
-            p = "<0.001" if r.p_holm < 0.001 else f"{r.p_holm:.3f}"
-            ax.text(
-                text_x,
-                yi,
-                f"{r.difference:+.3f} [{r.ci_lo:+.3f}, {r.ci_hi:+.3f}]   {p}",
-                transform=ax.get_yaxis_transform(),
-                ha="left",
-                va="center",
-                color=INK,
-                fontsize=7,
-            )
-        ax.plot(
-            [], [], "o", color=MARK, mfc=MARK, ms=3.5, label="Holm-adjusted $p < 0.05$"
-        )
-        ax.plot([], [], "o", color=MARK, mfc="white", ms=3.5, label="not significant")
-        ax.legend(
-            loc="upper center",
-            bbox_to_anchor=(0.5, -0.22),
-            ncol=2,
-            frameon=False,
-            fontsize=7,
-        )
-        fig.subplots_adjust(left=0.36, right=0.68, top=0.93, bottom=0.3)
-    return fig
-
-
 # --------------------------------------------------------------------------
 # Main computation
 # --------------------------------------------------------------------------
@@ -372,9 +286,7 @@ def reference_logits_check(
     }
 
 
-def compute(config: DictConfig, client: MlflowClient) -> tuple[Path, dict]:
-    out = Path(config.out_dir)
-    (out / "figures").mkdir(parents=True, exist_ok=True)
+def compute(config: DictConfig, client: MlflowClient, out: Path) -> dict:
     cache = Path(config.cache_dir)
     b = config.bootstrap
 
@@ -634,10 +546,6 @@ def compute(config: DictConfig, client: MlflowClient) -> tuple[Path, dict]:
     pd.DataFrame([counts]).to_csv(out / "counts.csv", index=False)
     runs_df = pd.DataFrame(run_rows)
     runs_df.to_csv(out / "runs.csv", index=False)
-    fig = forest_figure(comp, float(b.ci_level))
-    fig.savefig(out / "figures/forest_auprc.pdf", bbox_inches="tight")
-    fig.savefig(out / "figures/forest_auprc.png", dpi=300, bbox_inches="tight")
-    plt.close(fig)
 
     ref_idx = next(
         i for i, (_, _, r) in enumerate(runs) if r == config.reference_logits.eval_run
@@ -691,7 +599,7 @@ def compute(config: DictConfig, client: MlflowClient) -> tuple[Path, dict]:
         "reference_logits": ref_check,
     }
     (out / "checks.json").write_text(json.dumps(checks, indent=1))
-    return out, checks
+    return checks
 
 
 @with_cli_args(["+postprocessing=bootstrap_sources"])
@@ -706,34 +614,23 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
             f"eval_runs.{name}",
             ",".join(config.configurations[name].eval_runs),
         )
-    out, checks = compute(config, client)
+    with TemporaryDirectory() as tmp:
+        out = Path(tmp)
+        checks = compute(config, client, out)
+        logger.log_artifacts(tmp)
 
-    conf = pd.read_csv(out / "configurations.csv")
-    comp = pd.read_csv(out / "comparisons.csv")
-    metrics = {f"counts/{k}": float(v) for k, v in checks["counts"].items()}
-    metrics["histogram/n_bins"] = checks["histogram"]["n_bins"]
-    metrics["histogram/max_abs_error"] = checks["histogram"]["max_abs_error"]
-    for r in conf.itertuples():
-        for key in ("point", "ci_lo", "ci_hi", "seed_sd"):
-            metrics[f"test/{r.configuration}/{r.metric}_{key}"] = getattr(r, key)
-    for r in comp.itertuples():
-        for key in ("difference", "ci_lo", "ci_hi", "p", "p_holm"):
-            metrics[f"diff/{r.comparison}/{r.metric}_{key}"] = getattr(r, key)
-    logger.log_metrics(metrics)
-
-    for name in (
-        *sorted(p.name for p in out.glob("*.csv")),
-        "checks.json",
-        "replicates.npz",
-        config.resamples_file,
-    ):
-        logger.log_artifact(str(out / name))
-    for name in ("forest_auprc.pdf", "forest_auprc.png"):
-        logger.log_artifact(str(out / "figures" / name), "figures")
-    for source in (__file__, "configs/postprocessing/bootstrap_sources.yaml"):
-        logger.log_artifact(str(Path(__file__).parents[1] / source), "code")
-    (out / "config-resolved.yaml").write_text(OmegaConf.to_yaml(config, resolve=True))
-    logger.log_artifact(str(out / "config-resolved.yaml"), "code")
+        conf = pd.read_csv(out / "configurations.csv")
+        comp = pd.read_csv(out / "comparisons.csv")
+        metrics = {f"counts/{k}": float(v) for k, v in checks["counts"].items()}
+        metrics["histogram/n_bins"] = checks["histogram"]["n_bins"]
+        metrics["histogram/max_abs_error"] = checks["histogram"]["max_abs_error"]
+        for r in conf.itertuples():
+            for key in ("point", "ci_lo", "ci_hi", "seed_sd"):
+                metrics[f"test/{r.configuration}/{r.metric}_{key}"] = getattr(r, key)
+        for r in comp.itertuples():
+            for key in ("difference", "ci_lo", "ci_hi", "p", "p_holm"):
+                metrics[f"diff/{r.comparison}/{r.metric}_{key}"] = getattr(r, key)
+        logger.log_metrics(metrics)
 
 
 if __name__ == "__main__":

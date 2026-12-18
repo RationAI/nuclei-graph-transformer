@@ -6,19 +6,21 @@ log-loss of the seed-mean probability between the self-only, k-NN and dense mode
 `postprocessing.results_context`, with intervals from the shared slide resamples. Uses stored
 predictions and codes.
 
-Writes `groups.csv`, `replicates.npz` and `checks.json` to `out_dir`, without slide ids.
+Logs `groups.csv`, `replicates.npz` and `checks.json`, without slide ids.
 
     python -m postprocessing.context_concepts
 """
 
 import json
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import hydra
 import numpy as np
 import pandas as pd
+from mlflow.artifacts import download_artifacts
 from numpy.typing import NDArray
-from omegaconf import DictConfig, OmegaConf
+from omegaconf import DictConfig
 from rationai.mlkit import autolog, with_cli_args
 from rationai.mlkit.lightning.loggers import MLFlowLogger
 
@@ -32,7 +34,7 @@ from postprocessing.bootstrap_sources import (
     load_run,
     nucleus_keys,
 )
-from postprocessing.common import REPO, code_commit
+from postprocessing.common import code_commit
 from postprocessing.results_context import load_slides
 from xai.common import concept_letters
 
@@ -205,7 +207,7 @@ def group_table(
     }
     carcinoma_n = np.bincount(group, weights=(y == 1), minlength=n_groups)
 
-    saved = np.load(config.resamples)
+    saved = np.load(download_artifacts(config.resamples))
     assert saved["slide_ids"].tolist() == slide_ids, "resamples: different slides"
     positive = np.bincount(slide, weights=(y == 1), minlength=n_slides) > 0
     assert np.array_equal(saved["positive"], positive), "resamples: different strata"
@@ -266,16 +268,13 @@ def group_table(
     return pd.DataFrame(rows), diff_reps, checks
 
 
-def compute(config: DictConfig) -> tuple[Path, dict]:
-    out = Path(config.out_dir)
-    out.mkdir(parents=True, exist_ok=True)
+def compute(config: DictConfig, out: Path) -> None:
 
     table, diff_reps, checks = group_table(config, load_grouped(config))
     table.to_csv(out / "groups.csv", index=False)
     np.savez_compressed(out / "replicates.npz", **diff_reps)  # type: ignore[arg-type]
 
     (out / "checks.json").write_text(json.dumps(checks, indent=1, default=str))
-    return out, checks
 
 
 @with_cli_args(["+postprocessing=context_concepts"])
@@ -287,25 +286,22 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
     client.set_tag(logger.run_id, "code_commit", code_commit(*SOURCES))
     for key, value in config.links.items():
         client.set_tag(logger.run_id, key, value)
-    out, _ = compute(config)
-    table = pd.read_csv(out / "groups.csv")
-    metrics = {}
-    for r in table.to_dict("records"):
-        g = r["group"]
-        metrics[f"{g}/n_nuclei"] = float(r["n_nuclei"])
-        metrics[f"{g}/carcinoma_share"] = float(r["carcinoma_share"])
-        for n in config.configurations_used:
-            metrics[f"{g}/log_loss_{n}"] = r[f"log_loss_{n}"]
-        for d in config.differences:
-            for suffix in ("", "_ci_lo", "_ci_hi"):
-                metrics[f"{g}/{d.name}{suffix}"] = r[f"{d.name}{suffix}"]
-    logger.log_metrics(metrics)
-    for name in ("groups.csv", "checks.json", "replicates.npz"):
-        logger.log_artifact(str(out / name))
-    for source in SOURCES:
-        logger.log_artifact(str(REPO / source), "code")
-    (out / "config-resolved.yaml").write_text(OmegaConf.to_yaml(config, resolve=True))
-    logger.log_artifact(str(out / "config-resolved.yaml"), "code")
+    with TemporaryDirectory() as tmp:
+        out = Path(tmp)
+        compute(config, out)
+        logger.log_artifacts(tmp)
+        table = pd.read_csv(out / "groups.csv")
+        metrics = {}
+        for r in table.to_dict("records"):
+            g = r["group"]
+            metrics[f"{g}/n_nuclei"] = float(r["n_nuclei"])
+            metrics[f"{g}/carcinoma_share"] = float(r["carcinoma_share"])
+            for n in config.configurations_used:
+                metrics[f"{g}/log_loss_{n}"] = r[f"log_loss_{n}"]
+            for d in config.differences:
+                for suffix in ("", "_ci_lo", "_ci_hi"):
+                    metrics[f"{g}/{d.name}{suffix}"] = r[f"{d.name}{suffix}"]
+        logger.log_metrics(metrics)
 
 
 if __name__ == "__main__":

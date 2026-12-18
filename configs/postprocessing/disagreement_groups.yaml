@@ -73,6 +73,7 @@ groups:
   share_edges: [0.0, 0.05, 0.20, 0.50, 1.0]
   share_labels: ["< 5 %", "5–20 %", "20–50 %", "> 50 %"]
   # benign nuclei on slides with carcinoma: centroid distance to the nearest carcinoma nucleus (µm)
+  distance_cache: ${project_path}/evaluation/radboud_test/disagreement_groups/cache/nearest_carcinoma_um.npy # per test nucleus
   near_um: 50 # near: d ≤ near_um
   workers: 24
 
@@ -82,7 +83,7 @@ groups:
 gleason:
   run: fa36b112e0724fc3a194d3ffdbd18985
   cache_dir: ${project_path}/evaluation/radboud_test/gleason_concepts_cache/test
-  checks: ${project_path}/evaluation/radboud_test/gleason_concepts/checks.json
+  checks: ${mlflow_project_pc}/${gleason.run}/artifacts/checks.json
 
 # Nucleus centroids (level 0, x/y) of every test slide; slide table paths are those of the public cluster
 # (`remote_project_path`).
@@ -95,11 +96,10 @@ links:
   context_probes_run: 03d76ec7f61346d694dff5c3aa8ab56c
 
 # stage=contrasts: paired between-group differences of a gain (postprocessing.disagreement_groups.contrasts),
-# on the saved resamples and thresholds.csv of the group run; written to out_dir/contrasts and appended
-# to the group run under contrasts/ (compute_only=true: files only).
+# on the saved resamples, with thresholds.csv and deltas.csv of the group run (contrasts.run_uri).
 stage: groups # groups | contrasts
 contrasts:
-  run_id: f666d5c2a59f4947ad43f2cfddaee407
+  run_uri: ${mlflow_project_pc}/f666d5c2a59f4947ad43f2cfddaee407/artifacts
   gains: # gain = sign × Δ(pair), Δ = X − Y
     context: {pair: self_vs_knn, sign: -1, label: "context (k-NN − self-only)"}
     texture: {pair: shape_vs_texture, sign: -1, label: "texture (texture − shape)"}
@@ -110,9 +110,6 @@ contrasts:
   descriptive:
     - {gain: texture, a: G5, b: G4}
     - {gain: texture, a: G5, b: G3}
-
-compute_only: false # true: write the outputs without an MLflow run
-out_dir: ${project_path}/evaluation/radboud_test/disagreement_groups
 
 metadata:
   run_name: "Recall / specificity differences in model-independent groups (Q3, Q4; Radboud test)"

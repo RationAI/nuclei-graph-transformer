@@ -1,4 +1,4 @@
-# ruff: noqa: RUF001, RUF002, RUF003, ISC004  (mathematical symbols in text are intended)
+# ruff: noqa: RUF001, RUF002, RUF003  (mathematical symbols in text are intended)
 """Nuclei on which two model configurations disagree (PANDA Radboud test).
 
 Uses stored seed-mean probabilities, label masks and morphometry. Each configuration is classified
@@ -13,7 +13,7 @@ intervals come from the shared slide resamples. The hypotheses of the config are
 and size of d; `od_spread` adds the spread of the hematoxylin OD within a nucleus. The sets and
 counts must reproduce the runs listed in the config (`checks.json`).
 
-Writes contrasts, hypotheses, profiles of the sets and `contrasts.md` to `out_dir`, without slide ids.
+Logs contrasts, hypotheses and profiles of the sets, without slide ids.
 
     python -m postprocessing.disagreement_analysis
 """
@@ -25,13 +25,14 @@ from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from concurrent.futures.process import BrokenProcessPool
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import hydra
 import numpy as np
 import pandas as pd
 from mlflow.artifacts import download_artifacts
 from numpy.typing import NDArray
-from omegaconf import DictConfig, OmegaConf
+from omegaconf import DictConfig
 from rationai.mlkit import autolog, with_cli_args
 from rationai.mlkit.lightning.loggers import MLFlowLogger
 from tqdm import tqdm
@@ -44,7 +45,7 @@ from postprocessing.bootstrap_sources import (
     load_run,
     nucleus_keys,
 )
-from postprocessing.common import REPO, code_commit
+from postprocessing.common import code_commit
 from postprocessing.context_concepts import xai_order
 from postprocessing.disagreement_groups import configurations, test_slides
 from postprocessing.results_context import epithelium_classes
@@ -123,20 +124,13 @@ def run_jobs(
 # --------------------------------------------------------------------------
 
 
-def fetch_references(config: DictConfig) -> None:
-    """Artifacts of earlier runs (checks, thresholds) to `reference_dir/<run[:8]>/`."""
-    for run, artifact in config.get("references", []):
-        out = Path(config.reference_dir) / run[:8]
-        if not (out / artifact).exists():
-            out.mkdir(parents=True, exist_ok=True)
-            download_artifacts(run_id=run, artifact_path=artifact, dst_path=str(out))
-
-
 def operating_thresholds(
     config: DictConfig, names: list[str]
 ) -> dict[str, dict[str, float]]:
     """{operating point: {configuration: threshold}}: own Youden (f666d5c2) and fixed."""
-    th = pd.read_csv(config.youden_thresholds).set_index("configuration")["threshold"]
+    th = pd.read_csv(download_artifacts(config.youden_thresholds)).set_index(
+        "configuration"
+    )["threshold"]
     youden = {n: float(th[n]) for n in names}
     fixed = {n: float(config.threshold) for n in names}
     return {"youden": youden, "fixed": fixed}
@@ -249,7 +243,6 @@ def build_label_caches(config: DictConfig) -> dict:
 
 
 def load_inputs(config: DictConfig) -> dict:
-    fetch_references(config)
     label_cache_checks = build_label_caches(config)
     slides = test_slides(config)
     slide_ids = slides["slide_id"].tolist()
@@ -296,7 +289,9 @@ def load_inputs(config: DictConfig) -> dict:
     # epithelium (vertex rule): carcinoma ∪ benign epithelium, count asserted (run 44ffd165)
     cls, _ = epithelium_classes(config, slides, slide, y)
     epithelial = (y == 1) | (cls == BENIGN_EPI)
-    ref_epi = pd.read_csv(config.epithelium_counts_reference).set_index("subset")
+    ref_epi = pd.read_csv(
+        download_artifacts(config.epithelium_counts_reference)
+    ).set_index("subset")
     assert int(epithelial.sum()) == ref_epi.loc["epithelium", "nuclei"], "epithelium"
 
     # Gleason pattern per carcinoma nucleus, counts asserted (run fa36b112)
@@ -503,12 +498,14 @@ def check_groups(
     config: DictConfig, groups: dict[str, dict], correct: dict[str, NDArray]
 ) -> dict:
     """Group sizes and the X > Y / Y > X counts of f666d5c2, exactly (own Youden thresholds)."""
-    sizes = pd.read_csv(config.groups_reference.sizes).set_index("group")
+    sizes = pd.read_csv(download_artifacts(config.groups_reference.sizes)).set_index(
+        "group"
+    )
     for name, g in groups.items():
         assert int(g["mask"].sum()) == int(sizes.loc[name, "n"]), (
             f"{name}: size differs"
         )
-    deltas = pd.read_csv(config.groups_reference.deltas)
+    deltas = pd.read_csv(download_artifacts(config.groups_reference.deltas))
     checked = 0
     for r in deltas.itertuples():
         if r.group not in groups:
@@ -535,7 +532,7 @@ class HistBootstrap:
     """Weighted quantiles of per-slide histograms under the saved slide resamples."""
 
     def __init__(self, config: DictConfig, slide: NDArray, n_slides: int) -> None:
-        saved = np.load(config.resamples)
+        saved = np.load(download_artifacts(config.resamples))
         self.w = saved["multiplicities"].astype(np.float64)
         assert self.w.shape[1] == n_slides
         self.slide, self.n_slides = slide, n_slides
@@ -864,81 +861,6 @@ def hypotheses(config: DictConfig, contrasts: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-def fmt_ci(v: float, lo: float, hi: float, d: int = 2) -> str:
-    if not np.isfinite(v):
-        return "–"
-    return f"{v:+.{d}f} [{lo:+.{d}f}, {hi:+.{d}f}]"
-
-
-def contrast_markdown(
-    config: DictConfig,
-    sets: pd.DataFrame,
-    con: pd.DataFrame,
-    hyp: pd.DataFrame,
-    th: dict[str, dict],
-) -> str:
-    lines = [
-        "# Direction contrasts (PANDA Radboud test, model-independent groups)",
-        "",
-        "d = (median X>Y − median Y>X) / robust SD of the group (IQR / 1.349). X>Y = X correct, "
-        "Y wrong, each model at its own Youden threshold (validation; run "
-        f"{config.groups_reference.run[:8]}); `fixed` = {config.threshold} for every model "
-        "(sensitivity). 95 % CI: stratified slide bootstrap (B = 2,000, seed 20261108). "
-        "Difficulty = (median both wrong − median both correct) / robust SD. shared = X>Y and "
-        "Y>X both shifted the same way against the group (CIs excluding 0).",
-        "",
-        "Thresholds: " + ", ".join(f"{k} {v:.4f}" for k, v in th["youden"].items()),
-        "",
-    ]
-    for op in ("youden", "fixed"):
-        lines += [f"## Operating point: {op}", ""]
-        s = sets[sets["operating_point"] == op]
-        lines += [
-            "| pair | group | n group | n X>Y | n Y>X | n both correct | n both wrong |",
-            "|---|---|---:|---:|---:|---:|---:|",
-        ]
-        for r in s.itertuples():
-            lines.append(
-                f"| {r.x} vs {r.y} | {r.group} | {r.n_group:,} | {r.n_x_gt_y:,} | "
-                f"{r.n_y_gt_x:,} | {r.n_both_correct:,} | {r.n_both_wrong:,} |"
-            )
-        lines.append("")
-        c = con[(con["operating_point"] == op) & con["top"]]
-        lines += [
-            f"### Top {config.contrast.top_n} features by |d|",
-            "",
-            "| pair | group | feature | n X>Y / Y>X | d (X>Y − Y>X) [95 % CI] | X>Y vs group | "
-            "Y>X vs group | difficulty | shared |",
-            "|---|---|---|---|---|---|---|---|---|",
-        ]
-        for (_, _), part in c.groupby(["pair", "group"], sort=False):
-            for r in part.sort_values("rank").itertuples():
-                lines.append(
-                    f"| {r.x} vs {r.y} | {r.group} | {r.label} | "
-                    f"{r.n_measured_x_gt_y:,} / {r.n_measured_y_gt_x:,} | "
-                    f"{fmt_ci(r.contrast, r.contrast_ci_lo, r.contrast_ci_hi)} | "
-                    f"{r.x_gt_y_vs_group:+.2f} | {r.y_gt_x_vs_group:+.2f} | "
-                    f"{fmt_ci(r.difficulty, r.difficulty_ci_lo, r.difficulty_ci_hi)} | "
-                    f"{'yes' if r.shared_shift else ''} |"
-                )
-        lines.append("")
-        h = hyp[hyp["operating_point"] == op]
-        lines += [
-            "### Hypotheses",
-            "",
-            "| H | group | feature | predicted | d [95 % CI] | n X>Y / Y>X | component | group | overall |",
-            "|---|---|---|---|---|---|---|---|---|",
-        ]
-        for r in h.itertuples():
-            lines.append(
-                f"| {r.hypothesis} | {r.group} | {r.label} | {'+' if r.predicted_sign > 0 else '−'} | "
-                f"{fmt_ci(r.contrast, r.ci_lo, r.ci_hi)} | {r.n_x_gt_y:,} / {r.n_y_gt_x:,} | "
-                f"{r.component_verdict} | {r.group_verdict} | {r.verdict} |"
-            )
-        lines.append("")
-    return "\n".join(lines)
-
-
 def appendix_table(
     config: DictConfig, sets: pd.DataFrame, con: pd.DataFrame
 ) -> pd.DataFrame:
@@ -1016,7 +938,7 @@ class Bootstrap:
     """Ratios of per-slide sums under the saved slide resamples."""
 
     def __init__(self, config: DictConfig, slide: NDArray, n_slides: int) -> None:
-        saved = np.load(config.resamples)
+        saved = np.load(download_artifacts(config.resamples))
         self.w = saved["multiplicities"].astype(np.float64)
         self.slide = slide
         self.n_slides = n_slides
@@ -1219,120 +1141,12 @@ def profile(
     )
 
 
-def fmt_ci_plain(v: float, lo: float, hi: float, d: int = 2) -> str:
-    if not np.isfinite(v):
-        return "–"
-    return f"{v:.{d}f} [{lo:.{d}f}, {hi:.{d}f}]"
-
-
-def markdown(
-    config: DictConfig,
-    sets: pd.DataFrame,
-    concepts: pd.DataFrame,
-    epi: pd.DataFrame,
-    morph: pd.DataFrame,
-) -> str:
-    lines = [
-        "# Disagreement profiles (PANDA Radboud test, all nuclei)",
-        "",
-        "Each configuration at its own Youden threshold (seed-mean validation probability, run "
-        f"{config.groups_reference.run[:8]}); seed-mean test probabilities (3 seeds). X > Y = X "
-        f"correct, Y wrong. Strong = |p_X − p_Y| ≥ {config.strong_disagreement}. 95 % CIs: "
-        "stratified slide bootstrap (B = 2,000, seed 20261108). Enrichment = share in the set / "
-        "share in the class. Morphometry: (median_set − median_class) / (IQR_class / 1.349).",
-        "",
-    ]
-    for pair in config.pairs:
-        lines += [f"## {pair.x_short} vs {pair.y_short} ({pair.question})", ""]
-        s = sets[sets["pair"] == pair.name]
-        lines += [
-            "### Set sizes",
-            "",
-            "| set | class | subset | n | share of class [95 % CI] | slides |",
-            "|---|---|---|---:|---|---:|",
-        ]
-        for r in s.itertuples():
-            lines.append(
-                f"| {r.direction} | {r.true_class} | {r.subset} | {r.n:,} | "
-                f"{fmt_ci_plain(100 * r.share_of_class, 100 * r.share_ci_lo, 100 * r.share_ci_hi)} % | {r.n_slides} |"
-            )
-        lines.append("")
-        if len(concepts):
-            for subset in SUBSETS:
-                c = concepts[
-                    (concepts["pair"] == pair.name) & (concepts["subset"] == subset)
-                ]
-                lines += [
-                    f"### Dominant-concept enrichment ({subset})",
-                    "",
-                    "Cells: share in set % / share in class % / enrichment [95 % CI].",
-                    "",
-                ]
-                cols = list(
-                    c[["direction", "true_class"]]
-                    .drop_duplicates()
-                    .itertuples(index=False)
-                )
-                lines.append(
-                    "| concept | " + " | ".join(f"{d}, {k}" for d, k in cols) + " |"
-                )
-                lines.append("|---|" + "---|" * len(cols))
-                for g in c["group"].unique():
-                    cells = []
-                    for d, k in cols:
-                        r = c[
-                            (c["group"] == g)
-                            & (c["direction"] == d)
-                            & (c["true_class"] == k)
-                        ].iloc[0]
-                        cells.append(
-                            f"{100 * r.share_set:.1f} / {100 * r.share_class:.1f} / "
-                            f"{fmt_ci_plain(r.enrichment, r.ci_lo, r.ci_hi)}"
-                        )
-                    lines.append(f"| {g} | " + " | ".join(cells) + " |")
-                lines.append("")
-        e = epi[epi["pair"] == pair.name]
-        lines += [
-            "### Epithelial share",
-            "",
-            "| set | class | subset | n | set % [95 % CI] | class % [95 % CI] | difference pp [95 % CI] |",
-            "|---|---|---|---:|---|---|---|",
-        ]
-        for r in e.itertuples():
-            lines.append(
-                f"| {r.direction} | {r.true_class} | {r.subset} | {r.n:,} | "
-                f"{fmt_ci_plain(100 * r.epithelial_share_set, 100 * r.set_ci_lo, 100 * r.set_ci_hi, 1)} | "
-                f"{fmt_ci_plain(100 * r.epithelial_share_class, 100 * r.class_ci_lo, 100 * r.class_ci_hi, 1)} | "
-                f"{fmt_ci_plain(100 * r.difference, 100 * r.diff_ci_lo, 100 * r.diff_ci_hi, 1)} |"
-            )
-        lines.append("")
-        m = morph[(morph["pair"] == pair.name) & morph["top"]]
-        lines += [
-            "### Morphometry: top 5 standardized median differences",
-            "",
-            "| set | class | subset | top 5 (standardized difference) |",
-            "|---|---|---|---|",
-        ]
-        for (d, k, sub), part in m.groupby(
-            ["direction", "true_class", "subset"], sort=False
-        ):
-            part = part.sort_values("rank")
-            cells = ", ".join(
-                f"{r.label} {r.std_difference:+.2f}" for r in part.itertuples()
-            )
-            lines.append(f"| {d} | {k} | {sub} | {cells} |")
-        lines.append("")
-    return "\n".join(lines)
-
-
 # --------------------------------------------------------------------------
 # Main
 # --------------------------------------------------------------------------
 
 
-def compute(config: DictConfig) -> tuple[Path, dict]:
-    out = Path(config.out_dir)
-    out.mkdir(parents=True, exist_ok=True)
+def compute(config: DictConfig, out: Path) -> None:
     data = load_inputs(config)
     th = operating_thresholds(config, list(data["p_mean"]))
     pd.DataFrame(
@@ -1350,7 +1164,6 @@ def compute(config: DictConfig) -> tuple[Path, dict]:
     c_sets.to_csv(out / "contrast_sets.csv", index=False)
     con.to_csv(out / "contrasts.csv", index=False)
     hyp.to_csv(out / "hypotheses.csv", index=False)
-    (out / "contrasts.md").write_text(contrast_markdown(config, c_sets, con, hyp, th))
     appendix_table(config, c_sets, con).to_csv(out / "appendix_table.csv", index=False)
 
     sets, concepts, epi, morph = profile(config, data, th["youden"])
@@ -1359,7 +1172,6 @@ def compute(config: DictConfig) -> tuple[Path, dict]:
         concepts.to_csv(out / "concepts.csv", index=False)
     epi.to_csv(out / "epithelium.csv", index=False)
     morph.to_csv(out / "morphometry.csv", index=False)
-    (out / "tables.md").write_text(markdown(config, sets, concepts, epi, morph))
 
     checks = {
         "nuclei": len(data["y"]),
@@ -1393,52 +1205,6 @@ def compute(config: DictConfig) -> tuple[Path, dict]:
         },
     }
     (out / "checks.json").write_text(json.dumps(checks, indent=1, default=str))
-    return out, checks
-
-
-OUTPUTS = (
-    "contrast_sets.csv",
-    "contrasts.csv",
-    "hypotheses.csv",
-    "contrasts.md",
-    "appendix_table.csv",
-    "thresholds.csv",
-    "sets.csv",
-    "concepts.csv",
-    "epithelium.csv",
-    "morphometry.csv",
-    "tables.md",
-    "checks.json",
-)
-
-
-@autolog
-def logged(config: DictConfig, logger: MLFlowLogger) -> None:
-    tag_parent_run(logger.run_id, config.parent_run_id)
-    client = logger.experiment
-    client.set_tag(logger.run_id, "code_commit", code_commit(*SOURCES))
-    for key, value in config.links.items():
-        client.set_tag(logger.run_id, key, value)
-    out, _ = compute(config)
-
-    metrics = {}
-    for r in pd.read_csv(out / "contrast_sets.csv").itertuples():
-        stem = f"{r.operating_point}/{r.pair}/{metric_slug(r.group)}"
-        metrics[f"{stem}/n_x_gt_y"] = float(r.n_x_gt_y)
-        metrics[f"{stem}/n_y_gt_x"] = float(r.n_y_gt_x)
-    for r in pd.read_csv(out / "hypotheses.csv").itertuples():
-        if r.operating_point == "youden":
-            metrics[
-                f"hypothesis/{r.hypothesis}/{metric_slug(r.group)}/{r.feature}/d"
-            ] = float(r.contrast)
-    logger.log_metrics(metrics)
-    for name in OUTPUTS:
-        if (out / name).exists():
-            logger.log_artifact(str(out / name))
-    for source in SOURCES:
-        logger.log_artifact(str(REPO / source), "code")
-    (out / "config-resolved.yaml").write_text(OmegaConf.to_yaml(config, resolve=True))
-    logger.log_artifact(str(out / "config-resolved.yaml"), "code")
 
 
 def metric_slug(text: str) -> str:
@@ -1453,11 +1219,28 @@ def metric_slug(text: str) -> str:
 
 @with_cli_args(["+postprocessing=disagreement_analysis"])
 @hydra.main(config_path="../configs", config_name="postprocessing", version_base=None)
-def main(config: DictConfig) -> None:
-    if config.compute_only:
-        compute(config)
-    else:
-        logged(config)
+@autolog
+def main(config: DictConfig, logger: MLFlowLogger) -> None:
+    tag_parent_run(logger.run_id, config.parent_run_id)
+    client = logger.experiment
+    client.set_tag(logger.run_id, "code_commit", code_commit(*SOURCES))
+    for key, value in config.links.items():
+        client.set_tag(logger.run_id, key, value)
+    with TemporaryDirectory() as tmp:
+        out = Path(tmp)
+        compute(config, out)
+        logger.log_artifacts(tmp)
+        metrics = {}
+        for r in pd.read_csv(out / "contrast_sets.csv").itertuples():
+            stem = f"{r.operating_point}/{r.pair}/{metric_slug(r.group)}"
+            metrics[f"{stem}/n_x_gt_y"] = float(r.n_x_gt_y)
+            metrics[f"{stem}/n_y_gt_x"] = float(r.n_y_gt_x)
+        for r in pd.read_csv(out / "hypotheses.csv").itertuples():
+            if r.operating_point == "youden":
+                metrics[
+                    f"hypothesis/{r.hypothesis}/{metric_slug(r.group)}/{r.feature}/d"
+                ] = float(r.contrast)
+        logger.log_metrics(metrics)
 
 
 if __name__ == "__main__":

@@ -59,15 +59,14 @@ differences: # first − second; negative = the first has the lower loss
     figure: false
 
 # The grouping of 875566dc: its per-group nucleus and carcinoma counts must be reproduced exactly.
-reference_run: 875566dc
-reference_groups: ${project_path}/evaluation/radboud_test/q3_context_concepts/groups.csv
+reference_run: 875566dc051f4ec797d95348c1183b18
+reference_groups: ${mlflow_project_pc}/${reference_run}/artifacts/groups.csv
 
 links:
   sae_training_run_id: 4cf1db8f2cff4fef844426e57a387b99
   context_concepts_run: 875566dc
   sources_table_run: a925ae67
 
-out_dir: ${project_path}/evaluation/radboud_test/q2_sources_concepts
 
 metadata:
   run_name: "Q2 sources by dominant SAE concept: log-loss differences (Radboud test)"

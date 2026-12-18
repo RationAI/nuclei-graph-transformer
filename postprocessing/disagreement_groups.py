@@ -1,4 +1,4 @@
-# ruff: noqa: RUF001, RUF002, RUF003, ISC004  (mathematical symbols in text are intended)
+# ruff: noqa: RUF001, RUF002, RUF003  (mathematical symbols in text are intended)
 """Recall and specificity differences between configurations in groups of nuclei.
 
 Compares the source models (position, shape, texture) and the context models (self-only, k-NN,
@@ -6,17 +6,19 @@ dense) on the PANDA Radboud test set, each at its own validation Youden threshol
 are grouped by Gleason pattern and by the share of carcinoma in the slide, benign nuclei by tissue
 compartment and by distance to the nearest carcinoma nucleus.
 
-Uses stored predictions and the shared slide resamples. Writes `metrics.csv`, `deltas.csv`,
-`groups_table.csv`, `report.md` and others to `out_dir`, without slide ids.
+Uses stored predictions and the shared slide resamples. Logs `metrics.csv`, `deltas.csv`,
+`groups_table.csv` and others, without slide ids.
 """
 
 import json
 import multiprocessing as mp
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import hydra
 import numpy as np
 import pandas as pd
+from mlflow.artifacts import download_artifacts
 from numpy.typing import NDArray
 from omegaconf import DictConfig, OmegaConf
 from rationai.mlkit import autolog, with_cli_args
@@ -75,7 +77,7 @@ def test_slides(config: DictConfig) -> pd.DataFrame:
     slides = pd.read_parquet(config.epithelium.slides)
     slides = slides[slides["split"] == "test"][["slide_id", "is_carcinoma"]]
     slides = slides.sort_values("slide_id", ignore_index=True)
-    saved = np.load(config.resamples)
+    saved = np.load(download_artifacts(config.resamples))
     assert saved["slide_ids"].tolist() == slides["slide_id"].tolist(), "slides differ"
     return slides
 
@@ -116,7 +118,7 @@ def thresholds(
     v = config.validation
     slides = pd.read_parquet(v.slides).sort_values("slide_id", ignore_index=True)
     labels = load_labels(slides, Path(config.supervision_dir), config.label_column)
-    reference = json.loads(Path(v.reference_thresholds).read_text())
+    reference = json.loads(Path(download_artifacts(v.reference_thresholds)).read_text())
     ref_keys, y, missing = None, None, None
     rows = []
     for name, eval_runs in runs.items():
@@ -201,7 +203,7 @@ def nearest_carcinoma(
     config: DictConfig, slides: pd.DataFrame, slide: NDArray, key: NDArray, y: NDArray
 ) -> NDArray[np.float32]:
     """Distance to the nearest carcinoma nucleus; NaN on slides without carcinoma."""
-    cache = Path(config.out_dir) / "cache" / "nearest_carcinoma_um.npy"
+    cache = Path(config.groups.distance_cache)
     if cache.exists():
         out = np.load(cache)
         assert len(out) == len(y)
@@ -267,7 +269,9 @@ def gleason_patterns(
         outside += int((carc & ~inside).sum())
         pattern[lo:hi] = p
     assert (pattern[y == 1] >= 3).all() and not pattern[y == 0].any()
-    ref = json.loads(Path(config.gleason.checks).read_text())["test"]
+    ref = json.loads(Path(download_artifacts(config.gleason.checks)).read_text())[
+        "test"
+    ]
     counts = {f"G{p}": int((pattern == p).sum()) for p in (3, 4, 5)}
     assert counts == ref["pattern_counts"], (counts, ref["pattern_counts"])
     assert outside == ref["carcinoma_centroid_outside_G3_5"]
@@ -406,7 +410,7 @@ def build_groups(config: DictConfig, data: dict) -> tuple[list[dict], dict]:
 
 class Bootstrap:
     def __init__(self, config: DictConfig, slide: NDArray, n_slides: int) -> None:
-        saved = np.load(config.resamples)
+        saved = np.load(download_artifacts(config.resamples))
         self.w = saved["multiplicities"].astype(np.float64)
         assert self.w.shape[1] == n_slides
         self.slide, self.n_slides = slide, n_slides
@@ -522,99 +526,12 @@ def paste_table(deltas: pd.DataFrame) -> pd.DataFrame:
     )
 
 
-def markdown(
-    config: DictConfig,
-    th: pd.DataFrame,
-    sizes: pd.DataFrame,
-    metrics: pd.DataFrame,
-    deltas: pd.DataFrame,
-    checks: dict,
-) -> str:
-    lines = [
-        "# Recall / specificity differences in model-independent groups (PANDA Radboud test)",
-        "",
-        "Δ = share(X correct, Y wrong) − share(Y correct, X wrong) = metric_X − metric_Y, "
-        "percentage points; positive = X better. Carcinoma groups: recall; benign groups: "
-        "specificity. Each configuration at its own Youden threshold (seed-mean validation "
-        "probability). 95 % CI: stratified slide bootstrap (B = 2,000, seed 20261108).",
-        "",
-        "## Thresholds (validation, 392 slides, "
-        f"{checks['validation']['validation_nuclei']:,} nuclei)",
-        "",
-        "| configuration | Youden t | J | val. recall | val. specificity | seeds' own t | logged per seed |",
-        "|---|---:|---:|---:|---:|---|---|",
-    ]
-    for r in th.itertuples():
-        own = ", ".join(f"{getattr(r, f'seed{i}_threshold'):.4f}" for i in (1, 2, 3))
-        lg = ", ".join(
-            "–"
-            if (v := getattr(r, f"seed{i}_logged_val_nuclei_j")) is None
-            or not np.isfinite(v)
-            else f"{v:.4f}"
-            for i in (1, 2, 3)
-        )
-        lines.append(
-            f"| {r.label} | {r.threshold:.4f} | {r.youden_J:.4f} | "
-            f"{r.validation_recall:.4f} | {r.validation_specificity:.4f} | {own} | {lg} |"
-        )
-    lines += [
-        "",
-        "## Group sizes",
-        "",
-        "| section | group | class | nuclei | slides |",
-        "|---|---|---|---:|---:|",
-    ]
-    for r in sizes.itertuples():
-        lines.append(
-            f"| {r.section} | {r.group} | {r.true_class} | {r.n:,} | {r.n_slides} |"
-        )
-    lines.append("")
-    for pair in config.pairs:
-        d = deltas[deltas["pair"] == pair.name]
-        tx, ty = d["threshold_x"].iloc[0], d["threshold_y"].iloc[0]
-        lines += [
-            f"## {pair.question}: {pair.x_short} (t = {tx:.3f}) vs {pair.y_short} "
-            f"(t = {ty:.3f}); positive: {pair.x_short} better",
-            "",
-            f"| group | metric | n | {pair.x_short} % | {pair.y_short} % | "
-            "X>Y % | Y>X % | Δ pp [95 % CI] |",
-            "|---|---|---:|---:|---:|---:|---:|---|",
-        ]
-        for r in d.itertuples():
-            lines.append(
-                f"| {r.group} | {r.metric} | {r.n:,} | {r.value_x_pct:.2f} | {r.value_y_pct:.2f} | "
-                f"{r.share_x_correct_y_wrong_pct:.2f} | {r.share_y_correct_x_wrong_pct:.2f} | "
-                f"{r.delta_pp:+.2f} [{r.ci_lo:+.2f}, {r.ci_hi:+.2f}] |"
-            )
-        lines.append("")
-    lines += [
-        "## Per-model recall / specificity (%, 95 % CI)",
-        "",
-        "| group | metric | " + " | ".join(th["configuration"]) + " |",
-        "|---|---|" + "---|" * len(th),
-    ]
-    for (_, grp), part in metrics.groupby(["section", "group"], sort=False):
-        part = part.set_index("configuration")
-        cells = [
-            f"{part.loc[c, 'value_pct']:.1f} [{part.loc[c, 'ci_lo']:.1f}, "
-            f"{part.loc[c, 'ci_hi']:.1f}]"
-            for c in th["configuration"]
-        ]
-        lines.append(
-            f"| {grp} | {part['metric'].iloc[0]} | " + " | ".join(cells) + " |"
-        )
-    lines.append("")
-    return "\n".join(lines)
-
-
 # --------------------------------------------------------------------------
 # Main
 # --------------------------------------------------------------------------
 
 
-def compute(config: DictConfig) -> tuple[Path, dict]:
-    out = Path(config.out_dir)
-    out.mkdir(parents=True, exist_ok=True)
+def compute(config: DictConfig, out: Path) -> None:
     runs = configurations(config)
     runs.pop("thesis", None)
     for pair in config.pairs:
@@ -654,8 +571,6 @@ def compute(config: DictConfig) -> tuple[Path, dict]:
         },
     }
     (out / "checks.json").write_text(json.dumps(checks, indent=1, default=str))
-    (out / "report.md").write_text(markdown(config, th, sizes, metrics, deltas, checks))
-    return out, checks
 
 
 def metric_slug(text: str) -> str:
@@ -672,45 +587,12 @@ def metric_slug(text: str) -> str:
     return "_".join(text.split())
 
 
-@autolog
-def logged(config: DictConfig, logger: MLFlowLogger) -> None:
-    tag_parent_run(logger.run_id, config.parent_run_id)
-    client = logger.experiment
-    client.set_tag(logger.run_id, "code_commit", code_commit(*SOURCES))
-    for key, value in config.links.items():
-        client.set_tag(logger.run_id, key, value)
-    out, _ = compute(config)
-
-    metrics = {}
-    for r in pd.read_csv(out / "thresholds.csv").itertuples():
-        metrics[f"threshold/{r.configuration}"] = float(r.threshold)
-    for r in pd.read_csv(out / "deltas.csv").itertuples():
-        metrics[
-            f"{r.pair}/{metric_slug(r.section)}/{metric_slug(r.group)}/delta_pp"
-        ] = float(r.delta_pp)
-    logger.log_metrics(metrics)
-    for name in (
-        "thresholds.csv",
-        "groups.csv",
-        "metrics.csv",
-        "deltas.csv",
-        "groups_table.csv",
-        "report.md",
-        "checks.json",
-    ):
-        logger.log_artifact(str(out / name))
-    for source in SOURCES:
-        logger.log_artifact(str(REPO / source), "code")
-    (out / "config-resolved.yaml").write_text(OmegaConf.to_yaml(config, resolve=True))
-    logger.log_artifact(str(out / "config-resolved.yaml"), "code")
-
-
 # --------------------------------------------------------------------------
 # Contrasts between groups (stage=contrasts)
 # --------------------------------------------------------------------------
 
 
-def contrasts(config: DictConfig) -> Path:
+def contrasts(config: DictConfig) -> pd.DataFrame:
     """Paired between-group differences of a gain, on the saved resamples of the group table.
 
     gain = sign × Δ of a pair (context: k-NN − self-only = −Δ(self_vs_knn); texture: texture − shape
@@ -718,18 +600,18 @@ def contrasts(config: DictConfig) -> Path:
     multiplicities, so the CI and p are paired. Thresholds = thresholds.csv of the group run; the
     per-group Δ, CI and p are asserted equal to deltas.csv. Holm over the `tested` contrasts only.
     """
-    out = Path(config.out_dir)
-    cdir = out / "contrasts"
-    cdir.mkdir(exist_ok=True)
     cc = config.contrasts
+    stored_run = Path(download_artifacts(cc.run_uri))
     gains = OmegaConf.to_container(cc.gains)
     pairs = {pr.name: pr for pr in config.pairs}
     needed = sorted(
         {c for g in gains.values() for c in (pairs[g["pair"]].x, pairs[g["pair"]].y)}
     )
     runs = {k: v for k, v in configurations(config).items() if k in needed}
-    th = pd.read_csv(out / "thresholds.csv").set_index("configuration")["threshold"]
-    stored = pd.read_csv(out / "deltas.csv")
+    th = pd.read_csv(stored_run / "thresholds.csv").set_index("configuration")[
+        "threshold"
+    ]
+    stored = pd.read_csv(stored_run / "deltas.csv")
 
     data = load_test(config, runs)
     groups, _ = build_groups(config, data)
@@ -796,83 +678,35 @@ def contrasts(config: DictConfig) -> Path:
         table.loc[tested, "p"].to_numpy(), 1 / table["resamples_used"].min()
     )
     table.loc[tested, "p_holm"] = holm(floored)
-    table.to_csv(cdir / "contrasts.csv", index=False)
-    (cdir / "report_contrasts.md").write_text(
-        contrasts_markdown(config, table, th, needed)
-    )
-    return cdir
-
-
-def fmt_p(p: float, n: int, bound: float | None = None) -> str:
-    """P = 0 of B resamples: "< 1/B"; a Holm value computed from that bound: "≤ value"."""
-    if p == 0:
-        return f"< {1 / n:.4f}" if bound is None else f"≤ {bound:.4f}"
-    return f"{p:.4f}" if bound is None else f"{bound:.4f}"
-
-
-def contrasts_markdown(
-    config: DictConfig, t: pd.DataFrame, th: pd.Series, needed: list[str]
-) -> str:
-    n = int(t["resamples_used"].max())
-    lines = [
-        "# Between-group differences of the context and texture gains (Radboud test)",
-        "",
-        "Gain = metric of the richer model − metric of the poorer one, in percentage points, each model "
-        "at its own seed-mean validation Youden threshold ("
-        + ", ".join(f"{c} {th[c]:.4f}" for c in needed)
-        + "). Context gain: k-NN − self-only (no positions in attention, mean of three seeds). Texture "
-        "gain: texture − shape (k-NN + RoVE, mean of three seeds). Recall for the Gleason patterns "
-        "(carcinoma nuclei), specificity for the benign compartments.",
-        "",
-        "Difference A − B = gain in A − gain in B. 95 % percentile CI and two-sided p (2 × the smaller "
-        f"tail) from the same {n:,} stratified slide resamples as the group table (seed 20261108), "
-        "paired: both gains of a resample use the same slide multiplicities. Holm over the three "
-        "context contrasts (a p of 0 enters Holm as 1/B, so their adjusted value is an upper bound); the texture contrasts are descriptive (unadjusted p, not in the Holm family).",
-        "",
-        "| gain | contrast | metric | gain in A (pp) | gain in B (pp) | A − B (pp) [95 % CI] | p | p (Holm) |",
-        "|---|---|---|---:|---:|---|---:|---:|",
-    ]
-    for r in t.itertuples():
-        p = fmt_p(r.p, r.resamples_used)
-        ph = fmt_p(r.p, r.resamples_used, bound=r.p_holm) if r.tested else "–"
-        lines.append(
-            f"| {r.gain_label} | {r.a} − {r.b} | {r.metric} | {r.gain_a_pp:+.2f} | {r.gain_b_pp:+.2f} | "
-            f"{r.difference_pp:+.2f} [{r.ci_lo:+.2f}, {r.ci_hi:+.2f}] | {p} | {ph} |"
-        )
-    return "\n".join(lines) + "\n"
-
-
-def append_contrasts(config: DictConfig, cdir: Path) -> None:
-    from mlflow.tracking import MlflowClient
-
-    run = config.contrasts.run_id
-    client = MlflowClient()
-    client.set_tag(run, "code_commit_contrasts", code_commit(*SOURCES))
-    t = pd.read_csv(cdir / "contrasts.csv")
-    for r in t.itertuples():
-        stem = f"contrasts/{r.gain}/{metric_slug(r.a)}_minus_{metric_slug(r.b)}"
-        client.log_metric(run, f"{stem}/difference_pp", float(r.difference_pp))
-        if r.tested:
-            client.log_metric(run, f"{stem}/p_holm", float(r.p_holm))
-    for name in ("contrasts.csv", "report_contrasts.md"):
-        client.log_artifact(run, str(cdir / name), "contrasts")
-    for source in SOURCES[:2]:
-        client.log_artifact(run, str(REPO / source), "contrasts/code")
-    print("appended to run", run)
+    return table
 
 
 @with_cli_args(["+postprocessing=disagreement_groups"])
 @hydra.main(config_path="../configs", config_name="postprocessing", version_base=None)
-def main(config: DictConfig) -> None:
-    if config.stage == "contrasts":
-        cdir = contrasts(config)
-        if not config.compute_only:
-            append_contrasts(config, cdir)
-        return
-    if config.compute_only:
-        compute(config)
-    else:
-        logged(config)
+@autolog
+def main(config: DictConfig, logger: MLFlowLogger) -> None:
+    tag_parent_run(logger.run_id, config.parent_run_id)
+    client = logger.experiment
+    client.set_tag(logger.run_id, "code_commit", code_commit(*SOURCES))
+    for key, value in config.links.items():
+        client.set_tag(logger.run_id, key, value)
+    with TemporaryDirectory() as tmp:
+        out = Path(tmp)
+        if config.stage == "contrasts":
+            contrasts(config).to_csv(out / "contrasts.csv", index=False)
+            logger.log_artifacts(tmp)
+            return
+
+        compute(config, out)
+        logger.log_artifacts(tmp)
+        metrics = {}
+        for r in pd.read_csv(out / "thresholds.csv").itertuples():
+            metrics[f"threshold/{r.configuration}"] = float(r.threshold)
+        for r in pd.read_csv(out / "deltas.csv").itertuples():
+            metrics[
+                f"{r.pair}/{metric_slug(r.section)}/{metric_slug(r.group)}/delta_pp"
+            ] = float(r.delta_pp)
+        logger.log_metrics(metrics)
 
 
 if __name__ == "__main__":

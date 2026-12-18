@@ -91,7 +91,6 @@ reference_logits:
   quoted: {AUPRC: 0.9077, AUROC: 0.9445}
 
 cache_dir: ${project_path}/evaluation/radboud_test/predictions # aligned predictions, one parquet per run
-out_dir: ${project_path}/evaluation/radboud_test/q2_sources_bootstrap
 resamples_file: bootstrap_resamples_radboud_test.npz # reused by later analyses (context ladder)
 
 metadata:

@@ -4,21 +4,21 @@ Compares the nucleus predictions of the runs on the same nuclei by AUPRC and AUR
 the seeds of a configuration, with a paired bootstrap over the shared slide resamples. Labels,
 metrics and bootstrap are those of `postprocessing.bootstrap_sources`.
 
-Writes `configurations.csv`, `comparison.csv` and `checks.json` to `out_dir` and one MLflow run.
+Logs `configurations.csv`, `comparison.csv`, `runs.csv` and `checks.json` to one MLflow run.
 
     python -m postprocessing.sl_pretrain_vs_region
 """
 
 import json
 import re
-import subprocess
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import hydra
 import numpy as np
 import pandas as pd
 from mlflow.artifacts import download_artifacts
-from omegaconf import DictConfig, OmegaConf
+from omegaconf import DictConfig
 from rationai.mlkit import autolog, with_cli_args
 from rationai.mlkit.lightning.loggers import MLFlowLogger
 
@@ -35,6 +35,7 @@ from postprocessing.bootstrap_sources import (
     slide_histograms,
     to_logits,
 )
+from postprocessing.common import code_commit
 
 
 CREDENTIAL_URL = re.compile(r"https?://[^/\s\"']*@")
@@ -50,9 +51,7 @@ def run_cache(run_id: str, caches: list[Path]) -> Path:
     return caches[-1]
 
 
-def compute(config: DictConfig) -> Path:
-    out = Path(config.out_dir)
-    out.mkdir(parents=True, exist_ok=True)
+def compute(config: DictConfig, out: Path) -> None:
     caches = [Path(c) for c in config.cache_dirs]
 
     slides = pd.read_parquet(download_artifacts(config.metadata_uri))[
@@ -99,7 +98,7 @@ def compute(config: DictConfig) -> Path:
     for row, e in zip(rows, exact, strict=True):
         row |= {f"{m}_exact": e[m] for m in METRICS}
 
-    r = np.load(config.resamples)
+    r = np.load(download_artifacts(config.resamples))
     assert int(r["seed"]) == int(config.resamples_seed)
     assert list(r["slide_ids"]) == slide_ids, "resamples are for other slides"
     assert np.array_equal(r["positive"], positive), "resample strata differ"
@@ -184,45 +183,30 @@ def compute(config: DictConfig) -> Path:
             text = path.read_text()
             assert not CREDENTIAL_URL.search(text), path.name
             assert not any(s in text for s in slide_ids), path.name
-    return out
 
 
 @with_cli_args(["+postprocessing=sl_pretrain_vs_region"])
 @hydra.main(config_path="../configs", config_name="postprocessing", version_base=None)
 @autolog
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
-    repo = Path(__file__).parents[1]
-    commit = subprocess.run(
-        ["git", "rev-parse", "HEAD"],
-        cwd=repo,
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.strip()
-    logger.experiment.set_tag(logger.run_id, "code_commit", commit)
-    out = compute(config)
-    comp = pd.read_csv(out / "comparison.csv")
-    conf = pd.read_csv(out / "configurations.csv")
-    logger.log_metrics(
-        {
-            f"test/{r.configuration}/{m}": float(getattr(r, m))
-            for r in conf.itertuples()
-            for m in METRICS
-        }
-        | {
-            f"test/difference/{r.metric}": float(r.difference)
-            for r in comp.itertuples()
-        }
-    )
-    (out / "config-resolved.yaml").write_text(OmegaConf.to_yaml(config, resolve=True))
-    for name in (
-        "configurations.csv",
-        "comparison.csv",
-        "runs.csv",
-        "checks.json",
-        "config-resolved.yaml",
-    ):
-        logger.log_artifact(str(out / name))
+    logger.experiment.set_tag(logger.run_id, "code_commit", code_commit())
+    with TemporaryDirectory() as tmp:
+        out = Path(tmp)
+        compute(config, out)
+        logger.log_artifacts(tmp)
+        comp = pd.read_csv(out / "comparison.csv")
+        conf = pd.read_csv(out / "configurations.csv")
+        logger.log_metrics(
+            {
+                f"test/{r.configuration}/{m}": float(getattr(r, m))
+                for r in conf.itertuples()
+                for m in METRICS
+            }
+            | {
+                f"test/difference/{r.metric}": float(r.difference)
+                for r in comp.itertuples()
+            }
+        )
 
 
 if __name__ == "__main__":

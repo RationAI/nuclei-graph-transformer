@@ -22,14 +22,14 @@ predictions_artifact: predictions
 # its all-nuclei replicates, configurations and sources comparisons are compared with the ones
 # recomputed here, and its per-run checks are copied.
 reference_run: 4081f97a7b3040a8a257599e1860d76c
-reference_dir: ${project_path}/evaluation/radboud_test/q2_q3_positions
+reference_uri: ${mlflow_project_pc}/${reference_run}/artifacts
 reference_family: sources
 # Run 027eeaee (Q3 context): its epithelial counts must be reproduced, and its epithelial
 # replicates of the shared runs (shape self-only, thesis model) compared with the ones here.
 context_run: 027eeaee99854b09955e608b11b23295
-context_dir: ${project_path}/evaluation/radboud_test/q3_context
+context_uri: ${mlflow_project_pc}/${context_run}/artifacts
 # Saved by the Q2 run (205c2bea); seed 20261108, 2,000 resamples stratified by positive slide.
-resamples: ${inputs_path}/evaluation/radboud_test/q2_sources_bootstrap/bootstrap_resamples_radboud_test.npz
+resamples: ${mlflow_project_pc}/205c2bea1a104839b258ac89a93cef2d/artifacts/bootstrap_resamples_radboud_test.npz
 
 # As configs/postprocessing/results_sources.yaml (k = 24, three seeds each); names as there.
 configurations:
@@ -97,7 +97,7 @@ subset_contrasts: [shape_vs_texture_self, shape_vs_texture_knn]
 
 epithelium:
   classes_dir: ${project_path}/evaluation/xai_epithelium_separation/classes/test
-  counts: ${project_path}/evaluation/xai_epithelium_separation/counts.csv
+  counts: ${mlflow_project_pc}/0b24e5db2f6e42d3b9c797af2b83a3de/artifacts/counts.csv
   slides: ${inputs_path}/xai/c8f268536be8416f9fe395eea95c458e/slides.parquet
 
 bootstrap:
@@ -110,7 +110,6 @@ histogram:
 block_mask_fix_commit: 752565f2
 
 cache_dir: ${project_path}/evaluation/radboud_test/predictions # aligned predictions, one parquet per run
-out_dir: ${project_path}/evaluation/radboud_test/q2_sources_epithelium
 
 parent_run_id: c8f268536be8416f9fe395eea95c458e # the thesis model (shape, k-NN + RoVE, seed 3)
 

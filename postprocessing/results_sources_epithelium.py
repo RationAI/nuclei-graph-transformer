@@ -5,17 +5,19 @@ nuclei, the subset of `postprocessing.results_context`, with the same resamples 
 Also compares each difference with its value on all nuclei. The results on all nuclei and the runs
 shared with the context analysis must reproduce the earlier ones (`checks.json`).
 
-Writes the comparisons to `out_dir`, without slide ids.
+Logs the comparisons to MLflow, without slide ids.
 """
 
 import json
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import hydra
 import numpy as np
 import pandas as pd
+from mlflow.artifacts import download_artifacts
 from mlflow.tracking import MlflowClient
-from omegaconf import DictConfig, OmegaConf
+from omegaconf import DictConfig
 from rationai.mlkit import autolog, with_cli_args
 from rationai.mlkit.lightning.loggers import MLFlowLogger
 from tqdm import tqdm
@@ -34,7 +36,7 @@ from postprocessing.bootstrap_sources import (
     slide_histograms,
     to_logits,
 )
-from postprocessing.common import REPO, code_commit
+from postprocessing.common import code_commit
 from postprocessing.results_context import (
     block_mask_rows,
     epithelium_classes,
@@ -73,10 +75,9 @@ PER_RUN_CHECKS = (
 # --------------------------------------------------------------------------
 
 
-def compute(config: DictConfig, client: MlflowClient | None) -> tuple[Path, dict]:
-    out = Path(config.out_dir)
-    out.mkdir(parents=True, exist_ok=True)
-    ref_dir, ctx_dir = Path(config.reference_dir), Path(config.context_dir)
+def compute(config: DictConfig, client: MlflowClient, out: Path) -> dict:
+    ref_dir = Path(download_artifacts(config.reference_uri))
+    ctx_dir = Path(download_artifacts(config.context_uri))
     b = config.bootstrap
 
     slides = load_slides(config.metadata_uri)
@@ -118,13 +119,17 @@ def compute(config: DictConfig, client: MlflowClient | None) -> tuple[Path, dict
     cls, label_vs_class = epithelium_classes(config, slides, slide, y)
     epi = (y == 1) | (cls == 2)
     del cls
-    xai_counts = pd.read_csv(config.epithelium.counts).set_index("split").loc["test"]
+    xai_counts = (
+        pd.read_csv(download_artifacts(config.epithelium.counts))
+        .set_index("split")
+        .loc["test"]
+    )
     assert int(epi.sum()) == int(xai_counts["n_epithelial"])
     assert int((y == 1).sum()) == int(xai_counts["n_carcinoma"])
     masks = {"all": np.ones(len(y), bool), "epithelium": epi}
 
     # 3. resamples ----------------------------------------------------------------
-    saved = np.load(config.resamples)
+    saved = np.load(download_artifacts(config.resamples))
     assert saved["slide_ids"].tolist() == slide_ids, "resamples: different slides"
     assert np.array_equal(saved["positive"], positive), "resamples: different strata"
     weights = saved["multiplicities"].astype(np.float64)
@@ -346,25 +351,21 @@ def compute(config: DictConfig, client: MlflowClient | None) -> tuple[Path, dict
             }
         )
     runs_df = pd.DataFrame(run_rows)
-    block_mask: str | dict = "not checked (no MLflow client)"
-    if client is not None:
-        bm = pd.DataFrame(
-            block_mask_rows(client, runs_df, config.block_mask_fix_commit)
+    bm = pd.DataFrame(block_mask_rows(client, runs_df, config.block_mask_fix_commit))
+    runs_df = runs_df.merge(bm, on="eval_run")
+    commit_columns = [
+        "seed",
+        "training_commit",
+        "training_has_fix",
+        "eval_commit",
+        "eval_has_fix",
+    ]
+    block_mask = {
+        name: runs_df.loc[runs_df["configuration"] == name, commit_columns].to_dict(
+            "records"
         )
-        runs_df = runs_df.merge(bm, on="eval_run")
-        block_mask = {
-            name: runs_df.loc[
-                runs_df["configuration"] == name,
-                [
-                    "seed",
-                    "training_commit",
-                    "training_has_fix",
-                    "eval_commit",
-                    "eval_has_fix",
-                ],
-            ].to_dict("records")
-            for name in names
-        }
+        for name in names
+    }
     runs_df.to_csv(out / "runs.csv", index=False)
 
     # 11. ranking, checks -----------------------------------------------------
@@ -462,7 +463,7 @@ def compute(config: DictConfig, client: MlflowClient | None) -> tuple[Path, dict
         "ranking_epithelium_auprc": ranking,
     }
     (out / "checks.json").write_text(json.dumps(checks, indent=1, default=str))
-    return out, checks
+    return checks
 
 
 @with_cli_args(["+postprocessing=results_sources_epithelium"])
@@ -476,53 +477,45 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
     client.set_tag(logger.run_id, "context_run", config.context_run)
     for name, c in config.configurations.items():
         client.set_tag(logger.run_id, f"eval_runs.{name}", ",".join(c.eval_runs))
-    out, checks = compute(config, client)
+    with TemporaryDirectory() as tmp:
+        out = Path(tmp)
+        checks = compute(config, client, out)
+        logger.log_artifacts(tmp)
 
-    conf = pd.read_csv(out / "configurations.csv")
-    comp = pd.read_csv(out / "comparisons.csv")
-    contrasts = pd.read_csv(out / "subset_contrasts.csv")
-    metrics = {
-        f"counts/{s}/{k}": float(v)
-        for s, row in checks["counts"].items()
-        for k, v in row.items()
-    }
-    for r in conf.itertuples():
-        for key in ("point", "ci_lo", "ci_hi", "seed_sd"):
-            metrics[f"test/{r.subset}/{r.configuration}/{r.metric}_{key}"] = getattr(
-                r, key
-            )
-    for r in comp.itertuples():
-        for key in ("difference", "ci_lo", "ci_hi", "p", "p_holm"):
-            value = getattr(r, key, None)
-            if value is not None and pd.notna(value):
-                metrics[f"diff/{r.subset}/{r.comparison}/{r.metric}_{key}"] = value
-    for r in contrasts.itertuples():
-        for key in ("difference", "ci_lo", "ci_hi", "p"):
-            metrics[f"epithelium_minus_all/{r.comparison}/{r.metric}_{key}"] = getattr(
-                r, key
-            )
-    ref = checks["reference_run_all_nuclei"]
-    metrics["check/reference_max_abs_replicate_difference"] = max(
-        ref["max_abs_replicate_difference"].values()
-    )
-    metrics["check/reference_max_abs_comparison_difference"] = ref[
-        "max_abs_comparison_difference"
-    ]
-    metrics["check/context_max_abs_replicate_difference"] = max(
-        checks["context_run_epithelium"]["max_abs_replicate_difference"].values()
-    )
-    logger.log_metrics(metrics)
-
-    for name in (
-        *sorted(p.name for p in out.glob("*.csv")),
-        "checks.json",
-        "replicates.npz",
-    ):
-        logger.log_artifact(str(out / name))
-    for source in SOURCES:
-        logger.log_artifact(str(REPO / source), "code")
-    (out / "config-resolved.yaml").write_text(OmegaConf.to_yaml(config, resolve=True))
-    logger.log_artifact(str(out / "config-resolved.yaml"), "code")
+        conf = pd.read_csv(out / "configurations.csv")
+        comp = pd.read_csv(out / "comparisons.csv")
+        contrasts = pd.read_csv(out / "subset_contrasts.csv")
+        metrics = {
+            f"counts/{s}/{k}": float(v)
+            for s, row in checks["counts"].items()
+            for k, v in row.items()
+        }
+        for r in conf.itertuples():
+            for key in ("point", "ci_lo", "ci_hi", "seed_sd"):
+                metrics[f"test/{r.subset}/{r.configuration}/{r.metric}_{key}"] = (
+                    getattr(r, key)
+                )
+        for r in comp.itertuples():
+            for key in ("difference", "ci_lo", "ci_hi", "p", "p_holm"):
+                value = getattr(r, key, None)
+                if value is not None and pd.notna(value):
+                    metrics[f"diff/{r.subset}/{r.comparison}/{r.metric}_{key}"] = value
+        for r in contrasts.itertuples():
+            for key in ("difference", "ci_lo", "ci_hi", "p"):
+                metrics[f"epithelium_minus_all/{r.comparison}/{r.metric}_{key}"] = (
+                    getattr(r, key)
+                )
+        ref = checks["reference_run_all_nuclei"]
+        metrics["check/reference_max_abs_replicate_difference"] = max(
+            ref["max_abs_replicate_difference"].values()
+        )
+        metrics["check/reference_max_abs_comparison_difference"] = ref[
+            "max_abs_comparison_difference"
+        ]
+        metrics["check/context_max_abs_replicate_difference"] = max(
+            checks["context_run_epithelium"]["max_abs_replicate_difference"].values()
+        )
+        logger.log_metrics(metrics)
 
 
 if __name__ == "__main__":
