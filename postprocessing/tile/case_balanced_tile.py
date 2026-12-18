@@ -8,26 +8,24 @@ reproduced exactly. Patients are named P1-P10.
 """
 
 import json
-import re
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import hydra
-import mlflow
 import numpy as np
 import pandas as pd
 from mlflow.artifacts import download_artifacts
 from mlflow.tracking import MlflowClient
 from numpy.typing import NDArray
-from omegaconf import DictConfig, OmegaConf
-from rationai.mlkit import with_cli_args
+from omegaconf import DictConfig
+from rationai.mlkit import autolog, with_cli_args
+from rationai.mlkit.lightning.loggers import MLFlowLogger
 from sklearn.metrics import average_precision_score, roc_auc_score
 
 from postprocessing.case_balanced import metrics_from_steps
-from postprocessing.common import markdown_table
-from postprocessing.nucleus_results_mmci import CREDENTIAL_URL
+from postprocessing.common import code_commit, preflight
 from postprocessing.tile.bootstrap_pixel_vs_nuclei import (
     bootstrap_p,
-    git_info,
     holm,
 )
 
@@ -36,12 +34,10 @@ CODE = (
     "postprocessing/tile/case_balanced_tile.py",
     "configs/postprocessing/tile/case_balanced_tile.yaml",
 )
-REPO = Path(__file__).parents[2]
 METRICS = ("AUPRC", "AUPRC_cal", "AUROC")
 WEIGHTINGS = ("pooled", "balanced")
 
 
-# ----------------------------------------------------------------------------- metrics
 class Steps:
     """Per distinct score (descending): positive and negative tile counts per patient."""
 
@@ -88,11 +84,7 @@ def patient_auroc(steps: Steps) -> NDArray:
         )
 
 
-# ----------------------------------------------------------------------------- compute
-def compute(config: DictConfig) -> tuple[Path, list[str]]:
-    out = Path(config.out_dir)
-    out.mkdir(parents=True, exist_ok=True)
-    mlflow.set_tracking_uri(config.mlflow_tracking_uri)
+def compute(config: DictConfig, out: Path) -> list[str]:
     run = config.source_run
     tiles = pd.read_parquet(
         download_artifacts(run_id=run, artifact_path=config.aligned_artifact)
@@ -291,200 +283,33 @@ def compute(config: DictConfig) -> tuple[Path, list[str]]:
         out / "replicates.npz",
         **{f"{k}__{w}__{m}": v[1:] for (k, w, m), v in model.items()},
     )
-    OmegaConf.save(config, out / "config-resolved.yaml", resolve=True)
-    write_report(out, config, models, comps, pat, checks)
-    return out, private
-
-
-# ----------------------------------------------------------------------------- report
-def _ci(point: float, lo: float, hi: float, signed: bool = False) -> str:
-    f = "{:+.3f}" if signed else "{:.3f}"
-    return f"{f.format(point)} [{f.format(lo)}, {f.format(hi)}]"
-
-
-def _p(p: float, n: int) -> str:
-    return f"< {1 / n:.4f}" if p == 0 else f"{p:.3f}"
-
-
-TABLE_COLS = [
-    ("pooled", "AUPRC", "pooled AUPRC"),
-    ("pooled", "AUPRC_cal", "pooled cal. AUPRC"),
-    ("balanced", "AUPRC_cal", "case-bal. cal. AUPRC"),
-    ("pooled", "AUROC", "pooled AUROC"),
-    ("balanced", "AUROC", "case-bal. AUROC"),
-]
-DIFF_COLS = [
-    ("balanced", "AUPRC_cal", "case-bal. cal. AUPRC"),
-    ("balanced", "AUROC", "case-bal. AUROC"),
-    ("pooled", "AUPRC_cal", "pooled cal. AUPRC"),
-    ("pooled", "AUPRC", "pooled AUPRC (as e97db5a5)"),
-    ("pooled", "AUROC", "pooled AUROC (as e97db5a5)"),
-]
-
-
-def write_report(out, config, models, comps, pat, checks) -> None:
-    n = checks["counts"]["n_resamples"]
-    mi = models.set_index(["model", "weighting", "metric"])
-    t1 = []
-    for k, spec in config.models.items():
-        row = {"Model": spec.label}
-        for w, m, name in TABLE_COLS:
-            x = mi.loc[(k, w, m)]
-            row[name] = _ci(x.point, x.ci_lo, x.ci_hi)
-        t1.append(row)
-    t1b = []
-    for k, spec in config.models.items():
-        if len(spec.columns) == 1:
-            continue
-        row = {"Model": spec.label}
-        for w, m, name in TABLE_COLS:
-            x = mi.loc[(k, w, m)]
-            row[name] = ", ".join(f"{x[f'seed{i}']:.3f}" for i in (1, 2, 3))
-        t1b.append(row)
-    t2 = []
-    ci_ = comps.set_index(["a", "b", "weighting", "metric"])
-    for a, b in config.comparisons:
-        row = {"Comparison": f"{config.models[a].label} − {config.models[b].label}"}
-        for w, m, name in DIFF_COLS:
-            x = ci_.loc[(a, b, w, m)]
-            row[name] = (
-                f"{_ci(x['diff'], x.ci_lo, x.ci_hi, True)}; p {_p(x.p_raw, n)}, Holm {_p(x.p_holm, n)}"
-            )
-        t2.append(row)
-    c = checks["counts"]
-    pt = pat.copy()
-    for col in pt.columns:
-        if pt[col].dtype.kind == "f":
-            pt[col] = pt[col].map(lambda v: f"{v:.3f}")
-    lines = [
-        "# MMCI TL test, tile level: pooled vs case-balanced (1 / n(patient, class))",
-        "",
-        (
-            f"{c['n_patients']} patients, {c['n_tiles']:,} tiles ({c['n_pos']:,} carcinoma, "
-            f"{c['n_neg']:,} benign); {c['patients_with_pos_tiles']} patients with carcinoma tiles, "
-            f"{c['patients_with_neg_tiles']} with benign tiles. Pooled prevalence "
-            f"{c['pooled_prevalence']:.3f}, case-balanced {c['balanced_prevalence']:.3f}. "
-            f"Patient resamples of e97db5a5 (B = {n}, seed {c['resamples_seed']}), 95% percentile CIs. "
-            "Nuclei models: mean of the three seeds' metrics. Calibrated AUPRC at pi0 = 0.5."
-        ),
-        "",
-        "## Models",
-        "",
-        markdown_table(pd.DataFrame(t1)),
-        "",
-        "Per seed (seeds 1, 2, 3):",
-        "",
-        markdown_table(pd.DataFrame(t1b)),
-        "",
-        "## Paired differences (A − B)",
-        "",
-        (
-            "Holm over the five comparisons of the pooled tile-level run (nuclei model and position only "
-            "vs VGG-16 and Virchow2, nuclei model vs position only), separately for every metric and "
-            f"weighting. p = 0 in the replicates is shown as < 1/B = {1 / n:.4f}."
-        ),
-        "",
-        markdown_table(pd.DataFrame(t2)),
-        "",
-        "## Patients (thesis labels)",
-        "",
-        "AUROC columns: the patient's carcinoma tiles against all benign tiles (seed mean).",
-        "",
-        markdown_table(pt),
-        "",
-        "## Checks",
-        "",
-        (
-            f"- Pooled AUPRC / AUROC replicates equal e97db5a5's (max |Δ| "
-            f"{checks['pooled_replicates_max_abs_diff_vs_source']:.1e}); points equal the logged ones "
-            f"(max |Δ| {checks['pooled_points_max_abs_diff_vs_logged']:.1e}); pooled AUPRC Holm p "
-            f"identical (max |Δ| {checks['pooled_auprc_p_holm_max_abs_diff_vs_logged']:.1e})."
-        ),
-        (
-            "- Full-set weighted metrics equal sklearn with sample weights and the nucleus-level helper "
-            f"(max |Δ| {max(max(v.values()) for v in checks['sklearn'].values()):.1e})."
-        ),
-        "",
-    ]
-    (out / "report.md").write_text("\n".join(lines))
-
-
-def preflight(out: Path, private: list[str]) -> None:
-    ids = re.compile(
-        r"(?<![\w.,])("
-        + "|".join(map(re.escape, sorted(set(private))))
-        + r")(?![\w.,])"
-    )
-    for path in out.iterdir():
-        if path.suffix in {".csv", ".json", ".md", ".yaml"}:
-            text = path.read_text()
-        elif path.suffix == ".npz":
-            text = " ".join(np.load(path).files)
-        else:
-            continue
-        assert not CREDENTIAL_URL.search(text), f"credential in {path.name}"
-        assert ids.search(text) is None, f"private id in {path.name}"
+    return private
 
 
 @with_cli_args(["+postprocessing=tile/case_balanced_tile"])
 @hydra.main(
     config_path="../../configs", config_name="postprocessing", version_base=None
 )
-def main(config: DictConfig) -> None:
-    if config.recompute:
-        out, private = compute(config)
-    else:  # log the stored outputs of an earlier `log_mlflow=false` run of this code
-        out = Path(config.out_dir)
-        mapping = pd.read_csv(config.patient_label_mapping, dtype=str)
-        private = [*mapping["patient_id"], *mapping["case_id"]]
-        mlflow.set_tracking_uri(config.mlflow_tracking_uri)
-    preflight(out, private)
-    if not config.log_mlflow:
-        print(f"log_mlflow=false: outputs in {out}")
-        return
-    client = MlflowClient()
-    tags = {
-        "mlflow.runName": config.metadata.run_name,
-        "mlflow.note.content": config.metadata.description,
-        **git_info(*CODE),
+@autolog
+def main(config: DictConfig, logger: MLFlowLogger) -> None:
+    logger.experiment.set_tag(logger.run_id, "code_commit", code_commit(*CODE))
+    with TemporaryDirectory() as tmp:
+        out = Path(tmp)
+        preflight(out, compute(config, out))
+        logger.log_artifacts(tmp)
+        models = pd.read_csv(out / "models.csv")
+        comps = pd.read_csv(out / "comparisons.csv")
+    metrics = {
+        f"test/{x.model}/{x.weighting}/{x.metric}_{s}": float(getattr(x, s))
+        for x in models.itertuples()
+        for s in ("point", "ci_lo", "ci_hi")
     }
-    params = {
-        "source_run": config.source_run,
-        "weights": "1 / n(patient, class)",
-        "pi0": config.pi0,
-        "resamples": f"{config.source_run[:8]} seed {config.resamples_seed} (patients)",
-        "holm_family": "5 comparisons of e97db5a5, per metric and weighting",
-        "nucleus_reference_run": "3f35af1e (public exp 37)",
+    metrics |= {
+        f"diff/{x.a}_minus_{x.b}/{x.weighting}/{x.metric}_{s}": float(getattr(x, s))
+        for x in comps.itertuples()
+        for s in ("diff", "ci_lo", "ci_hi", "p_raw", "p_holm")
     }
-    for text in [*map(str, tags.values()), *map(str, params.values())]:
-        assert not CREDENTIAL_URL.search(text), "credential URL in a tag or param"
-    run_id = client.create_run(
-        str(config.metadata.experiment_id), run_name=config.metadata.run_name, tags=tags
-    ).info.run_id
-    for k, v in params.items():
-        client.log_param(run_id, k, v)
-    for x in pd.read_csv(out / "models.csv").itertuples():
-        for s in ("point", "ci_lo", "ci_hi"):
-            client.log_metric(
-                run_id,
-                f"test/{x.model}/{x.weighting}/{x.metric}_{s}",
-                float(getattr(x, s)),
-            )
-    for x in pd.read_csv(out / "comparisons.csv").itertuples():
-        for s in ("diff", "ci_lo", "ci_hi", "p_raw", "p_holm"):
-            client.log_metric(
-                run_id,
-                f"diff/{x.a}_minus_{x.b}/{x.weighting}/{x.metric}_{s}",
-                float(getattr(x, s)),
-            )
-    for p in sorted(out.iterdir()):
-        if p.name != "config-resolved.yaml":
-            client.log_artifact(run_id, str(p))
-    client.log_artifact(run_id, str(out / "config-resolved.yaml"), "code")
-    for source in CODE:
-        client.log_artifact(run_id, str(REPO / source), "code")
-    client.set_terminated(run_id)
-    print(f"MLflow run {run_id}; outputs in {out}")
+    logger.log_metrics(metrics)
 
 
 if __name__ == "__main__":

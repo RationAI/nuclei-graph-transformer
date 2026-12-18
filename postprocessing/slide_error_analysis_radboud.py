@@ -1,4 +1,3 @@
-# ruff: noqa: RUF001  (Greek letters / minus signs in report text are intended)
 """Per-slide error analysis of the nucleus-level shape model on the PANDA Radboud test set.
 
 Tests whether the scores of carcinoma nuclei shift down on slides with little carcinoma, as seen
@@ -6,19 +5,18 @@ per patient on MMCI, also within grade groups. Thresholds are chosen on the vali
 predicted with the code of the evaluation runs if not stored. Per slide: AUPRC, calibrated AUPRC,
 AUROC, recall and false positive rate; then summaries by prevalence and their correlation.
 
-Outputs go to `out_dir` and a new MLflow run. Slide ids are public PANDA image ids.
+Slide ids are public PANDA image ids.
 """
 
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import hydra
-import mlflow
 import numpy as np
 import pandas as pd
 import yaml
@@ -26,14 +24,17 @@ from mlflow.artifacts import download_artifacts
 from mlflow.tracking import MlflowClient
 from numpy.typing import NDArray
 from omegaconf import DictConfig, OmegaConf
-from rationai.mlkit import with_cli_args
+from rationai.mlkit import autolog, with_cli_args
+from rationai.mlkit.lightning.loggers import MLFlowLogger
 from scipy.stats import rankdata
 from tqdm import tqdm
 
 from nuclei_graph.data.datamodules.base import split_train_val
 from postprocessing.bootstrap_sources import label_predictions, load_labels, load_run
+from postprocessing.common import REPO, code_commit
+from postprocessing.foci_radboud import HEX32, preflight
 from postprocessing.nucleus_results import run_config
-from postprocessing.nucleus_results_mmci import CREDENTIAL_URL, exact_metrics
+from postprocessing.nucleus_results_mmci import exact_metrics
 from postprocessing.patient_error_analysis_mmci import (
     calibrated_ap,
     calibration,
@@ -41,10 +42,8 @@ from postprocessing.patient_error_analysis_mmci import (
     recall_threshold,
 )
 from postprocessing.patient_score_quantiles_mmci import youden_threshold
-from postprocessing.tile.bootstrap_pixel_vs_nuclei import git_info
 
 
-REPO = Path(__file__).parents[1]
 CODE = (
     "postprocessing/slide_error_analysis_radboud.py",
     "postprocessing/nucleus_inference_at_commit.py",
@@ -52,7 +51,6 @@ CODE = (
 )
 INFERENCE = "postprocessing/nucleus_inference_at_commit.py"
 CKPT_EPOCH = re.compile(r"epoch=(\d+)")
-HEX32 = re.compile(r"(?<![0-9a-f])[0-9a-f]{32}(?![0-9a-f])")
 COMMIT_TAGS = ("mlflow.source.git.commit", "code_commit", "git.commit", "git_commit")
 GROUPS = ("all", "ISUP 1", "ISUP >= 2")
 
@@ -138,7 +136,7 @@ def stored_validation(
     found = []
     for t in config.training_runs:
         children = client.search_runs(
-            [config.metadata.experiment_id],
+            [config.mlflow_public_experiment_id],
             filter_string=f"tags.mlflow.parentRunId = '{t}'",
             max_results=200,
         )
@@ -486,11 +484,9 @@ def score_quantiles(
 # --------------------------------------------------------------------------
 
 
-def compute(config: DictConfig, client: MlflowClient) -> tuple[Path, dict, set[str]]:
-    out = Path(config.out_dir)
-    out.mkdir(parents=True, exist_ok=True)
-    tmp = out / "_tmp"
-    tmp.mkdir(exist_ok=True)
+def compute(
+    config: DictConfig, client: MlflowClient, out: Path, tmp: Path
+) -> tuple[dict, set[str]]:
     ref = reference(config, client, tmp)
     cfgs = [run_config(client, t, tmp) for t in config.training_runs]
 
@@ -570,7 +566,6 @@ def compute(config: DictConfig, client: MlflowClient) -> tuple[Path, dict, set[s
             "pooled_AUPRC_stored": [e["AUPRC"] for e in exact],
         }
         del rprobs, diff
-    shutil.rmtree(tmp, ignore_errors=True)
 
     # thresholds on the seed-mean validation probability
     vmean = vprobs.astype(np.float64).mean(0)
@@ -701,7 +696,6 @@ def compute(config: DictConfig, client: MlflowClient) -> tuple[Path, dict, set[s
         },
     }
     (out / "thresholds.json").write_text(json.dumps(checks, indent=1, default=str))
-    (out / "report.md").write_text(report(config, checks, table, bins, corr, quant))
     # public PANDA image ids, and the run ids of this analysis and of the repo's configs
     allowed = (
         set(panda.index)
@@ -710,7 +704,7 @@ def compute(config: DictConfig, client: MlflowClient) -> tuple[Path, dict, set[s
         | {config.results_run}
         | set(HEX32.findall(OmegaConf.to_yaml(config, resolve=True)))
     )
-    return out, checks, allowed
+    return checks, allowed
 
 
 # --------------------------------------------------------------------------
@@ -718,305 +712,26 @@ def compute(config: DictConfig, client: MlflowClient) -> tuple[Path, dict, set[s
 # --------------------------------------------------------------------------
 
 
-def fmt_rho(corr: pd.DataFrame, group: str, var: str) -> str:
-    r = corr[(corr["group"] == group) & (corr["variable"] == var)].iloc[0]
-    return (
-        f"ρ = {r.spearman_rho:+.2f} [{r.ci_lo:+.2f}, {r.ci_hi:+.2f}] (n = {r.n_slides})"
-    )
-
-
-def rho(corr: pd.DataFrame, group: str, var: str) -> float:
-    return float(
-        corr[(corr["group"] == group) & (corr["variable"] == var)].iloc[0].spearman_rho
-    )
-
-
-def ci_sign(corr: pd.DataFrame, group: str, var: str) -> int:
-    r = corr[(corr["group"] == group) & (corr["variable"] == var)].iloc[0]
-    return 1 if r.ci_lo > 0 else (-1 if r.ci_hi < 0 else 0)
-
-
-def report(
-    config: DictConfig,
-    checks: dict,
-    table: pd.DataFrame,
-    bins: pd.DataFrame,
-    corr: pd.DataFrame,
-    quant: pd.DataFrame,
-) -> str:
-    th, t, v = checks["thresholds"], checks["test"], checks["validation"]
-    q0 = float(config.pi0[0])
-    cal = f"calibrated_AUPRC_pi0_{q0}"
-    pos = positive_slides(table)
-    neg = table[table["slide_type"] == "negative"]
-    lines = [
-        "# Per-slide error analysis: PANDA Radboud test",
-        "",
-        (
-            f"Model, test predictions and labels of run `{config.results_run}` (Shape + RoVE + k-NN attention, "
-            f"k = 24, three seeds; commit `{checks['evaluation_commit'][:8]}`). {t['positive_slides']} positive and "
-            f"{t['negative_slides']} negative test slides, {t['labelled_nuclei']:,} nuclei (prevalence {t['prevalence']:.4f})."
-        ),
-        "",
-        "## Thresholds (seed-mean validation probability)",
-        "",
-        "| Threshold | Value | Validation recall | Validation FPR |",
-        "| --- | --- | --- | --- |",
-        (
-            f"| Youden (max TPR − FPR, J = {th['youden']['J']:.4f}) | {th['youden']['threshold']:.4f} | "
-            f"{th['youden']['validation']['recall']:.4f} | {th['youden']['validation']['FPR']:.4f} |"
-        ),
-        (
-            f"| Recall 0.90 | {th['recall90']['threshold']:.4f} | {th['recall90']['validation']['recall']:.4f} | "
-            f"{th['recall90']['validation']['FPR']:.4f} |"
-        ),
-        "",
-        (
-            f"Validation: {v['slides']} slides ({v['carcinoma_slides']} carcinoma), {v['labelled_nuclei']:,} nuclei "
-            f"(prevalence {v['prevalence']:.4f}); predictions {v['source']}."
-        ),
-        "",
-        "## (a) Prevalence bins (Youden threshold)",
-        "",
-        (
-            f"Median [IQR] per bin. Calibrated AUPRC (π₀ = {q0}) over slides with ≥ {config.min_carcinoma_nuclei} "
-            f"carcinoma nuclei only ({t['positive_slides_unreliable_AUPRC']} of {t['positive_slides']} positive slides "
-            "have fewer: their AUPRC values are unreliable; recall and FPR include them)."
-        ),
-        "",
-        "| Group | Bin | Slides | Cal. AUPRC | Recall | FPR |",
-        "| --- | --- | --- | --- | --- | --- |",
-    ]
-
-    def m(r: pd.Series, col: str, f: str = ".3f") -> str:
-        if np.isnan(r[f"{col}_median"]):
-            return "–"
-        return f"{r[f'{col}_median']:{f}} [{r[f'{col}_q1']:{f}}, {r[f'{col}_q3']:{f}}]"
-
-    for _, r in bins.iterrows():
-        lines.append(
-            f"| {r.group} | {r.prevalence_bin} | {r.n_slides} ({r.n_slides_reliable_AUPRC}) | {m(r, cal)} | "
-            f"{m(r, 'recall_youden')} | {m(r, 'FPR_youden', '.4f')} |"
-        )
-    lines += [
-        "",
-        "Slides: all (with reliable AUPRC).",
-        "",
-        "## (b) Spearman correlation with slide prevalence (95% bootstrap CI over slides)",
-        "",
-        f"| Group | Recall (Youden) | Recall (0.90) | Cal. AUPRC (π₀ = {q0}) | Cal. AUPRC (π₀ = {config.pi0[1]}) |",
-        "| --- | --- | --- | --- | --- |",
-    ]
-    for g in GROUPS:
-        lines.append(
-            f"| {g} | {fmt_rho(corr, g, 'recall_youden')} | {fmt_rho(corr, g, 'recall_recall90')} | "
-            f"{fmt_rho(corr, g, cal)} | {fmt_rho(corr, g, f'calibrated_AUPRC_pi0_{config.pi0[1]}')} |"
-        )
-    qa = quant[quant["group"] == "all"]
-    lines += [
-        "",
-        "## (c) Seed-mean scores per prevalence bin (all positive slides)",
-        "",
-        "| Bin | Class | Slides | Nuclei | p5 | p25 | p50 | p75 | p95 |",
-        "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
-    ]
-    for r in [
-        *qa.itertuples(),
-        *quant[quant["group"] == "negative slides"].itertuples(),
-    ]:
-        lines.append(
-            f"| {r.prevalence_bin} | {r[3]} | {r.n_slides} | {r.n:,} | {r.p5:.3f} | {r.p25:.3f} | "
-            f"{r.p50:.3f} | {r.p75:.3f} | {r.p95:.3f} |"
-        )
-    lines += [
-        "",
-        (
-            f"Negative slides ({len(neg)}): FPR median {neg['FPR_youden'].median():.4f} at the Youden threshold "
-            f"(95th percentile {neg['FPR_youden'].quantile(0.95):.4f}), {neg['FPR_recall90'].median():.4f} at the "
-            f"recall-0.90 threshold."
-        ),
-        "",
-        "## Verdict",
-        "",
-        verdict(corr, cal, pos),
-        "",
-        "## Checks",
-        "",
-        f"- Pooled per-seed AUPRC equals the results run's ({', '.join(f'{a:.4f}' for a in t['pooled_AUPRC_per_seed'])}); same nuclei and labels.",
-        f"- Calibrated AUPRC with c = 1 equals the torchmetrics AUPRC per slide and seed (max |Δ| {checks['calibration_check']['max_abs_diff_vs_torchmetrics']:.1e}).",
-        f"- ISUP groups of the positive slides: {t['positive_slides_by_isup_group']} ({t['positive_slides_isup_0']} with ISUP 0 in PANDA: in 'all' only).",
-    ]
-    rr = checks["rerun_check"]
-    if rr:
-        lines.append(
-            "- Re-prediction of the test set at the evaluation commit vs the stored predictions: mean |Δp| "
-            + ", ".join(f"{s['mean']:.4f}" for s in rr["per_seed_abs_diff"])
-            + "; 99th percentile "
-            + ", ".join(f"{s['q99']:.3f}" for s in rr["per_seed_abs_diff"])
-            + "; max "
-            + ", ".join(f"{s['max']:.3f}" for s in rr["per_seed_abs_diff"])
-            + "; pooled AUPRC "
-            + ", ".join(f"{a:.4f}" for a in rr["pooled_AUPRC_rerun"])
-            + " vs "
-            + ", ".join(f"{a:.4f}" for a in rr["pooled_AUPRC_stored"])
-            + "."
-        )
-    lines.append("")
-    return "\n".join(lines)
-
-
-def verdict(corr: pd.DataFrame, cal: str, pos: pd.DataFrame) -> str:
-    rec = {g: ci_sign(corr, g, "recall_youden") for g in GROUPS}
-    auc = {g: ci_sign(corr, g, cal) for g in GROUPS}
-    word = {1: "increases", -1: "decreases", 0: "shows no clear trend"}
-    parts = [
-        (
-            f"Recall at the Youden threshold {word[rec['all']]} with slide prevalence overall "
-            f"({fmt_rho(corr, 'all', 'recall_youden')}); calibrated AUPRC {word[auc['all']]} "
-            f"({fmt_rho(corr, 'all', cal)})."
-        )
-    ]
-    within = [g for g in GROUPS[1:] if rec[g] == 1]
-    if rec["all"] == 1:
-        shift = (
-            "The MMCI pattern (carcinoma scores shifted below the threshold where there is little carcinoma) "
-            "replicates on Radboud"
-        )
-        r_rec, r_auc = rho(corr, "all", "recall_youden"), rho(corr, "all", cal)
-        if auc["all"] == 1 and r_auc < r_rec / 2:
-            shift += (
-                "; the within-slide ranking degrades only weakly with lower prevalence, so it is mainly a shift "
-                "of the carcinoma scores, as on MMCI"
-            )
-        elif auc["all"] == 1:
-            shift += ", but the within-slide ranking degrades about as strongly, so it is not only a score shift"
-        else:
-            shift += "; the within-slide ranking does not degrade, so it is a shift of the carcinoma scores, as on MMCI"
-        parts.append(shift + ".")
-        if ci_sign(corr, "all", "FPR_youden") == 1:
-            parts.append(
-                "Benign nuclei shift the same way: the FPR rises with prevalence "
-                f"({fmt_rho(corr, 'all', 'FPR_youden')}), i.e. the scores of the whole slide follow the amount of "
-                "carcinoma in it."
-            )
-        if len(within) == 2:
-            parts.append(
-                "It holds within ISUP 1 and within ISUP ≥ 2, so it is not explained by grade."
-            )
-        elif within:
-            parts.append(
-                f"Within grade groups it holds only for {within[0]} ("
-                + "; ".join(
-                    f"{g}: {fmt_rho(corr, g, 'recall_youden')}" for g in GROUPS[1:]
-                )
-                + ")."
-            )
-        else:
-            parts.append(
-                "Within grade groups it does not hold ("
-                + "; ".join(
-                    f"{g}: {fmt_rho(corr, g, 'recall_youden')}" for g in GROUPS[1:]
-                )
-                + "), so on Radboud it is largely explained by grade."
-            )
-    else:
-        parts.append(
-            "The MMCI pattern does not replicate on Radboud at the slide level."
-        )
-    return " ".join(parts)
-
-
-def preflight(out: Path, allowed: set[str]) -> None:
-    """No credentials; every 32-hex token is a public PANDA image id or one of the runs."""
-    for path in out.iterdir():
-        if path.suffix not in {".csv", ".json", ".md", ".yaml"}:
-            continue
-        text = path.read_text()
-        assert not CREDENTIAL_URL.search(text), f"credential URL in {path.name}"
-        unknown = set(HEX32.findall(text)) - allowed
-        assert not unknown, f"{len(unknown)} non-public ids in {path.name}"
-
-
 @with_cli_args(["+postprocessing=slide_error_analysis_radboud"])
 @hydra.main(config_path="../configs", config_name="postprocessing", version_base=None)
-def main(config: DictConfig) -> None:
-    # download_artifacts resolves mlflow-artifacts:/ against the environment variable
-    os.environ["MLFLOW_TRACKING_URI"] = str(config.mlflow_tracking_uri)
-    mlflow.set_tracking_uri(config.mlflow_tracking_uri)
-    client = MlflowClient()
-    out, checks, allowed = compute(config, client)
-    (out / "config-resolved.yaml").write_text(OmegaConf.to_yaml(config, resolve=True))
-    preflight(out, allowed)
-    if not config.log_mlflow:
-        print(f"log_mlflow=false: outputs in {out}")
-        return
-
-    th = checks["thresholds"]
-    params = {
-        "results_run": config.results_run,
-        "dataset": config.dataset_label,
-        "pi0": ",".join(str(v) for v in config.pi0),
-        "threshold_youden": th["youden"]["threshold"],
-        "threshold_recall_0.90": th["recall90"]["threshold"],
-        "min_carcinoma_nuclei": config.min_carcinoma_nuclei,
-        "evaluation_commit": checks["evaluation_commit"],
-        "validation_predictions": checks["validation"]["source"],
-        **{f"eval_run_{i}": r for i, r in enumerate(config.eval_runs, start=1)},
-        **{f"training_run_{i}": r for i, r in enumerate(config.training_runs, start=1)},
-    }
-    tags = {
-        "mlflow.runName": config.metadata.run_name,
-        "mlflow.note.content": config.metadata.description,
-        "results_run": config.results_run,
-        **git_info(*CODE),
-    }
-    for text in [*map(str, tags.values()), *map(str, params.values())]:
-        assert not CREDENTIAL_URL.search(text), "credential URL in a tag or param"
-    run_id = client.create_run(
-        str(config.metadata.experiment_id), run_name=config.metadata.run_name, tags=tags
-    ).info.run_id
-    user = client.get_run(config.results_run).data.tags.get("mlflow.user")
-    if user:
-        client.set_tag(run_id, "mlflow.user", user)
-    for k, v in params.items():
-        client.log_param(run_id, k, v)
+@autolog
+def main(config: DictConfig, logger: MLFlowLogger) -> None:
+    logger.experiment.set_tag(logger.run_id, "code_commit", code_commit(*CODE))
+    with TemporaryDirectory() as tmp, TemporaryDirectory() as downloads:
+        out = Path(tmp)
+        checks, allowed = compute(config, logger.experiment, out, Path(downloads))
+        preflight(out, allowed)
+        logger.log_artifacts(tmp)
+    key = "positive_slides_unreliable_AUPRC"
+    metrics = {f"test/{key}": checks["test"][key]}
     for name in ("youden", "recall90"):
-        client.log_metric(run_id, f"threshold/{name}", th[name]["threshold"])
-        client.log_metric(
-            run_id, f"validation/recall_{name}", th[name]["validation"]["recall"]
-        )
-        client.log_metric(
-            run_id, f"validation/FPR_{name}", th[name]["validation"]["FPR"]
-        )
-    client.log_metric(
-        run_id,
-        "test/positive_slides_unreliable_AUPRC",
-        checks["test"]["positive_slides_unreliable_AUPRC"],
-    )
-    for name in (
-        "per_slide_radboud.csv",
-        "prevalence_bins_radboud.csv",
-        "spearman_radboud.csv",
-        "score_quantiles_radboud.csv",
-        "thresholds.json",
-        "report.md",
-    ):
-        client.log_artifact(run_id, str(out / name))
-    client.log_artifact(run_id, str(out / "config-resolved.yaml"), "code")
-    for source in CODE:
-        client.log_artifact(run_id, str(REPO / source), "code")
-
-    r = client.get_run(run_id)
-    leaked = [
-        k
-        for k, v in {**r.data.tags, **r.data.params}.items()
-        if CREDENTIAL_URL.search(v)
-    ]
-    assert not leaked, f"credential URL in run tags/params {leaked}"
-    client.set_terminated(run_id)
-    print(
-        f"MLflow run {run_id} (experiment {config.metadata.experiment_id}); outputs in {out}"
-    )
+        t = checks["thresholds"][name]
+        metrics |= {
+            f"threshold/{name}": t["threshold"],
+            f"validation/recall_{name}": t["validation"]["recall"],
+            f"validation/FPR_{name}": t["validation"]["FPR"],
+        }
+    logger.log_metrics(metrics)
 
 
 if __name__ == "__main__":

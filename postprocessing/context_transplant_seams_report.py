@@ -22,9 +22,8 @@ import postprocessing.context_transplant as ct_mod
 import postprocessing.context_transplant_analysis as an
 import postprocessing.context_transplant_seams as cs
 import postprocessing.receptive_field_radboud as rf
-from postprocessing.common import markdown_table
+from postprocessing.common import code_commit, markdown_table
 from postprocessing.foci_radboud import preflight, weighted_median
-from postprocessing.tile.bootstrap_pixel_vs_nuclei import git_info
 
 
 TARGET_TYPE = {"T1": "F", "S1": "F", "T2": "P", "S2": "P", "I": "F"}
@@ -919,7 +918,7 @@ def write_report(
         "",
         f"- Transplant run {tr}; receptive-field run {config.ct.rf_run}; evaluation runs of the "
         "proposed model: " + ", ".join(config.ct.models.main.eval_runs) + ".",
-        f"- Code: {git_info(*cs.CODE)['code_commit']}.",
+        f"- Code: {code_commit(*cs.CODE)}.",
     ]
     return "\n".join(L)
 
@@ -936,7 +935,7 @@ def log_run(config: DictConfig, res: Path) -> None:
             "post_hoc": "true",
             "mlflow.note.content": str(sc.run_description),
             **({"transplant_run": str(sc.transplant_run)} if sc.transplant_run else {}),
-            **git_info(*cs.CODE),
+            "code_commit": code_commit(*cs.CODE),
         },
     ) as run:
         mlflow.log_params(

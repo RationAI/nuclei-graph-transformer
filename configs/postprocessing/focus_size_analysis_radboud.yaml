@@ -10,7 +10,8 @@ defaults:
   - _self_
 
 # public MLflow (experiment 37); MLFLOW_TRACKING_USERNAME / MLFLOW_TRACKING_PASSWORD from the environment
-mlflow_tracking_uri: ${mlflow_public_uri}
+logger:
+  tracking_uri: ${mlflow_public_uri}
 dataset_label: PANDA Radboud
 
 # stages to run: validation (thresholds), geometry (per-nucleus annotations), analysis (D1-D3)
@@ -64,8 +65,6 @@ predictions_artifact: predictions
 test_cache_dirs: # aligned stored test predictions, <eval run>.parquet; first hit wins, else downloaded to the last
   - ${local_project_path}/evaluation/radboud_test/predictions
   - ${write_path}/predictions
-tmp_dir: ${write_path}/_tmp_focus # checkpoints, git worktrees (one per process)
-validation_models: null # restrict the validation stage to these models (null: all)
 inference_cache_dir: ${write_path}/inference_predictions # <commit[:8]>/<training run>_{validation,testsample}.parquet
 inference:
   device: cuda
@@ -102,11 +101,9 @@ bootstrap:
   seed: 20261117
   ci_level: 0.95
 
-out_dir: ${write_path}/focus_size_analysis
-log_mlflow: true
+thresholds: ${write_path}/focus_size_analysis/thresholds.json # output of the validation stage, read if that stage is not run
 
 metadata:
-  experiment_id: ${mlflow_public_experiment_id}
   run_name: "Focus size, boundary profile and Gleason pattern (Radboud test)"
   description: >-
     Diagnosis of the score shift with the amount of carcinoma for six nucleus-level models (3 seeds,

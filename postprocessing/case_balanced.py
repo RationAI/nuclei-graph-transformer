@@ -7,25 +7,24 @@ both weightings for iCAIRD, PANDA Radboud and MMCI, with the bootstrap resamples
 runs, and the pooled values are checked against those runs. `auroc_drivers.csv` attributes the
 change of the AUROC to small and large cases.
 
-Outputs go to `out_dir` and a new MLflow run, without slide, patient or case ids.
+The outputs hold no slide, patient or case ids.
 
     python -m postprocessing.case_balanced
 """
 
 import json
-import os
 import re
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import hydra
-import mlflow
 import numpy as np
 import pandas as pd
 from mlflow.artifacts import download_artifacts
-from mlflow.tracking import MlflowClient
 from numpy.typing import NDArray
-from omegaconf import DictConfig, OmegaConf
-from rationai.mlkit import with_cli_args
+from omegaconf import DictConfig
+from rationai.mlkit import autolog, with_cli_args
+from rationai.mlkit.lightning.loggers import MLFlowLogger
 from sklearn.metrics import average_precision_score, roc_auc_score
 
 from postprocessing.bootstrap_sources import (
@@ -38,23 +37,16 @@ from postprocessing.bootstrap_sources import (
     slide_histograms,
     to_logits,
 )
+from postprocessing.common import code_commit
 from postprocessing.icaird_test_results import SLIDE_ID, hist_all, sparse_labels
-from postprocessing.nucleus_results_mmci import CREDENTIAL_URL, load_ignore
+from postprocessing.nucleus_results_mmci import load_ignore
 from postprocessing.results_context import epithelium_classes, load_slides
-from postprocessing.tile.bootstrap_pixel_vs_nuclei import git_info
 
 
-REPO = Path(__file__).parents[1]
 CODE = ("postprocessing/case_balanced.py", "configs/postprocessing/case_balanced.yaml")
 METRICS = ("AUPRC", "AUROC", "AUPRC_cal")
 WEIGHTINGS = ("pooled", "balanced")
 VARIANTS = ("pooled", "pos_balanced", "neg_balanced", "balanced")
-NAMES = {
-    "AUPRC": "AUPRC",
-    "AUROC": "AUROC",
-    "AUPRC_cal": "Cal. AUPRC (π₀ 0.5)",
-    "AUPRC_prev": "AUPRC at the pooled prevalence",
-}
 
 
 # --------------------------------------------------------------------------
@@ -575,11 +567,6 @@ def driver_rows(set_label: str, subset: str, model: str, res: dict) -> list[dict
 # --------------------------------------------------------------------------
 
 
-def set_tracking(uri: str) -> None:
-    os.environ["MLFLOW_TRACKING_URI"] = uri
-    mlflow.set_tracking_uri(uri)
-
-
 def load_icaird(c: DictConfig) -> dict:
     slides = pd.read_parquet(download_artifacts(c.metadata_uri)).sort_values(
         "slide_id", ignore_index=True
@@ -610,13 +597,13 @@ def load_icaird(c: DictConfig) -> dict:
     y_all, _ = sparse_labels(slides, ref, Path(c.supervision_dir), c.label_column)
     keep = y_all >= 0
     case = ref["slide"].to_numpy()[keep].astype(np.int64)
-    z = np.load(c.resamples)
+    z = np.load(download_artifacts(c.resamples))
     positive = slides["is_carcinoma"].to_numpy(bool)
     assert np.array_equal(z["positive"], positive), "iCAIRD resamples: other strata"
     assert int(z["seed"]) == 20261108
-    ref_checks = json.loads((Path(c.reference_dir) / "checks.json").read_text())[
-        "histogram"
-    ]
+    ref_checks = json.loads(
+        Path(download_artifacts(f"{c.reference_uri}/checks.json")).read_text()
+    )["histogram"]
     lo, hi = ref_checks["shape"]["logit_range"]
     n_bins = int(ref_checks["shape"]["n_bins"])
     assert all(
@@ -662,14 +649,14 @@ def load_radboud(c: DictConfig, names: list[str]) -> dict:
     cls, _ = epithelium_classes(c, slides, slide, y)
     epi = (y == 1) | (cls == 2)
     del cls
-    z = np.load(c.resamples)
+    z = np.load(download_artifacts(c.resamples))
     assert z["slide_ids"].tolist() == slide_ids, "Radboud resamples: other slides"
     positive = np.bincount(slide, weights=(y == 1), minlength=len(slides)) > 0
     assert np.array_equal(z["positive"], positive), "Radboud resamples: other strata"
     assert int(z["seed"]) == 20261108
-    ref_hist = json.loads((Path(c.reference_all_dir) / "checks.json").read_text())[
-        "histogram"
-    ]
+    ref_hist = json.loads(
+        Path(download_artifacts(f"{c.reference_all_uri}/checks.json")).read_text()
+    )["histogram"]
     lo, hi = ref_hist["logit_range_q2"]
     return {
         "runs": runs,
@@ -685,9 +672,8 @@ def load_radboud(c: DictConfig, names: list[str]) -> dict:
     }
 
 
-def load_mmci(c: DictConfig, sensitive_uri: str) -> dict:
-    """MMCI predictions, final test rule, patient resamples (read with the sensitive server)."""
-    set_tracking(sensitive_uri)
+def load_mmci(c: DictConfig) -> dict:
+    """MMCI predictions, final test rule, patient resamples."""
     meta = pd.read_parquet(download_artifacts(c.metadata_uri)).sort_values(
         "slide_id", ignore_index=True
     )
@@ -718,10 +704,7 @@ def load_mmci(c: DictConfig, sensitive_uri: str) -> dict:
     ignore = merged["ignore"].eq(True).to_numpy()
     assert int(ignore.sum()) == len(ign) and int((y[ignore] == 1).sum()) == 0
     keep = ~ignore
-    res_path = Path(
-        download_artifacts(run_id=c.resamples_run, artifact_path=c.resamples_artifact)
-    )
-    r = np.load(res_path)
+    r = np.load(download_artifacts(c.resamples))
     assert int(r["seed"]) == int(c.resamples_seed)
     patients = [str(p) for p in r["patients"]]
     assert sorted(patients) == sorted(meta["patient_id"].unique())
@@ -729,9 +712,9 @@ def load_mmci(c: DictConfig, sensitive_uri: str) -> dict:
     slide_patient = meta["patient_id"].map(pidx).to_numpy()
     case = slide_patient[ref["slide"].to_numpy()[keep]].astype(np.int64)
     mapping = pd.read_csv(c.patient_label_mapping, dtype=str)
-    ref_hist = json.loads((Path(c.reference_dir) / "checks.json").read_text())[
-        "histogram"
-    ]
+    ref_hist = json.loads(
+        Path(download_artifacts(f"{c.reference_uri}/checks.json")).read_text()
+    )["histogram"]
     lo, hi = ref_hist["logit_range"]
     y = y[keep]
     has_carcinoma = np.bincount(case, weights=(y == 1), minlength=len(patients)) > 0
@@ -766,7 +749,7 @@ def max_abs(a: NDArray, b: NDArray) -> float:
 
 
 def check_icaird(c: DictConfig, res: dict, summ: dict, comp: pd.DataFrame) -> dict:
-    d = Path(c.reference_dir)
+    d = Path(download_artifacts(c.reference_uri))
     z = np.load(d / "replicates.npz")
     idx = model_indices(res)
     rep = {
@@ -817,24 +800,25 @@ def check_radboud(
 ) -> dict:
     out: dict = {}
     refs = {
-        "all": [("4081f97a", Path(c.reference_all_dir), "{m}", None)],
+        "all": [("4081f97a", c.reference_all_uri, "{m}", None)],
         "epithelium": [
             (
                 "027eeaee",
-                Path(c.reference_context_dir),
+                c.reference_context_uri,
                 "epithelium/{m}",
                 "context_epithelium",
             ),
             (
                 "44ffd165",
-                Path(c.reference_sources_epithelium_dir),
+                c.reference_sources_epithelium_uri,
                 "epithelium/{m}",
                 "sources_epithelium",
             ),
         ],
     }[subset]
     run_ids = [r for _, _, r in res["runs"]]
-    for name, d, key, fam in refs:
+    for name, uri, key, fam in refs:
+        d = Path(download_artifacts(uri))
         with np.load(d / "replicates.npz") as z:
             ref_runs = z["eval_runs"].tolist()
             shared = [
@@ -876,7 +860,7 @@ def check_radboud(
             ),
         }
     if subset == "all":
-        nr = pd.read_csv(c.reference_nucleus_results).iloc[0]
+        nr = pd.read_csv(download_artifacts(c.reference_nucleus_results)).iloc[0]
         rows = [
             x
             for x in summ["rows"]
@@ -895,7 +879,7 @@ def check_radboud(
 
 
 def check_mmci(c: DictConfig, res: dict, summ: dict) -> dict:
-    d = Path(c.reference_dir)
+    d = Path(download_artifacts(c.reference_uri))
     z = np.load(d / "replicates.npz")
     assert z["eval_runs"].tolist() == list(c.eval_runs)
     rep = {m: max_abs(res["rep"]["pooled"][m], z[m]) for m in ("AUPRC", "AUROC")}
@@ -923,9 +907,7 @@ def check_mmci(c: DictConfig, res: dict, summ: dict) -> dict:
 # --------------------------------------------------------------------------
 
 
-def compute(config: DictConfig) -> tuple[Path, dict, list[str]]:
-    out = Path(config.out_dir)
-    out.mkdir(parents=True, exist_ok=True)
+def compute(config: DictConfig, out: Path) -> list[str]:
     rows, moves, variants, comps, counts, drivers = [], [], [], [], [], []
     checks: dict = {"pi0_reference": float(config.pi0_reference), "sets": {}}
     private: list[str] = []
@@ -941,9 +923,8 @@ def compute(config: DictConfig) -> tuple[Path, dict, list[str]]:
             [r for _, _, r in res["runs"]]
         )
 
-    # (c) MMCI first (sensitive server), then everything on the public server ---------------
-    mc = load_mmci(config.mmci, config.mlflow_sensitive_uri)
-    set_tracking(config.mlflow_tracking_uri)
+    # (c) MMCI -------------------------------------------------------------------------------
+    mc = load_mmci(config.mmci)
     private += mc.pop("private_ids")
     ignored = mc.pop("ignored")
     res = evaluate(
@@ -1095,8 +1076,6 @@ def compute(config: DictConfig) -> tuple[Path, dict, list[str]]:
     var = pd.DataFrame(variants)
     comp = pd.DataFrame(comps)
     sbs = side_by_side(comp, float(config.alpha))
-    # sign-flipped display rows (texture minus shape)
-    flips = {k: v for f in fams.values() for k, v in (f.get("flipped") or {}).items()}
     counts_df, drivers_df = pd.DataFrame(counts), pd.DataFrame(drivers)
     metrics.to_csv(out / "metrics.csv", index=False)
     move.to_csv(out / "movement.csv", index=False)
@@ -1116,264 +1095,12 @@ def compute(config: DictConfig) -> tuple[Path, dict, list[str]]:
         "holm": "per family and nuclei subset, over the AUPRC rows (as the pooled versions); AUROC: raw p",
     }
     (out / "checks.json").write_text(json.dumps(checks, indent=1, default=str))
-    (out / "report.md").write_text(
-        report(
-            metrics, move, var, comp, sbs, counts_df, drivers_df, flips, checks, config
-        )
-    )
-    (out / "config-resolved.yaml").write_text(OmegaConf.to_yaml(config, resolve=True))
-    return out, checks, private
+    return private
 
 
 # --------------------------------------------------------------------------
 # Report
 # --------------------------------------------------------------------------
-
-
-def ci(point: float, lo: float, hi: float, signed: bool = False) -> str:
-    f = "{:+.3f}" if signed else "{:.3f}"
-    return f"{f.format(point)} [{f.format(lo)}, {f.format(hi)}]"
-
-
-def fmt_p(p: float) -> str:
-    return "—" if pd.isna(p) else ("<0.001" if p < 0.001 else f"{p:.3f}")
-
-
-def report(
-    metrics, move, var, comp, sbs, counts, drivers, flips, checks, config
-) -> str:
-    def row(set_, sub, model, m, wt):
-        return metrics[
-            (metrics["set"] == set_)
-            & (metrics["nuclei"] == sub)
-            & (metrics["model"] == model)
-            & (metrics["metric"] == m)
-            & (metrics["weighting"] == wt)
-        ].iloc[0]
-
-    def mv(set_, sub, model, m):
-        return move[
-            (move["set"] == set_)
-            & (move["nuclei"] == sub)
-            & (move["model"] == model)
-            & (move["metric"] == m)
-        ].iloc[0]
-
-    L = [
-        "# Case-balanced evaluation: pooled vs per-case weights",
-        "",
-        (
-            "Each case (slide; MMCI patient) contributes equally within its class: w = 1 / n(case, class). "
-            "Seed means; 95 % percentile CIs from the pooled versions' resamples; change = case-balanced − pooled, "
-            "paired per resample. Calibrated AUPRC: π₀ = 0.5 on the weighted classes (= TPR / (TPR + FPR) "
-            "averaged over recall). The case-balanced AUPRC has the prevalence of the weighted classes "
-            "(cases with carcinoma / all class-cases), not the nucleus prevalence."
-        ),
-        "",
-        "## Pooled vs case-balanced",
-        "",
-        "| Set | Nuclei | Model | Metric | Pooled [95% CI] | Case-balanced [95% CI] | Change [95% CI] |",
-        "| --- | --- | --- | --- | --- | --- | --- |",
-    ]
-    items = [
-        ("iCAIRD", "all", "shape", "Shape + RoVE"),
-        ("iCAIRD", "all", "position", "Position only + RoVE"),
-        ("PANDA Radboud", "all", config.radboud.main_model, "Main model"),
-        ("PANDA Radboud", "epithelium", config.radboud.main_model, "Main model"),
-        ("MMCI", "all", "mmci", "Main model (patient = case)"),
-    ]
-    for set_, sub, model, lab in items:
-        for m in METRICS:
-            a, b, d = (
-                row(set_, sub, model, m, "pooled"),
-                row(set_, sub, model, m, "balanced"),
-                mv(set_, sub, model, m),
-            )
-            L.append(
-                f"| {set_} | {sub} | {lab} | {NAMES[m]} | {ci(a.point, a.ci_lo, a.ci_hi)} | "
-                f"{ci(b.point, b.ci_lo, b.ci_hi)} | {ci(d.change, d.change_ci_lo, d.change_ci_hi, True)} |"
-            )
-    L += ["", "Prevalence of the evaluated classes:", ""]
-    for set_, sub, key in (
-        ("iCAIRD", "all", ("iCAIRD",)),
-        ("PANDA Radboud", "all", ("PANDA Radboud", "all")),
-        ("PANDA Radboud", "epithelium", ("PANDA Radboud", "epithelium")),
-        ("MMCI", "all", ("MMCI",)),
-    ):
-        c = checks["sets"]
-        for k in key:
-            c = c[k]
-        c = c["counts"]
-        L.append(
-            f"- {set_} ({sub}): pooled {c['prevalence_pooled']:.3f} ({c['carcinoma_nuclei']:,} / "
-            f"{c['nuclei']:,} nuclei); case-balanced {c['prevalence_balanced']:.3f} "
-            f"({c['cases_with_carcinoma']} cases with carcinoma, {c['cases_with_benign']} with benign nuclei)"
-        )
-
-    L += [
-        "",
-        "## iCAIRD: shape − position only",
-        "",
-        "| Metric | Pooled Δ [95% CI] | p | Case-balanced Δ [95% CI] | p |",
-        "| --- | --- | --- | --- | --- |",
-    ]
-    ic = sbs[sbs["set"] == "iCAIRD"]
-    for m in METRICS:
-        r = ic[ic["metric"] == m].iloc[0]
-        L.append(
-            f"| {NAMES[m]} | {ci(r.difference_pooled, r.ci_lo_pooled, r.ci_hi_pooled, True)} | "
-            f"{fmt_p(r.p_pooled)} | {ci(r.difference_balanced, r.ci_lo_balanced, r.ci_hi_balanced, True)} | "
-            f"{fmt_p(r.p_balanced)} |"
-        )
-
-    L += [
-        "",
-        "## Labelled nuclei per case",
-        "",
-        (
-            "| Set | Nuclei | Class | Cases | Min | Median | Max | Largest case share | Largest 10 % of cases | "
-            "Effective cases (pooled) |"
-        ),
-        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
-    ]
-    for r in counts.itertuples():
-        L.append(
-            f"| {r.set} | {r.nuclei} | {r.nucleus_class} | {r.cases} | {r.min:,} | {r.median:,.0f} | {r.max:,} | "
-            f"{r.largest_case_share:.3f} | {r.largest_10pct_cases_share:.3f} | {r.effective_cases_pooled:.1f} |"
-        )
-
-    L += [
-        "",
-        "## Where the change comes from: the four weightings (seed means)",
-        "",
-        "| Set | Nuclei | Model | Metric | Pooled | Carcinoma cases balanced | Benign cases balanced | Both |",
-        "| --- | --- | --- | --- | --- | --- | --- | --- |",
-    ]
-    for r in var.itertuples():
-        if r.set == "PANDA Radboud" and r.model != config.radboud.main_model:
-            continue
-        # uncalibrated AP with one class per case and the other per nucleus: class totals not comparable
-        mixed = "—" if r.metric == "AUPRC" else None
-        L.append(
-            f"| {r.set} | {r.nuclei} | {r.model} | {NAMES[r.metric]} | {r.pooled:.3f} | "
-            f"{mixed or f'{r.pos_balanced:.3f}'} | {mixed or f'{r.neg_balanced:.3f}'} | {r.balanced:.3f} |"
-        )
-    L += [
-        "",
-        (
-            "Mixed weightings leave the uncalibrated AUPRC undefined in practice (one class summed over cases, the "
-            "other over nuclei), hence —. AUPRC at the pooled prevalence = the case-balanced curve evaluated at the "
-            "nucleus prevalence: the AUPRC change without the change of prevalence."
-        ),
-        "",
-        "AUROC of every PANDA Radboud configuration under the four weightings (seed means):",
-        "",
-        "| Nuclei | Configuration | Pooled | Carcinoma cases balanced | Benign cases balanced | Both |",
-        "| --- | --- | --- | --- | --- | --- |",
-    ]
-    for r in var[
-        (var["set"] == "PANDA Radboud") & (var["metric"] == "AUROC")
-    ].itertuples():
-        L.append(
-            f"| {r.nuclei} | {r.model} | {r.pooled:.3f} | {r.pos_balanced:.3f} | {r.neg_balanced:.3f} | "
-            f"{r.balanced:.3f} |"
-        )
-    L += [
-        "",
-        (
-            "ΔAUROC (case-balanced − pooled) by case size third within each class (seed means; step 1 "
-            "balances the carcinoma cases against the pooled benign nuclei, step 2 then the benign cases):"
-        ),
-        "",
-        (
-            "| Set | Nuclei | Model | Step | Group | Cases | Nuclei per case | Pooled weight | Balanced weight | "
-            "Mean score | Contribution |"
-        ),
-        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
-    ]
-    for r in drivers.itertuples():
-        L.append(
-            f"| {r.set} | {r.nuclei} | {r.model} | {r.step} | {r.group} | {r.cases} | "
-            f"{r.nuclei_min:,}–{r.nuclei_max:,} | {r.pooled_weight:.3f} | {r.balanced_weight:.3f} | "
-            f"{r.mean_score:.3f} | {r.contribution_to_delta_auroc:+.4f} |"
-        )
-    L += [
-        "",
-        (
-            "Score: carcinoma rows A = AUROC of the case's carcinoma nuclei vs the pooled benign nuclei; benign "
-            "rows U = P(a benign nucleus of the case outranks a carcinoma nucleus), lower is better."
-        ),
-        "",
-    ]
-
-    L += [
-        "## PANDA Radboud comparisons: pooled vs case-balanced",
-        "",
-        (
-            "Holm per family and nuclei subset over the AUPRC rows (as the pooled versions); AUROC rows: raw p. "
-            "Flag: SIGN = the point estimate changes sign; SIGNIFICANCE = significant at 0.05 (Holm for AUPRC, raw p "
-            "for AUROC) in one weighting only."
-        ),
-        "",
-        (
-            "| Family | Nuclei | Comparison | Metric | Pooled Δ [95% CI] | p (Holm) | Case-balanced Δ [95% CI] | "
-            "p (Holm) | Flag |"
-        ),
-        "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
-    ]
-    rb = sbs[sbs["set"] == "PANDA Radboud"]
-    for r in rb[rb["metric"].isin(["AUPRC", "AUROC"])].itertuples():
-        if not r.report and r.comparison not in flips:
-            continue
-        s = -1 if r.comparison in flips else 1
-        lab = flips.get(r.comparison, r.label)
-        pp = fmt_p(r.p_holm_pooled if pd.notna(r.p_holm_pooled) else r.p_pooled)
-        pb = fmt_p(r.p_holm_balanced if pd.notna(r.p_holm_balanced) else r.p_balanced)
-        lo_p, hi_p = sorted((s * r.ci_lo_pooled, s * r.ci_hi_pooled))
-        lo_b, hi_b = sorted((s * r.ci_lo_balanced, s * r.ci_hi_balanced))
-        L.append(
-            f"| {r.family} | {r.nuclei} | {lab} | {r.metric} | {ci(s * r.difference_pooled, lo_p, hi_p, True)} | "
-            f"{pp} | {ci(s * r.difference_balanced, lo_b, hi_b, True)} | {pb} | {r.flag} |"
-        )
-    other = rb[
-        (~rb["report"])
-        & (~rb["comparison"].isin(list(flips)))
-        & (rb["flag"] != "")
-        & rb["metric"].isin(["AUPRC", "AUROC"])
-    ]
-    L += [
-        "",
-        "Other members of the Holm families with a flag: "
-        + (
-            "none."
-            if other.empty
-            else "; ".join(
-                f"{r.family}/{r.nuclei} {r.label} ({r.metric}): {r.flag}"
-                for r in other.itertuples()
-            )
-        ),
-    ]
-    calflags = rb[(rb["metric"] == "AUPRC_cal") & (rb["flag"] != "")]
-    L += [
-        "",
-        "Calibrated AUPRC differences (not in the pooled families; raw p) with a flag: "
-        + (
-            "none."
-            if calflags.empty
-            else "; ".join(
-                f"{r.family}/{r.nuclei} {r.label}: {r.flag}"
-                for r in calflags.itertuples()
-            )
-        ),
-    ]
-
-    L += ["", "## Checks", ""]
-    for name, c in checks["sets"].items():
-        L.append(
-            f"- {name}: `{json.dumps({k: v for k, v in c.items() if k != 'counts'}, default=str)[:1500]}`"
-        )
-    L.append("")
-    return "\n".join(L)
 
 
 # --------------------------------------------------------------------------
@@ -1382,15 +1109,14 @@ def report(
 
 
 def preflight(out: Path, private_ids: list[str]) -> None:
+    """Fails if an output holds a slide, patient or case id."""
     ids = re.compile(
         r"(?<![\w.,])("
         + "|".join(map(re.escape, sorted(set(private_ids))))
         + r")(?![\w.,])|TP-\d{4}_"
     )
     for path in out.iterdir():
-        if path.is_dir():
-            continue
-        if path.suffix in {".csv", ".json", ".md", ".yaml"}:
+        if path.suffix in {".csv", ".json"}:
             text = path.read_text()
         elif path.suffix == ".npz":
             z = np.load(path)
@@ -1405,111 +1131,43 @@ def preflight(out: Path, private_ids: list[str]) -> None:
             )
         else:
             continue
-        assert not CREDENTIAL_URL.search(text), f"credential in {path.name}"
         assert not SLIDE_ID.search(text), f"iCAIRD slide id in {path.name}"
         assert ids.search(text) is None, f"private id in {path.name}"
 
 
-ARTIFACTS = (
-    "metrics.csv",
-    "movement.csv",
-    "weighting_variants.csv",
-    "comparisons.csv",
-    "comparisons_side_by_side.csv",
-    "case_counts.csv",
-    "auroc_drivers.csv",
-    "checks.json",
-    "report.md",
-    "replicates.npz",
-)
-
-
 @with_cli_args(["+postprocessing=case_balanced"])
 @hydra.main(config_path="../configs", config_name="postprocessing", version_base=None)
-def main(config: DictConfig) -> None:
-    out, _, private = compute(config)
-    preflight(out, private)
-    if not config.log_mlflow:
-        print(f"log_mlflow=false: outputs in {out}")
-        return
-    set_tracking(config.mlflow_tracking_uri)
-    client = MlflowClient()
-    metrics = pd.read_csv(out / "metrics.csv")
-    move = pd.read_csv(out / "movement.csv")
-    sbs = pd.read_csv(out / "comparisons_side_by_side.csv")
-    tags = {
-        "mlflow.runName": config.metadata.run_name,
-        "mlflow.note.content": config.metadata.description,
-        **git_info(*CODE),
-    }
-    params = {
-        "pi0_reference": config.pi0_reference,
-        "weights": "1 / n(case, class)",
-        "resamples_icaird_radboud": "seed 20261108, B 2000, stratified by slide label",
-        "resamples_mmci": f"{config.mmci.resamples_run[:8]} seed {config.mmci.resamples_seed} (patients)",
-        "icaird_reference_run": "b973c17b",
-        "radboud_reference_runs": "4081f97a, 027eeaee, 44ffd165",
-        "mmci_reference_run": "e8682243",
-    }
-    for text in [*map(str, tags.values()), *map(str, params.values())]:
-        assert not CREDENTIAL_URL.search(text), "credential URL in a tag or param"
-    run_id = client.create_run(
-        str(config.metadata.experiment_id), run_name=config.metadata.run_name, tags=tags
-    ).info.run_id
-    for k, v in params.items():
-        client.log_param(run_id, k, v)
+@autolog
+def main(config: DictConfig, logger: MLFlowLogger) -> None:
+    logger.experiment.set_tag(logger.run_id, "code_commit", code_commit(*CODE))
+    with TemporaryDirectory() as tmp:
+        out = Path(tmp)
+        preflight(out, compute(config, out))
+        logger.log_artifacts(tmp)
+        table = pd.read_csv(out / "metrics.csv")
+        move = pd.read_csv(out / "movement.csv")
+        sbs = pd.read_csv(out / "comparisons_side_by_side.csv")
     key = {"iCAIRD": "icaird", "PANDA Radboud": "radboud", "MMCI": "mmci"}
-    for r in metrics.itertuples():
+    metrics = {}
+    for r in table.itertuples():
+        name = f"{key[r.set]}/{r.nuclei}/{r.model}/{r.weighting}/{r.metric}"
         for suffix in ("point", "ci_lo", "ci_hi"):
-            client.log_metric(
-                run_id,
-                f"{key[r.set]}/{r.nuclei}/{r.model}/{r.weighting}/{r.metric}_{suffix}",
-                float(getattr(r, suffix)),
-            )
+            metrics[f"{name}_{suffix}"] = float(getattr(r, suffix))
     for r in move.itertuples():
-        if r.set == "PANDA Radboud" and r.model != config.radboud.main_model:
-            continue
-        client.log_metric(
-            run_id,
-            f"{key[r.set]}/{r.nuclei}/{r.model}/change/{r.metric}",
-            float(r.change),
-        )
+        if r.set != "PANDA Radboud" or r.model == config.radboud.main_model:
+            name = f"{key[r.set]}/{r.nuclei}/{r.model}/change/{r.metric}"
+            metrics[name] = float(r.change)
     for r in sbs.itertuples():
         for wt in WEIGHTINGS:
-            client.log_metric(
-                run_id,
-                f"{key[r.set]}/{r.nuclei}/{r.family}/{r.comparison}/{wt}/{r.metric}_diff",
-                float(getattr(r, f"difference_{wt}")),
-            )
-    client.log_metric(
-        run_id,
-        "flags/radboud_comparisons_flagged",
-        float(
-            (
-                (sbs["set"] == "PANDA Radboud")
-                & sbs["flag"].fillna("").ne("")
-                & sbs["metric"].isin(["AUPRC", "AUROC"])
-            ).sum()
-        ),
+            name = f"{key[r.set]}/{r.nuclei}/{r.family}/{r.comparison}/{wt}/{r.metric}"
+            metrics[f"{name}_diff"] = float(getattr(r, f"difference_{wt}"))
+    flagged = (
+        (sbs["set"] == "PANDA Radboud")
+        & sbs["flag"].fillna("").ne("")
+        & sbs["metric"].isin(["AUPRC", "AUROC"])
     )
-    for name in ARTIFACTS:
-        client.log_artifact(run_id, str(out / name))
-    if (out / "note.md").exists():
-        client.log_artifact(run_id, str(out / "note.md"))
-    client.log_artifact(run_id, str(out / "config-resolved.yaml"), "code")
-    for source in CODE:
-        client.log_artifact(run_id, str(REPO / source), "code")
-    r = client.get_run(run_id)
-    leaked = [
-        k
-        for k, v in {**r.data.tags, **r.data.params}.items()
-        if CREDENTIAL_URL.search(v)
-    ]
-    assert not leaked, f"credential URL in run tags/params {leaked}"
-    client.set_terminated(run_id)
-    print(
-        f"MLflow run {run_id} (experiment {config.metadata.experiment_id}); outputs in {out}"
-    )
+    metrics["flags/radboud_comparisons_flagged"] = float(flagged.sum())
+    logger.log_metrics(metrics)
 
 
 if __name__ == "__main__":

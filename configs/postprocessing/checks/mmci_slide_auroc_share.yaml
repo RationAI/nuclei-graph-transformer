@@ -24,4 +24,6 @@ thesis_auroc: # numbers checked (model, group, AUROC)
   - {model: MIL (Virchow2), group: "< 5 %", auroc: 0.99}
   - {model: MIL (Virchow2), group: ">= 5 %", auroc: 0.99}
 
-out_dir: ${project_path}/evaluation/mmci_test/slide_auroc_share
+metadata:
+  run_name: "Check: slide AUROC by carcinoma share (MMCI test)"
+  description: ""

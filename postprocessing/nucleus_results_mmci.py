@@ -6,19 +6,18 @@ seeds, with two differences: the bootstrap resamples patients (those of the tile
 comparison), and the predictions are checked against the pooled tile scores of that comparison.
 Also reports the metrics per patient (P1-P10).
 
-Outputs go to `out_dir` and one MLflow run. They are checked for slide, patient and case ids
-before logging; the resamples contain patient ids and are only referenced.
+The outputs are checked for slide, patient and case ids before logging; the resamples contain patient
+ids and are only referenced.
 """
 
 import json
 import re
-import shutil
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 
 import hydra
-import mlflow
 import numpy as np
 import pandas as pd
 import shapely
@@ -26,8 +25,9 @@ import torch
 from mlflow.artifacts import download_artifacts
 from mlflow.tracking import MlflowClient
 from numpy.typing import NDArray
-from omegaconf import DictConfig, OmegaConf
-from rationai.mlkit import with_cli_args
+from omegaconf import DictConfig
+from rationai.mlkit import autolog, with_cli_args
+from rationai.mlkit.lightning.loggers import MLFlowLogger
 from ratiopath.openslide import OpenSlide
 from ratiopath.parsers import ASAPParser
 from shapely import MultiPolygon
@@ -45,18 +45,11 @@ from postprocessing.bootstrap_sources import (
     slide_histograms,
     to_logits,
 )
-from postprocessing.common import REPO, sha256
+from postprocessing.common import code_commit, preflight, sha256
 from postprocessing.nucleus_results import exact_metrics, run_config
-from postprocessing.tile.bootstrap_pixel_vs_nuclei import git_info
 
 
 METRICS = ("AUPRC", "AUROC")
-_PREFIXES = (
-    "gh" + "p_",
-    "github" + "_pat_",
-    "gh" + "o_",
-)  # split: not flagged when scanned
-CREDENTIAL_URL = re.compile(r"https?://[^/\s\"']*@|" + "|".join(_PREFIXES))
 CKPT = re.compile(
     r"mlflow-artifacts:/\d+/([0-9a-f]{32})/artifacts/checkpoints/epoch=(\d+)-step=\d+/"
 )
@@ -522,12 +515,10 @@ def load_ignore(slides: pd.DataFrame, ignore_dir: Path) -> pd.DataFrame:
     return pd.concat(frames, ignore_index=True)
 
 
-def compute(config: DictConfig, client: MlflowClient) -> tuple[Path, dict, list[str]]:
-    out = Path(config.out_dir)
-    out.mkdir(parents=True, exist_ok=True)
-    tmp = out / "_tmp"
+def compute(
+    config: DictConfig, client: MlflowClient, out: Path, tmp: Path
+) -> tuple[dict, list[str]]:
     runs = check_runs(config, client, tmp)
-    shutil.rmtree(tmp, ignore_errors=True)
 
     meta = pd.read_parquet(download_artifacts(config.metadata_uri)).sort_values(
         "slide_id", ignore_index=True
@@ -794,11 +785,8 @@ def compute(config: DictConfig, client: MlflowClient) -> tuple[Path, dict, list[
         "tile_filter_check": tile_filter,
     }
     (out / "checks.json").write_text(json.dumps(checks, indent=1, default=str))
-    (out / "report.md").write_text(
-        report(results.iloc[0], runs, counts, checks, pp, config)
-    )
     private_ids = [*mapping["patient_id"], *mapping["case_id"], *slide_ids]
-    return out, checks, private_ids
+    return checks, private_ids
 
 
 # --------------------------------------------------------------------------
@@ -806,268 +794,34 @@ def compute(config: DictConfig, client: MlflowClient) -> tuple[Path, dict, list[
 # --------------------------------------------------------------------------
 
 
-def report(
-    res: pd.Series,
-    runs: pd.DataFrame,
-    counts: dict,
-    checks: dict,
-    pp: pd.DataFrame,
-    config: DictConfig,
-) -> str:
-    ci = f"{config.ci_level:.0%}"
-    rg, tc = checks["regions"], checks["tile_check"]
-    lines = [
-        f"# tab:res-nucleus: {config.dataset_label} test",
-        "",
-        (
-            "Model: shape embedding (efd), rotated values (`vrope`), k-NN attention, k = 44, agreement "
-            "supervision; three seeds (NB-A-65). Method of the Radboud row (`nucleus_results.py` at "
-            "cb07dc8c, run 6aa01c04)."
-        ),
-        "",
-        "## Step 0: runs",
-        "",
-        "| Seed | Training run | Evaluation run (NB-A-65) | Config (embedding, values, attention, k) | Supervision (train / val) | Checkpoint (best validation loss) | Checkpoint source |",
-        "| --- | --- | --- | --- | --- | --- | --- |",
-    ]
-    for r in runs.itertuples():
-        values = (
-            "rotated values"
-            if r.attention_variant == "vrope" and r.use_rope == "True"
-            else r.attention_variant
-        )
-        lines.append(
-            f"| {r.seed} | `{r.training_run}` | `{r.eval_run}` | {r.embedding_mode}, {values}, {r.context}, {r.k} | "
-            f"{r.train_supervision} / {r.validation_supervision} | epoch {r.checkpoint_epoch} | {r.checkpoint_source} |"
-        )
-    lines += [
-        "",
-        f"Checkpoints are selected on `{config.checkpoint_monitor}` of the validation split of the training "
-        "metadata only (ModelCheckpoint, save_top_k = 1); each training run holds one checkpoint, at its best "
-        "validation epoch. Every evaluation's re-validation metrics are closest to that epoch in the training "
-        "history (max |Δ| "
-        + ", ".join(f"{v:.4f}" for v in runs["revalidation_max_abs_diff"])
-        + "; runner-up "
-        + "; ".join(runs["revalidation_runner_up"])
-        + ").",
-        f"Trained before the block-mask fix ({config.block_mask_fix_date}): "
-        + ", ".join(str(v) for v in runs["trained_before_block_mask_fix"])
-        + "; evaluated before it: "
-        + ", ".join(str(v) for v in runs["evaluated_before_block_mask_fix"])
-        + ".",
-        "",
-        "Only the NB-A-65 runs hold per-nucleus test predictions; the NB-A-64 runs (`"
-        + "`, `".join(r["nb_a_64_run"] for r in tc["seeds"])
-        + "`) hold pooled tile scores only. Re-pooling the "
-        "NB-A-65 predictions with each NB-A-64 seed's validation-selected pooling reproduces their "
-        f"{tc['n_tiles']:,} tile scores: max |Δ| "
-        + ", ".join(f"{s['max_abs_diff']:.1e}" for s in tc["seeds"])
-        + " (pooling "
-        + ", ".join(s["pooling"] for s in tc["seeds"])
-        + "), so both sets rest on the same "
-        "predictions and checkpoints.",
-        "",
-        "## Step 1: labels",
-        "",
-        (
-            "Dense annotation labels as the existing MMCI evaluation (`postprocessing/crop/metrics`): `annot_label` "
-            "left-joined on (slide, nucleus), missing → 0, all nuclei of benign slides → 0. The carcinoma annotation "
-            "is Carcinoma minus (Exclude ∪ Another pathology). "
-            + {
-                (True, True): (
-                    "Nuclei in Another pathology and Exclude regions are **ignored** (removed from the test labels), "
-                    "as the tile level drops every tile touching either: "
-                    f"{checks['ignore'].get('ignored_another_pathology', 0):,} Another pathology nuclei (the pipeline's "
-                    f"ignore files) and {checks['ignore'].get('ignored_exclude', 0):,} Exclude nuclei (centroid in the "
-                    f"polygons), {checks['ignore']['ignored']:,} in all on {checks['ignore']['ignore_files']} slides, "
-                    f"{checks['ignore']['ignored_labelled_1_before']} of them labelled 1 before."
-                ),
-                (True, False): (
-                    "Nuclei in Another pathology regions are **ignored** (removed from the test labels, using the "
-                    f"pipeline's ignore files: {checks['ignore'].get('ignored', 0):,} nuclei on "
-                    f"{checks['ignore'].get('ignore_files', 0)} slides, {checks['ignore'].get('ignored_labelled_1_before', 0)} "
-                    "of them labelled 1 before); nuclei in Exclude regions stay **labelled negative**."
-                ),
-                (False, False): (
-                    "Nuclei in Exclude and Another pathology regions are **labelled negative, not ignored**; the "
-                    "Another pathology ignore labels are used by the training supervision only."
-                ),
-            }[ignore_rule(config)]
-        ),
-        "",
-        "| Test slides | Patients | Labelled nuclei | Positive nuclei | Ignored nuclei | Prevalence |",
-        "| --- | --- | --- | --- | --- | --- |",
-        (
-            f"| {counts['test_slides']} | {counts['patients']} | {counts['labeled_nuclei']:,} | "
-            f"{counts['positive_nuclei']:,} | {counts['ignored_nuclei']:,} | {counts['prevalence']:.4f} |"
-        ),
-        "",
-        f"Carcinoma slides {counts['carcinoma_slides']}; slides with ≥ 1 positive nucleus {counts['positive_slides']}.",
-        f"Region counts ({rg['annotated_slides']} annotated test slides; centroid inside the annotation polygons):",
-        (
-            f"- Exclude: {rg['exclude']:,} nuclei on {rg['slides_with_exclude']} slides, of which "
-            f"{rg['exclude_in_carcinoma']:,} inside a Carcinoma polygon (labelled 0 because of the exclusion); "
-            f"labelled 1: {rg['exclude_labelled_1']:,}."
-        ),
-        (
-            f"- Another pathology: {rg['another']:,} nuclei on {rg['slides_with_another_pathology']} slides, of which "
-            f"{rg['another_in_carcinoma']:,} inside a Carcinoma polygon; labelled 1: {rg['another_labelled_1']:,}. "
-            f"The pipeline's ignore files ({rg['ignore_files_for_test_slides']} test slides) mark "
-            f"{rg['another_ignore_files']:,} nuclei (labelled 1: {rg['another_ignore_files_labelled_1']:,})."
-        ),
-        "",
-        "## Steps 2-3: results",
-        "",
-        f"| Metric | Seed mean [{ci} CI] | Seeds | SD over seeds |",
-        "| --- | --- | --- | --- |",
-    ]
-    for m in METRICS:
-        seeds = ", ".join(f"{res[f'{m}_seed_{k}']:.4f}" for k in (1, 2, 3))
-        lines.append(
-            f"| {m} | {res[m]:.4f} [{res[f'{m}_ci_lo']:.4f}, {res[f'{m}_ci_hi']:.4f}] | {seeds} | {res[f'{m}_seed_sd']:.4f} |"
-        )
-    h, rs = checks["histogram"], checks["resamples"]
-    logged = runs[[f"{m}_logged_by_evaluation" for m in METRICS]].dropna()
-    lines += [
-        "",
-        (
-            f"CIs: percentile, B = {rs['n_resamples']:,} patient resamples of the tile-level bootstrap (run "
-            f"`{rs['run']}`, `{rs['artifact']}`, seed {rs['seed']}, sha256 {rs['sha256'][:16]}…, not re-logged: it "
-            "holds real patient ids), seed-averaged metric per resample. With 10 patients the CIs are wide by "
-            "construction."
-        ),
-        (
-            f"Histogram check: {h['n_bins']:,} bins over the logit range; max |histogram − exact torchmetrics| = "
-            f"{h['max_abs_error']:.1e} (tolerance {h['tolerance']:.0e})."
-        ),
-    ]
-    if len(logged):
-        r0 = runs.loc[logged.index[0]]
-        lines.append(
-            f"The existing evaluation logged seed {r0['seed']}'s AUPRC/AUROC as "
-            f"{r0['AUPRC_logged_by_evaluation']:.4f} / {r0['AUROC_logged_by_evaluation']:.4f}; recomputed: "
-            f"{r0['AUPRC_exact']:.4f} / {r0['AUROC_exact']:.4f}"
-            + (
-                " (the evaluation labelled these nuclei 0; here they are ignored)."
-                if config.ignore_another_pathology or config.ignore_exclude
-                else "."
-            )
-        )
-    lines += [
-        "",
-        "## Step 4: per patient (descriptive, mean of seeds)",
-        "",
-        "| Patient | Labelled nuclei | Positive nuclei | Prevalence | AUPRC | AUROC |",
-        "| --- | --- | --- | --- | --- | --- |",
-    ]
-    for r in pp.itertuples():
-        lines.append(
-            f"| {r.patient} | {r.labeled_nuclei:,} | {r.positive_nuclei:,} | {r.prevalence:.4f} | "
-            f"{r.AUPRC:.4f} | {r.AUROC:.4f} |"
-        )
-    lines.append("")
-    return "\n".join(lines)
-
-
-def preflight(out: Path, private_ids: list[str]) -> None:
-    """No credentials in any text output; no slide, patient or case ids."""
-    ids = re.compile(
-        r"(?<![\w.,])("
-        + "|".join(map(re.escape, private_ids))
-        + r")(?![\w.,])|TP-\d{4}_"
-    )
-    for path in out.iterdir():
-        if path.suffix not in {".csv", ".json", ".md", ".yaml"}:
-            continue
-        text = path.read_text()
-        assert not CREDENTIAL_URL.search(text), f"credential URL in {path.name}"
-        hit = ids.search(text)
-        assert hit is None, f"private id in {path.name}"
-
-
 @with_cli_args(["+postprocessing=nucleus_results_mmci"])
 @hydra.main(config_path="../configs", config_name="postprocessing", version_base=None)
-def main(config: DictConfig) -> None:
-    mlflow.set_tracking_uri(config.mlflow_tracking_uri)
-    client = MlflowClient()
-    out, checks, private_ids = compute(config, client)
-    (out / "config-resolved.yaml").write_text(OmegaConf.to_yaml(config, resolve=True))
-    preflight(out, private_ids)
-    if not config.log_mlflow:
-        print(f"log_mlflow=false: outputs in {out}")
-        return
-
-    runs = pd.read_csv(out / "runs.csv")
-    params = {
-        "dataset": config.dataset_label,
-        "resamples_run": config.resamples_run,
-        "resamples_sha256": checks["resamples"]["sha256"],
-        "resamples_seed": config.resamples_seed,
-        "ci_level": config.ci_level,
-        "histogram_tolerance": config.histogram.tolerance,
-        "n_eval_runs": len(runs),
-        "reference_run": config.reference.run,
-        "reference_code_commit": config.reference.code_commit,
-        "ignore_another_pathology": bool(config.ignore_another_pathology),
-        "ignore_exclude": bool(config.ignore_exclude),
-    }
-    if config.get("previous_run"):
-        params["previous_run"] = config.previous_run
-    for r in runs.itertuples():
-        params |= {
-            f"eval_run_{r.seed}": r.eval_run,
-            f"training_run_{r.seed}": r.training_run,
+@autolog
+def main(config: DictConfig, logger: MLFlowLogger) -> None:
+    logger.experiment.set_tag(logger.run_id, "code_commit", code_commit(*CODE))
+    with TemporaryDirectory() as tmp, TemporaryDirectory() as downloads:
+        out = Path(tmp)
+        checks, private_ids = compute(config, logger.experiment, out, Path(downloads))
+        preflight(out, private_ids)
+        logger.log_artifacts(tmp)
+        runs = pd.read_csv(out / "runs.csv")
+        res = pd.read_csv(out / "nucleus_results_mmci.csv").iloc[0]
+    # read by the per-patient analyses of this run
+    logger.log_hyperparams(
+        {
+            "ignore_another_pathology": bool(config.ignore_another_pathology),
+            "ignore_exclude": bool(config.ignore_exclude),
+            **{f"eval_run_{r.seed}": r.eval_run for r in runs.itertuples()},
+            **{f"training_run_{r.seed}": r.training_run for r in runs.itertuples()},
         }
-    for i, run in enumerate(config.tile_check.eval_runs, start=1):
-        params[f"tile_eval_run_{i}"] = run
-    params["aligned_tiles_run"] = config.tile_check.aligned_tiles_run
-
-    tags = {
-        "mlflow.runName": config.metadata.run_name,
-        "mlflow.note.content": config.metadata.description,
-        **git_info(*CODE),
-    }
-    for text in [*map(str, tags.values()), *map(str, params.values())]:
-        assert not CREDENTIAL_URL.search(text), "credential URL in a tag or param"
-    experiment = client.get_experiment_by_name(config.metadata.experiment_name)
-    run_id = client.create_run(
-        experiment.experiment_id, run_name=config.metadata.run_name, tags=tags
-    ).info.run_id
-    user = client.get_run(config.eval_runs[0]).data.tags.get("mlflow.user")
-    if user:
-        client.set_tag(run_id, "mlflow.user", user)
-    for k, v in params.items():
-        client.log_param(run_id, k, v)
-    res = pd.read_csv(out / "nucleus_results_mmci.csv").iloc[0]
-    for k in res.index:
-        if k not in {"dataset"} and pd.notna(res[k]):
-            client.log_metric(run_id, f"test/{k}", float(res[k]))
-    client.log_metric(
-        run_id, "histogram/max_abs_error", checks["histogram"]["max_abs_error"]
     )
-    for name in (
-        "nucleus_results_mmci.csv",
-        "nucleus_per_patient_mmci.csv",
-        "runs.csv",
-        "checks.json",
-        "report.md",
-        "replicates.npz",
-    ):
-        client.log_artifact(run_id, str(out / name))
-    client.log_artifact(run_id, str(out / "config-resolved.yaml"), "code")
-    for source in CODE:
-        client.log_artifact(run_id, str(REPO / source), "code")
-
-    r = client.get_run(run_id)
-    leaked = [
-        k
-        for k, v in {**r.data.tags, **r.data.params}.items()
-        if CREDENTIAL_URL.search(v)
-    ]
-    assert not leaked, f"credential URL in run tags/params {leaked}"
-    client.set_terminated(run_id)
-    print(
-        f"MLflow run {run_id} (experiment {experiment.experiment_id}); outputs in {out}"
+    logger.log_metrics(
+        {
+            f"test/{k}": float(v)
+            for k, v in res.items()
+            if k != "dataset" and pd.notna(v)
+        }
+        | {"histogram/max_abs_error": checks["histogram"]["max_abs_error"]}
     )
 
 

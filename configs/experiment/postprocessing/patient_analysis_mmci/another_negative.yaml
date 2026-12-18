@@ -4,11 +4,8 @@
 # run 19c2ef40; logged as its own run, aaa7004e). Superseded by the default (both ignored).
 
 results_run: 19c2ef40fafd4c1d8c861fd39122b69e
-attach_to_results_run: false
 ignore_another_pathology: false
 ignore_exclude: false
-
-out_dir: ${project_path}/evaluation/mmci_test/patient_analysis_another_negative
 
 metadata:
   run_name: "Per-patient analysis, Another pathology negative at test: shape, k-NN + rotated values (MMCI test)"

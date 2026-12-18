@@ -1,6 +1,6 @@
 """Slide-level error analysis on MMCI: slide-supervised nuclei model against attention-MIL.
 
-From stored test predictions, writes to `out_dir`: the scores and errors of every model per slide,
+From stored test predictions: the scores and errors of every model per slide,
 the dependence of the slide score on the share of carcinoma, slide AUROC / AUPRC with
 patient-bootstrap intervals and the paired difference to the Virchow2 model, and the nucleus-level
 metrics of the nuclei model. Each model is used at its own validation threshold.
@@ -12,17 +12,18 @@ import hashlib
 import json
 import shutil
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import hydra
-import mlflow
 import numpy as np
 import pandas as pd
 import pyarrow.parquet as pq
 from mlflow.artifacts import download_artifacts
 from mlflow.tracking import MlflowClient
 from numpy.typing import NDArray
-from omegaconf import DictConfig, OmegaConf
-from rationai.mlkit import with_cli_args
+from omegaconf import DictConfig
+from rationai.mlkit import autolog, with_cli_args
+from rationai.mlkit.lightning.loggers import MLFlowLogger
 from scipy.stats import spearmanr
 from sklearn.metrics import average_precision_score, roc_auc_score
 
@@ -36,16 +37,13 @@ from postprocessing.bootstrap_sources import (
     slide_histograms,
     to_logits,
 )
+from postprocessing.common import code_commit, preflight
 from postprocessing.nucleus_results_mmci import (
-    CREDENTIAL_URL,
     exact_metrics,
     load_ignore,
-    preflight,
 )
-from postprocessing.tile.bootstrap_pixel_vs_nuclei import git_info
 
 
-REPO = Path(__file__).parents[1]
 CODE = (
     "postprocessing/slide_error_analysis_mmci.py",
     "configs/postprocessing/slide_error_analysis_mmci.yaml",
@@ -119,11 +117,9 @@ def read_eval_run(
     return pd.Series(scores), nuclei
 
 
-def compute(config: DictConfig, client: MlflowClient) -> tuple[Path, dict, list[str]]:
-    out = Path(config.out_dir)
-    out.mkdir(parents=True, exist_ok=True)
-    tmp = out / "_tmp"
-    tmp.mkdir(exist_ok=True)
+def compute(
+    config: DictConfig, client: MlflowClient, out: Path, tmp: Path
+) -> list[str]:
     level = float(config.ci_level)
 
     meta = pd.read_parquet(download_artifacts(config.metadata_uri)).sort_values(
@@ -456,7 +452,6 @@ def compute(config: DictConfig, client: MlflowClient) -> tuple[Path, dict, list[
     flagged = table[meta["slide_id"].isin(flagged_ids).to_numpy()].copy()
     for name, m in models.items():
         flagged[f"threshold_{name.replace(' ', '_')}"] = m["threshold"]
-    shutil.rmtree(tmp, ignore_errors=True)
 
     table.to_csv(out / "slides_mmci.csv", index=False)
     errors.to_csv(out / "errors_mmci.csv", index=False)
@@ -491,130 +486,25 @@ def compute(config: DictConfig, client: MlflowClient) -> tuple[Path, dict, list[
         },
     }
     (out / "checks.json").write_text(json.dumps(checks, indent=1, default=str))
-    (out / "report.md").write_text(
-        report(counts, errors, shares, intervals, paired, nucleus, checks)
-    )
     private = [*mapping["patient_id"], *mapping["case_id"], *slides]
-    return out, checks, private
-
-
-def report(counts, errors, shares, intervals, paired, nucleus, checks) -> str:
-    lines = [
-        "# Slide-level error analysis: slide-supervised nuclei model vs attention-MIL (MMCI TL test)",
-        "",
-        (
-            f"{checks['slides']} slides ({checks['positive_slides']} carcinoma, {checks['negative_slides']} benign); "
-            "slides named by thesis patient label. Thresholds: each model's validation threshold."
-        ),
-        "",
-        "## Errors",
-        "",
-        counts[
-            [
-                "model",
-                "threshold",
-                "FN",
-                "FP",
-                "recall",
-                "specificity",
-                "AUROC",
-                "AUPRC",
-            ]
-        ]
-        .round(4)
-        .to_csv(index=False),
-        "",
-        errors.round(4).to_csv(index=False) if len(errors) else "No errors.",
-        "",
-        "## Carcinoma share vs score",
-        "",
-        shares.round(4).to_csv(index=False),
-        "",
-        "## Slide AUROC / AUPRC (95 % patient-bootstrap CIs)",
-        "",
-        intervals.round(4).to_csv(index=False),
-        "",
-        paired.round(4).to_csv(index=False),
-        "",
-        "## Nucleus AUROC / AUPRC of the slide-supervised nuclei model (Another pathology and Exclude ignored)",
-        "",
-        nucleus.round(4).to_csv(index=False),
-        "",
-    ]
-    return "\n".join(lines)
+    return private
 
 
 @with_cli_args(["+postprocessing=slide_error_analysis_mmci"])
 @hydra.main(config_path="../configs", config_name="postprocessing", version_base=None)
-def main(config: DictConfig) -> None:
-    mlflow.set_tracking_uri(config.mlflow_tracking_uri)
-    client = MlflowClient()
-    out, checks, private = compute(config, client)
-    (out / "config-resolved.yaml").write_text(OmegaConf.to_yaml(config, resolve=True))
-    preflight(out, private)
-    if not config.log_mlflow:
-        print(f"log_mlflow=false: outputs in {out}")
-        return
-    params = {
-        "dataset": config.dataset_label,
-        **{f"eval_run_{i}": r for i, r in enumerate(config.eval_runs, start=1)},
-        **{f"mil_run_{k}": v for k, v in config.mil_runs.items()},
-        "threshold_metric": config.threshold_metric,
-        "resamples_run": config.resamples_run,
-        "resamples_sha256": checks["resamples"]["sha256"],
-        "small_share": config.small_share,
-        "ignore": "Another pathology and Exclude nuclei ignored (another_exclude files)",
-    }
-    tags = {
-        "mlflow.runName": config.metadata.run_name,
-        "mlflow.note.content": config.metadata.description,
-        "thesis": "main",
-        **git_info(*CODE),
-    }
-    for text in [*map(str, tags.values()), *map(str, params.values())]:
-        assert not CREDENTIAL_URL.search(text), "credential URL in a tag or param"
-    experiment = client.get_experiment_by_name(config.metadata.experiment_name)
-    run_id = client.create_run(
-        experiment.experiment_id, run_name=config.metadata.run_name, tags=tags
-    ).info.run_id
-    user = client.get_run(config.eval_runs[0]).data.tags.get("mlflow.user")
-    if user:
-        client.set_tag(run_id, "mlflow.user", user)
-    for k, v in params.items():
-        client.log_param(run_id, k, v)
-    intervals = pd.read_csv(out / "intervals_mmci.csv")
+@autolog
+def main(config: DictConfig, logger: MLFlowLogger) -> None:
+    logger.experiment.set_tag(logger.run_id, "code_commit", code_commit(*CODE))
+    with TemporaryDirectory() as tmp, TemporaryDirectory() as downloads:
+        out = Path(tmp)
+        preflight(out, compute(config, logger.experiment, out, Path(downloads)))
+        logger.log_artifacts(tmp)
+        intervals = pd.read_csv(out / "intervals_mmci.csv")
+    metrics = {}
     for r in intervals.itertuples():
-        key = f"{r.model.replace(' ', '_')}/{r.metric.replace(' ', '_')}"
-        client.log_metric(run_id, key, r.value)
-        client.log_metric(run_id, f"{key}_ci_lo", r.ci_lo)
-        client.log_metric(run_id, f"{key}_ci_hi", r.ci_hi)
-    for name in (
-        "slides_mmci.csv",
-        "errors_mmci.csv",
-        "error_counts_mmci.csv",
-        "share_analysis_mmci.csv",
-        "intervals_mmci.csv",
-        "paired_difference_mmci.csv",
-        "nucleus_mmci.csv",
-        "flagged_slides_mmci.csv",
-        "checks.json",
-        "report.md",
-    ):
-        client.log_artifact(run_id, str(out / name))
-    client.log_artifact(run_id, str(out / "config-resolved.yaml"), "code")
-    for source in CODE:
-        client.log_artifact(run_id, str(REPO / source), "code")
-    r = client.get_run(run_id)
-    leaked = [
-        k
-        for k, v in {**r.data.tags, **r.data.params}.items()
-        if CREDENTIAL_URL.search(v)
-    ]
-    assert not leaked, f"credential URL in run tags/params {leaked}"
-    client.set_terminated(run_id)
-    print(
-        f"MLflow run {run_id} (experiment {experiment.experiment_id}); outputs in {out}"
-    )
+        key = f"{r.model}/{r.metric}".replace(" ", "_")
+        metrics |= {key: r.value, f"{key}_ci_lo": r.ci_lo, f"{key}_ci_hi": r.ci_hi}
+    logger.log_metrics(metrics)
 
 
 if __name__ == "__main__":

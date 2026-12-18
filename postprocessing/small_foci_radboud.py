@@ -50,6 +50,7 @@ from postprocessing.bootstrap_sources import (
     load_run,
     stratified_resamples,
 )
+from postprocessing.common import code_commit
 from postprocessing.context_probes_extract import run_job
 from postprocessing.foci_radboud import (
     preflight,
@@ -59,7 +60,6 @@ from postprocessing.foci_radboud import (
 from postprocessing.focus_geometry_radboud import slide_geometry
 from postprocessing.patient_error_analysis_mmci import calibrated_ap, calibration
 from postprocessing.patient_score_quantiles_mmci import youden_threshold
-from postprocessing.tile.bootstrap_pixel_vs_nuclei import git_info
 
 
 REPO = Path(__file__).parents[1]
@@ -1231,7 +1231,7 @@ def log_extra(
             "study": "small_foci",
             "role": role,
             "mlflow.parentRunId": parent,
-            **git_info(*CODE),
+            "code_commit": code_commit(*CODE),
         },
     ) as run:
         for f in CODE:
@@ -1903,7 +1903,7 @@ def stage_report(config: DictConfig) -> None:
 
 
 def log_results(config: DictConfig, res: Path) -> None:
-    info = git_info(*CODE)
+    info = {"code_commit": code_commit(*CODE)}
     with mlflow.start_run(
         experiment_id=str(config.metadata.experiment_id),
         run_name="small_foci: shared evaluation",

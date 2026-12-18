@@ -7,8 +7,6 @@ ignore_another_pathology: false
 ignore_exclude: false
 previous_run: null
 
-out_dir: ${project_path}/evaluation/mmci_test/nucleus_results
-
 metadata:
   run_name: "tab:res-nucleus: shape, k-NN + rotated values (MMCI test)"
   description: >-

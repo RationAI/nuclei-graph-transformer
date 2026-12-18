@@ -9,7 +9,8 @@ defaults:
   - /data/sources/prostate_cancer_mmci_tl
   - _self_
 
-mlflow_tracking_uri: ${mlflow_sensitive_uri}
+logger:
+  tracking_uri: ${mlflow_sensitive_uri}
 dataset_label: MMCI TL
 
 # tab:res-nucleus MMCI run with Another pathology ignored (experiment 97): its eval/training runs,
@@ -48,11 +49,8 @@ clearly_below_margin: 0.10
 fn_median_margin: 0.05 # carcinoma median below the others' by more -> tendency to false negatives
 fp_share_factor: 2.0 # benign share above the others' 99th percentile > factor x 1% -> false positives
 
-out_dir: ${project_path}/evaluation/mmci_test/patient_error_analysis
-log_mlflow: true
 
 metadata:
-  experiment_name: Nuclei Graph — Transformer
   run_name: "Per-patient error analysis: shape, k-NN + rotated values (MMCI test)"
   description: >-
     Per-patient calibrated AUPRC (Siblini et al. 2020; pi0 = 0.275 and 0.5), the recall-0.90

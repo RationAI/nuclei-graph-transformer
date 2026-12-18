@@ -2,38 +2,38 @@
 """Per-patient score quantiles and operating points on the MMCI test set.
 
 Uses the stored test predictions and the validation predictions cached by the per-patient error
-analysis (`parent_run`), averaged over the seeds. Writes to `out_dir`, and logs to a child run of
+analysis (`parent_run`), averaged over the seeds. Logs to a child run of
 `parent_run`: score quantiles per patient and class, the recall-0.90 and Youden thresholds of the
 validation nuclei, and recall and false positive rate per patient at both.
 """
 
 import json
-import shutil
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import hydra
-import mlflow
 import numpy as np
 import pandas as pd
 from mlflow.artifacts import download_artifacts
 from mlflow.tracking import MlflowClient
 from numpy.typing import NDArray
-from omegaconf import DictConfig, OmegaConf
-from rationai.mlkit import with_cli_args
+from omegaconf import DictConfig
+from rationai.mlkit import autolog, with_cli_args
+from rationai.mlkit.lightning.loggers import MLFlowLogger
 
 from nuclei_graph.data.datamodules.base import split_train_val
+from nuclei_graph.mlflow_utils import tag_parent_run
 from postprocessing.bootstrap_sources import load_run
-from postprocessing.nucleus_results_mmci import CREDENTIAL_URL, preflight, run_config
+from postprocessing.common import code_commit, preflight
+from postprocessing.nucleus_results_mmci import run_config
 from postprocessing.patient_error_analysis_mmci import (
     labelled,
     operating_point,
     recall_threshold,
     reference,
 )
-from postprocessing.tile.bootstrap_pixel_vs_nuclei import git_info
 
 
-REPO = Path(__file__).parents[1]
 CODE = (
     "postprocessing/patient_score_quantiles_mmci.py",
     "configs/postprocessing/patient_score_quantiles_mmci.yaml",
@@ -51,11 +51,9 @@ def youden_threshold(y: NDArray, s: NDArray) -> tuple[float, float]:
     return float(ss[last[i]]), float(j[i])
 
 
-def compute(config: DictConfig, client: MlflowClient) -> tuple[Path, dict, list[str]]:
-    out = Path(config.out_dir)
-    out.mkdir(parents=True, exist_ok=True)
-    tmp = out / "_tmp"
-    tmp.mkdir(exist_ok=True)
+def compute(
+    config: DictConfig, client: MlflowClient, out: Path, tmp: Path
+) -> tuple[dict, list[str]]:
 
     parent = client.get_run(config.parent_run)
     assert parent.data.params["results_run"] == config.results_run
@@ -99,7 +97,6 @@ def compute(config: DictConfig, client: MlflowClient) -> tuple[Path, dict, list[
     val_pred = [pd.read_parquet(p) for p in paths]
     assert all(int(f["slide"].max()) == len(val) - 1 for f in val_pred)
     vy, _, vprobs, val_counts = labelled(config, val, val_pred)
-    shutil.rmtree(tmp, ignore_errors=True)
 
     # thresholds on the seed-mean validation score (as the parent run)
     vmean = vprobs.astype(np.float64).mean(0)
@@ -155,10 +152,9 @@ def compute(config: DictConfig, client: MlflowClient) -> tuple[Path, dict, list[
     # the parent's per-patient recall at the recall-0.90 threshold (same scores)
     parent_table = pd.read_csv(
         client.download_artifacts(
-            config.parent_run, "patient_error_analysis_mmci.csv", str(out)
+            config.parent_run, "patient_error_analysis_mmci.csv", str(tmp)
         )
     ).set_index("patient")
-    (out / "patient_error_analysis_mmci.csv").unlink()
 
     ops = []
     groups = [(p, patient == p) for p in order] + [("pooled", np.ones(len(y), bool))]
@@ -199,82 +195,37 @@ def compute(config: DictConfig, client: MlflowClient) -> tuple[Path, dict, list[
         *train_meta["slide_id"],
         *train_meta["patient_id"].astype(str),
     ]
-    return out, checks, private
+    return checks, private
 
 
 @with_cli_args(["+postprocessing=patient_score_quantiles_mmci"])
 @hydra.main(config_path="../configs", config_name="postprocessing", version_base=None)
-def main(config: DictConfig) -> None:
-    mlflow.set_tracking_uri(config.mlflow_tracking_uri)
-    client = MlflowClient()
-    out, checks, private = compute(config, client)
-    (out / "config-resolved.yaml").write_text(OmegaConf.to_yaml(config, resolve=True))
-    preflight(out, private)
-    if not config.log_mlflow:
-        print(f"log_mlflow=false: outputs in {out}")
-        return
-
-    th = checks["thresholds"]
-    params = {
-        "parent_run": config.parent_run,
-        "results_run": config.results_run,
-        "dataset": config.dataset_label,
-        "target_recall": config.target_recall,
-        "threshold_recall_0.90": th["recall_0.90"]["threshold"],
-        "threshold_youden": th["youden"]["threshold"],
-        "quantiles": ",".join(str(q) for q in config.quantiles),
-        "validation_scores": f"cached by parent run ({config.inference_device})",
-    }
-    parent = client.get_run(config.parent_run)
-    tags = {
-        "mlflow.runName": config.metadata.run_name,
-        "mlflow.note.content": config.metadata.description,
-        "mlflow.parentRunId": config.parent_run,
-        "results_run": config.results_run,
-        **git_info(*CODE),
-    }
-    for text in [*map(str, tags.values()), *map(str, params.values())]:
-        assert not CREDENTIAL_URL.search(text), "credential URL in a tag or param"
-    run_id = client.create_run(
-        parent.info.experiment_id, run_name=config.metadata.run_name, tags=tags
-    ).info.run_id
-    user = parent.data.tags.get("mlflow.user")
-    if user:
-        client.set_tag(run_id, "mlflow.user", user)
-    for k, v in params.items():
-        client.log_param(run_id, k, v)
+@autolog
+def main(config: DictConfig, logger: MLFlowLogger) -> None:
+    tag_parent_run(logger.run_id, config.parent_run)
+    logger.experiment.set_tag(logger.run_id, "code_commit", code_commit(*CODE))
+    with TemporaryDirectory() as tmp, TemporaryDirectory() as downloads:
+        out = Path(tmp)
+        checks, private = compute(config, logger.experiment, out, Path(downloads))
+        preflight(out, private)
+        logger.log_artifacts(tmp)
+        ops = pd.read_csv(out / "patient_operating_points_mmci.csv").set_index(
+            "patient"
+        )
+    thresholds = checks["thresholds"]
+    # read by patient_analysis_mmci
+    logger.log_hyperparams(
+        {"parent_run": config.parent_run}
+        | {f"threshold_{k}": t["threshold"] for k, t in thresholds.items()}
+    )
+    metrics = {"validation/youden_J": thresholds["youden"]["J"]}
     for key, name in (("recall_0.90", "recall90"), ("youden", "youden")):
-        client.log_metric(run_id, f"threshold/{name}", th[key]["threshold"])
-        client.log_metric(
-            run_id, f"validation/recall_{name}", th[key]["validation"]["recall"]
-        )
-        client.log_metric(
-            run_id, f"validation/FPR_{name}", th[key]["validation"]["FPR"]
-        )
-    client.log_metric(run_id, "validation/youden_J", th["youden"]["J"])
-    ops = pd.read_csv(out / "patient_operating_points_mmci.csv").set_index("patient")
-    for col in ("recall_recall90", "FPR_recall90", "recall_youden", "FPR_youden"):
-        client.log_metric(run_id, f"pooled/{col}", float(ops.loc["pooled", col]))
-    for name in (
-        "patient_score_quantiles_mmci.csv",
-        "patient_operating_points_mmci.csv",
-        "thresholds.json",
-    ):
-        client.log_artifact(run_id, str(out / name))
-    client.log_artifact(run_id, str(out / "config-resolved.yaml"), "code")
-    for source in CODE:
-        client.log_artifact(run_id, str(REPO / source), "code")
-
-    r = client.get_run(run_id)
-    leaked = [
-        k
-        for k, v in {**r.data.tags, **r.data.params}.items()
-        if CREDENTIAL_URL.search(v)
-    ]
-    assert not leaked, f"credential URL in run tags/params {leaked}"
-    assert r.data.tags["mlflow.parentRunId"] == config.parent_run
-    client.set_terminated(run_id)
-    print(f"MLflow run {run_id} (child of {config.parent_run}); outputs in {out}")
+        t = thresholds[key]
+        metrics[f"threshold/{name}"] = t["threshold"]
+        for m in ("recall", "FPR"):
+            metrics[f"validation/{m}_{name}"] = t["validation"][m]
+            metrics[f"pooled/{m}_{name}"] = float(ops.loc["pooled", f"{m}_{name}"])
+    logger.log_metrics(metrics)
 
 
 if __name__ == "__main__":

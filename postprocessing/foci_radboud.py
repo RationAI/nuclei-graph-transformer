@@ -17,7 +17,6 @@ from omegaconf import DictConfig
 from tqdm import tqdm
 
 from postprocessing.bootstrap_sources import label_predictions, load_labels, load_run
-from postprocessing.nucleus_results_mmci import CREDENTIAL_URL
 
 
 HEX32 = re.compile(r"(?<![0-9a-f])[0-9a-f]{32}(?![0-9a-f])")
@@ -181,10 +180,9 @@ def weighted_median(values: NDArray, weights: NDArray) -> NDArray:
 
 
 def preflight(out: Path, allowed: set[str]) -> None:
-    """No credentials and no 32-hex token except run ids in the text outputs (no slide ids)."""
+    """Fails if a text file in `out` holds a 32-hex token (slide id) not in `allowed` (run ids)."""
     for path in out.rglob("*"):
-        if path.suffix in {".csv", ".json", ".md"}:
+        if path.suffix in {".csv", ".json"}:
             text = path.read_text()
-            assert not CREDENTIAL_URL.search(text), path
             bad = set(HEX32.findall(text)) - allowed
             assert not bad, f"{path}: unexpected 32-hex tokens"

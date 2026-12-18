@@ -40,29 +40,14 @@ from tqdm import tqdm
 import postprocessing.small_foci_radboud as w1
 from nuclei_graph.data.benign_epithelium import BENIGN_COLUMNS
 from nuclei_graph.data.foci import nucleus_keys, slide_key
+from postprocessing.common import code_commit
 from postprocessing.small_foci_radboud import train_table
-from postprocessing.tile.bootstrap_pixel_vs_nuclei import git_info
 
 
 REPO = Path(__file__).parents[1]
 BENIGN_CLASS = (
     2  # vertex-rule class of the label masks: 0 bg, 1 stroma, 2 benign, 3-5 Gleason
 )
-
-
-def code_commit() -> tuple[str, bool]:
-    """HEAD of the repository and whether tracked files differ from it."""
-    head = subprocess.run(
-        ["git", "rev-parse", "HEAD"],
-        cwd=REPO,
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.strip()
-    dirty = subprocess.run(
-        ["git", "diff", "--quiet", "HEAD", "--"], cwd=REPO, check=False
-    ).returncode
-    return head, dirty != 0
 
 
 def benign_flags(cls: np.ndarray, y_rule: np.ndarray, is_carcinoma: bool) -> np.ndarray:
@@ -133,7 +118,8 @@ def build_benign_table(config: DictConfig) -> tuple[pd.DataFrame, dict]:
 
 
 def stage_benign_table(config: DictConfig) -> None:
-    commit, dirty = code_commit()
+    commit = code_commit(*CODE_W2)
+    dirty = commit.endswith("(dirty)")
     assert not dirty or config.benign_table.allow_dirty, (
         "commit the code before building the table"
     )
@@ -154,7 +140,7 @@ def stage_benign_table(config: DictConfig) -> None:
     ) as run:
         mlflow.log_params(
             {
-                "code_commit": commit,
+                "code_commit": commit.split()[0],
                 "code_dirty": dirty,
                 "benign_class": BENIGN_CLASS,
                 "geometry_closing_um": int(config.geometry.closing_um),
@@ -843,7 +829,7 @@ def stage_evaluate_w2(config: DictConfig) -> None:
                 "role": "evaluation",
                 "wave": "2",
                 "mlflow.note.content": str(config.w2.run_description),
-                **git_info(*CODE_W2),
+                "code_commit": code_commit(*CODE_W2),
             },
         ) as run:
             mlflow.log_params(
@@ -994,7 +980,7 @@ def stage_freeze_w2(config: DictConfig) -> None:
             "ci_level": float(b.ci_level),
         },
         "code_sha256": code_hashes_w2(),
-        "code_commit": code_commit()[0],
+        "code_commit": code_commit(),
     }
     path.write_text(json.dumps(protocol, indent=1))
     print(f"protocol fixed: {path}")
@@ -1110,7 +1096,7 @@ def stage_test_w2(config: DictConfig) -> None:
                 "role": "evaluation_test",
                 "wave": "2",
                 "mlflow.note.content": str(config.w2.test_run_description),
-                **git_info(*CODE_W2),
+                "code_commit": code_commit(*CODE_W2),
             },
         ) as run:
             mlflow.log_params(

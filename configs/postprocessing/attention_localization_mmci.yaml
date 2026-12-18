@@ -8,7 +8,8 @@ defaults:
   - /data/sources/prostate_cancer_mmci_tl
   - _self_
 
-mlflow_tracking_uri: ${mlflow_sensitive_uri}
+logger:
+  tracking_uri: ${mlflow_sensitive_uri}
 dataset_label: MMCI TL
 
 source_run: cd46b68f2b414df382c537374ceb6608 # slide-level error analysis: nucleus AUROC of z to reproduce
@@ -33,11 +34,8 @@ patient_label_mapping: ${project_path}/results/mmci_tl_per_patient/patient_label
 small_share: 0.05 # carcinoma slides with < 5 % vs >= 5 % carcinoma nuclei
 top_fraction: 0.01 # top nuclei by attention
 
-out_dir: ${project_path}/evaluation/mmci_test/attention_localization
-log_mlflow: true
 
 metadata:
-  experiment_name: Nuclei Graph — Transformer
   run_name: "Attention localization: slide-supervised nuclei model (MMCI test)"
   description: >-
     Carcinoma localization by the attention weights of the slide-supervised nuclei model (evaluation runs

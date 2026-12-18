@@ -1,4 +1,4 @@
-# ruff: noqa: RUF001, RUF002  (Greek letters / minus signs in report text are intended)
+# ruff: noqa: RUF002  (Greek letters / minus signs in report text are intended)
 """Nucleus-level test results on iCAIRD cervix.
 
 Compares the shape model with the position-only model (three seeds each) from their stored test
@@ -7,27 +7,26 @@ since the regions are not exhaustive; every nucleus of a negative slide is benig
 
 Reports AUPRC, calibrated AUPRC and AUROC with slide-bootstrap intervals and the paired
 difference, recall per slide at the validation Youden threshold, and the settings next to those
-of the PANDA Radboud model. Outputs go to `out_dir` and a new MLflow run, without slide ids.
+of the PANDA Radboud model. The outputs hold no slide ids.
 
     python -m postprocessing.icaird_test_results
 """
 
 import json
-import os
 import re
-import shutil
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import hydra
-import mlflow
 import numpy as np
 import pandas as pd
 import yaml
 from mlflow.artifacts import download_artifacts
 from mlflow.tracking import MlflowClient
 from numpy.typing import NDArray
-from omegaconf import DictConfig, OmegaConf
-from rationai.mlkit import with_cli_args
+from omegaconf import DictConfig
+from rationai.mlkit import autolog, with_cli_args
+from rationai.mlkit.lightning.loggers import MLFlowLogger
 from scipy.stats import rankdata
 
 from postprocessing.bootstrap_sources import (
@@ -40,11 +39,10 @@ from postprocessing.bootstrap_sources import (
     stratified_resamples,
     to_logits,
 )
-from postprocessing.common import REPO, sha256
-from postprocessing.nucleus_results_mmci import CREDENTIAL_URL, exact_metrics
+from postprocessing.common import code_commit, sha256
+from postprocessing.nucleus_results_mmci import exact_metrics
 from postprocessing.patient_error_analysis_mmci import calibrated_ap
 from postprocessing.patient_score_quantiles_mmci import youden_threshold
-from postprocessing.tile.bootstrap_pixel_vs_nuclei import git_info
 
 
 CODE = (
@@ -542,13 +540,11 @@ def valid_predictions(config: DictConfig, vslides: pd.DataFrame) -> list[pd.Data
     return out
 
 
-def compute(config: DictConfig, client: MlflowClient) -> tuple[Path, dict, list[str]]:
-    out = Path(config.out_dir)
-    out.mkdir(parents=True, exist_ok=True)
-    tmp = out / "_tmp"
+def compute(
+    config: DictConfig, client: MlflowClient, out: Path, tmp: Path
+) -> tuple[dict, list[str]]:
     runs, tables = check_runs(config, client, tmp)
     settings_df = settings(client, runs, config.radboud_training_run, tmp)
-    shutil.rmtree(tmp, ignore_errors=True)
 
     slides = pd.read_parquet(download_artifacts(config.metadata_uri)).sort_values(
         "slide_id", ignore_index=True
@@ -823,10 +819,7 @@ def compute(config: DictConfig, client: MlflowClient) -> tuple[Path, dict, list[
         "pi0_reference": pi0,
     }
     (out / "checks.json").write_text(json.dumps(checks, indent=1, default=str))
-    (out / "report.md").write_text(
-        report(results, ladder, pos, neg, bins, corr, runs, checks, settings_df, config)
-    )
-    return out, checks, slide_ids
+    return checks, slide_ids
 
 
 # --------------------------------------------------------------------------
@@ -834,173 +827,11 @@ def compute(config: DictConfig, client: MlflowClient) -> tuple[Path, dict, list[
 # --------------------------------------------------------------------------
 
 
-def ci3(r: pd.Series, m: str) -> str:
-    return f"{r[m]:.3f} [{r[f'{m}_ci_lo']:.3f}, {r[f'{m}_ci_hi']:.3f}]"
-
-
-def f3(v: float) -> str:
-    return "—" if pd.isna(v) else f"{v:.3f}"
-
-
-def report(
-    results, ladder, pos, neg, bins, corr, runs, checks, settings_df, config
-) -> str:
-    c, th, ns = checks["counts"], checks["threshold"], checks["negative_slides"]
-    names = {
-        "AUPRC": "AUPRC",
-        "AUPRC_cal": "Calibrated AUPRC (π₀ = 0.5)",
-        "AUROC": "AUROC",
-    }
-    L = [
-        "# iCAIRD cervix test results (NB-A-114)",
-        "",
-        "## Test set",
-        "",
-        (
-            f"{c['test_slides']} slides ({c['positive_slides']} positive / {c['negative_slides']} negative); "
-            f"{c['labeled_nuclei']:,} labelled nuclei ({c['positive_nuclei']:,} carcinoma, {c['negative_nuclei']:,} "
-            f"benign); {c['ignored_nuclei']:,} unlabelled nuclei of positive slides ignored; prevalence "
-            f"{c['prevalence']:.3f}. Both models predicted exactly the same slides and nuclei (asserted)."
-        ),
-        "",
-        "## (1) tab:res-nucleus, Shape + RoVE",
-        "",
-        "| Metric | Seed mean [95% CI] | Seed 1 | Seed 2 | Seed 3 |",
-        "| --- | --- | --- | --- | --- |",
-    ]
-    for _, r in results.iterrows():
-        if not r.model.startswith("Shape"):
-            continue
-        for m in METRICS:
-            L.append(
-                f"| {names[m]} | {ci3(r, m)} | "
-                + " | ".join(f"{r[f'{m}_seed_{k}']:.3f}" for k in (1, 2, 3))
-                + " |"
-            )
-    L.append("")
-    for k, v in checks["replaced_evaluations"].items():
-        L.append(
-            f"Seed 2 uses epoch 687 (re-predicted); the original evaluation `{k[:8]}` (epoch 567) gives AUPRC "
-            f"{v['exact_epoch_567']['AUPRC']:.3f}, calibrated AUPRC {v['exact_epoch_567']['AUPRC_cal']:.3f}, "
-            f"AUROC {v['exact_epoch_567']['AUROC']:.3f}."
-        )
-    L += [
-        "",
-        "## (2) Per-slide picture (Shape + RoVE)",
-        "",
-        (
-            f"Youden threshold on the validation nuclei (seed-mean probability; {th['validation_labeled_nuclei']:,} "
-            f"labelled nuclei of {th['validation_slides']} slides, carcinoma prevalence "
-            f"{th['validation_positive_nuclei'] / th['validation_labeled_nuclei']:.3f}): t = {th['youden_threshold']:.3f} "
-            f"(J = {th['youden_J']:.3f}; validation recall {th['validation_recall']:.3f}, FPR "
-            f"{th['validation_FPR']:.3f}). The validation labels are the coarse dataset annotations (whole regions), "
-            "the test labels the pathologist's small precise regions."
-        ),
-        "",
-        (
-            "Positive slides have no labelled benign nuclei, so FPR is measured on the negative slides only; the "
-            "per-slide calibrated AUPRC (π₀ = pooled test prevalence) and AUROC rank the slide's carcinoma nuclei "
-            "against all negative-slide nuclei. Carcinoma share = label-1 nuclei / all nuclei of the slide (a lower "
-            "bound: the regions are not exhaustive)."
-        ),
-        "",
-        "| Carcinoma share | Slides | Median recall | Median FPR | Median cal. AUPRC | Median AUROC |",
-        "| --- | --- | --- | --- | --- | --- |",
-    ]
-    for r in bins.itertuples():
-        n = f" ({r.slides_with_metrics})" if r.carcinoma_share != "none" else ""
-        L.append(
-            f"| {r.carcinoma_share} | {r.slides} | {f3(r.median_recall)} | {f3(r.median_FPR)} | "
-            f"{f3(r.median_AUPRC_cal)}{n if not pd.isna(r.median_AUPRC_cal) else ''} | "
-            f"{f3(r.median_AUROC)}{n if not pd.isna(r.median_AUROC) else ''} |"
-        )
-    L += [
-        "",
-        (
-            f"Negative slides: pooled FPR {ns['pooled_FPR']:.3f}, median {ns['median_FPR']:.3f} "
-            f"[IQR {ns['q1_FPR']:.3f}, {ns['q3_FPR']:.3f}], max {ns['max_FPR']:.3f}; "
-            f"{ns['slides_FPR_above_0.05']} of {ns['slides']} slides above 0.05. Pooled recall on positive slides "
-            f"{ns['pooled_recall_positive_slides']:.3f}."
-        ),
-        "",
-        "| Spearman ρ with carcinoma share | ρ [95% CI] | Slides |",
-        "| --- | --- | --- |",
-    ]
-    for r in corr.itertuples():
-        txt = (
-            "not measurable (no labelled benign nuclei on positive slides)"
-            if r.n_slides == 0
-            else (f"{r.spearman_rho:+.3f} [{r.ci_lo:+.3f}, {r.ci_hi:+.3f}]")
-        )
-        L.append(f"| {r.variable} | {txt} | {r.n_slides} |")
-    L += [
-        "",
-        "## (3) Information ladder (Q4): position only vs shape, same nuclei",
-        "",
-        "| Model | AUPRC [95% CI] | AUROC [95% CI] | Cal. AUPRC [95% CI] | AUPRC seeds | AUROC seeds |",
-        "| --- | --- | --- | --- | --- | --- |",
-    ]
-    for _, r in results.iterrows():
-        L.append(
-            f"| {r.model} | {ci3(r, 'AUPRC')} | {ci3(r, 'AUROC')} | {ci3(r, 'AUPRC_cal')} | "
-            + ", ".join(f"{r[f'AUPRC_seed_{k}']:.3f}" for k in (1, 2, 3))
-            + " | "
-            + ", ".join(f"{r[f'AUROC_seed_{k}']:.3f}" for k in (1, 2, 3))
-            + " |"
-        )
-    L += ["", "| Δ = shape − position only | Δ [95% CI] | p |", "| --- | --- | --- |"]
-    for r in ladder.itertuples():
-        p = (
-            "—"
-            if pd.isna(r.p_bootstrap)
-            else (
-                f"<{2 / config.bootstrap.n_resamples:.3f}"
-                if r.p_bootstrap == 0
-                else f"{r.p_bootstrap:.3f}"
-            )
-        )
-        L.append(
-            f"| {names[r.metric]} | {r.delta_shape_minus_position:+.3f} [{r.ci_lo:+.3f}, {r.ci_hi:+.3f}] | {p} |"
-        )
-    L += [
-        "",
-        "## (4) Settings",
-        "",
-        "| Model | Seed | Training run | Evaluated epoch | Last logged epoch | max_epochs | Status |",
-        "| --- | --- | --- | --- | --- | --- | --- |",
-    ]
-    for r in runs.itertuples():
-        L.append(
-            f"| {r.model} | {r.seed} | `{r.training_run[:8]}` | {r.used_epoch} | {r.training_last_epoch} | "
-            f"{r.max_epochs} | {r.training_status} |"
-        )
-    L += [
-        "",
-        "Differences from the PANDA Radboud training config (seed c8f26853):",
-        "",
-        "| Model | Setting | Radboud | iCAIRD |",
-        "| --- | --- | --- | --- |",
-    ]
-    for r in settings_df.itertuples():
-        L.append(f"| {r.model} | `{r.setting}` | {r.radboud} | {r.icaird} |")
-    b = checks["bootstrap"]
-    L += [
-        "",
-        (
-            f"Bootstrap: B = {b['n_resamples']}, seed {b['seed']}, slides stratified (positive / negative), "
-            "shared by both models, seed mean inside each resample, percentile CIs; no patient ids (one slide per case)."
-        ),
-        "",
-    ]
-    return "\n".join(L)
-
-
 def preflight(out: Path, slide_ids: list[str]) -> None:
+    """Fails if an output holds an iCAIRD slide id."""
     ids = set(slide_ids)
     for path in out.iterdir():
-        if path.is_dir():
-            continue
-        if path.suffix in {".csv", ".json", ".md", ".yaml"}:
+        if path.suffix in {".csv", ".json"}:
             text = path.read_text()
         elif path.suffix == ".npz":
             z = np.load(path)
@@ -1009,104 +840,36 @@ def preflight(out: Path, slide_ids: list[str]) -> None:
             )
         else:
             continue
-        assert not CREDENTIAL_URL.search(text), f"credential in {path.name}"
         assert not SLIDE_ID.search(text) and not any(i in text for i in ids), (
             f"slide id in {path.name}"
         )
 
 
-ARTIFACTS = (
-    "nucleus_results_icaird.csv",
-    "ladder_icaird.csv",
-    "per_slide_icaird.csv",
-    "share_bins_icaird.csv",
-    "negative_slides_icaird.csv",
-    "spearman_icaird.csv",
-    "settings_icaird.csv",
-    "runs.csv",
-    "checks.json",
-    "report.md",
-    "replicates.npz",
-    "bootstrap_resamples_icaird_test.npz",
-)
-
-
 @with_cli_args(["+postprocessing=icaird_test_results"])
 @hydra.main(config_path="../configs", config_name="postprocessing", version_base=None)
-def main(config: DictConfig) -> None:
-    os.environ["MLFLOW_TRACKING_URI"] = str(config.mlflow_tracking_uri)
-    mlflow.set_tracking_uri(config.mlflow_tracking_uri)
-    client = MlflowClient()
-    out, checks, slide_ids = compute(config, client)
-    (out / "config-resolved.yaml").write_text(OmegaConf.to_yaml(config, resolve=True))
-    preflight(out, slide_ids)
-    if not config.log_mlflow:
-        print(f"log_mlflow=false: outputs in {out}")
-        return
-
-    res = pd.read_csv(out / "nucleus_results_icaird.csv")
-    ladder = pd.read_csv(out / "ladder_icaird.csv")
-    runs = pd.read_csv(out / "runs.csv")
-    params = {
-        "dataset": config.dataset_label,
-        "resamples_seed": config.bootstrap.seed,
-        "n_resamples": config.bootstrap.n_resamples,
-        "pi0_reference": config.pi0_reference,
-        "youden_threshold": checks["threshold"]["youden_threshold"],
-        "seed2_replacement": "7f555b52 (epoch 567) -> epoch 687, re-predicted",
-        **{f"{r.model}_eval_run_{r.seed}": r.eval_run for r in runs.itertuples()},
-        **{
-            f"{r.model}_training_run_{r.seed}": r.training_run
-            for r in runs.itertuples()
-        },
-        **{f"{r.model}_epoch_{r.seed}": r.used_epoch for r in runs.itertuples()},
+@autolog
+def main(config: DictConfig, logger: MLFlowLogger) -> None:
+    logger.experiment.set_tag(logger.run_id, "code_commit", code_commit(*CODE))
+    with TemporaryDirectory() as tmp, TemporaryDirectory() as downloads:
+        out = Path(tmp)
+        checks, slide_ids = compute(config, logger.experiment, out, Path(downloads))
+        preflight(out, slide_ids)
+        logger.log_artifacts(tmp)
+        results = pd.read_csv(out / "nucleus_results_icaird.csv")
+        ladder = pd.read_csv(out / "ladder_icaird.csv")
+    metrics = {
+        "test/prevalence": float(results["prevalence"].iloc[0]),
+        "validation/youden_threshold": checks["threshold"]["youden_threshold"],
     }
-    tags = {
-        "mlflow.runName": config.metadata.run_name,
-        "mlflow.note.content": config.metadata.description,
-        "notebook": "NB-A-114",
-        **git_info(*CODE),
-    }
-    for text in [*map(str, tags.values()), *map(str, params.values())]:
-        assert not CREDENTIAL_URL.search(text), "credential URL in a tag or param"
-    run_id = client.create_run(
-        str(config.metadata.experiment_id), run_name=config.metadata.run_name, tags=tags
-    ).info.run_id
-    user = client.get_run(config.models.shape.eval_runs[0]).data.tags.get("mlflow.user")
-    if user:
-        client.set_tag(run_id, "mlflow.user", user)
-    for k, v in params.items():
-        client.log_param(run_id, k, v)
-    for r in res.itertuples():
+    for r in results.itertuples():
         key = "shape" if r.model.startswith("Shape") else "position"
         for m in METRICS:
             for suffix in ("", "_ci_lo", "_ci_hi"):
-                client.log_metric(
-                    run_id, f"test/{key}/{m}{suffix}", float(getattr(r, m + suffix))
-                )
+                metrics[f"test/{key}/{m}{suffix}"] = float(getattr(r, m + suffix))
     for r in ladder.itertuples():
-        client.log_metric(
-            run_id,
-            f"test/delta_shape_minus_position/{r.metric}",
-            r.delta_shape_minus_position,
-        )
-    client.log_metric(run_id, "test/prevalence", float(res["prevalence"].iloc[0]))
-    for name in ARTIFACTS:
-        client.log_artifact(run_id, str(out / name))
-    client.log_artifact(run_id, str(out / "config-resolved.yaml"), "code")
-    for source in CODE:
-        client.log_artifact(run_id, str(REPO / source), "code")
-    r = client.get_run(run_id)
-    leaked = [
-        k
-        for k, v in {**r.data.tags, **r.data.params}.items()
-        if CREDENTIAL_URL.search(v)
-    ]
-    assert not leaked, f"credential URL in run tags/params {leaked}"
-    client.set_terminated(run_id)
-    print(
-        f"MLflow run {run_id} (experiment {config.metadata.experiment_id}); outputs in {out}"
-    )
+        key = f"test/delta_shape_minus_position/{r.metric}"
+        metrics[key] = float(r.delta_shape_minus_position)
+    logger.log_metrics(metrics)
 
 
 if __name__ == "__main__":

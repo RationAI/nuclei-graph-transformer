@@ -9,7 +9,8 @@ defaults:
   - /data/sources/prostate_cancer_mmci_tl
   - _self_
 
-mlflow_tracking_uri: ${mlflow_sensitive_uri}
+logger:
+  tracking_uri: ${mlflow_sensitive_uri}
 dataset_label: MMCI TL
 metadata_uri: ${dataset.mlflow_uris.metadata.test} # slide_id, patient_id, is_carcinoma, slide_path, slide_nuclei_path
 supervision_dir: ${dataset.paths.supervision.annotation}
@@ -91,11 +92,8 @@ patient_label_mapping: ${project_path}/results/mmci_tl_per_patient/patient_label
 annotation_suffix: .xml
 
 cache_dir: ${project_path}/evaluation/mmci_test/predictions
-out_dir: ${project_path}/evaluation/mmci_test/nucleus_results_ignore_another_exclude
-log_mlflow: true
 
 metadata:
-  experiment_name: Nuclei Graph — Transformer
   run_name: "tab:res-nucleus: shape, k-NN + rotated values (MMCI test, Another pathology and Exclude ignored)"
   description: >-
     NB-A-65. Nucleus-level AUPRC/AUROC of Shape + RoVE + k-NN attention (k = 44, agreement

@@ -9,7 +9,8 @@ defaults:
   - _self_
 
 # Experiments 65 and 97 live on this server (not on the default MLFLOW_TRACKING_URI).
-mlflow_tracking_uri: ${mlflow_sensitive_uri}
+logger:
+  tracking_uri: ${mlflow_sensitive_uri}
 
 # QC-filtered 224 px tiles (level 1, stride 112) used by the nucleus evaluation runs and the
 # VGG16 run; the unfiltered tiling is only used to count what the QC exclusions remove.
@@ -70,8 +71,6 @@ bootstrap:
   n_torchmetrics_checks: 5 # resamples re-evaluated with torchmetrics on replicated tiles
 
 empty_roi_workers: 16
-out_dir: outputs/mmci_tl_pixel_vs_nuclei
-log_mlflow: true # false: compute and write the outputs only
 
 metadata:
   run_name: "MMCI TL Test: Pixel vs Nuclei Paired Bootstrap"

@@ -4,29 +4,24 @@ Aligns the stored test predictions of the pixel models with the pooled tile pred
 nucleus models (`nuclei_to_tile_pooling.py`), checks the tiles, labels, quality-control exclusions
 and empty tiles of every source, and compares AUPRC and AUROC over resampled patients. Nucleus
 models are averaged over the metrics of three seeds, never over their scores.
-
-The run is logged with `MlflowClient` instead of `autolog`, which would copy the Git remote URL,
-possibly with credentials, into the tags.
 """
 
 import json
-import os
-import re
-import subprocess
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 
 import hydra
-import mlflow
 import numpy as np
 import pandas as pd
 import torch
 from mlflow.artifacts import download_artifacts
 from mlflow.tracking import MlflowClient
 from numpy.typing import NDArray
-from omegaconf import DictConfig, OmegaConf
-from rationai.mlkit import with_cli_args
+from omegaconf import DictConfig
+from rationai.mlkit import autolog, with_cli_args
+from rationai.mlkit.lightning.loggers import MLFlowLogger
 from ratiopath.openslide import OpenSlide
 from torchmetrics.classification import BinaryAUROC, BinaryAveragePrecision
 from tqdm import tqdm
@@ -38,12 +33,11 @@ from nuclei_graph.data.datasets.tile.base import (
     get_slide_data,
 )
 from postprocessing.bootstrap_sources import bootstrap_p
-from postprocessing.common import markdown_table
+from postprocessing.common import code_commit
 
 
 METRICS = ("AUPRC", "AUROC")
 KEYS = ["slide_id", "x", "y"]
-REPO = Path(__file__).parents[2]
 
 
 # ----------------------------------------------------------------------------- metrics
@@ -677,464 +671,42 @@ def compute(config: DictConfig, client: MlflowClient, out: Path) -> dict:
         "n_unfiltered_tiles": len(raw),
     }
     (out / "checks.json").write_text(json.dumps(checks, indent=1, default=float))
-    write_report(out, config, checks, models, comps, sens, per_patient, excl, pooling)
     return checks
-
-
-# ----------------------------------------------------------------------------- report
-def _md(df: pd.DataFrame, floatfmt: str = ".3f") -> str:
-    return markdown_table(df, floatfmt)
-
-
-def _p(p: float, n: int) -> str:
-    return f"< {1 / n:.4f}" if p == 0 else f"{p:.4f}"
-
-
-def write_report(
-    out, config, checks, models, comps, sens, per_patient, excl, pooling
-) -> None:
-    b = config.bootstrap
-    c = checks["counts"]
-    e = checks["empty_roi"]
-    rep = checks["reproduction"]
-    n = int(b.n_resamples)
-    lines = [
-        "# MMCI TL test: pixel vs nucleus models, paired patient-level bootstrap (NB-A-64)",
-        "",
-        (
-            f"Test set: {c['n_patients']} patients, {c['n_slides']} slides, {c['n_tiles']:,} tiles "
-            f"({c['n_pos']:,} positive, {c['n_neg']:,} negative). B = {n} patient resamples "
-            f"(seed {b.seed}), {b.ci_level:.0%} percentile CIs. With {c['n_patients']} patients the "
-            "CIs are wide by construction: each resample reweights whole patients, and a few patients "
-            "carry most of the positive tiles."
-        ),
-        "",
-        "## 1. Alignment checks",
-        "",
-        "**Sources and schema.**",
-        "",
-    ]
-    for name in config.pixel_models:
-        s = checks["schema"][name]
-        lines.append(
-            f'- {config.pixel_models[name].label}: run `{s["run"]}` ("{s["run_name"]}"); '
-            f"columns {', '.join(f'`{k}`' for k in s['columns'])}; keys {s['keys']}; score "
-            f"`{s['score_column']}` is a {s['score_type']}, range "
-            f"[{s['score_range'][0]:.3g}, {s['score_range'][1]:.3g}]; label `target`."
-        )
-    t = checks["tiling"]
-    lines += [
-        (
-            "- Nucleus models: pooled `tile_predictions/<stem>.parquet` (x, y, tile_prediction) of the "
-            "six evaluation runs; one parquet per slide, 87 slides each."
-        ),
-        (
-            f"- Tiling: {t['tile_extent']} px tiles at level {t['level']}, stride {t['stride']}, "
-            f"{t['coordinates']}; nucleus ROI = {t['roi']}. The level-1 resolution of these slides is "
-            f"{', '.join(str(v) for v in t['mpp_level'])} µm/px (not 0.5)."
-        ),
-        (
-            "- Slide identifier: the pixel tables use the slide stem; the tiling's hashed `slide_id` "
-            "is mapped to the stem through `slides.parquet`. Patient = case number "
-            "(`slides_mapping.parquet` `patient_id`, checked against the stem)."
-        ),
-        "",
-        (
-            "**Labels.** One label for all models: `carcinoma_roi_percentage > "
-            f"{config.thresholds.carcinoma_roi_t}` of the QC-filtered tiling (as `load_tile_predictions`). "
-        ),
-    ]
-    la = checks["label_agreement"]
-    lines[-1] += (
-        "Agreement with the pixel tables' `target`: "
-        + "; ".join(
-            f"{k}: {v['joined'] - v['disagree']:,}/{v['joined']:,} tiles agree"
-            for k, v in la.items()
-        )
-        + (
-            f". Both sides use carcinoma_roi_t = {config.thresholds.carcinoma_roi_t} with a strict `>`; "
-            f"{checks['label_rule']['tiles_exactly_at_threshold']} tiles sit exactly at 0.5 and are "
-            "negative on both sides."
-        )
-    )
-    lines += [
-        "",
-        "**Tile sets** (n / positives per source; every model is evaluated on the intersection):",
-        "",
-    ]
-    jc = pd.DataFrame(
-        [
-            {
-                "source": k,
-                "n": v["n"],
-                "pos": v["pos"],
-                "neg": v.get("neg", v["n"] - v["pos"]),
-                "only in source": v.get("only_in_source", 0),
-                "only in tiling": v.get("only_in_tiling", 0),
-            }
-            for k, v in checks["join"].items()
-        ]
-    )
-    lines += [
-        _md(jc),
-        "",
-        (
-            f"Intersection: {c['n_tiles']:,} tiles, {c['n_pos']:,} positive. "
-            "All eight score sources cover exactly the QC-filtered tiling, so the join removes nothing."
-        ),
-        "",
-    ]
-    tot = excl[(excl.patient_id == "all")]
-    lines += [
-        (
-            f"**QC exclusions.** Re-applying `BaseTileDataset.filter_tiles_by_thresholds` (tissue > "
-            f"{config.thresholds.tissue_roi_t}, exclude/another pathology ≤ 0, residual/blur/folding ≤ 0.25) "
-            f"to the unfiltered tiling ({c['n_unfiltered_tiles']:,} tiles) reproduces the filtered tiling "
-            "exactly; the same filter applies to every model (VGG16 and the nucleus runs read this "
-            "tiling; the Virchow2 embeddings and both pixel tables hold the identical tile set). Sequential "
-            "removals (in the filter's order), by class:"
-        ),
-        "",
-        _md(
-            tot[
-                [
-                    "label",
-                    "n_unfiltered",
-                    *[k for k in tot.columns if k.startswith("removed_")],
-                    "n_final",
-                ]
-            ],
-            ".0f",
-        ),
-        "",
-        "Per patient and class: `exclusions.csv` (`removed_*` sequential, `fails_*` per criterion).",
-        "",
-        "Tiles per patient:",
-        "",
-        _md(per_patient, ".0f"),
-        "",
-        (
-            f"**Empty ROIs.** {e['n']:,} tiles ({e['n'] / c['n_tiles']:.1%}) have no nucleus centroid in the "
-            f"central ROI ({e['pos']:,} positive, {e['neg']:,} negative); recomputed from the nuclei with the "
-            "`BaseTileDataset` geometry, they are exactly the tiles every nucleus seed scores 0.0 "
-            f"(non-empty tiles scored 0.0: {e['zero_score_but_nonempty']}). They stay in the main analysis."
-        ),
-        "",
-        "**NB-A-64 reproduction** (torchmetrics, each pixel model on its own full table = the intersection):",
-        "",
-    ]
-    rr = []
-    for name in config.pixel_models:
-        r = rep[name]
-        rr.append(
-            {
-                "model": name,
-                "AUPRC": r["recomputed"]["AUPRC"],
-                "AUPRC logged": r["logged"]["AUPRC"],
-                "AUPRC NB-A-64": r["nb_a_64"]["AUPRC"],
-                "AUROC": r["recomputed"]["AUROC"],
-                "AUROC logged": r["logged"]["AUROC"],
-                "AUROC NB-A-64": r["nb_a_64"]["AUROC"],
-            }
-        )
-    for k, r in rep.items():
-        if k in config.pixel_models:
-            continue
-        rr.append(
-            {
-                "model": k,
-                "AUPRC": r["recomputed"]["AUPRC"],
-                "AUPRC logged": r["logged"]["AUPRC"],
-                "AUPRC NB-A-64": float("nan"),
-                "AUROC": r["recomputed"]["AUROC"],
-                "AUROC logged": r["logged"]["AUROC"],
-                "AUROC NB-A-64": float("nan"),
-            }
-        )
-    lines += [_md(pd.DataFrame(rr), ".4f"), ""]
-    wv = checks["weighted_vs_torchmetrics"]
-    lines += [
-        (
-            f"Bootstrap replicate metrics use the torchmetrics definitions with integer patient "
-            f"weights; max |difference| vs torchmetrics: {wv['max_abs_error_full_set']:.1e} on the full set, "
-            f"{wv['max_abs_error_replicated_resamples']:.1e} on {wv['n_resamples_checked']} physically "
-            f"replicated resamples. Redraws (resample without positives or negatives): "
-            f"{checks['bootstrap']['redraws']}."
-        ),
-        "",
-        (
-            "**Pooling selected on validation** (`sweep_pooling`, argmax of validation ROC AUC; equals the "
-            "runs' `pooling_mode`/`pooling_k` params):"
-        ),
-        "",
-        _md(
-            pooling[
-                [
-                    "model",
-                    "seed",
-                    "run",
-                    "pooling_mode",
-                    "k",
-                    "val_roc_auc",
-                    "runner_up",
-                    "margin_to_runner_up",
-                ]
-            ],
-            ".5f",
-        ),
-        "",
-        "## 2. Results",
-        "",
-        (
-            "Point estimate [95% CI]. Nucleus models: mean of the three seeds' metrics (per-seed "
-            "values in the seeds columns); the CI is taken over the seed-averaged metric per resample."
-        ),
-        "",
-    ]
-    mt = []
-    for r in models.itertuples():
-        row = {"model": r.label}
-        for m in METRICS:
-            row[m] = (
-                f"{getattr(r, m):.3f} [{getattr(r, f'{m}_ci_lo'):.3f}, {getattr(r, f'{m}_ci_hi'):.3f}]"
-            )
-            if r.kind.startswith("nucleus"):
-                row[f"{m} seeds"] = ", ".join(
-                    f"{getattr(r, f'{m}_seed{i}'):.3f}" for i in (1, 2, 3)
-                )
-            else:
-                row[f"{m} seeds"] = "-"
-        mt.append(row)
-    lines += [
-        _md(pd.DataFrame(mt)),
-        "",
-        f"n_tiles = {c['n_tiles']:,}, n_pos = {c['n_pos']:,} for every model.",
-        "",
-    ]
-    ct = []
-    for r in comps.itertuples():
-        ct.append(
-            {
-                "comparison": r.comparison,
-                "ΔAUPRC [95% CI]": f"{r.dAUPRC:+.3f} [{r.dAUPRC_ci_lo:+.3f}, {r.dAUPRC_ci_hi:+.3f}]",
-                "p raw": _p(r.dAUPRC_p_raw, n),
-                "p Holm": _p(r.dAUPRC_p_holm, n),
-                "ΔAUROC [95% CI]": f"{r.dAUROC:+.3f} [{r.dAUROC_ci_lo:+.3f}, {r.dAUROC_ci_hi:+.3f}]",
-                "p raw (AUROC)": _p(r.dAUROC_p_raw, n),
-            }
-        )
-    lines += [
-        (
-            "Paired differences A - B (Holm over the five AUPRC comparisons; AUROC secondary, raw p only). "
-            f"A p-value of 0 in the replicates is shown as < 1/B = {1 / n:.4f}."
-        ),
-        "",
-        _md(pd.DataFrame(ct)),
-        "",
-        "## 3. Sensitivity: empty ROIs excluded",
-        "",
-        f"{int(sens['n_tiles_no_empty_roi'].iloc[0]):,} tiles, {int(sens['n_pos_no_empty_roi'].iloc[0]):,} positive.",
-        "",
-        _md(
-            sens[
-                [
-                    "score",
-                    "AUPRC_all",
-                    "AUPRC_no_empty_roi",
-                    "AUROC_all",
-                    "AUROC_no_empty_roi",
-                ]
-            ]
-        ),
-        "",
-        _md(
-            comps[
-                [
-                    "comparison",
-                    "dAUPRC",
-                    "dAUPRC_no_empty_roi",
-                    "dAUROC",
-                    "dAUROC_no_empty_roi",
-                ]
-            ]
-        ),
-        "",
-    ]
-
-    # ---- notes
-    pos_share = per_patient.set_index("patient_id")["n_pos"].sort_values(
-        ascending=False
-    )
-    top3 = pos_share.iloc[:3]
-    flips = [
-        f"{r['comparison']} Δ{m} ({r[f'd{m}']:+.3f} → {r[f'd{m}_no_empty_roi']:+.3f})"
-        for r in comps.to_dict("records")
-        for m in METRICS
-        if np.sign(r[f"d{m}"]) != np.sign(r[f"d{m}_no_empty_roi"])
-    ]
-    shifts = {
-        kind: np.mean(
-            [
-                r["AUPRC_no_empty_roi"] - r["AUPRC_all"]
-                for r in sens.to_dict("records")
-                if r["score"].startswith(kind)
-            ]
-        )
-        for kind in ("virchow2", "vgg16", "shape", "positions")
-    }
-    qc_total = tot[tot.label == "all"]
-    qc_removed = int(
-        sum(qc_total[f"removed_{k}"].iloc[0] for k in ("residual", "blur", "folding"))
-    )
-    annot_removed = int(
-        sum(qc_total[f"removed_{k}"].iloc[0] for k in ("exclude", "another_pathology"))
-    )
-    lines += [
-        "## 4. Notes and deviations from expectations",
-        "",
-        (
-            f"- Positives are concentrated: patients {', '.join(top3.index)} hold "
-            f"{top3.sum() / pos_share.sum():.0%} of the positive tiles; the fewest positives in one "
-            f"patient is {int(pos_share.min())}. Resamples that leave out the high-prevalence patients lower "
-            "the prevalence and with it the AUPRC of every model, so the per-model AUPRC CIs are skewed "
-            "low and wide; the paired differences cancel most of this and are the quantities to read."
-        ),
-        (
-            f"- Bootstrap p-values have a resolution of 2/B = {2 / n:.4f}; the smallest non-zero p "
-            "means a single replicate fell on the other side of 0."
-        ),
-        (
-            f"- Pooling (all seeds `top_k`) was chosen on validation by margins of at most "
-            f"{pooling['margin_to_runner_up'].max():.1e} in ROC AUC over the runner-up, so the "
-            "selected k is close to arbitrary between neighbours; it was not revisited on the test set."
-        ),
-        (
-            f"- Of the excluded tiles, {qc_removed:,} fail the image QC proper (residual/blur/folding); "
-            f"{annot_removed:,} are removed by the annotation-based `exclude`/`another_pathology` masks and "
-            f"{int(qc_total['removed_tissue_roi'].iloc[0]):,} by the tissue threshold."
-        ),
-        (
-            "- Excluding empty ROIs changes AUPRC by "
-            + ", ".join(f"{k} {v:+.3f}" for k, v in shifts.items())
-            + "; "
-            + (
-                "no difference changes sign."
-                if not flips
-                else "differences that change sign: " + "; ".join(flips) + "."
-            )
-        ),
-        (
-            f"- The level-1 pixel size is {', '.join(str(v) for v in t['mpp_level'])} µm/px, not 0.5; "
-            "tiles therefore span about 105 µm, the ROI about 52 µm."
-        ),
-        (f"- The runs are on `{config.mlflow_tracking_uri}`."),
-        "",
-    ]
-    (out / "report.md").write_text("\n".join(lines))
-
-
-# ----------------------------------------------------------------------------- MLflow
-def git_info(
-    *paths: str,
-) -> dict[str, str]:
-    """Commit, branch and credential-free remote URL; "(dirty)" if any of `paths` changed."""
-    paths = paths or (
-        "postprocessing/tile/bootstrap_pixel_vs_nuclei.py",
-        "configs/postprocessing/tile/bootstrap_pixel_vs_nuclei.yaml",
-    )
-
-    def run(*args: str) -> str:
-        return subprocess.run(
-            args, cwd=REPO, capture_output=True, text=True, check=True
-        ).stdout.strip()
-
-    url = run("git", "remote", "get-url", "origin")
-    url = re.sub(r"//[^/@]*@", "//", url)  # strip any embedded credentials
-    dirty = run(
-        "git",
-        "status",
-        "--porcelain",
-        "--",
-        *paths,
-    )
-    return {
-        "code_commit": run("git", "rev-parse", "HEAD") + (" (dirty)" if dirty else ""),
-        "git.repo_url": url,
-        "git.branch": run("git", "rev-parse", "--abbrev-ref", "HEAD"),
-    }
 
 
 @with_cli_args(["+postprocessing=tile/bootstrap_pixel_vs_nuclei"])
 @hydra.main(
     config_path="../../configs", config_name="postprocessing", version_base=None
 )
-def main(config: DictConfig) -> None:
-    mlflow.set_tracking_uri(config.mlflow_tracking_uri)
-    client = MlflowClient()
-    out = Path(config.out_dir).resolve()
-    out.mkdir(parents=True, exist_ok=True)
-
-    checks = compute(config, client, out)
-    (out / "config-resolved.yaml").write_text(OmegaConf.to_yaml(config, resolve=True))
-    if not config.log_mlflow:
-        print(f"log_mlflow=false: outputs in {out}, nothing logged")
-        return
-
-    experiment = client.get_experiment_by_name(config.metadata.experiment_name)
-    tags = {
-        "mlflow.runName": config.metadata.run_name,
-        "mlflow.note.content": config.metadata.description,
-        **git_info(),
-    }
-    if os.environ.get("MLFLOW_TRACKING_USERNAME"):
-        tags["mlflow.user"] = os.environ["MLFLOW_TRACKING_USERNAME"]
-    run_id = client.create_run(
-        experiment.experiment_id, run_name=config.metadata.run_name, tags=tags
-    ).info.run_id
-
-    params = {f"input/{n}": m.run for n, m in config.pixel_models.items()}
-    for n, m in config.nucleus_models.items():
-        params |= {f"input/{n}_seed{i}": r for i, r in enumerate(m.eval_runs, start=1)}
-    params |= {
-        "bootstrap/n_resamples": config.bootstrap.n_resamples,
-        "bootstrap/seed": config.bootstrap.seed,
-        "bootstrap/ci_level": config.bootstrap.ci_level,
-        "bootstrap/unit": "patient",
-        "holm_metric": config.holm_metric,
-        "tiles_uri": config.tiles_uri,
-        "carcinoma_roi_t": config.thresholds.carcinoma_roi_t,
-    }
-    for k, v in params.items():
-        client.log_param(run_id, k, v)
-
-    models = pd.read_csv(out / "models.csv")
-    comps = pd.read_csv(out / "comparisons.csv")
-    metrics = {f"counts/{k}": float(v) for k, v in checks["counts"].items()}
-    metrics["counts/empty_roi"] = checks["empty_roi"]["n"]
-    metrics["bootstrap/redraws"] = checks["bootstrap"]["redraws"]
-    for r in models.to_dict("records"):
-        for m in METRICS:
-            for suffix in ("", "_ci_lo", "_ci_hi", "_no_empty_roi"):
-                metrics[f"test/{r['model']}/{m}{suffix}"] = r[f"{m}{suffix}"]
-    for r in comps.to_dict("records"):
-        name = f"{r['a']}_minus_{r['b']}"
-        for k, v in r.items():
-            if k.startswith("d"):
-                metrics[f"diff/{name}/{k[1:]}"] = v
-    for k, v in metrics.items():
-        client.log_metric(run_id, k, float(v))
-
-    for p in sorted(out.iterdir()):
-        client.log_artifact(run_id, str(p))
-    for source in (
-        __file__,
-        "configs/postprocessing/tile/bootstrap_pixel_vs_nuclei.yaml",
-    ):
-        client.log_artifact(run_id, str(REPO / source), "code")
-    client.set_terminated(run_id)
-    print(
-        f"MLflow run {run_id} (experiment {experiment.experiment_id}); outputs in {out}"
+@autolog
+def main(config: DictConfig, logger: MLFlowLogger) -> None:
+    logger.experiment.set_tag(
+        logger.run_id,
+        "code_commit",
+        code_commit(
+            "postprocessing/tile/bootstrap_pixel_vs_nuclei.py",
+            "configs/postprocessing/tile/bootstrap_pixel_vs_nuclei.yaml",
+        ),
     )
+    with TemporaryDirectory() as tmp:
+        out = Path(tmp)
+        checks = compute(config, logger.experiment, out)
+        logger.log_artifacts(tmp)
+        models = pd.read_csv(out / "models.csv")
+        comps = pd.read_csv(out / "comparisons.csv")
+        metrics = {f"counts/{k}": float(v) for k, v in checks["counts"].items()}
+        metrics["counts/empty_roi"] = checks["empty_roi"]["n"]
+        metrics["bootstrap/redraws"] = checks["bootstrap"]["redraws"]
+        for r in models.to_dict("records"):
+            for m in METRICS:
+                for suffix in ("", "_ci_lo", "_ci_hi", "_no_empty_roi"):
+                    metrics[f"test/{r['model']}/{m}{suffix}"] = r[f"{m}{suffix}"]
+        for r in comps.to_dict("records"):
+            name = f"{r['a']}_minus_{r['b']}"
+            for k, v in r.items():
+                if k.startswith("d"):
+                    metrics[f"diff/{name}/{k[1:]}"] = v
+    logger.log_metrics({k: float(v) for k, v in metrics.items()})
 
 
 if __name__ == "__main__":

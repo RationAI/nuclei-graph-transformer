@@ -39,10 +39,9 @@ from tqdm import tqdm
 
 import postprocessing.disagreement_groups as dg
 from nuclei_graph.meta_archs import nuclei as losses
-from postprocessing.common import REPO, markdown_table
+from postprocessing.common import REPO, code_commit, markdown_table
 from postprocessing.disagreement_analysis import configurations
 from postprocessing.foci_radboud import HEX32, weighted_median
-from postprocessing.tile.bootstrap_pixel_vs_nuclei import git_info
 
 
 CODE = (
@@ -959,7 +958,7 @@ def stage_analyze(config: DictConfig) -> None:
             "role": "post_hoc_exploratory",
             "groups_run": str(config.hom.groups_run),
             "mlflow.note.content": str(config.hom.run_description),
-            **git_info(*CODE),
+            "code_commit": code_commit(*CODE),
         },
     ) as run:
         mlflow.log_params(

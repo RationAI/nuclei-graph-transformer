@@ -6,31 +6,32 @@ the benign slides is 0.78 for the slide-label nuclei model and 0.99 for MIL on V
 `checks.mmci_missed_slides`, MIL scores from `tables/sl_predictions.json` of the MIL runs.
 95 % percentile intervals from a patient bootstrap stratified by class, shared by all models.
 
-Writes `auroc_share.csv`, `note.md`, `checks.json` and `bootstrap_resamples.npz` (multiplicities
-per patient index, no patient ids) to `out_dir`.
+Logs `auroc_share.csv`, `checks.json` and `bootstrap_resamples.npz` (multiplicities per patient
+index, no patient ids).
 """
 
 import json
-import tempfile
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import hydra
-import mlflow
 import numpy as np
 import pandas as pd
 from mlflow.tracking import MlflowClient
 from omegaconf import DictConfig
-from rationai.mlkit import with_cli_args
+from rationai.mlkit import autolog, with_cli_args
+from rationai.mlkit.lightning.loggers import MLFlowLogger
 from sklearn.metrics import roc_auc_score
 
 from postprocessing.checks.mmci_missed_slides import SEEDS, slide_table
+from postprocessing.common import code_commit
 
 
 LEVEL = 0.95
 
 
 def mil_scores(client: MlflowClient, run: str, slides: list[str]) -> np.ndarray:
-    with tempfile.TemporaryDirectory() as tmp:
+    with TemporaryDirectory() as tmp:
         path = client.download_artifacts(run, "tables/sl_predictions.json", tmp)
         j = json.loads(Path(path).read_text())
     sl = (
@@ -49,45 +50,17 @@ def draw(rng: np.random.Generator, n: int, n_boot: int) -> np.ndarray:
     return np.stack([np.bincount(r, minlength=n) for r in d])
 
 
-def note(res: pd.DataFrame, pools: dict, per_seed: dict, config: DictConfig) -> str:
-    b = config.bootstrap
-    lines = [
-        "# MMCI test: slide AUROC by carcinoma share (check)",
-        "",
-        (
-            f"Carcinoma slides < 5 %: 5 from {len(pools['< 5 %'])} patients; >= 5 %: 32 from "
-            f"{len(pools['>= 5 %'])} patients; benign: 50 from {len(pools['benign'])} patients. "
-            f"Bootstrap: B = {b.n_resamples:,}, seed {b.seed}, patients stratified by class, "
-            "shared across models."
-        ),
-        "",
-    ]
-    for r in res.itertuples():
-        t = "" if pd.isna(r.thesis) else f" (thesis {r.thesis:.2f})"
-        lines.append(
-            f"- {r.model}, {r.group}: {r.AUROC:.3f} [{r.ci_lo:.3f}, {r.ci_hi:.3f}]{t}"
-        )
-    lines += [
-        "",
-        "Nuclei model, mean of the per-seed AUROCs (as run cd46b68f): "
-        + ", ".join(f"{g} {np.mean(v):.3f}" for g, v in per_seed.items()),
-        "",
-    ]
-    return "\n".join(lines)
-
-
 @with_cli_args(["+postprocessing=checks/mmci_slide_auroc_share"])
 @hydra.main(
     config_path="../../configs", config_name="postprocessing", version_base=None
 )
-def main(config: DictConfig) -> None:
-    out = Path(config.out_dir)
-    out.mkdir(parents=True, exist_ok=True)
-    mlflow.set_tracking_uri(config.mlflow_tracking_uri)
-    client = MlflowClient()
+@autolog
+def main(config: DictConfig, logger: MLFlowLogger) -> None:
+    logger.experiment.set_tag(logger.run_id, "code_commit", code_commit())
+    client = logger.experiment
     n_boot = int(config.bootstrap.n_resamples)
 
-    meta, _ = slide_table(config, client, out)
+    meta, _ = slide_table(config, client)
     slides = meta["slide_id"].tolist()
     meta["patient_id"] = meta["patient_id"].astype(str)
     scores = {config.nuclei_label: meta["score_mean"].to_numpy()}
@@ -144,12 +117,6 @@ def main(config: DictConfig) -> None:
                 }
             )
     res = pd.DataFrame(rows)
-    res.to_csv(out / "auroc_share.csv", index=False)
-    np.savez_compressed(
-        out / "bootstrap_resamples.npz",
-        seed=int(config.bootstrap.seed),
-        **{f"multiplicities_{k}": v for k, v in mult.items()},
-    )
 
     # nuclei model per-seed AUROCs, as run cd46b68f (mean of seeds 0.776 / 0.941)
     per_seed = {
@@ -178,11 +145,16 @@ def main(config: DictConfig) -> None:
             for (m, g), v in thesis.items()
         },
     }
-    (out / "checks.json").write_text(json.dumps(checks, indent=1))
-    text = note(res, pools, per_seed, config)
-    (out / "note.md").write_text(text)
-    print(text)
-    print(json.dumps(checks, indent=1))
+    with TemporaryDirectory() as tmp:
+        out = Path(tmp)
+        (out / "checks.json").write_text(json.dumps(checks, indent=1))
+        res.to_csv(out / "auroc_share.csv", index=False)
+        np.savez_compressed(
+            out / "bootstrap_resamples.npz",
+            seed=int(config.bootstrap.seed),
+            **{f"multiplicities_{k}": v for k, v in mult.items()},
+        )
+        logger.log_artifacts(tmp)
 
 
 if __name__ == "__main__":

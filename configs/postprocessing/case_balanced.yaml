@@ -9,7 +9,8 @@ defaults:
   - /data/sources/panda # project_path only; every input below is explicit
   - _self_
 
-mlflow_tracking_uri: ${mlflow_public_uri} # public (exp. 37): logging, iCAIRD and Radboud tables
+logger:
+  tracking_uri: ${mlflow_public_uri} # exp. 37: logging, iCAIRD and Radboud tables
 
 pi0_reference: 0.5 # calibrated AUPRC (Siblini et al. 2020); prevalence of the weighted classes
 metrics_ci_level: 0.95
@@ -22,11 +23,11 @@ histogram:
 # (a) iCAIRD test, run b973c17b (postprocessing.icaird_test_results)
 # --------------------------------------------------------------------------------------------
 icaird:
-  reference_dir: ${project_path}/evaluation/icaird_test/results # b973c17b outputs (pooled)
+  reference_uri: ${mlflow_project_pc}/b973c17b033140f687f8bd93fe22aed6/artifacts # pooled
   metadata_uri: ${mlflow_project_pc}/8ac7be17811d47ce8a2b607ca934d499/artifacts/icaird_cervix/slides_mapping_test.parquet
   supervision_dir: ${project_path}/nuclei_supervision/iCAIRD/reannotation
   label_column: annot_label
-  resamples: ${icaird.reference_dir}/bootstrap_resamples_icaird_test.npz # seed 20261108, stratified by slide label
+  resamples: ${icaird.reference_uri}/bootstrap_resamples_icaird_test.npz # seed 20261108, stratified by slide label
   cache_dir: ${project_path}/evaluation/icaird_test/predictions
   predictions_artifact: predictions
   models: # as configs/postprocessing/icaird_test_results.yaml
@@ -51,19 +52,19 @@ radboud:
   metadata_uri: ${mlflow_project_pc}/5b9c6f096026425fa2b04c4e74b7a6f3/artifacts/panda/slides_mapping_test.parquet
   supervision_dir: ${public_project_path}/nuclei_supervision/PANDA/Radboud/annotation
   label_column: annot_label
-  resamples: ${public_project_path}/evaluation/radboud_test/q2_sources_bootstrap/bootstrap_resamples_radboud_test.npz
+  resamples: ${mlflow_project_pc}/205c2bea1a104839b258ac89a93cef2d/artifacts/bootstrap_resamples_radboud_test.npz
   cache_dir: ${project_path}/evaluation/radboud_test/predictions
   predictions_artifact: predictions
   # pooled references: 4081f97a (all nuclei; configurations, every family), 027eeaee (context,
   # epithelial nuclei), 44ffd165 (sources, epithelial nuclei), tab:res-nucleus run (main model)
-  reference_all_dir: ${project_path}/evaluation/radboud_test/q2_q3_positions
-  reference_context_dir: ${project_path}/evaluation/radboud_test/q3_context
-  reference_sources_epithelium_dir: ${project_path}/evaluation/radboud_test/q2_sources_epithelium
-  reference_nucleus_results: ${public_project_path}/evaluation/radboud_test/nucleus_results/nucleus_results.csv
+  reference_all_uri: ${mlflow_project_pc}/4081f97a7b3040a8a257599e1860d76c/artifacts
+  reference_context_uri: ${mlflow_project_pc}/027eeaee99854b09955e608b11b23295/artifacts
+  reference_sources_epithelium_uri: ${mlflow_project_pc}/44ffd16586d84e70967d5a4e5051594a/artifacts
+  reference_nucleus_results: ${mlflow_project_pc}/6aa01c0448ec42a49ae5137ceaf4f12e/artifacts/nucleus_results.csv
   # epithelial nuclei as 027eeaee: carcinoma ∪ benign epithelium (vertex rule, xai.prediction.epithelium_separation 0b24e5db)
   epithelium:
     classes_dir: ${project_path}/evaluation/xai_epithelium_separation/classes/test
-    counts: ${project_path}/evaluation/xai_epithelium_separation/counts.csv
+    counts: ${mlflow_project_pc}/0b24e5db2f6e42d3b9c797af2b83a3de/artifacts/counts.csv
     slides: ${public_project_path}/xai/c8f268536be8416f9fe395eea95c458e/slides.parquet
   main_model: shape_knn # tab:res-nucleus
   # evaluation runs = configs/postprocessing/results_sources.yaml (names as in 4081f97a)
@@ -109,8 +110,6 @@ radboud:
         - {name: context_gain_texture, label: "Context gain, texture", weights: {texture_knn: 1, texture_self: -1}}
         - {name: interaction, label: "Context gain, texture − shape", weights: {texture_knn: 1, texture_self: -1, shape_knn: -1, shape_self: 1}}
         - {name: position_knn_vs_shape_self, label: "Position only − shape self-only", weights: {position_knn: 1, shape_self: -1}}
-      # texture − shape = −(shape_vs_texture_knn); reported with the sign flipped (same p)
-      flipped: {shape_vs_texture_knn: "Texture − shape, k-NN + RoVE"}
     context: # 4081f97a (all), 027eeaee (all, epithelial)
       subsets: [all, epithelium]
       comparisons:
@@ -130,25 +129,24 @@ radboud:
 # (c) MMCI TL test, run e8682243 (postprocessing.nucleus_results_mmci): patient = case
 # --------------------------------------------------------------------------------------------
 mmci:
-  reference_dir: ${project_path}/evaluation/mmci_test/nucleus_results_ignore_another_exclude # e8682243
-  metadata_uri: ${mlflow_project_sc}/28a05b3cbc2a434eae6221f103d56020/artifacts/tile_level_annotations_test/slides_mapping.parquet
+  # inputs on the sensitive server, addressed directly: the run itself logs to the public one
+  artifacts_url: ${mlflow_sensitive_uri}api/2.0/mlflow-artifacts/artifacts/${mlflow_sensitive_experiment_id}
+  reference_uri: ${mmci.artifacts_url}/e86822433e4e4e33a07fc6d5ee522bbf/artifacts
+  metadata_uri: ${mmci.artifacts_url}/28a05b3cbc2a434eae6221f103d56020/artifacts/tile_level_annotations_test/slides_mapping.parquet
   supervision_dir: ${project_path}/nuclei_supervision/MMCI-TL-Data/annotation
   label_column: annot_label
   test_ignore_dir: ${project_path}/nuclei_supervision/MMCI-TL-Data/test_ignore # Another pathology + Exclude ignored
-  cache_dir: ${project_path}/evaluation/mmci_test/predictions
+  cache_dir: ${project_path}/evaluation/mmci_test/predictions # written by postprocessing.nucleus_results_mmci
   predictions_artifact: predictions
   eval_runs: [69d2eaeeacaa4942b074edf2bea5d3fd, 778e0c2b4daf457a9cea637b7c6d70ca, bfea483039a04d53b2b6020b4edd80b0]
   # The patient resamples of the pooled MMCI row (tile-level run e97db5a5, seed 20261114, B = 2000;
   # all slides of a drawn patient). They hold real patient ids: read, never logged.
   resamples_run: e97db5a51cf4470e8febbf6805938894
-  resamples_artifact: bootstrap_resamples.npz
+  resamples: ${mmci.artifacts_url}/${mmci.resamples_run}/artifacts/bootstrap_resamples.npz
   resamples_seed: 20261114
   patient_label_mapping: ${project_path}/results/mmci_tl_per_patient/patient_label_mapping.csv # ids for the preflight only
 
-out_dir: ${project_path}/evaluation/case_balanced
-log_mlflow: true
 metadata:
-  experiment_id: ${mlflow_public_experiment_id}
   run_name: "Case-balanced evaluation: iCAIRD, PANDA Radboud, MMCI (pooled vs per-case weights)"
   description: >-
     Each case (slide; MMCI patient) contributes equally within its class: w = 1 / n(case, class).

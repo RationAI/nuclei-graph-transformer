@@ -31,8 +31,8 @@ import postprocessing.disagreement_groups as dg
 import postprocessing.logit_gap_concepts as lg
 from nuclei_graph.xai.metrics import LinearHead, baseline, concept_logit_weights
 from nuclei_graph.xai.sae import encode, load_autoencoder
+from postprocessing.common import code_commit
 from postprocessing.foci_radboud import HEX32
-from postprocessing.tile.bootstrap_pixel_vs_nuclei import git_info
 
 
 REPO = Path(__file__).parents[1]
@@ -215,7 +215,7 @@ def run(config: DictConfig) -> None:
     )
     side = side[["stratum", "term", *[m.name for m in s.models]]]
     side.to_csv(out / "c1_seeds_A_B_side_by_side.csv", index=False)
-    git = git_info(*CODE)
+    git = {"code_commit": code_commit(*CODE)}
     (out / "checks_seeds.json").write_text(
         json.dumps({"models": infos, "git": git}, indent=2, default=float)
     )

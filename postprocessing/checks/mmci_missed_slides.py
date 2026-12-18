@@ -1,4 +1,4 @@
-# ruff: noqa: RUF001, RUF002  (Greek letters / dashes in report text are intended)
+# ruff: noqa: RUF002  (Greek letters / dashes in report text are intended)
 """Check: the MMCI carcinoma test slides that the slide-label nuclei model misses.
 
 Checks the thesis numbers: the seven carcinoma slides missed by all three seeds have 1.7–6.3 %
@@ -8,25 +8,27 @@ slide score below the seed's validation threshold. Nucleus labels as the nucleus
 (Another pathology and Exclude ignored). Recomputed independently of run cd46b68f, then checked
 against it and against the nucleus-level evaluation.
 
-Writes `mmci_missed_slides.csv` (S1–S37 by carcinoma share), `note.md`, `checks.json` and
-`private_slide_key.csv` (S-number -> slide id, never logged or copied) to `out_dir`.
+Logs `mmci_missed_slides.csv` (S1–S37 by carcinoma share) and `checks.json`. The slide ids of the
+S-numbers are written to `private_key_file` only.
 """
 
 import json
-import tempfile
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import hydra
-import mlflow
 import numpy as np
 import pandas as pd
 import pyarrow.parquet as pq
 from mlflow.artifacts import download_artifacts
 from mlflow.tracking import MlflowClient
 from omegaconf import DictConfig, OmegaConf
-from rationai.mlkit import with_cli_args
+from rationai.mlkit import autolog, with_cli_args
+from rationai.mlkit.lightning.loggers import MLFlowLogger
 from scipy.stats import spearmanr
 from sklearn.metrics import roc_auc_score
+
+from postprocessing.common import code_commit, preflight
 
 
 SEEDS = (1, 2, 3)
@@ -75,7 +77,7 @@ def nucleus_counts(
 
 
 def slide_table(
-    config: DictConfig, client: MlflowClient, tmp_parent: Path
+    config: DictConfig, client: MlflowClient
 ) -> tuple[pd.DataFrame, list[float]]:
     """Per test slide (by slide id): labels, nucleus counts, carcinoma share, seed scores, misses."""
     meta = pd.read_parquet(download_artifacts(config.metadata_uri))
@@ -86,7 +88,7 @@ def slide_table(
     assert y.sum() == config.expected.carcinoma_slides
 
     scores, thresholds, ids0 = [], [], None
-    with tempfile.TemporaryDirectory(dir=tmp_parent) as tmp:
+    with TemporaryDirectory() as tmp:
         for run in config.eval_runs:
             s, ids = read_predictions(client, run, slides, Path(tmp))
             if ids0 is None:
@@ -123,7 +125,9 @@ def cross_check(
     config: DictConfig, client: MlflowClient, meta: pd.DataFrame
 ) -> tuple[dict, dict, dict]:
     """Totals against the nucleus-level evaluation, slides against run cd46b68f."""
-    ne = json.loads(Path(config.nucleus_eval_checks).read_text())["counts"]
+    ne = json.loads(Path(download_artifacts(config.nucleus_eval_checks)).read_text())[
+        "counts"
+    ]
     totals = {
         "labeled_nuclei": int(meta["labelled"].sum()),
         "positive_nuclei": int(meta["carcinoma"].sum()),
@@ -133,7 +137,7 @@ def cross_check(
     assert all(match.values()), (totals, ne)
     assert (meta["n_predicted"] == meta["nuclei_count"].astype(int)).all()
 
-    with tempfile.TemporaryDirectory() as tmp:
+    with TemporaryDirectory() as tmp:
         path = client.download_artifacts(config.analysis_run, "slides_mmci.csv", tmp)
         ref = pd.read_csv(path)
     # cd46b68f names slides "<thesis patient> s<k>" in slide-id order within the patient
@@ -157,38 +161,15 @@ def cross_check(
     return totals, match, diff
 
 
-def note(config: DictConfig, res: dict, totals: dict) -> str:
-    a3 = res["missed_by_all_three"]
-    auroc = res["auroc_small_vs_benign_per_seed"]
-    return f"""# MMCI test: carcinoma slides missed by the slide-label nuclei model (check)
-
-Evaluation runs {", ".join(r[:8] for r in config.eval_runs)}; thresholds (validation F1):
-{", ".join(f"{t:.4f}" for t in res["thresholds"])}. Missed per seed: {res["missed_per_seed"]} of 37.
-
-- Missed by all three seeds: **{a3["n"]}** slides ({", ".join(a3["slides"])}),
-  carcinoma share **{100 * a3["share_min"]:.1f}–{100 * a3["share_max"]:.1f} %** (thesis: 7 slides, 1.7–6.3 %).
-- Missed by at least one seed: {res["missed_by_at_least_one"]}.
-- Spearman ρ (mean slide score vs carcinoma share, 37 slides): {res["spearman_rho_share_vs_mean_score"]:.3f}
-  (p = {res["spearman_p"]:.1e}; thesis 0.85).
-- Slide AUROC, {res["small_share_slides"]} carcinoma slides with < 5 % carcinoma nuclei vs {res["benign_slides"]} benign:
-  {np.mean(auroc):.3f} (mean of seeds {", ".join(f"{a:.3f}" for a in auroc)};
-  AUROC of the seed-mean score {res["auroc_small_vs_benign_of_mean_score"]:.3f}; thesis 0.78).
-
-Counts reproduce the nucleus-level evaluation (labelled {totals["labeled_nuclei"]:,}, carcinoma
-{totals["positive_nuclei"]:,}, ignored {totals["ignored_nuclei"]:,}) and run cd46b68f slide by slide.
-"""
-
-
 @with_cli_args(["+postprocessing=checks/mmci_missed_slides"])
 @hydra.main(
     config_path="../../configs", config_name="postprocessing", version_base=None
 )
-def main(config: DictConfig) -> None:
-    out = Path(config.out_dir)
-    out.mkdir(parents=True, exist_ok=True)
-    mlflow.set_tracking_uri(config.mlflow_tracking_uri)
-    client = MlflowClient()
-    meta, thresholds = slide_table(config, client, out)
+@autolog
+def main(config: DictConfig, logger: MLFlowLogger) -> None:
+    logger.experiment.set_tag(logger.run_id, "code_commit", code_commit())
+    client = logger.experiment
+    meta, thresholds = slide_table(config, client)
     totals, match, ref_diff = cross_check(config, client, meta)
 
     pos = meta[meta["is_carcinoma"]].sort_values(
@@ -230,17 +211,21 @@ def main(config: DictConfig) -> None:
         },
         "thesis": OmegaConf.to_container(config.thesis),
     }
-    (out / "checks.json").write_text(json.dumps(res, indent=1))
 
     cols = ["name", "share", "carcinoma", "labelled", "ignored"]
     cols += [f"score_seed_{i}" for i in SEEDS] + ["score_mean"]
     cols += [f"missed_seed_{i}" for i in SEEDS] + ["missed"]
-    pos[cols].to_csv(out / "mmci_missed_slides.csv", index=False)
-    pos[["name", "slide_id"]].to_csv(out / "private_slide_key.csv", index=False)
-    text = note(config, res, totals)
-    (out / "note.md").write_text(text)
-    print(text)
-    print(f"outputs in {out}")
+    key_file = Path(config.private_key_file)
+    key_file.parent.mkdir(parents=True, exist_ok=True)
+    pos[["name", "slide_id"]].to_csv(key_file, index=False)
+    mapping = pd.read_csv(config.patient_label_mapping, dtype=str)
+    private = [*mapping["patient_id"], *mapping["case_id"], *meta["slide_id"]]
+    with TemporaryDirectory() as tmp:
+        out = Path(tmp)
+        (out / "checks.json").write_text(json.dumps(res, indent=1))
+        pos[cols].to_csv(out / "mmci_missed_slides.csv", index=False)
+        preflight(out, private)
+        logger.log_artifacts(tmp)
 
 
 if __name__ == "__main__":

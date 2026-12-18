@@ -35,9 +35,9 @@ from nuclei_graph.xai.activations import load_activations
 from nuclei_graph.xai.metrics import LinearHead, baseline, concept_logit_weights
 from nuclei_graph.xai.sae import encode, load_autoencoder
 from postprocessing.bootstrap_sources import nucleus_keys
+from postprocessing.common import code_commit
 from postprocessing.foci_radboud import HEX32
 from postprocessing.patient_score_quantiles_mmci import youden_threshold
-from postprocessing.tile.bootstrap_pixel_vs_nuclei import git_info
 from xai.common import concept_letters
 
 
@@ -1080,7 +1080,7 @@ def stage_analyze(config: DictConfig) -> None:
     c2t = c2(config, d, sums, boot)
     c3t, c3i = c3(config, d, sums, boot, version)
     enc = json.loads((out_dir(config, "cache") / "encode_checks.json").read_text())
-    git = git_info(*CODE)
+    git = {"code_commit": code_commit(*CODE)}
     commit = git.get("code_commit", "") or json.dumps(git)
 
     gap.to_csv(out / "c1_gap_decomposition.csv", index=False)
@@ -1267,7 +1267,7 @@ def stage_c1_refit(config: DictConfig) -> None:
                 }
             )
     comp = pd.DataFrame(rows)
-    git = git_info(*CODE)
+    git = {"code_commit": code_commit(*CODE)}
     gap.to_csv(out / "c1_gap_decomposition_refit.csv", index=False)
     act.to_csv(out / "c1_concept_activity_refit.csv", index=False)
     sizes.to_csv(out / "c1_focus_groups_refit.csv", index=False)

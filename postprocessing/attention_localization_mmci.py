@@ -7,26 +7,26 @@ z_i where α_i is small. Compares α, z and α · sigmoid(z) as scores of the nu
     - the carcinoma share among the top nuclei by α and the attention mass on carcinoma.
 Labels and ignored nuclei are those of `source_run`, whose AUROC must be reproduced first.
 
-Writes `per_seed.csv`, `summary.csv` and `checks.json` (aggregates only) to `out_dir`.
+Logs `per_seed.csv`, `summary.csv` and `checks.json` (aggregates only).
 
     python -m postprocessing.attention_localization_mmci
 """
 
 import json
 import math
-import tempfile
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import hydra
-import mlflow
 import numpy as np
 import pandas as pd
 import pyarrow.parquet as pq
 from mlflow.artifacts import download_artifacts
 from mlflow.tracking import MlflowClient
 from numpy.typing import NDArray
-from omegaconf import DictConfig, OmegaConf
-from rationai.mlkit import with_cli_args
+from omegaconf import DictConfig
+from rationai.mlkit import autolog, with_cli_args
+from rationai.mlkit.lightning.loggers import MLFlowLogger
 from sklearn.metrics import average_precision_score, roc_auc_score
 
 from postprocessing.bootstrap_sources import (
@@ -35,16 +35,13 @@ from postprocessing.bootstrap_sources import (
     nucleus_keys,
     to_logits,
 )
+from postprocessing.common import code_commit, preflight
 from postprocessing.nucleus_results_mmci import (
-    CREDENTIAL_URL,
     exact_metrics,
     load_ignore,
-    preflight,
 )
-from postprocessing.tile.bootstrap_pixel_vs_nuclei import git_info
 
 
-REPO = Path(__file__).parents[1]
 CODE = (
     "postprocessing/attention_localization_mmci.py",
     "configs/postprocessing/attention_localization_mmci.yaml",
@@ -56,7 +53,7 @@ def read_run(
 ) -> tuple[pd.DataFrame, NDArray[np.float64]]:
     """(slide, key, p, alpha) of every nucleus sorted by (slide, key), and the slide scores."""
     frames, scores = [], []
-    with tempfile.TemporaryDirectory() as tmp:
+    with TemporaryDirectory() as tmp:
         local = Path(client.download_artifacts(run, artifact, tmp))
         for s, slide_id in enumerate(slides):
             d = pq.read_table(local / f"{slide_id}.parquet").to_pandas()
@@ -200,9 +197,7 @@ def evaluate(
     return rows
 
 
-def compute(config: DictConfig, client: MlflowClient) -> tuple[Path, dict, list[str]]:
-    out = Path(config.out_dir)
-    out.mkdir(parents=True, exist_ok=True)
+def compute(config: DictConfig, client: MlflowClient, out: Path) -> list[str]:
     meta = pd.read_parquet(download_artifacts(config.metadata_uri)).sort_values(
         "slide_id", ignore_index=True
     )
@@ -243,7 +238,7 @@ def compute(config: DictConfig, client: MlflowClient) -> tuple[Path, dict, list[
     assert (n_carcinoma < n_labelled).all(), "a slide without benign labelled nuclei"
 
     # sanity check: the nucleus AUROC / AUPRC of z of the source run --------------------------------
-    with tempfile.TemporaryDirectory() as tmp:
+    with TemporaryDirectory() as tmp:
         source = pd.read_csv(
             client.download_artifacts(
                 config.source_run, config.source_nucleus_table, tmp
@@ -326,62 +321,36 @@ def compute(config: DictConfig, client: MlflowClient) -> tuple[Path, dict, list[
     }
     (out / "checks.json").write_text(json.dumps(checks, indent=1))
     mapping = pd.read_csv(config.patient_label_mapping, dtype=str)
-    return out, checks, [*mapping["patient_id"], *mapping["case_id"], *slides]
+    return [*mapping["patient_id"], *mapping["case_id"], *slides]
 
 
 @with_cli_args(["+postprocessing=attention_localization_mmci"])
 @hydra.main(config_path="../configs", config_name="postprocessing", version_base=None)
-def main(config: DictConfig) -> None:
-    mlflow.set_tracking_uri(config.mlflow_tracking_uri)
-    client = MlflowClient()
-    out, checks, private = compute(config, client)
-    (out / "config-resolved.yaml").write_text(OmegaConf.to_yaml(config, resolve=True))
-    preflight(out, private)
-    print(json.dumps(checks, indent=1))
-    summary = pd.read_csv(out / "summary.csv")
-    print(summary.round(4).to_string())
-    if not config.log_mlflow:
-        print(f"log_mlflow=false: outputs in {out}")
-        return
-    git = git_info(*CODE)
-    params = {
-        "dataset": config.dataset_label,
-        "source_run": config.source_run,
-        "source_commit": config.source_commit,
-        **{f"eval_run_{i}": r for i, r in enumerate(config.eval_runs, start=1)},
-        "code_commit": git["code_commit"],
-        "small_share": config.small_share,
-        "top_fraction": config.top_fraction,
-        "ignore": "Another pathology and Exclude nuclei ignored (another_exclude files)",
-    }
-    tags = {"mlflow.note.content": config.metadata.description, **git}
-    for text in [*map(str, tags.values()), *map(str, params.values())]:
-        assert not CREDENTIAL_URL.search(text), "credential URL in a tag or param"
-    experiment = client.get_experiment_by_name(config.metadata.experiment_name)
-    run_id = client.create_run(
-        experiment.experiment_id, run_name=config.metadata.run_name, tags=tags
-    ).info.run_id
-    user = client.get_run(config.eval_runs[0]).data.tags.get("mlflow.user")
-    if user:
-        client.set_tag(run_id, "mlflow.user", user)
-    for k, v in params.items():
-        client.log_param(run_id, k, v)
-    for r in summary.itertuples():
-        group = (
-            r.group.replace(">=", "ge")
-            .replace("<", "lt")
-            .replace(",", "")
-            .replace(" ", "_")
-        )
-        key = f"{r.part}/{r.score}/{group}/{r.statistic}"
-        client.log_metric(run_id, key, r.mean)
-    for name in ("per_seed.csv", "summary.csv", "checks.json"):
-        client.log_artifact(run_id, str(out / name))
-    client.log_artifact(run_id, str(out / "config-resolved.yaml"), "code")
-    for source in CODE:
-        client.log_artifact(run_id, str(REPO / source), "code")
-    client.set_terminated(run_id)
-    print(f"MLflow run {run_id} (experiment {experiment.experiment_id})")
+@autolog
+def main(config: DictConfig, logger: MLFlowLogger) -> None:
+    logger.experiment.set_tag(logger.run_id, "code_commit", code_commit(*CODE))
+    with TemporaryDirectory() as tmp:
+        out = Path(tmp)
+        preflight(out, compute(config, logger.experiment, out))
+        logger.log_artifacts(tmp)
+        summary = pd.read_csv(out / "summary.csv")
+    group = (
+        summary["group"]
+        .str.replace(">=", "ge")
+        .str.replace("<", "lt")
+        .str.replace(",", "")
+        .str.replace(" ", "_")
+    )
+    names = (
+        summary["part"]
+        + "/"
+        + summary["score"]
+        + "/"
+        + group
+        + "/"
+        + summary["statistic"]
+    )
+    logger.log_metrics(dict(zip(names, summary["mean"], strict=True)))
 
 
 if __name__ == "__main__":

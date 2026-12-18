@@ -5,27 +5,27 @@ analysed autoencoder, for the encoder's codes (l1) and the refitted ones (refit)
 and over those with a mask class (annotated), and marks the definitions that reproduce the two
 published sets of shares. The difference comes from the codes, not from the nuclei.
 
-Writes share_discrepancy.csv (shares, active share and carcinoma share per concept), checks.json
-and share_discrepancy.md, and logs them to one MLflow run.
+Logs share_discrepancy.csv (shares, active share and carcinoma share per concept) and checks.json.
 
     python -m postprocessing.share_discrepancy
 """
 
 import json
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import hydra
-import mlflow
 import numpy as np
 import pandas as pd
 import pyarrow.parquet as pq
-from omegaconf import DictConfig, OmegaConf
-from rationai.mlkit import with_cli_args
+from omegaconf import DictConfig
+from rationai.mlkit import autolog, with_cli_args
+from rationai.mlkit.lightning.loggers import MLFlowLogger
 
 from nuclei_graph.xai.metrics import LinearHead, concept_logit_weights
 from nuclei_graph.xai.sae import load_autoencoder
+from postprocessing.common import code_commit
 from postprocessing.foci_radboud import preflight
-from postprocessing.tile.bootstrap_pixel_vs_nuclei import git_info
 from xai.common import concept_letters
 
 
@@ -133,68 +133,20 @@ def compute(config: DictConfig) -> tuple[pd.DataFrame, dict]:
     return table, checks
 
 
-def report(table: pd.DataFrame, checks: dict, config: DictConfig) -> str:
-    names = [*config.concepts, "unstable"]
-    runs = config.runs
-    about = (
-        "Shares in % of Σ |φ| over the 16 concepts, PANDA Radboud test; SAE training run "
-        f"{runs.sae_training}, refit {runs.refit}. A definition reproduces a reference when "
-        f"every share is within {config.tolerance_pp} pp."
-    )
-    lines = [
-        "# |φ| shares of tab:res-concepts and of the logit-gap run (POST HOC, diagnostic)",
-        "",
-        about,
-        "",
-        "| Codes | Nuclei | n | " + " | ".join(names) + " | reproduces |",
-        "|" + "---|" * (len(names) + 4),
-    ]
-    for _, r in table.iterrows():
-        cells = " | ".join(f"{r[f'share_{c}']:.1f}" for c in names)
-        found = [k for k in config.references if r[f"reproduces_{k}"]]
-        lines.append(
-            f"| {r['version']} | {r['nuclei']} | {r['n']:,} | {cells} | "
-            f"{', '.join(found) or '-'} |"
-        )
-    for name, shares in config.references.items():
-        cells = " | ".join(f"{shares[c]:.1f}" for c in names)
-        lines.append(f"| *{name}* | | | {cells} | |")
-    lines += ["", "```json", json.dumps(checks, indent=2), "```", ""]
-    return "\n".join(lines)
-
-
 @with_cli_args(["+postprocessing=share_discrepancy"])
 @hydra.main(config_path="../configs", config_name="postprocessing", version_base=None)
-def main(config: DictConfig) -> None:
-    OmegaConf.resolve(config)
-    out = Path(config.output_dir)
-    out.mkdir(parents=True, exist_ok=True)
+@autolog
+def main(config: DictConfig, logger: MLFlowLogger) -> None:
+    client = logger.experiment
+    client.set_tag(logger.run_id, "code_commit", code_commit(*CODE))
+    for name, run in config.runs.items():
+        client.set_tag(logger.run_id, f"{name}_run", run)
     table, checks = compute(config)
-    table.to_csv(out / "share_discrepancy.csv", index=False)
-    (out / "checks.json").write_text(json.dumps(checks, indent=2))
-    text = report(table, checks, config)
-    (out / "share_discrepancy.md").write_text(text)
-    print(text)
-    preflight(out, set(config.runs.values()))
-    if not config.log_mlflow:
-        return
-
-    git = git_info(*CODE)
-    assert "dirty" not in git["code_commit"], "commit the code first"
-    mlflow.set_tracking_uri(config.mlflow_tracking_uri)
-    with mlflow.start_run(
-        experiment_id=config.metadata.experiment_id,
-        run_name=config.metadata.run_name,
-        tags={
-            "study": "share_discrepancy",
-            "post_hoc": "true",
-            **{f"{k}_run": v for k, v in config.runs.items()},
-            "mlflow.note.content": config.metadata.description,
-            **git,
-        },
-    ):
-        mlflow.log_param("tolerance_pp", config.tolerance_pp)
-        mlflow.log_artifacts(str(out))
+    with TemporaryDirectory() as tmp:
+        table.to_csv(Path(tmp, "share_discrepancy.csv"), index=False)
+        Path(tmp, "checks.json").write_text(json.dumps(checks, indent=2))
+        preflight(Path(tmp), set(config.runs.values()))
+        logger.log_artifacts(tmp)
 
 
 if __name__ == "__main__":

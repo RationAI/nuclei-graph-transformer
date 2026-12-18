@@ -1,6 +1,7 @@
-"""Helpers shared by the analyses: code provenance, file checksums and markdown tables."""
+"""Helpers shared by the analyses: code provenance, file checksums and privacy checks."""
 
 import hashlib
+import re
 import subprocess
 from pathlib import Path
 
@@ -27,6 +28,18 @@ def code_commit(*paths: str, untracked: bool = False) -> str:
 def sha256(path: Path | str) -> str:
     with open(path, "rb") as file:
         return hashlib.file_digest(file, "sha256").hexdigest()
+
+
+def preflight(out: Path, private_ids: list[str]) -> None:
+    """Fails if a text file in `out` holds a slide, patient or case id."""
+    ids = re.compile(
+        r"(?<![\w.,])("
+        + "|".join(map(re.escape, sorted(set(private_ids))))
+        + r")(?![\w.,])|TP-\d{4}_"
+    )
+    for path in out.iterdir():
+        if path.suffix in {".csv", ".json"}:
+            assert ids.search(path.read_text()) is None, f"private id in {path.name}"
 
 
 def markdown_table(df: pd.DataFrame, floatfmt: str | None = None) -> str:

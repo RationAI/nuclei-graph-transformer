@@ -13,9 +13,8 @@ from omegaconf import DictConfig
 
 import postprocessing.context_transplant as ct_mod
 import postprocessing.receptive_field_radboud as rf
-from postprocessing.common import markdown_table
+from postprocessing.common import code_commit, markdown_table
 from postprocessing.foci_radboud import preflight, stored_scores, weighted_median
-from postprocessing.tile.bootstrap_pixel_vs_nuclei import git_info
 
 
 MODELS = ("main", "knn", "self")
@@ -922,7 +921,7 @@ def log_run(config: DictConfig, res: Path, models: pd.DataFrame) -> None:
             "role": "post_hoc",
             "post_hoc": "true",
             "mlflow.note.content": str(ct.run_description),
-            **git_info(*ct_mod.CODE),
+            "code_commit": code_commit(*ct_mod.CODE),
         },
     ) as run:
         mlflow.log_params(
@@ -1212,7 +1211,7 @@ def write_report(
         + "; ".join(f"{k}: " + ", ".join(m.eval_runs) for k, m in ct.models.items()),
         f"- Evaluation commits: {sorted({c for m in ct.models.values() for c in m.commits})}; crop "
         f"growth and features at {ct.commit}.",
-        f"- Code: {git_info(*ct_mod.CODE)['code_commit']}.",
+        f"- Code: {code_commit(*ct_mod.CODE)}.",
     ]
     return "\n".join(L)
 

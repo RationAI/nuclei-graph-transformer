@@ -6,24 +6,24 @@ pathology and Exclude nuclei are ignored, as at the tile level; the config also 
 them as benign. The labels and metrics are checked against `results_run`
 (`nucleus_results_mmci.py`).
 
-Patients are named P1-P10. With `attach_to_results_run` the outputs are logged into
-`results_run`, otherwise to a new run.
+Patients are named P1-P10. The run is a child of `results_run`.
 """
 
 import json
-import shutil
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import hydra
-import mlflow
 import numpy as np
 import pandas as pd
 from mlflow.artifacts import download_artifacts
 from mlflow.tracking import MlflowClient
 from numpy.typing import NDArray
-from omegaconf import DictConfig, OmegaConf
-from rationai.mlkit import with_cli_args
+from omegaconf import DictConfig
+from rationai.mlkit import autolog, with_cli_args
+from rationai.mlkit.lightning.loggers import MLFlowLogger
 
+from nuclei_graph.mlflow_utils import tag_parent_run
 from postprocessing.bootstrap_sources import (
     bin_logits,
     label_predictions,
@@ -33,15 +33,13 @@ from postprocessing.bootstrap_sources import (
     slide_histograms,
     to_logits,
 )
+from postprocessing.common import code_commit, preflight, sha256
 from postprocessing.nucleus_results_mmci import (
-    CREDENTIAL_URL,
     IGNORE_RULES,
     exact_metrics,
     ignore_directory,
     ignore_rule,
     load_ignore,
-    preflight,
-    sha256,
 )
 from postprocessing.patient_error_analysis_mmci import (
     calibrated_ap,
@@ -49,10 +47,8 @@ from postprocessing.patient_error_analysis_mmci import (
     ignored,
     operating_point,
 )
-from postprocessing.tile.bootstrap_pixel_vs_nuclei import git_info
 
 
-REPO = Path(__file__).parents[1]
 CODE = (
     "postprocessing/patient_analysis_mmci.py",
     "configs/postprocessing/patient_analysis_mmci.yaml",
@@ -60,7 +56,6 @@ CODE = (
 )
 METRICS = ("AUPRC", "AUROC")
 OPS = ("recall", "FPR", "TP", "FP", "FN")
-ARTIFACT_DIR = "patient_analysis"
 
 
 def reference(config: DictConfig, client: MlflowClient, tmp: Path) -> dict:
@@ -203,13 +198,9 @@ def bootstrap(
     return out
 
 
-def compute(config: DictConfig, client: MlflowClient) -> tuple[Path, dict, list[str]]:
-    out = Path(config.out_dir)
-    out.mkdir(parents=True, exist_ok=True)
-    for stale in out.glob("*.csv"):
-        stale.unlink()
-    tmp = out / "_tmp"
-    tmp.mkdir(exist_ok=True)
+def compute(
+    config: DictConfig, client: MlflowClient, out: Path, tmp: Path
+) -> tuple[dict, list[str]]:
     ref = reference(config, client, tmp)
     th = ref["thresholds"]
     ignore_ap, ignore_ex = ignore_rule(config)
@@ -240,7 +231,6 @@ def compute(config: DictConfig, client: MlflowClient) -> tuple[Path, dict, list[
     another = ignored(meta, Path(config.another_pathology_dir), keys)
     masks = ignore_masks(config, meta, keys)
     del stored, labels
-    shutil.rmtree(tmp, ignore_errors=True)
 
     regions = ref["checks"]["regions"]
     assert int(another.sum()) == regions["another_ignore_files"]
@@ -493,211 +483,31 @@ def compute(config: DictConfig, client: MlflowClient) -> tuple[Path, dict, list[
         "per_seed": per_seed,
     }
     (out / "checks.json").write_text(json.dumps(checks, indent=1, default=str))
-    (out / "report.md").write_text(report(table, hard_neg, order_tab, checks, config))
     private = [*mapping["patient_id"], *mapping["case_id"], *meta["slide_id"]]
-    return out, checks, private
-
-
-def report(
-    table: pd.DataFrame,
-    hard_neg: pd.DataFrame | None,
-    order_tab: pd.DataFrame,
-    checks: dict,
-    config: DictConfig,
-) -> str:
-    th, pi0, b, ig = (
-        checks["thresholds"],
-        checks["pi0"],
-        checks["bootstrap"],
-        checks["ignore"],
-    )
-    pooled = table.set_index("patient").loc["pooled"]
-    lines = [
-        "# Per-patient analysis: MMCI TL test",
-        "",
-        (
-            f"Test rule: {ig['rule']} ({ig['ignored']:,} nuclei ignored: Another pathology "
-            f"{ig['another_pathology_ignored']:,}, Exclude {ig['exclude_ignored']:,}; none labelled 1). "
-            f"Labels and predictions of run `{config.results_run}`; training unchanged. Shape + RoVE + k-NN "
-            "attention (k = 44), three seeds, stored test predictions. AUPRC, calibrated AUPRC and AUROC per "
-            "seed, then the mean; operating points on the seed-mean probability at the Youden threshold "
-            f"{th['youden']} (run `{config.quantiles_run}`)."
-        ),
-        "",
-        (
-            f"Pooled prevalence (π₀) = {pi0['pooled']:.6f}; pooled AUPRC {pooled['AUPRC']:.4f} "
-            f"[{b['AUPRC']['ci_lo']:.4f}, {b['AUPRC']['ci_hi']:.4f}], AUROC {pooled['AUROC']:.4f} "
-            f"[{b['AUROC']['ci_lo']:.4f}, {b['AUROC']['ci_hi']:.4f}] (95 % patient-bootstrap CIs, "
-            f"{b['n_resamples']:,} resamples of run `{config.resamples_run}`)."
-        ),
-        "",
-        (
-            "| Patient | Labelled | Carcinoma | Prevalence | AUPRC | Cal. AUPRC (π₀ pooled) | Cal. AUPRC (π₀ 0.5) "
-            "| AUROC | Recall | FPR | TP | FP | FN |"
-        ),
-        "| --- " * 13 + "|",
-    ]
-    for r in table.to_dict("records"):
-        name = "**Pooled**" if r["patient"] == "pooled" else r["patient"]
-        lines.append(
-            f"| {name} | {r['labelled_nuclei']:,} | {r['carcinoma_nuclei']:,} | {r['prevalence']:.4f} | "
-            f"{r['AUPRC']:.4f} | {r['calibrated_AUPRC_pi0_pooled']:.4f} | {r['calibrated_AUPRC_pi0_0.5']:.4f} | "
-            f"{r['AUROC']:.4f} | {r['recall_youden']:.4f} | {r['FPR_youden']:.4f} | {r['TP_youden']:,} | "
-            f"{r['FP_youden']:,} | {r['FN_youden']:,} |"
-        )
-    if hard_neg is not None:
-        lines += [
-            "",
-            "## Hard negatives (Another pathology)",
-            "",
-            "| Slide | Group | n | FP | FPR | Median score |",
-            "| --- | --- | --- | --- | --- | --- |",
-        ]
-        lines += [
-            f"| {r.slide} | {r.group} | {r.n:,} | {r.FP_youden:,} | {r.FPR_youden:.4f} | {r.median_score:.4f} |"
-            for r in hard_neg.itertuples()
-        ]
-    broken = order_tab[~order_tab["order_holds"]]
-    lines += [
-        "",
-        "## Thesis order",
-        "",
-        "P1-P10 follow the descending prevalence with these labels."
-        if broken.empty
-        else "The thesis order breaks: "
-        + ", ".join(
-            f"{r.patient} is rank {r.rank_by_prevalence}" for r in broken.itertuples()
-        )
-        + ".",
-        "",
-        "## Checks",
-        "",
-        (
-            "- Same nuclei, carcinoma counts, prevalence, per-patient AUPRC / AUROC and pooled per-seed metrics "
-            "as the results run (max |Δ| "
-            f"{max(v for k, v in checks['agreement_with_results_run'].items() if k.endswith('diff')):.1e})."
-        ),
-        (
-            f"- Bootstrap replicates equal the results run's (max |Δ| AUPRC "
-            f"{b['AUPRC']['max_abs_diff_replicates_vs_results_run']:.1e}, AUROC "
-            f"{b['AUROC']['max_abs_diff_replicates_vs_results_run']:.1e})."
-        ),
-        (
-            f"- Calibrated AUPRC with c = 1 equals the torchmetrics AUPRC (max |Δ| "
-            f"{checks['calibration_check']['max_abs_diff_vs_torchmetrics']:.1e})."
-        ),
-        f"- Thresholds equal the params of runs `{config.quantiles_run}` and `{config.error_analysis_run}`.",
-        "",
-    ]
-    return "\n".join(lines)
-
-
-ARTIFACTS = (
-    "patient_analysis_mmci.csv",
-    "patient_operating_points_mmci.csv",
-    "patient_score_quantiles_mmci.csv",
-    "thesis_order_mmci.csv",
-    "hard_negatives_mmci.csv",
-    "checks.json",
-    "report.md",
-)
+    return checks, private
 
 
 @with_cli_args(["+postprocessing=patient_analysis_mmci"])
 @hydra.main(config_path="../configs", config_name="postprocessing", version_base=None)
-def main(config: DictConfig) -> None:
-    mlflow.set_tracking_uri(config.mlflow_tracking_uri)
-    client = MlflowClient()
-    out, checks, private = compute(config, client)
-    (out / "config-resolved.yaml").write_text(OmegaConf.to_yaml(config, resolve=True))
-    preflight(out, private)
-    if not config.log_mlflow:
-        print(f"log_mlflow=false: outputs in {out}")
-        return
-
-    b = checks["bootstrap"]
-    attach = bool(config.attach_to_results_run)
-    params = {
-        "results_run": config.results_run,
-        "error_analysis_run": config.error_analysis_run,
-        "quantiles_run": config.quantiles_run,
-        "dataset": config.dataset_label,
-        "ignore_rule": checks["ignore"]["rule"],
-        "threshold_youden": checks["thresholds"]["youden"],
-        "threshold_recall_0.90": checks["thresholds"]["recall_0.90"],
-        "pi0": ",".join(f"{k}={v}" for k, v in checks["pi0"].items()),
-        "resamples_run": config.resamples_run,
-        "resamples_sha256": b["resamples_sha256"],
-        **{f"eval_run_{i}": r for i, r in enumerate(checks["eval_runs"], start=1)},
-        **{
-            f"training_run_{i}": r
-            for i, r in enumerate(checks["training_runs"], start=1)
-        },
-    }
-    git = git_info(*CODE)
-    tags = {
-        "error_analysis_run": config.error_analysis_run,
-        "quantiles_run": config.quantiles_run,
-    }
-    if attach:  # one run: the nucleus-level row and the per-patient analysis
-        run_id, prefix, metric_prefix, artifact_dir = (
-            config.results_run,
-            "patients.",
-            "patients/",
-            ARTIFACT_DIR,
-        )
-        tags |= {f"patients.{k}": v for k, v in git.items() if k != "git.repo_url"}
-        params.pop("results_run")
-    else:
-        tags |= {
-            "mlflow.runName": config.metadata.run_name,
-            "mlflow.note.content": config.metadata.description,
-            "results_run": config.results_run,
-            **git,
+@autolog
+def main(config: DictConfig, logger: MLFlowLogger) -> None:
+    tag_parent_run(logger.run_id, config.results_run)
+    logger.experiment.set_tag(logger.run_id, "code_commit", code_commit(*CODE))
+    with TemporaryDirectory() as tmp, TemporaryDirectory() as downloads:
+        out = Path(tmp)
+        checks, private = compute(config, logger.experiment, out, Path(downloads))
+        preflight(out, private)
+        logger.log_artifacts(tmp)
+        table = pd.read_csv(out / "patient_analysis_mmci.csv").set_index("patient")
+    boot = checks["bootstrap"]
+    logger.log_metrics(
+        {f"pooled/{k}": float(v) for k, v in table.loc["pooled"].items()}
+        | {
+            f"pooled/{m}_{ci}": boot[m][ci]
+            for m in METRICS
+            for ci in ("ci_lo", "ci_hi")
         }
-        prefix, metric_prefix, artifact_dir = "", "", None
-    for text in [*map(str, tags.values()), *map(str, params.values())]:
-        assert not CREDENTIAL_URL.search(text), "credential URL in a tag or param"
-    if not attach:
-        experiment = client.get_experiment_by_name(config.metadata.experiment_name)
-        run_id = client.create_run(
-            experiment.experiment_id, run_name=config.metadata.run_name, tags=tags
-        ).info.run_id
-        user = client.get_run(config.results_run).data.tags.get("mlflow.user")
-        if user:
-            client.set_tag(run_id, "mlflow.user", user)
-    else:
-        for k, v in tags.items():
-            client.set_tag(run_id, k, v)
-    for k, v in params.items():
-        client.log_param(run_id, prefix + k, v)
-    table = pd.read_csv(out / "patient_analysis_mmci.csv").set_index("patient")
-    for col in table.columns:
-        client.log_metric(
-            run_id, f"{metric_prefix}pooled/{col}", float(table.loc["pooled", col])
-        )
-    if not attach:
-        for m in METRICS:
-            client.log_metric(run_id, f"pooled/{m}_ci_lo", b[m]["ci_lo"])
-            client.log_metric(run_id, f"pooled/{m}_ci_hi", b[m]["ci_hi"])
-    for name in ARTIFACTS:
-        if (out / name).exists():
-            client.log_artifact(run_id, str(out / name), artifact_dir)
-    code_dir = f"{artifact_dir}/code" if artifact_dir else "code"
-    client.log_artifact(run_id, str(out / "config-resolved.yaml"), code_dir)
-    for source in CODE:
-        client.log_artifact(run_id, str(REPO / source), code_dir)
-
-    r = client.get_run(run_id)
-    leaked = [
-        k
-        for k, v in {**r.data.tags, **r.data.params}.items()
-        if CREDENTIAL_URL.search(v)
-    ]
-    assert not leaked, f"credential URL in run tags/params {leaked}"
-    if not attach:
-        client.set_terminated(run_id)
-    print(f"MLflow run {run_id} ({'attached' if attach else 'new'}); outputs in {out}")
+    )
 
 
 if __name__ == "__main__":

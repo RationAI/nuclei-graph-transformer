@@ -9,7 +9,7 @@ to its boundary and the Gleason pattern. Stages:
                 are the components of the closed carcinoma mask (`focus_geometry_radboud`)
     analysis    recall by focus size, by boundary distance and by pattern
 
-Outputs go to `out_dir` and a new MLflow run, without slide ids.
+The outputs hold no slide ids. The predictions and the geometry are stored on disk.
 """
 
 import json
@@ -21,30 +21,30 @@ import sys
 from collections import defaultdict
 from itertools import pairwise
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import hydra
-import mlflow
 import numpy as np
 import pandas as pd
 import yaml
 from mlflow.artifacts import download_artifacts
 from mlflow.tracking import MlflowClient
 from numpy.typing import NDArray
-from omegaconf import DictConfig, OmegaConf
-from rationai.mlkit import with_cli_args
+from omegaconf import DictConfig
+from rationai.mlkit import autolog, with_cli_args
+from rationai.mlkit.lightning.loggers import MLFlowLogger
 from scipy.stats import rankdata
 from tqdm import tqdm
 
 from nuclei_graph.data.datamodules.base import split_train_val
 from postprocessing.bootstrap_sources import label_predictions, load_labels, load_run
+from postprocessing.common import REPO, code_commit
+from postprocessing.foci_radboud import preflight
 from postprocessing.focus_geometry_radboud import slide_geometry
-from postprocessing.nucleus_results_mmci import CREDENTIAL_URL
 from postprocessing.patient_error_analysis_mmci import operating_point
 from postprocessing.patient_score_quantiles_mmci import youden_threshold
-from postprocessing.tile.bootstrap_pixel_vs_nuclei import git_info
 
 
-REPO = Path(__file__).parents[1]
 INFERENCE = "postprocessing/nucleus_inference_at_commit.py"
 CODE = (
     "postprocessing/focus_size_analysis_radboud.py",
@@ -53,7 +53,6 @@ CODE = (
     "configs/postprocessing/focus_size_analysis_radboud.yaml",
 )
 CKPT_EPOCH = re.compile(r"epoch=(\d+)")
-HEX32 = re.compile(r"(?<![0-9a-f])[0-9a-f]{32}(?![0-9a-f])")
 COMMIT_TAGS = ("mlflow.source.git.commit", "code_commit", "git.commit", "git_commit")
 
 
@@ -330,18 +329,10 @@ def model_thresholds(
     }
 
 
-def stage_validation(config: DictConfig, client: MlflowClient) -> dict:
-    out = Path(config.out_dir)
-    out.mkdir(parents=True, exist_ok=True)
-    tmp = Path(config.tmp_dir)
-    tmp.mkdir(parents=True, exist_ok=True)
+def stage_validation(config: DictConfig, client: MlflowClient, tmp: Path) -> dict:
     meta = test_slides(config)
-    path = out / "thresholds.json"
-    done = json.loads(path.read_text()) if path.exists() else {}
-    only = config.get("validation_models")
+    done = {}
     for name, m in all_models(config).items():
-        if name in done or (only and name not in only):
-            continue
         infos = [run_info(client, e, tmp) for e in m.eval_runs]
         val = validation_slides(config, [i["train_cfg"] for i in infos])
         assert not set(val["slide_id"]) & set(meta["slide_id"]), "validation in test"
@@ -352,7 +343,6 @@ def stage_validation(config: DictConfig, client: MlflowClient) -> dict:
                 f"{name}: Youden {res['threshold']:.4f} != thesis {m.thesis_threshold}"
             )
         done[name] = res
-        path.write_text(json.dumps(done, indent=1, default=str))
         print(
             f"{name}: Youden {res['threshold']:.4f} (J {res['J']:.4f}); rerun max |Δp| "
             + ", ".join(f"{r['max_abs_diff']:.3g}" for r in res["rerun_test_sample"])
@@ -1048,257 +1038,12 @@ def d3(config: DictConfig, data: dict, boot: SlideBootstrap) -> dict[str, pd.Dat
 # --------------------------------------------------------------------------
 
 
-def ci(r: pd.Series, v: str = "spearman_rho", f: str = "+.2f") -> str:
-    return f"{r[v]:{f}} [{r.ci_lo:{f}}, {r.ci_hi:{f}}]"
-
-
-def report(config: DictConfig, checks: dict, t: dict[str, pd.DataFrame]) -> str:
-    models = list(config.models)
-    lab = {k: v.short for k, v in all_models(config).items()}
-    primary = int(config.geometry.primary_closing_um)
-    th = checks["thresholds"]
-    L = [
-        "# Focus size, boundary profile and Gleason pattern: PANDA Radboud test",
-        "",
-        (
-            f"{checks['test']['positive_slides']} positive / {checks['test']['negative_slides']} negative test slides, "
-            f"{checks['test']['nuclei']:,} nuclei ({checks['test']['carcinoma_nuclei']:,} carcinoma). Score = seed-mean "
-            "probability (3 seeds); thresholds = Youden on each model's seed-mean validation probability. CIs: "
-            f"percentile, {config.bootstrap.n_resamples} resamples of the positive slides."
-        ),
-        "",
-        "## Models and thresholds",
-        "",
-        "| Model | Evaluation runs | Training runs | Youden t | Val. recall | Val. FPR | Re-prediction max abs. diff |",
-        "| --- | --- | --- | --- | --- | --- | --- |",
-    ]
-    for name in [*models, *config.sensitivity_models]:
-        r = th[name]
-        L.append(
-            f"| {all_models(config)[name].label} | {', '.join(x['eval_run'][:8] for x in r['runs'])} | "
-            f"{', '.join(x['training_run'][:8] for x in r['runs'])} | {r['threshold']:.4f} | "
-            f"{r['validation']['recall']:.3f} | {r['validation']['FPR']:.3f} | "
-            f"{max(x['max_abs_diff'] for x in r['rerun_test_sample']):.3f} |"
-        )
-    L += [
-        "",
-        f"Main model: Youden {th['shape_knn']['threshold']:.4f} (thesis figure: {config.models.shape_knn.thesis_threshold}).",
-        "",
-        f"## D1 Focus size (closing {primary} µm primary; foci with ≥ {config.analysis.min_focus_nuclei} carcinoma nuclei)",
-        "",
-        "Spearman ρ of focus area with the focus median score and with the focus recall [95 % CI].",
-        "",
-        "| Model | Closing | Foci | ρ (median score) | ρ (recall) |",
-        "| --- | --- | --- | --- | --- |",
-    ]
-    c = t["d1_spearman"]
-    for name in models:
-        for d in config.geometry.closings_um:
-            q = c[(c.model == name) & (c.closing_um == int(d)) & (c.foci == "all")]
-            ms, rc = (
-                q[q.variable == "median_score"].iloc[0],
-                q[q.variable == "recall"].iloc[0],
-            )
-            L.append(f"| {lab[name]} | {d} µm | {ms.n_foci:,} | {ci(ms)} | {ci(rc)} |")
-    b = t["d1_bins"]
-    b = b[(b.closing_um == primary) & (b.foci == "all")]
-    bins = list(dict.fromkeys(b["area_bin_mm2"]))
-    L += [
-        "",
-        f"Per area bin (mm², closing {primary} µm): median of the focus median scores / pooled recall.",
-        "",
-        "| Model | " + " | ".join(bins) + " |",
-        "| --- |" + " --- |" * len(bins),
-        "| Foci (main model) | "
-        + " | ".join(
-            str(int(b[(b.model == "shape_knn") & (b.area_bin_mm2 == x)].n_foci.sum()))
-            for x in bins
-        )
-        + " |",
-    ]
-    for name in models:
-        cells = []
-        for x in bins:
-            q = b[(b.model == name) & (b.area_bin_mm2 == x)]
-            cells.append(
-                f"{q.median_score_median.iloc[0]:.2f} / {q.recall_pooled.iloc[0]:.2f}"
-                if len(q)
-                else "–"
-            )
-        L.append(f"| {lab[name]} | " + " | ".join(cells) + " |")
-
-    rp = t["d2_ramp"]
-    rc = config.analysis.ramp
-    L += [
-        "",
-        "## D2 Boundary profile",
-        "",
-        (
-            f"Signed distance of the centroid to the boundary of the {primary} µm-closed carcinoma mask (focus) or of the "
-            "unclosed mask (gland). Ramp: recall of carcinoma nuclei ≥ "
-            f"{rc.deep[0]} µm inside minus recall within {rc.edge[0]}–{rc.edge[1]} µm of the boundary; FPR of "
-            f"non-carcinoma nuclei within {-rc.near[0]} µm outside minus FPR > {-rc.far[1]} µm outside."
-        ),
-        "",
-        "| Boundary | Foci | Model | Recall edge | Recall deep | Deep − edge [CI] | FPR near | FPR far | Near − far [CI] |",
-        "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
-    ]
-    for _, r in rp[rp.model.isin(models) & (rp.boundary == "focus")].iterrows():
-        L.append(
-            f"| {r.boundary} | {r.foci} | {lab[r.model]} | {r.recall_edge:.3f} | {r.recall_deep:.3f} | "
-            f"{r.recall_deep_minus_edge:+.3f} [{r.recall_diff_ci_lo:+.3f}, {r.recall_diff_ci_hi:+.3f}] | "
-            f"{r.FPR_near:.3f} | {r.FPR_far:.3f} | {r.FPR_near_minus_far:+.3f} [{r.FPR_diff_ci_lo:+.3f}, {r.FPR_diff_ci_hi:+.3f}] |"
-        )
-
-    rates = t["d3_rates"]
-    L += [
-        "",
-        "## D3 Gleason pattern",
-        "",
-        "Recall per pattern (positive slides) and FPR per non-carcinoma class [95 % CI].",
-        "",
-        "| Model | G3 | G4 | G5 | Benign epith. (pos.) | Stroma (pos.) | Non-carc. (neg. slides) |",
-        "| --- | --- | --- | --- | --- | --- | --- |",
-    ]
-    for name in models:
-        q = rates[rates.model == name].set_index(["class", "slides"])
-
-        def cell(k: str, w: str = "positive slides", q: pd.DataFrame = q) -> str:
-            if (k, w) not in q.index:
-                return "–"
-            r = q.loc[(k, w)]
-            return f"{r.value:.3f}" + (
-                f" [{r.ci_lo:.3f}, {r.ci_hi:.3f}]" if np.isfinite(r.ci_lo) else ""
-            )
-
-        L.append(
-            f"| {lab[name]} | {cell('G3')} | {cell('G4')} | {cell('G5')} | {cell('benign epithelium')} | "
-            f"{cell('stroma')} | {cell('non-carcinoma', 'negative slides')} |"
-        )
-    n3 = rates[(rates.model == "shape_knn") & rates["class"].isin(["G3", "G4", "G5"])]
-    L += [
-        "",
-        "Carcinoma nuclei per pattern: "
-        + ", ".join(f"{r['class']} {r.n_nuclei:,}" for _, r in n3.iterrows())
-        + ".",
-    ]
-    au = t["d3_auroc"]
-    for ref in ("non-carcinoma", "benign epithelium"):
-        a = au[au.reference == ref]
-        L += [
-            "",
-            (
-                f"Within-slide AUROC, pattern vs the slide's {ref} nuclei (median [IQR] over slides with ≥ "
-                f"{config.analysis.min_pattern_nuclei} nuclei of the pattern and ≥ {config.analysis.min_benign_nuclei} reference nuclei; "
-                "paired G3 − G4 on slides with both, median [95 % CI])."
-            ),
-            "",
-            "| Model | G3 | G4 | G5 | G3 − G4 (paired) |",
-            "| --- | --- | --- | --- | --- |",
-        ]
-        for name in models:
-            q = a[a.model == name].set_index("pattern")
-            cells = []
-            for p in ("G3", "G4", "G5"):
-                cells.append(
-                    f"{q.loc[p].median_AUROC:.3f} [{q.loc[p].q1:.3f}, {q.loc[p].q3:.3f}] (n = {q.loc[p].n_slides})"
-                    if p in q.index
-                    else "–"
-                )
-            k = "G3 - G4 (paired)"
-            cells.append(
-                f"{q.loc[k].median_AUROC:+.3f} [{q.loc[k].ci_lo:+.3f}, {q.loc[k].ci_hi:+.3f}] (n = {q.loc[k].n_slides})"
-                if k in q.index
-                else "–"
-            )
-            L.append(f"| {lab[name]} | " + " | ".join(cells) + " |")
-    L += [
-        "",
-        f"Focus size within dominant pattern (closing {primary} µm): Spearman ρ of area with median score / recall.",
-        "",
-        "| Model | G3-dominant | G3-pure | G4-dominant | G5-dominant |",
-        "| --- | --- | --- | --- | --- |",
-    ]
-    c = t["d1_spearman"]
-    for name in models:
-        cells = []
-        for f_ in ("G3-dominant", "G3-pure", "G4-dominant", "G5-dominant"):
-            q = c[(c.model == name) & (c.closing_um == primary) & (c.foci == f_)]
-            if q.empty:
-                cells.append("–")
-                continue
-            ms, rc_ = (
-                q[q.variable == "median_score"].iloc[0],
-                q[q.variable == "recall"].iloc[0],
-            )
-            cells.append(f"{ci(ms)} / {ci(rc_)} (n = {ms.n_foci})")
-        L.append(f"| {lab[name]} | " + " | ".join(cells) + " |")
-    pt = t["d3_partial"]
-    pt = pt[pt.min_carcinoma_nuclei == 1]
-    stats = list(dict.fromkeys(pt["statistic"]))
-    L += [
-        "",
-        "Per positive slide: recall vs carcinoma share (carcinoma nuclei / nuclei) and the G3 fraction of the carcinoma.",
-        "",
-        "| Model | " + " | ".join(stats) + " |",
-        "| --- |" + " --- |" * len(stats),
-    ]
-    for name in models:
-        q = pt[pt.model == name].set_index("statistic")
-        L.append(
-            f"| {lab[name]} | " + " | ".join(ci(q.loc[s], "rho") for s in stats) + " |"
-        )
-
-    s = t["sensitivity"]
-    L += [
-        "",
-        "## Sensitivity: blank token with the Q2/Q3 seeds",
-        "",
-        s,
-        "",
-        "## Checks",
-        "",
-    ]
-    L += [f"- {k}: {v}" for k, v in checks["notes"].items()]
-    L.append("")
-    return "\n".join(L)
-
-
-def sensitivity_text(config: DictConfig, t: dict[str, pd.DataFrame]) -> str:
-    primary = int(config.geometry.primary_closing_um)
-    c = t["d1_spearman"]
-    rp = t["d2_ramp"]
-    rates = t["d3_rates"]
-    out = []
-    for name in ("blank_knn", "blank_knn_q2"):
-        if name not in all_models(config):
-            continue
-        q = c[(c.model == name) & (c.closing_um == primary) & (c.foci == "all")]
-        ms, rc = (
-            q[q.variable == "median_score"].iloc[0],
-            q[q.variable == "recall"].iloc[0],
-        )
-        r = rp[(rp.model == name) & (rp.boundary == "focus") & (rp.foci == "all")].iloc[
-            0
-        ]
-        g = rates[
-            (rates.model == name) & (rates.slides == "positive slides")
-        ].set_index("class")["value"]
-        out.append(
-            f"- {all_models(config)[name].label}: D1 ρ {ci(ms)} (score), {ci(rc)} (recall); D2 deep − edge recall "
-            f"{r.recall_deep_minus_edge:+.3f}; recall G3 / G4 / G5 {g['G3']:.3f} / {g['G4']:.3f} / {g['G5']:.3f}."
-        )
-    return "\n".join(out)
-
-
 # --------------------------------------------------------------------------
 # Analysis stage, logging
 # --------------------------------------------------------------------------
 
 
-def stage_analysis(config: DictConfig) -> tuple[Path, dict, dict[str, pd.DataFrame]]:
-    out = Path(config.out_dir)
-    thresholds = json.loads((out / "thresholds.json").read_text())
+def stage_analysis(config: DictConfig, thresholds: dict, out: Path) -> None:
     assert set(all_models(config)) <= set(thresholds), "run the validation stage first"
     data = assemble(config, thresholds)
     boot = SlideBootstrap(config, len(data["meta"]), data["positive_slides"])
@@ -1311,22 +1056,13 @@ def stage_analysis(config: DictConfig) -> tuple[Path, dict, dict[str, pd.DataFra
         "d2_ramp": d2_ramp(config, data, boot, size_class),
     }
     tables |= {f"d3_{k}": v for k, v in d3(config, data, boot).items()}
-    tables["sensitivity"] = sensitivity_text(config, tables)
 
     for k, v in tables.items():
-        if isinstance(v, pd.DataFrame):
-            v.to_csv(out / f"{k}.csv", index=False)
+        v.to_csv(out / f"{k}.csv", index=False)
     for (model, closing), fs in per_focus.items():
         fs.drop(columns=["focus_index"]).to_csv(
             out / f"d1_foci_{model}_c{closing}.csv.gz", index=False
         )
-    per_model = out / "per_model"
-    per_model.mkdir(exist_ok=True)
-    for model in all_models(config):
-        for k, v in tables.items():
-            if isinstance(v, pd.DataFrame) and "model" in v.columns:
-                v[v.model == model].to_csv(per_model / f"{k}_{model}.csv", index=False)
-
     n = data["nuclei"]
     ps = data["per_slide"]
     pos = data["positive_slides"]
@@ -1370,97 +1106,31 @@ def stage_analysis(config: DictConfig) -> tuple[Path, dict, dict[str, pd.DataFra
         },
     }
     (out / "checks.json").write_text(json.dumps(checks, indent=1, default=str))
-    (out / "report.md").write_text(report(config, checks, tables))
-    return out, checks, tables
-
-
-def preflight(out: Path, allowed: set[str]) -> None:
-    """No credentials; every 32-hex token is one of the runs (no slide ids)."""
-    for path in [*out.glob("*.*"), *(out / "per_model").glob("*.csv")]:
-        if path.suffix not in {".csv", ".json", ".md", ".yaml"}:
-            continue
-        text = path.read_text()
-        assert not CREDENTIAL_URL.search(text), f"credential URL in {path.name}"
-        unknown = set(HEX32.findall(text)) - allowed
-        assert not unknown, f"{len(unknown)} unknown ids in {path.name}"
-
-
-def log_run(config: DictConfig, client: MlflowClient, out: Path, checks: dict) -> str:
-    th = checks["thresholds"]
-    params = {
-        "dataset": config.dataset_label,
-        "primary_closing_um": config.geometry.primary_closing_um,
-        "closings_um": ",".join(str(d) for d in config.geometry.closings_um),
-        "n_resamples": config.bootstrap.n_resamples,
-        **{f"threshold_{k}": round(v["threshold"], 6) for k, v in th.items()},
-        **{
-            f"eval_runs_{k}": ",".join(m.eval_runs)
-            for k, m in all_models(config).items()
-        },
-    }
-    tags = {
-        "mlflow.runName": config.metadata.run_name,
-        "mlflow.note.content": config.metadata.description,
-        **git_info(*CODE),
-    }
-    for text in [*map(str, tags.values()), *map(str, params.values())]:
-        assert not CREDENTIAL_URL.search(text), "credential URL in a tag or param"
-    run_id = client.create_run(
-        str(config.metadata.experiment_id), run_name=config.metadata.run_name, tags=tags
-    ).info.run_id
-    user = client.get_run(config.models.shape_knn.eval_runs[0]).data.tags.get(
-        "mlflow.user"
-    )
-    if user:
-        client.set_tag(run_id, "mlflow.user", user)
-    for k, v in params.items():
-        client.log_param(run_id, k, v)
-    for path in sorted(out.glob("*.*")):
-        client.log_artifact(run_id, str(path))
-    client.log_artifacts(run_id, str(out / "per_model"), "per_model")
-    for source in CODE:
-        client.log_artifact(run_id, str(REPO / source), "code")
-    r = client.get_run(run_id)
-    leaked = [
-        k
-        for k, v in {**r.data.tags, **r.data.params}.items()
-        if CREDENTIAL_URL.search(v)
-    ]
-    assert not leaked, f"credential URL in run tags/params {leaked}"
-    client.set_terminated(run_id)
-    return run_id
 
 
 @with_cli_args(["+postprocessing=focus_size_analysis_radboud"])
 @hydra.main(config_path="../configs", config_name="postprocessing", version_base=None)
-def main(config: DictConfig) -> None:
-    # download_artifacts resolves mlflow-artifacts:/ against the environment variable
-    os.environ["MLFLOW_TRACKING_URI"] = str(config.mlflow_tracking_uri)
-    mlflow.set_tracking_uri(config.mlflow_tracking_uri)
-    client = MlflowClient()
-    stages = set(config.stages)
-    if "validation" in stages:
-        stage_validation(config, client)
-    if "geometry" in stages:
-        checks = stage_geometry(config)
-        print(checks.drop(columns=["mask_shape", "scale"]).describe().T.to_string())
-    if "analysis" not in stages:
-        return
-    out, checks, _ = stage_analysis(config)
-    (out / "config-resolved.yaml").write_text(OmegaConf.to_yaml(config, resolve=True))
-    allowed = {e for m in all_models(config).values() for e in m.eval_runs}
-    allowed |= {
-        r["training_run"] for v in checks["thresholds"].values() for r in v["runs"]
-    }
-    allowed |= set(HEX32.findall(OmegaConf.to_yaml(config, resolve=True)))
-    preflight(out, allowed)
-    if config.log_mlflow:
-        run_id = log_run(config, client, out, checks)
-        print(
-            f"MLflow run {run_id} (experiment {config.metadata.experiment_id}); outputs in {out}"
+@autolog
+def main(config: DictConfig, logger: MLFlowLogger) -> None:
+    logger.experiment.set_tag(logger.run_id, "code_commit", code_commit(*CODE))
+    with TemporaryDirectory() as tmp, TemporaryDirectory() as downloads:
+        out = Path(tmp)
+        if "validation" in config.stages:
+            thresholds = stage_validation(config, logger.experiment, Path(downloads))
+        else:
+            path = download_artifacts(config.thresholds)
+            thresholds = json.loads(Path(path).read_text())
+        (out / "thresholds.json").write_text(
+            json.dumps(thresholds, indent=1, default=str)
         )
-    else:
-        print(f"log_mlflow=false: outputs in {out}")
+        if "geometry" in config.stages:
+            stage_geometry(config)
+        if "analysis" in config.stages:
+            stage_analysis(config, thresholds, out)
+        allowed = {r for m in all_models(config).values() for r in m.eval_runs}
+        allowed |= {r["training_run"] for t in thresholds.values() for r in t["runs"]}
+        preflight(out, allowed)
+        logger.log_artifacts(tmp)
 
 
 if __name__ == "__main__":

@@ -1,4 +1,3 @@
-# ruff: noqa: RUF001  (Greek letters in the report text are intended)
 """Per-patient breakdown of the comparison of pixel-based and nuclei-based models on MMCI.
 
 From the outputs of `bootstrap_pixel_vs_nuclei.py` (`bootstrap_run`): metrics and differences per
@@ -6,28 +5,26 @@ patient and with one patient left out, their correlation with the number of posi
 sparse tiles, and details of the bootstrap intervals.
 
 Patients are labelled P1..Pn. The mapping to the real ids is written only to
-`private_mapping_file`, never to `out_dir` or MLflow.
+`private_mapping_file`, never to MLflow.
 """
 
-import re
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import hydra
-import mlflow
 import numpy as np
 import pandas as pd
 from mlflow.artifacts import download_artifacts
-from mlflow.tracking import MlflowClient
-from omegaconf import DictConfig, OmegaConf
-from rationai.mlkit import with_cli_args
+from omegaconf import DictConfig
+from rationai.mlkit import autolog, with_cli_args
+from rationai.mlkit.lightning.loggers import MLFlowLogger
 from scipy.stats import spearmanr
 
+from nuclei_graph.mlflow_utils import tag_parent_run
+from postprocessing.common import code_commit, preflight
 from postprocessing.tile.bootstrap_pixel_vs_nuclei import (
     METRICS,
-    REPO,
-    _md,
     bootstrap_p,
-    git_info,
     tm_metrics,
 )
 
@@ -219,246 +216,27 @@ def compute(config: DictConfig, out: Path) -> dict:
     detail = pd.DataFrame(detail)
     detail.to_csv(out / "bootstrap_detail.csv", index=False)
 
-    write_report(out, config, pp, lopo, spear, sp_pos, sp_auroc, detail, few_col)
-    check_no_real_ids(out, mapping)
+    preflight(out, [*mapping["patient_id"], *mapping["case_id"]])
     return {
         "verdict_auprc": verdict(sp_pos),
         "verdict_auroc": verdict(sp_auroc),
-        "n_patients": len(order),
     }
-
-
-def write_report(
-    out: Path,
-    config: DictConfig,
-    pp: pd.DataFrame,
-    lopo: pd.DataFrame,
-    spear: pd.DataFrame,
-    sp_pos: pd.DataFrame,
-    sp_auroc: pd.DataFrame,
-    detail: pd.DataFrame,
-    few_col: str,
-) -> None:
-    lab = config.labels
-    v, v_auroc = verdict(sp_pos), verdict(sp_auroc)
-    rho_prev = spear[
-        (spear["x"] == "prevalence") & spear["delta"].str.startswith("dAUPRC")
-    ]["rho"]
-    other = spear[spear["x"].isin(["share_empty_roi", few_col, "median_roi_nuclei"])]
-    all_row = lopo[lopo["left_out"] == "none"].iloc[0]
-    lines = [
-        "# MMCI TL test: per-patient breakdown (steps 3 and 4)",
-        "",
-        (
-            f"Source: bootstrap run `{config.bootstrap_run}` (`aligned_tiles.parquet`, "
-            "`replicates.npz`). Patients P1-P10 are ordered by the number of positive tiles "
-            "(descending). Per-patient metrics and differences are in `per_patient.csv`, the "
-            "leave-one-patient-out results in `leave_one_patient_out.csv`. Nucleus models: per-seed "
-            "metrics averaged over the 3 seeds."
-        ),
-        "",
-        "## Step 3: is the shape model behind mainly on patients with few positive tiles?",
-        "",
-        (
-            "If so, ΔAUPRC (Shape - pixel) would be most negative where positives are fewest, i.e. a "
-            "positive Spearman correlation between the number of positive tiles and ΔAUPRC."
-        ),
-        "",
-        _md(
-            spear.assign(
-                x=spear["x"], delta=spear["delta"].str.replace("dAUPRC_", "ΔAUPRC ")
-            ),
-            ".3f",
-        ),
-        "",
-        (
-            f"Rule (n = {len(pp)} patients): supported if ρ > 0 with p < 0.05 for both pixel models, "
-            "contradicted if ρ < 0 with p < 0.05 for both, otherwise inconclusive. "
-            f"**Verdict on ΔAUPRC: {v}. Same rule on ΔAUROC (prevalence-independent control): "
-            f"{v_auroc}.**"
-        ),
-        "",
-        (
-            "Reading: the number of positive tiles and the prevalence are nearly interchangeable "
-            "here (ρ with ΔAUPRC for prevalence: "
-            + ", ".join(f"{r:.2f}" for r in rho_prev)
-            + "), and "
-            "per-patient AUPRC differences spread much more at low prevalence for any pair of "
-            "models. AUROC, which does not depend on prevalence, "
-            + (
-                "shows the same association, so the explanation holds beyond the AUPRC scale."
-                if v_auroc == "supported"
-                else (
-                    f"shows a weaker association in the same direction (ρ = "
-                    f"{sp_auroc['rho'].min():.2f} to {sp_auroc['rho'].max():.2f}, p = "
-                    f"{sp_auroc['p'].min():.2f} to {sp_auroc['p'].max():.2f}), so the data are "
-                    "consistent with the explanation but cannot separate it from the "
-                    "prevalence dependence of AUPRC."
-                    if (sp_auroc["rho"] > 0).all()
-                    else "does not show the association."
-                )
-            )
-        ),
-        "",
-        (
-            "Other pattern (share of empty-ROI tiles, of tiles with 1-"
-            f"{config.few_nuclei_max} ROI nuclei, median ROI nuclei): |ρ| ≤ "
-            f"{other['rho'].abs().max():.2f}, p ≥ {other['p'].min():.2f}; "
-            + (
-                "no association with where Shape loses."
-                if (other["p"] >= 0.05).all()
-                else "see the table."
-            )
-        ),
-        "",
-    ]
-    base = lopo[lopo["left_out"] == "none"].iloc[0]
-    rest = lopo[lopo["left_out"] != "none"].set_index("left_out")
-    for d in ("dAUPRC_shape_minus_virchow2", "dAUPRC_shape_minus_vgg16"):
-        shift = (rest[d] - base[d]).abs()
-        p_max = shift.idxmax()
-        lines.append(
-            f"- Leave one out, {d.replace('dAUPRC_', 'ΔAUPRC ')}: range "
-            f"{rest[d].min():+.4f} to {rest[d].max():+.4f} (all patients {base[d]:+.4f}); "
-            f"leaving out {p_max} moves it most, to {rest.loc[p_max, d]:+.4f}."
-        )
-    lines.append("")
-    for d in ("dAUPRC_shape_minus_virchow2", "dAUPRC_shape_minus_vgg16"):
-        b = d.split("_minus_")[1]
-        losers = pp.loc[pp[d] < 0, "patient"].tolist()
-        lines.append(
-            f"- Shape - {lab[b]}: Shape has the lower AUPRC on {len(losers)}/{len(pp)} patients "
-            f"({', '.join(losers) or 'none'}); pooled Δ = {all_row[d]:+.4f}."
-        )
-    lines += [
-        "",
-        "Per patient (descriptive):",
-        "",
-        _md(
-            pp[
-                [
-                    "patient",
-                    "n_pos",
-                    "prevalence",
-                    "share_empty_roi",
-                    few_col,
-                    "median_roi_nuclei",
-                    "dAUPRC_shape_minus_virchow2",
-                    "dAUPRC_shape_minus_vgg16",
-                ]
-            ],
-            ".4f",
-        ),
-        "",
-        "Leave one patient out, pooled ΔAUPRC and ΔAUROC on the remaining patients:",
-        "",
-        _md(
-            lopo[
-                [
-                    "left_out",
-                    "n_pos",
-                    *[f"dAUPRC_{a}_minus_{b}" for a, b in config.comparisons],
-                    "dAUROC_shape_minus_virchow2",
-                ]
-            ],
-            "+.4f",
-        ),
-        "",
-        "## Step 4: bootstrap detail (2,000 resamples of the bootstrap run)",
-        "",
-    ]
-    auroc_sv = detail[
-        (detail["comparison"] == "shape - virchow2") & (detail["metric"] == "AUROC")
-    ].iloc[0]
-    lines += [
-        (
-            f"Shape - Virchow2 ΔAUROC, {config.ci_level:.0%} percentile CI: "
-            f"[{auroc_sv['ci_lo']:+.4f}, {auroc_sv['ci_hi']:+.4f}] "
-            f"(resamples with Δ ≥ 0: {auroc_sv['n_ge_0']}, Δ ≤ 0: {auroc_sv['n_le_0']}; "
-            f"p raw = {auroc_sv['p_raw']:.4f})."
-        ),
-        "",
-        (
-            "Resample counts per comparison; p raw = 2 · min(n(Δ ≤ 0), n(Δ ≥ 0)) / 2000, capped at 1 "
-            "(equal to the bootstrap run's comparisons.csv):"
-        ),
-        "",
-        _md(detail, ".4f"),
-        "",
-    ]
-    (out / "report.md").write_text("\n".join(lines))
-
-
-def check_no_real_ids(out: Path, mapping: pd.DataFrame) -> None:
-    """Fails if any output in out_dir contains a real patient or case id as a token."""
-    tokens = [*mapping["patient_id"].astype(str), *mapping["case_id"].astype(str)]
-    pattern = re.compile(
-        r"(?<![\d.,])(" + "|".join(map(re.escape, tokens)) + r")(?![\d.,])|TP-\d{4}_"
-    )
-    for p in out.iterdir():
-        if p.suffix in {".csv", ".md", ".yaml", ".json"}:
-            hit = pattern.search(p.read_text())
-            assert hit is None, f"{p.name} contains a real id: {hit.group(0)}"
-
-
-# token prefixes split so the pattern itself is not flagged when this file is scanned
-_PREFIXES = ("gh" + "p_", "github" + "_pat_", "gh" + "o_")
-CREDENTIAL = re.compile("|".join(_PREFIXES) + r"|://[^/\s'\"]*@")
 
 
 @with_cli_args(["+postprocessing=tile/per_patient_breakdown"])
 @hydra.main(
     config_path="../../configs", config_name="postprocessing", version_base=None
 )
-def main(config: DictConfig) -> None:
-    mlflow.set_tracking_uri(config.mlflow_tracking_uri)
-    client = MlflowClient()
-    out = Path(config.out_dir).resolve()
-    out.mkdir(parents=True, exist_ok=True)
-
-    summary = compute(config, out)
-    (out / "config-resolved.yaml").write_text(OmegaConf.to_yaml(config, resolve=True))
-    print(f"verdicts: {summary}; outputs in {out}")
-    if not config.log_mlflow:
-        return
-
-    parent = client.get_run(config.bootstrap_run)
-    tags = {
-        "mlflow.runName": config.metadata.run_name,
-        "mlflow.note.content": config.metadata.description,
-        "mlflow.parentRunId": config.bootstrap_run,
-        **git_info(*CODE),
-    }
-    if parent.data.tags.get("mlflow.user"):
-        tags["mlflow.user"] = parent.data.tags["mlflow.user"]
-    files = [
-        *(
-            out / n
-            for n in ("per_patient.csv", "leave_one_patient_out.csv", "report.md")
-        ),
-        *(
-            out / n
-            for n in ("spearman.csv", "bootstrap_detail.csv", "config-resolved.yaml")
-        ),
-        *(REPO / c for c in CODE),
-    ]
-    for text in [*map(str, tags.values()), *(f.read_text() for f in files)]:
-        assert not CREDENTIAL.search(text), "credential-like URL in a tag or artifact"
-
-    run_id = client.create_run(
-        parent.info.experiment_id, run_name=config.metadata.run_name, tags=tags
-    ).info.run_id
-    client.log_param(run_id, "bootstrap_run", config.bootstrap_run)
-    client.log_param(run_id, "few_nuclei_max", config.few_nuclei_max)
-    client.log_param(run_id, "patient_order", "P1..P10 by positive tiles, descending")
-    client.set_tag(run_id, "step3_verdict_auprc", summary["verdict_auprc"])
-    client.set_tag(run_id, "step3_verdict_auroc", summary["verdict_auroc"])
-    for f in files[:-2]:
-        client.log_artifact(run_id, str(f))
-    for f in files[-2:]:
-        client.log_artifact(run_id, str(f), "code")
-    client.set_terminated(run_id)
-    print(f"MLflow run {run_id} (child of {config.bootstrap_run})")
+@autolog
+def main(config: DictConfig, logger: MLFlowLogger) -> None:
+    tag_parent_run(logger.run_id, config.bootstrap_run)
+    logger.experiment.set_tag(logger.run_id, "code_commit", code_commit(*CODE))
+    with TemporaryDirectory() as tmp:
+        out = Path(tmp)
+        verdicts = compute(config, out)
+        logger.log_artifacts(tmp)
+    for name, value in verdicts.items():
+        logger.experiment.set_tag(logger.run_id, name, value)
 
 
 if __name__ == "__main__":

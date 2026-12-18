@@ -8,7 +8,8 @@ defaults:
   - /data/sources/prostate_cancer_mmci_tl
   - _self_
 
-mlflow_tracking_uri: ${mlflow_sensitive_uri}
+logger:
+  tracking_uri: ${mlflow_sensitive_uri}
 dataset_label: MMCI TL
 
 # slide-supervised nuclei model: evaluation runs (experiment 97) of its three seeds; the threshold of each
@@ -30,7 +31,6 @@ metadata_uri: ${dataset.mlflow_uris.metadata.test}
 supervision_dir: ${dataset.paths.supervision.annotation}
 label_column: annot_label
 ignore_dir: ${dataset.paths.supervision.another_exclude} # Another pathology and Exclude ignored (final rule)
-test_cache_dir: ${project_path}/evaluation/mmci_test/predictions
 patient_label_mapping: ${project_path}/results/mmci_tl_per_patient/patient_label_mapping.csv
 # private (slide ids, never logged): slides flagged in PC-A-104
 flagged_slides: ${project_path}/results/mmci_tl_per_patient/pc_a_104_flagged_slides.csv
@@ -59,11 +59,8 @@ histogram:
   max_bins: 400000
   tolerance: 1.0e-4
 
-out_dir: ${project_path}/evaluation/mmci_test/slide_error_analysis_sl
-log_mlflow: true
 
 metadata:
-  experiment_name: Nuclei Graph — Transformer
   run_name: "Slide-level error analysis: slide-supervised nuclei model vs attention-MIL (MMCI test)"
   description: >-
     Per-slide scores, errors at each model's validation threshold, carcinoma share (Another pathology and

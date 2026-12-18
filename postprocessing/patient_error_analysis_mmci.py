@@ -1,4 +1,3 @@
-# ruff: noqa: RUF001  (Greek letters / minus signs in report text are intended)
 """Per-patient error analysis of the nucleus-level shape model on the MMCI test set.
 
 For the stored test predictions of `results_run`, per patient: calibrated AUPRC, recall and false
@@ -9,19 +8,18 @@ Validation predictions are not stored by any run and are made here. The test pre
 a fix of the block mask (`inference.block_mask_fix_commit`), so the mask from before the fix is
 used; the agreement is checked by re-predicting the test set.
 
-Outputs go to `out_dir` and a new MLflow run; predictions stay in `inference_cache_dir`.
+The predictions are stored in `inference_cache_dir`.
 """
 
 import json
 import math
 import re
-import shutil
 import subprocess
 import types
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import hydra
-import mlflow
 import numpy as np
 import pandas as pd
 import torch
@@ -30,8 +28,9 @@ from lightning.fabric.utilities.apply_func import move_data_to_device
 from mlflow.artifacts import download_artifacts
 from mlflow.tracking import MlflowClient
 from numpy.typing import NDArray
-from omegaconf import DictConfig, OmegaConf
-from rationai.mlkit import with_cli_args
+from omegaconf import DictConfig
+from rationai.mlkit import autolog, with_cli_args
+from rationai.mlkit.lightning.loggers import MLFlowLogger
 from tqdm import tqdm
 
 import nuclei_graph.data.datamodules.collator as collator_module
@@ -43,16 +42,13 @@ from postprocessing.bootstrap_sources import (
     load_run,
     nucleus_keys,
 )
+from postprocessing.common import REPO, code_commit, preflight
 from postprocessing.nucleus_results_mmci import (
-    CREDENTIAL_URL,
     exact_metrics,
-    preflight,
     run_config,
 )
-from postprocessing.tile.bootstrap_pixel_vs_nuclei import git_info
 
 
-REPO = Path(__file__).parents[1]
 CODE = (
     "postprocessing/patient_error_analysis_mmci.py",
     "configs/postprocessing/patient_error_analysis_mmci.yaml",
@@ -317,11 +313,9 @@ def recall_threshold(y: NDArray, s: NDArray, target: float) -> float:
 # --------------------------------------------------------------------------
 
 
-def compute(config: DictConfig, client: MlflowClient) -> tuple[Path, dict, list[str]]:
-    out = Path(config.out_dir)
-    out.mkdir(parents=True, exist_ok=True)
-    tmp = out / "_tmp"
-    tmp.mkdir(exist_ok=True)
+def compute(
+    config: DictConfig, client: MlflowClient, out: Path, tmp: Path
+) -> tuple[dict, list[str]]:
     ref = reference(config, client, tmp)
     seeds = range(len(ref["eval_runs"]))
 
@@ -387,7 +381,6 @@ def compute(config: DictConfig, client: MlflowClient) -> tuple[Path, dict, list[
     )
     vy, _, vprobs, val_counts = labelled(config, val, val_pred)
     _, _, cprobs, _ = labelled(config, meta, test_rerun)
-    shutil.rmtree(tmp, ignore_errors=True)
 
     # per patient --------------------------------------------------------------------------
     mapping = pd.read_csv(config.patient_label_mapping, dtype=str)
@@ -585,7 +578,6 @@ def compute(config: DictConfig, client: MlflowClient) -> tuple[Path, dict, list[
         },
     }
     (out / "checks.json").write_text(json.dumps(checks, indent=1, default=str))
-    (out / "report.md").write_text(report(table, diag, checks, config))
     private = [
         *mapping["patient_id"],
         *mapping["case_id"],
@@ -593,7 +585,7 @@ def compute(config: DictConfig, client: MlflowClient) -> tuple[Path, dict, list[
         *train_meta["slide_id"],
         *train_meta["patient_id"].astype(str),
     ]
-    return out, checks, private
+    return checks, private
 
 
 def verdict(r: object) -> str:
@@ -624,210 +616,35 @@ def verdict(r: object) -> str:
     )
 
 
-def report(
-    table: pd.DataFrame, diag: pd.DataFrame, checks: dict, config: DictConfig
-) -> str:
-    op, rr = checks["operating_point"], checks["rerun_check"]
-    pi0s = [float(v) for v in config.pi0]
-    lines = [
-        "# Per-patient error analysis: MMCI TL test",
-        "",
-        (
-            f"Model and data of run `{config.results_run}` (Shape + RoVE + k-NN attention, k = 44, three seeds; "
-            "Another pathology nuclei ignored, Exclude negative). Metrics per seed, then the mean of the seeds; "
-            "patients P1–P10 as in its per-patient table."
-        ),
-        "",
-        "## Results",
-        "",
-        (
-            "Calibrated AUPRC (Siblini et al. 2020): precision TP / (TP + c·FP), c = π(1 − π₀) / (π₀(1 − π)), π = "
-            f"the patient's prevalence. Operating point: threshold {op['threshold']:.4f} = recall ≥ "
-            f"{op['target_recall']:.2f} on the validation nuclei (seed-mean probability; validation recall "
-            f"{op['validation']['recall']:.4f}, FPR {op['validation']['FPR']:.4f}), applied to the seed-mean test "
-            "probability."
-        ),
-        "",
-        "| Patient | Prevalence | AUPRC | "
-        + " | ".join(f"Cal. AUPRC (π₀ = {q})" for q in pi0s)
-        + " | Recall | FPR | TP | FP | FN |",
-        "| --- " * (5 + len(pi0s) + 3) + "|",
-    ]
-    for r in table.to_dict("records"):
-        name = "**Pooled**" if r["patient"] == "pooled" else r["patient"]
-        lines.append(
-            f"| {name} | {r['prevalence']:.4f} | {r['AUPRC']:.4f} | "
-            + " | ".join(f"{r[f'calibrated_AUPRC_pi0_{q}']:.4f}" for q in pi0s)
-            + f" | {r['recall']:.4f} | {r['FPR']:.4f} | {r['TP']:,} | {r['FP']:,} | {r['FN']:,} |"
-        )
-    lines += [
-        "",
-        "## Verdicts",
-        "",
-        (
-            f"Clearly below = calibrated AUPRC (π₀ = {pi0s[0]}) more than {config.clearly_below_margin} below the median "
-            f"of the other nine patients. False-negative tendency = median score of the patient's carcinoma nuclei more "
-            f"than {config.fn_median_margin} below that of all other patients' carcinoma nuclei; false-positive "
-            f"tendency = more than {config.fp_share_factor:g} × 1 % of its benign nuclei above the other patients' 99th "
-            "percentile of benign scores."
-        ),
-        "",
-    ]
-    lines += [f"- **{r.patient}**: {r.verdict}" for r in diag.itertuples()]
-    lines += [
-        "",
-        "| Patient | Carcinoma median | Others' carcinoma median | Benign > others' p99 |",
-        "| --- | --- | --- | --- |",
-    ]
-    lines += [
-        f"| {r.patient} | {r.carcinoma_median:.3f} | {r.others_carcinoma_median:.3f} | {r.benign_share_above_others_p99:.2%} |"
-        for r in diag.itertuples()
-    ]
-    lines += [
-        "",
-        (
-            "The calibrated AUPRC measures the ranking within a patient; the diagnostics compare the patient's scores "
-            "with the other patients'. P1–P3 hold most carcinoma nuclei, so the others' carcinoma median is ≈ 0.99 for "
-            "every other patient, and a low-prevalence patient can rank well (high calibrated AUPRC) while its "
-            "carcinoma scores sit below the operating threshold."
-        ),
-    ]
-    a, cc, v = (
-        checks["agreement_with_results_run"],
-        checks["calibration_check"],
-        checks["validation"],
-    )
-    seeds = rr["per_seed_abs_diff"]
-    pooled_rr = rr["operating_point_rerun"]["pooled"]
-    dev = rr["device"].split(":")[0].upper()
-    recalls = table.set_index("patient")["recall"]
-    moved = ", ".join(
-        f"{p} {recalls[p]:.2f} → {o['recall']:.2f}"
-        for p, o in rr["operating_point_rerun"].items()
-        if abs(o["recall"] - recalls[p]) > 0.01
-    )
-    cause = (
-        "  The difference grows with slide size (no kernel or code difference found: the model and feature code "
-        "are unchanged for this model since the evaluation, and the pre-fix block mask is used), so it is "
-        "attributed to GPU (TF32) vs CPU float arithmetic."
-        if dev == "CPU"
-        else (
-            f"  Inference on {dev} with TF32 matmuls (float32 matmul precision 'high'), as the stored predictions. "
-            "The remaining difference is not explained: the model and data code (up to comments), the prediction "
-            "config, the torch version, the nuclei files and the checkpoints are those of the evaluation, whose GPU "
-            "model is not recorded; the operating point is barely affected (pooled recall equal to the stored one "
-            "to 1e-4)."
-        )
-    )
-    lines += [
-        "",
-        "## Checks",
-        "",
-        (
-            "- Calibration: with c = 1 (π = π₀) the calibrated AUPRC equals the torchmetrics AUPRC for every "
-            f"patient, seed and the pooled set (max |Δ| {cc['max_abs_diff_vs_torchmetrics']:.1e})."
-        ),
-        (
-            "- Same nuclei, prevalence and AUPRC as the results run's per-patient table (max |Δ AUPRC| "
-            f"{a['AUPRC_max_abs_diff']:.1e})."
-        ),
-        (
-            f"- Validation: {v['slides']} slides ({v['carcinoma_slides']} carcinoma) of {v['patients']} patients, "
-            f"{v['labelled_nuclei']:,} labelled nuclei (prevalence {v['prevalence']:.4f}; {v['ignored_nuclei']:,} "
-            "Another pathology nuclei ignored); no run stores them, so they were predicted here on "
-            f"{dev} with the three checkpoints and the pre-fix block mask (as the stored test predictions)."
-        ),
-        f"- {dev} vs stored (GPU) test predictions, re-predicted for all test nuclei: mean |Δp| "
-        + ", ".join(f"{s['mean']:.4f}" for s in seeds)
-        + "; 99th percentile "
-        + ", ".join(f"{s['q99']:.3f}" for s in seeds)
-        + "; max "
-        + ", ".join(f"{s['max']:.3f}" for s in seeds)
-        + f". Pooled AUPRC {rr['pooled_AUPRC_rerun_seed_mean']:.4f} ({dev}) vs "
-        f"{rr['pooled_AUPRC_stored_seed_mean']:.4f}; at the threshold, pooled recall {pooled_rr['recall']:.4f} / "
-        f"FPR {pooled_rr['FPR']:.4f} on {dev} scores; max per-patient |Δ recall| {rr['max_abs_diff_recall']:.4f}, "
-        f"|Δ FPR| {rr['max_abs_diff_FPR']:.4f}.",
-        cause
-        + (
-            f" Recall at the threshold on {dev} vs stored scores: {moved}; the recall of the patients with few "
-            "carcinoma nuclei is uncertain to this extent."
-            if moved
-            else ""
-        ),
-        "",
-    ]
-    return "\n".join(lines)
-
-
 @with_cli_args(["+postprocessing=patient_error_analysis_mmci"])
 @hydra.main(config_path="../configs", config_name="postprocessing", version_base=None)
-def main(config: DictConfig) -> None:
-    mlflow.set_tracking_uri(config.mlflow_tracking_uri)
-    client = MlflowClient()
-    out, checks, private = compute(config, client)
-    (out / "config-resolved.yaml").write_text(OmegaConf.to_yaml(config, resolve=True))
-    preflight(out, private)
-    if not config.log_mlflow:
-        print(f"log_mlflow=false: outputs in {out}")
-        return
-
-    op = checks["operating_point"]
-    params = {
-        "results_run": config.results_run,
-        "dataset": config.dataset_label,
-        "pi0": ",".join(str(v) for v in config.pi0),
-        "target_recall": config.target_recall,
-        "threshold": op["threshold"],
-        "inference": f"{checks['inference']['block_mask']}, {checks['inference']['device']}",
-        **{f"eval_run_{i}": r for i, r in enumerate(checks["eval_runs"], start=1)},
-        **{
-            f"training_run_{i}": r
-            for i, r in enumerate(checks["training_runs"], start=1)
-        },
-    }
-    tags = {
-        "mlflow.runName": config.metadata.run_name,
-        "mlflow.note.content": config.metadata.description,
-        "results_run": config.results_run,
-        **git_info(*CODE),
-    }
-    for text in [*map(str, tags.values()), *map(str, params.values())]:
-        assert not CREDENTIAL_URL.search(text), "credential URL in a tag or param"
-    experiment = client.get_experiment_by_name(config.metadata.experiment_name)
-    run_id = client.create_run(
-        experiment.experiment_id, run_name=config.metadata.run_name, tags=tags
-    ).info.run_id
-    user = client.get_run(config.results_run).data.tags.get("mlflow.user")
-    if user:
-        client.set_tag(run_id, "mlflow.user", user)
-    for k, v in params.items():
-        client.log_param(run_id, k, v)
-    table = pd.read_csv(out / "patient_error_analysis_mmci.csv").set_index("patient")
-    for col in table.columns:
-        client.log_metric(run_id, f"pooled/{col}", float(table.loc["pooled", col]))
-    client.log_metric(run_id, "validation/recall", op["validation"]["recall"])
-    client.log_metric(run_id, "validation/FPR", op["validation"]["FPR"])
-    for name in (
-        "patient_error_analysis_mmci.csv",
-        "patient_diagnostics_mmci.csv",
-        "checks.json",
-        "report.md",
-    ):
-        client.log_artifact(run_id, str(out / name))
-    client.log_artifact(run_id, str(out / "config-resolved.yaml"), "code")
-    for source in CODE:
-        client.log_artifact(run_id, str(REPO / source), "code")
-
-    r = client.get_run(run_id)
-    leaked = [
-        k
-        for k, v in {**r.data.tags, **r.data.params}.items()
-        if CREDENTIAL_URL.search(v)
-    ]
-    assert not leaked, f"credential URL in run tags/params {leaked}"
-    client.set_terminated(run_id)
-    print(
-        f"MLflow run {run_id} (experiment {experiment.experiment_id}); outputs in {out}"
+@autolog
+def main(config: DictConfig, logger: MLFlowLogger) -> None:
+    logger.experiment.set_tag(logger.run_id, "code_commit", code_commit(*CODE))
+    with TemporaryDirectory() as tmp, TemporaryDirectory() as downloads:
+        out = Path(tmp)
+        checks, private = compute(config, logger.experiment, out, Path(downloads))
+        preflight(out, private)
+        logger.log_artifacts(tmp)
+        table = pd.read_csv(out / "patient_error_analysis_mmci.csv").set_index(
+            "patient"
+        )
+    op, inference = checks["operating_point"], checks["inference"]
+    # read by patient_score_quantiles_mmci and patient_analysis_mmci
+    logger.log_hyperparams(
+        {
+            "results_run": config.results_run,
+            "threshold": op["threshold"],
+            "inference": f"{inference['block_mask']}, {inference['device']}",
+            **{f"eval_run_{i}": r for i, r in enumerate(checks["eval_runs"], 1)},
+            **{
+                f"training_run_{i}": r for i, r in enumerate(checks["training_runs"], 1)
+            },
+        }
+    )
+    logger.log_metrics(
+        {f"pooled/{k}": float(v) for k, v in table.loc["pooled"].items()}
+        | {f"validation/{k}": op["validation"][k] for k in ("recall", "FPR")}
     )
 
 

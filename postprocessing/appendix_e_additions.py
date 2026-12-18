@@ -24,8 +24,8 @@ from rationai.mlkit import with_cli_args
 import postprocessing.disagreement_groups as dg
 import postprocessing.homophily_groups as hg
 import postprocessing.small_foci_radboud as w1
+from postprocessing.common import code_commit
 from postprocessing.foci_radboud import preflight
-from postprocessing.tile.bootstrap_pixel_vs_nuclei import git_info
 
 
 REPO = Path(__file__).parents[1]
@@ -367,7 +367,7 @@ def main(config: DictConfig) -> None:
     ):
         df.to_csv(out / name, index=False)
     (out / "checks.json").write_text(json.dumps(res["checks"], indent=1))
-    git = git_info(*CODE)
+    git = {"code_commit": code_commit(*CODE)}
     allowed = {
         str(ap[k]) for k in ("homophily_run", "wave1_test_run", "wave2_test_run")
     }

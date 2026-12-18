@@ -35,8 +35,7 @@ from tqdm import tqdm
 
 import postprocessing.foci_radboud as fr
 from postprocessing.bootstrap_sources import nucleus_keys
-from postprocessing.common import REPO, markdown_table
-from postprocessing.tile.bootstrap_pixel_vs_nuclei import git_info
+from postprocessing.common import REPO, code_commit, markdown_table
 
 
 INFERENCE = "postprocessing/receptive_field_inference_at_commit.py"
@@ -1092,7 +1091,7 @@ def stage_analyze(config: DictConfig) -> None:
             "role": "post_hoc_exploratory",
             "post_hoc": "true",
             "mlflow.note.content": str(rf.run_description),
-            **git_info(*CODE),
+            "code_commit": code_commit(*CODE),
         },
     ) as run:
         mlflow.log_params(

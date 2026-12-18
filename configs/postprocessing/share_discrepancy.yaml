@@ -7,8 +7,8 @@ defaults:
   - /data/sources/panda
   - _self_
 
-mlflow_tracking_uri: ${mlflow_public_uri} # credentials from the environment
-log_mlflow: true
+logger:
+  tracking_uri: ${mlflow_public_uri}
 
 runs:
   model: c8f268536be8416f9fe395eea95c458e
@@ -30,7 +30,6 @@ paths:
   letters: ${xai_dir}/session/key.csv
   foci: ${test_dir}/logit_gap_concepts/cache/foci_test.npz # postprocessing.foci_export
   xai_order: ${test_dir}/logit_gap_concepts/cache/xai_order.npy # its rows in the XAI index
-output_dir: ${test_dir}/share_discrepancy
 
 concepts: [G, B, H, A, F, E, D, C] # stable concepts, as in tab:res-concepts
 negative: [G, B, H, F, D] # of them, those that lower the logit
@@ -43,7 +42,6 @@ references: # % of Σ |φ|; unstable: the other eight concepts together
   logit_gap: {G: 35.3, B: 19.6, H: 8.1, A: 7.2, F: 5.3, E: 2.6, D: 1.7, C: 0.2, unstable: 20.0}
 
 metadata:
-  experiment_id: ${mlflow_public_experiment_id}
   run_name: "|φ| share discrepancy: tab:res-concepts vs logit gap (POST HOC, diagnostic)"
   description: >-
     POST HOC diagnostic, no new analysis: the |φ| shares of tab:res-concepts (L1 codes) and of the

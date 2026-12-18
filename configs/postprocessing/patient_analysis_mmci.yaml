@@ -12,14 +12,13 @@ defaults:
   - /data/sources/prostate_cancer_mmci_tl
   - _self_
 
-mlflow_tracking_uri: ${mlflow_sensitive_uri}
+logger:
+  tracking_uri: ${mlflow_sensitive_uri}
 dataset_label: MMCI TL
 
 # tab:res-nucleus MMCI run of the same rule (nucleus_results_mmci.py): labels, predictions, per-patient
-# table and bootstrap replicates are the reference here. With attach_to_results_run the outputs are
-# logged into it (one run: the nucleus-level row and the per-patient analysis).
+# table and bootstrap replicates are the reference here. The run is a child of it.
 results_run: e86822433e4e4e33a07fc6d5ee522bbf # tab:res-nucleus MMCI, Another pathology and Exclude ignored
-attach_to_results_run: true
 
 # Test rule (as nucleus_results_mmci.py): both ignored (final), Another pathology only, or none
 ignore_another_pathology: true
@@ -69,11 +68,8 @@ resamples_seed: 20261114
 ci_level: 0.95
 replicate_tolerance: 1.0e-12
 
-out_dir: ${project_path}/evaluation/mmci_test/patient_analysis_ignore_another_exclude
-log_mlflow: true
 
-metadata: # used only for a new run (attach_to_results_run: false)
-  experiment_name: Nuclei Graph — Transformer
+metadata:
   run_name: "Per-patient analysis, Another pathology and Exclude ignored at test: shape, k-NN + rotated values (MMCI test)"
   description: >-
     Per patient (thesis labels P1-P10) on the MMCI TL test set, Another pathology and Exclude nuclei

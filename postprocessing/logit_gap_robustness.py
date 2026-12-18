@@ -27,9 +27,9 @@ from rationai.mlkit import with_cli_args
 
 import postprocessing.disagreement_groups as dg
 import postprocessing.logit_gap_concepts as lg
+from postprocessing.common import code_commit
 from postprocessing.foci_radboud import preflight
 from postprocessing.patient_score_quantiles_mmci import youden_threshold
-from postprocessing.tile.bootstrap_pixel_vs_nuclei import git_info
 
 
 REPO = Path(__file__).parents[1]
@@ -499,7 +499,7 @@ def main(config: DictConfig) -> None:
     ):
         df.to_csv(out / name, index=False)
     (out / "checks.json").write_text(json.dumps(checks, indent=1, default=float))
-    git = git_info(*CODE)
+    git = {"code_commit": code_commit(*CODE)}
     allowed = {
         str(v) for v in (g.model_run, g.sae_training_run, g.refit_run, g.logged_run)
     } | {str(config.gleason.run)}
