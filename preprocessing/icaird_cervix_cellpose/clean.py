@@ -271,8 +271,7 @@ def count_rows(directory: Path, by_reason: bool = False) -> int | dict[str, int]
 
 def summarise(table: pd.DataFrame, config: DictConfig) -> dict:
     """The rules and counts of the whole clean-up, checked against the files on disk."""
-    original_dir = Path(config.batches.original)
-    original = json.loads((original_dir / "_reconstruction.json").read_text())
+    original = count_rows(Path(config.batches.original))
     kept = count_rows(Path(config.batches.cleaned))
     removed = count_rows(Path(config.batches.removed), by_reason=True)
     totals = {k: int(table[k].sum()) for k in ["objects", *REASONS, "kept"]}
@@ -298,12 +297,12 @@ def summarise(table: pd.DataFrame, config: DictConfig) -> dict:
         "batch_rows_on_disk": kept,
         "removed_rows_on_disk": removed,
         "totals_add_up": (
-            totals["objects"] == original["objects"]
+            totals["objects"] == original
             and kept == totals["kept"]
             and removed == {r: totals[r] for r in REASONS if totals[r]}
-            and kept + sum(removed.values()) == original["objects"]
+            and kept + sum(removed.values()) == original
         ),
-        "order": "original Cellpose order per file (objects over 250 µm² appended per file; see the reconstruction)",
+        "order": "that of batches.original, per file",
         "script": "preprocessing.icaird_cervix_cellpose.clean",
     }
 

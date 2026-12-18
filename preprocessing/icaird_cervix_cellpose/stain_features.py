@@ -1,7 +1,7 @@
 """Colour of every object of the iCAIRD cervix Cellpose segmentation.
 
 Measures the mean RGB, hematoxylin and eosin under each polygon at level 1 and writes them
-per slide to `features.segmented`/<slide_id>.npz, in the order of the parquet files and their
+per slide to `features.original`/<slide_id>.npz, in the order of the parquet files and their
 rows, with a summary per slide in slides.csv.
 
     python -m preprocessing.icaird_cervix_cellpose.stain_features
@@ -40,19 +40,21 @@ def areas_um2(polys: np.ndarray, mpp: float) -> np.ndarray:
 def object_features(
     slide: OpenSlide, slide_id: str, mpp: float, config: DictConfig
 ) -> dict[str, np.ndarray]:
-    polys, file_idx, rows = [], [], []
-    for i, file in enumerate(slide_files(config.batches.segmented, slide_id)):
-        table = pq.ParquetFile(file).read(columns=["polygon"])
+    polys, ids, file_idx, rows = [], [], [], []
+    for i, file in enumerate(slide_files(config.batches.original, slide_id)):
+        table = pq.ParquetFile(file).read(columns=["id", "polygon"])
         p = column(table, "polygon", (NUM_VERTICES, 2))
         polys.append(p)
-        file_idx.append(np.full(len(p), i, np.uint16))
-        rows.append(np.arange(len(p), dtype=np.uint32))
+        ids.append(np.asarray(table.column("id").to_pylist(), str))
+        file_idx.append(np.full(len(p), i, np.int32))
+        rows.append(np.arange(len(p), dtype=np.int64))
     polys = (
         np.concatenate(polys) if polys else np.zeros((0, NUM_VERTICES, 2), np.float32)
     )
     return {
-        "file_index": np.concatenate(file_idx) if file_idx else np.zeros(0, np.uint16),
-        "row": np.concatenate(rows) if rows else np.zeros(0, np.uint32),
+        "id": np.concatenate(ids) if ids else np.zeros(0, str),
+        "file_index": np.concatenate(file_idx) if file_idx else np.zeros(0, np.int32),
+        "row": np.concatenate(rows) if rows else np.zeros(0, np.int64),
         **polygon_features(slide, polys, mpp, config.stain),
     }
 
@@ -60,7 +62,7 @@ def object_features(
 def polygon_features(
     slide: OpenSlide, polys: np.ndarray, mpp: float, settings: DictConfig
 ) -> dict[str, np.ndarray]:
-    """Colour features of `polys` (n, 64, 2), level-0 px; the keys of `object_features` but the file and row."""
+    """Colour features of `polys` (n, 64, 2), level-0 px; the keys of `object_features` but the id, file and row."""
     level = settings.level
     n = len(polys)
     sums = np.zeros((n, 5), np.float64)  # h, e, r, g, b
@@ -115,7 +117,7 @@ def process(slide_id: str, config: DictConfig) -> dict:
             + float(slide.properties["openslide.mpp-y"])
         ) / 2
         feats = object_features(slide, slide_id, mpp, config)
-    np.savez(Path(config.features.segmented) / f"{slide_id}.npz", **feats)
+    np.savez(Path(config.features.original) / f"{slide_id}.npz", **feats)
     return {
         "slide_id": slide_id,
         "objects": len(feats["h"]),
@@ -128,8 +130,8 @@ def process(slide_id: str, config: DictConfig) -> dict:
 @hydra.main(config_path="../../configs", config_name="preprocessing", version_base=None)
 def main(config: DictConfig) -> None:
     OmegaConf.resolve(config)
-    Path(config.features.segmented).mkdir(parents=True, exist_ok=True)
-    slides = config.slides or slide_ids(config.batches.segmented)
+    Path(config.features.original).mkdir(parents=True, exist_ok=True)
+    slides = config.slides or slide_ids(config.batches.original)
     rows = []
     with Pool(config.num_workers, maxtasksperchild=20) as pool:
         results = pool.imap_unordered(partial(process, config=config), slides)

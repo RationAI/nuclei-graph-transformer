@@ -1,10 +1,9 @@
 # @package _global_
 
 # Clean-up of the iCAIRD cervix Cellpose segmentation (preprocessing/icaird_cervix_cellpose/):
-#   1. stain_features          colour of every object of `batches.segmented`
-#   2. reconstruct_original    the original Cellpose objects (needed once, see its docstring)
-#   3. clean                   the cleaned batch: red blood cells, blood regions, empty cells removed
-#   4. align_stain_features    the stain features of the cleaned batch
+#   1. stain_features          colour of every object of the Cellpose output, `batches.original`
+#   2. clean                   the cleaned batch: red blood cells, blood regions, empty cells removed
+#   3. align_stain_features    the stain features of the cleaned batch
 #   -  blood_regions           masks of the blood regions (for viewing)
 
 defaults:
@@ -16,28 +15,14 @@ slides: null # slide ids to process; null = all slides of the batch
 num_workers: 16
 
 batches: # <dir>/slide_id=<slide id>/<file>.parquet
-  segmented: ${dataset.paths.nuclei_seg}/cervix_cellpose # measured by stain_features
-  original: ${dataset.paths.nuclei_seg}/cervix_cellpose_original
+  original: ${dataset.paths.nuclei_seg}/cervix_cellpose_original # the segmentation output
   cleaned: ${dataset.paths.nuclei_seg}/cervix_cellpose
   removed: ${dataset.paths.nuclei_seg}/cervix_cellpose_removed
 
 stain_dir: ${project_path}/nuclei_segmentation/icaird_cervix_review/stain
 features: # <dir>/<slide id>.npz
-  segmented: ${stain_dir}/objects
   original: ${stain_dir}/objects_original
   cleaned: ${stain_dir}/objects_cleaned
-
-# the first clean-up (2026-11-12 to 11-14), from which reconstruct_original rebuilds the original batch
-first_cleanup:
-  dir: ${dataset.paths.nuclei_seg}/_archive/cleanup_run1
-  sources: # the batch after it and the rows each step removed
-    batch: ${first_cleanup.dir}/cervix_cellpose
-    blood: ${first_cleanup.dir}/cervix_cellpose_removed_blood
-    empty: ${first_cleanup.dir}/cervix_cellpose_removed_empty_cells
-    restored_large: ${first_cleanup.dir}/cervix_cellpose_removed_restored_large
-  area_filter: ${dataset.paths.nuclei_seg}/_archive/cervix_cellpose_removed_area_gt250um2
-  cleaned_features: ${stain_dir}/_archive_run1/objects_cleaned
-  restored_features: ${stain_dir}/objects_restored
 
 stain:
   level: 1 # ~0.5 µm/px

@@ -60,7 +60,6 @@ def align(slide_id: str, config: DictConfig) -> dict:
         else np.zeros(0, np.int32),
         "row": np.concatenate(rows) if rows else np.zeros(0, np.int64),
         "obj": obj,
-        "appended": f["appended"][obj],
     }
     if len(np.unique(out["id"])) != len(obj):
         raise RuntimeError(f"{slide_id}: nucleus ids are not unique")
