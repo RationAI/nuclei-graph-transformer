@@ -8,7 +8,6 @@ defaults:
   - _self_
 
 step0:
-  output_dir: ${write_path}/step0
   training_experiment: nuclei_level/small_foci/a2_focus_weight # gives the batches
   batches: 200
   geometry_dir: ${geometry_dirs.train}
@@ -22,3 +21,7 @@ step0:
     a2_power: 0.5 # n^-power, renormalised to mean 1 over the positives of the batch
     a4: {n0: 2000.0, exponent: 0.35, cap: 4.0} # clamp((n0 / n)^exponent, 1, cap)
     benign_epithelium: 2.5 # A5: A4, and this weight on the benign-epithelium negatives
+
+metadata:
+  run_name: "small_foci W2: realised loss weights of A2, A4 and A5 (200 training batches)"
+  description: "Weights of the supervised nuclei of the first training batches, by focus area."

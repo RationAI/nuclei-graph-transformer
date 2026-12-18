@@ -15,9 +15,9 @@ import contextlib
 import json
 from itertools import pairwise
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import hydra
-import mlflow
 import numpy as np
 import pandas as pd
 import torch
@@ -25,8 +25,9 @@ from hydra import compose
 from hydra.utils import instantiate
 from lightning import seed_everything
 from mlflow.tracking import MlflowClient
-from omegaconf import DictConfig, OmegaConf
-from rationai.mlkit import Trainer, with_cli_args
+from omegaconf import DictConfig
+from rationai.mlkit import Trainer, autolog, with_cli_args
+from rationai.mlkit.lightning.loggers import MLFlowLogger
 
 import nuclei_graph.__main__  # noqa: F401  (registers the config resolvers)
 from nuclei_graph.data.datamodules import collator as collator_module
@@ -251,7 +252,6 @@ def analyse(
     # fixture of the A4 / A5 weight test (tests/test_small_foci.py)
     counts = p.assign(size=p["size"].astype(np.int32))
     counts = counts.groupby(["batch", "bin", "size"]).size().rename("count")
-    out.mkdir(parents=True, exist_ok=True)
     counts.reset_index().to_parquet(out / "positive_size_counts.parquet", index=False)
     order = [f"<{min_nuclei} nuclei", *bin_labels(config.evaluation.area_bins_mm2)]
     rows, srows = [], []
@@ -313,7 +313,6 @@ def analyse(
             )
         ),
     ]
-    out.mkdir(parents=True, exist_ok=True)
     weights.to_csv(out / "weights_by_bin.csv", index=False)
     sizes.to_csv(out / "focus_size_by_bin.csv", index=False)
     ratios.to_csv(out / "batch_ratios.csv", index=False)
@@ -332,21 +331,21 @@ def analyse(
 
 @with_cli_args(["+postprocessing=small_foci_w2_weights"])
 @hydra.main(config_path="../configs", config_name="postprocessing", version_base=None)
-def main(config: DictConfig) -> None:
-    OmegaConf.resolve(config)
-    mlflow.set_tracking_uri(config.mlflow_tracking_uri)
-    out = Path(config.step0.output_dir)
-    checks, ratios = analyse(record(config), out, config)
-    for name, run in config.step0.logged_runs.items():
-        logged = logged_pos_ratio(run)
-        steps = [s for s in sorted(logged) if s < len(ratios)]
-        diff = [abs(logged[s] - ratios["pos_ratio"].iloc[s]) for s in steps]
-        checks[f"pos_ratio_vs_{name}_logged"] = {
-            "steps_compared": len(steps),
-            "max_abs_diff": float(max(diff)) if diff else None,
-        }
-    (out / "checks.json").write_text(json.dumps(checks, indent=1))
-    print(json.dumps(checks, indent=1))
+@autolog
+def main(config: DictConfig, logger: MLFlowLogger) -> None:
+    with TemporaryDirectory() as tmp:
+        out = Path(tmp)
+        checks, ratios = analyse(record(config), out, config)
+        for name, run in config.step0.logged_runs.items():
+            logged = logged_pos_ratio(run)
+            steps = [s for s in sorted(logged) if s < len(ratios)]
+            diff = [abs(logged[s] - ratios["pos_ratio"].iloc[s]) for s in steps]
+            checks[f"pos_ratio_vs_{name}_logged"] = {
+                "steps_compared": len(steps),
+                "max_abs_diff": float(max(diff)) if diff else None,
+            }
+        (out / "checks.json").write_text(json.dumps(checks, indent=1))
+        logger.log_artifacts(tmp)
 
 
 if __name__ == "__main__":

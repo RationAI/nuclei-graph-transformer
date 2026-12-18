@@ -20,13 +20,6 @@ write_path: ${project_path}/evaluation/radboud_small_foci_w2
 geometry_dirs:
   test: ${write_path}/focus_geometry_test
 
-# training input of A5: benign-epithelium negatives of the train-table slides
-benign_table:
-  path: ${write_path}/benign_table/radboud_train_benign_epithelium.parquet
-  log_mlflow: true
-  allow_dirty: false # the table's run logs the commit of this code
-  run_name: "small_foci W2: benign-epithelium table of the Radboud training slides"
-
 # the main model's validation predictions re-predicted at 96860cec (stage existing_validation): the
 # seed units of the selection rule
 existing_inference_cache: ${write_path}/existing_inference_cache
@@ -56,31 +49,16 @@ w2:
   # small foci < 0.01 mm2 (the three smallest bins), reported next to Wave 1's small foci (< 0.003)
   small3_max_mm2: 0.01
   geometry_workers: 3 # test geometry (thread limit of this machine)
-  step0_dir: ${write_path}/step0
-  results_dir: ${write_path}/results/validation
-  log_mlflow: true
-  run_name: "small_foci W2: validation evaluation (A7, A4, A5 vs control, A2, A3)"
-  run_description: >-
-    small_foci Wave 2, validation only, seed 0 per arm: A7 focal loss (gamma 2), A4 floored
-    focus-size weight, A5 A4 + benign-epithelium negatives 2.5, against the control 1fcc9be8 and the
-    Wave 1 arms A2 / A3, with the committed protocol and selection rule
-    (configs/postprocessing/small_foci_w2_selection.yaml). Checkpoints: per arm the run holding the
-    single lowest validation loss over the whole trajectory, a rule fixed in advance: A7 5693fcd8
-    (resumed, epoch 262), A4 102b80d9 (original, epoch 161; its resumes 390e4f30 / 1833a21a reached
-    only 0.2927 > 0.2920), A5 e1037c2a (resumed, epoch 195). All three trained at 856c63be; each
-    resolved training config matched the committed arm config. A7 does not log code_commit /
-    code_dirty (its config predates those parameters); its resolved config matched the committed
-    one and it was trained at 856c63be, so this is accepted.
-  # test (once, after the freeze): the control and the three arms, thresholds from validation
-  validation_evaluation_run: d9584c8968ac4544a6d2b7fdac92f9f2 # validation evaluation (no arm qualifies)
-  test_run_name: "small_foci W2: test evaluation (A7, A4, A5 vs control; once, frozen protocol)"
-  test_run_description: >-
-    small_foci Wave 2 test evaluation, once, with the protocol frozen from the validation
-    evaluation (Youden and matched-FPR thresholds per model from validation only): A7 focal loss,
-    A4 floored focus-size weight and A5 A4 + benign-epithelium negatives 2.5 (seed 0 each) against
-    the control 1fcc9be8 (seed 0), on PANDA Radboud test (978 slides, 181 without carcinoma).
-    Paired stratified slide bootstrap on the canonical test resamples (seed 20261108, 2,000).
-    Run by the user's decision after the validation evaluation; the Wave 2 plan had kept the
-    test split for the selected preset only. Checkpoints: lowest validation loss over the whole
-    trajectory (A7 5693fcd8, A4 102b80d9, A5 e1037c2a). A7 does not log code_commit / code_dirty;
-    its resolved config matched the committed one and it was trained at 856c63be.
+  batch_ratios: ${write_path}/step0/batch_ratio_summary.csv # small_foci_w2_weights
+  # written by `evaluate`; this one was fixed before the test set was used
+  test_protocol: ${mlflow_project_pc}/bd891ca02ed44c97add5b81eea721c16/artifacts/results/test_protocol_w2.json
+
+validation_run: d9584c8968ac4544a6d2b7fdac92f9f2 # parent of the test run (no arm qualifies)
+
+metadata:
+  run_name: "small_foci W2: A7, A4, A5 vs control, A2, A3 (PANDA Radboud)"
+  description: >-
+    small_foci Wave 2, seed 0 per arm: A7 focal loss (gamma 2), A4 floored focus-size weight, A5 A4 +
+    benign-epithelium negatives 2.5, against the control and the Wave 1 arms A2 / A3, with the
+    committed selection rule (configs/postprocessing/small_foci_w2_selection.yaml) and thresholds
+    from validation only.

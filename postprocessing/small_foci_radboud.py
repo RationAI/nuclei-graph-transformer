@@ -5,13 +5,13 @@ training inputs of the interventions and evaluates their runs. Foci are the comp
 Gleason 3-5 mask after a 50 µm closing (`postprocessing.focus_geometry_radboud`).
 
 Stages:
-    geometry    focus and boundary distance of every nucleus of the train-table slides
+    geometry    focus and boundary distance of every nucleus of the train-table slides (disk)
     foci_table  carcinoma nuclei with their focus and its size, keyed by a hash of the slide id
-    predict     predictions of the runs, each with its own commit and config
-    evaluate    validation metrics, paired bootstrap against the control, selection table
+    predict     predictions of the runs, each with its own commit and config (disk)
+    evaluate    validation metrics, paired bootstrap against the control, selection table and the
+                protocol of the test evaluation (models, thresholds, bins)
     fusion      late fusion of the k-NN and self-only models
-    test        bootstrap on the test set, under the frozen protocol of the config
-    report      markdown report
+    test        bootstrap on the test set under `test_protocol`
 
     python -m postprocessing.small_foci_radboud stages=[geometry,foci_table]
 """
@@ -19,13 +19,12 @@ Stages:
 import json
 import multiprocessing as mp
 import re
-import shutil
 from collections import defaultdict
 from itertools import pairwise
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import hydra
-import mlflow
 import numpy as np
 import pandas as pd
 import yaml
@@ -34,12 +33,14 @@ from mlflow.exceptions import MlflowException
 from mlflow.tracking import MlflowClient
 from numpy.typing import NDArray
 from omegaconf import DictConfig, OmegaConf
-from rationai.mlkit import with_cli_args
+from rationai.mlkit import autolog, with_cli_args
+from rationai.mlkit.lightning.loggers import MLFlowLogger
 from sklearn.metrics import average_precision_score, roc_auc_score
 from tqdm import tqdm
 
 from nuclei_graph.data.datamodules.base import split_train_val
 from nuclei_graph.data.foci import FOCI_COLUMNS, slide_key
+from nuclei_graph.mlflow_utils import tag_parent_run
 from postprocessing.bootstrap_sources import (
     bin_logits,
     bootstrap_p,
@@ -62,7 +63,6 @@ from postprocessing.patient_error_analysis_mmci import calibrated_ap, calibratio
 from postprocessing.patient_score_quantiles_mmci import youden_threshold
 
 
-REPO = Path(__file__).parents[1]
 CKPT_EPOCH = re.compile(r"epoch=(\d+)")
 CODE = (
     "postprocessing/small_foci_radboud.py",
@@ -217,31 +217,10 @@ def build_foci_table(config: DictConfig) -> tuple[pd.DataFrame, dict]:
     return table, stats
 
 
-def stage_foci_table(config: DictConfig) -> None:
+def stage_foci_table(config: DictConfig, out: Path) -> None:
     table, stats = build_foci_table(config)
-    path = Path(config.foci_table.path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    table.to_parquet(path, index=False)
-    (path.parent / "stats.json").write_text(json.dumps(stats, indent=1))
-    print(json.dumps(stats, indent=1))
-    if not config.foci_table.log_mlflow:
-        return
-    mlflow.set_tracking_uri(config.mlflow_tracking_uri)
-    with mlflow.start_run(
-        experiment_id=str(config.metadata.experiment_id),
-        run_name=str(config.foci_table.run_name),
-        tags={"study": "small_foci", "role": "data"},
-    ) as run:
-        mlflow.log_params(
-            {"closing_um": stats["closing_um"], "stride": int(config.geometry.stride)}
-        )
-        mlflow.log_metrics({k: v for k, v in stats.items() if k != "closing_um"})
-        mlflow.log_artifact(str(path), "foci_table")
-        mlflow.log_artifact(str(path.parent / "stats.json"), "foci_table")
-        print(
-            f"focus table: mlflow-artifacts:/{config.metadata.experiment_id}/"
-            f"{run.info.run_id}/artifacts/foci_table/{path.name}"
-        )
+    table.to_parquet(out / "radboud_train_foci.parquet", index=False)
+    (out / "stats.json").write_text(json.dumps(stats, indent=1))
 
 
 # --------------------------------------------------------------------------
@@ -298,6 +277,7 @@ def load_split(config: DictConfig, split: str) -> dict:
         "cls": nuclei["cls"].to_numpy(),
         "foci": pd.concat(foci, ignore_index=True),
         "unmatched": unmatched,
+        "thresholds": {"youden": {}, "matched_fpr": {}},  # set on validation
     }
 
 
@@ -611,19 +591,11 @@ def seed_metrics(
     return m, cal
 
 
-def thresholds_path(config: DictConfig) -> Path:
-    return Path(config.write_path) / "thresholds.json"
-
-
-def youden_thresholds(
-    config: DictConfig, data: dict, name: str, zs: list[NDArray]
-) -> list[float]:
-    """Youden thresholds per seed on validation (computed there, stored, reused on test)."""
-    path = thresholds_path(config)
-    stored = json.loads(path.read_text()) if path.exists() else {}
+def youden_thresholds(data: dict, name: str, zs: list[NDArray]) -> list[float]:
+    """Youden thresholds per seed: computed on validation, those of `data["thresholds"]` on test."""
+    stored = data["thresholds"]["youden"]
     if data["split"] == "validation":
         stored[name] = [youden_threshold(data["y"], z)[0] for z in zs]
-        path.write_text(json.dumps(stored, indent=1))
     assert name in stored and len(stored[name]) >= len(zs), (
         f"{name}: no validation thresholds"
     )
@@ -637,43 +609,34 @@ def threshold_at_fpr(neg: NDArray, fpr: float) -> float:
     return float(np.partition(neg, len(neg) - k)[len(neg) - k])
 
 
-def matched_fpr_path(config: DictConfig) -> Path:
-    return Path(config.write_path) / "thresholds_matched_fpr.json"
-
-
 def matched_thresholds(
     config: DictConfig, data: dict, scores: dict
-) -> dict[str, list[float]]:
-    """1b: per model and seed, the threshold with the reference's FPR over all benign nuclei.
+) -> dict[str, list[float | None]]:
+    """Per model and seed, the threshold with the reference's FPR over all benign nuclei.
 
-    The target is the FPR of the reference (seed 0) at its Youden threshold. Computed on
-    validation, stored, reused on test.
+    The target is the FPR of the reference (seed 0) at its Youden threshold. Computed on validation,
+    reused on test; None if the reference is not among the models.
     """
-    path = matched_fpr_path(config)
+    ref = str(config.evaluation.matched_fpr_reference)
+    if ref not in scores:
+        return {name: [None] * len(zs) for name, (_, zs) in scores.items()}
     if data["split"] == "validation":
-        ref = str(config.evaluation.matched_fpr_reference)
         y = data["y"]
         z_ref = scores[ref][1][0]
-        t_ref = youden_thresholds(config, data, ref, scores[ref][1])[0]
+        t_ref = youden_thresholds(data, ref, scores[ref][1])[0]
         target = float((z_ref[y == 0] >= t_ref).mean())
-        stored = {
+        thresholds = {
+            name: [threshold_at_fpr(z[y == 0], target) for z in zs]
+            for name, (_, zs) in scores.items()
+        }
+        thresholds[ref][0] = float(t_ref)  # the reference keeps its own threshold
+        data["thresholds"]["matched_fpr"] = {
             "reference": ref,
             "target_fpr": target,
-            "thresholds": {
-                name: [threshold_at_fpr(z[y == 0], target) for z in zs]
-                for name, (_, zs) in scores.items()
-            },
+            "thresholds": thresholds,
         }
-        stored["thresholds"][ref][0] = float(
-            t_ref
-        )  # the reference keeps its own threshold
-        path.write_text(json.dumps(stored, indent=1))
-    stored = json.loads(path.read_text())
-    out = {}
-    for name, (_, zs) in scores.items():
-        assert name in stored["thresholds"], f"{name}: no matched-FPR thresholds"
-        out[name] = stored["thresholds"][name][: len(zs)]
-    return out
+    stored = data["thresholds"]["matched_fpr"]["thresholds"]
+    return {name: stored[name][: len(zs)] for name, (_, zs) in scores.items()}
 
 
 def evaluate_models(
@@ -682,7 +645,7 @@ def evaluate_models(
     rows, cal_rows = [], []
     matched = matched_thresholds(config, data, scores)
     for name, (label, zs) in scores.items():
-        ts = youden_thresholds(config, data, name, zs)
+        ts = youden_thresholds(data, name, zs)
         cals = []
         for seed, (z, t, t_m) in enumerate(zip(zs, ts, matched[name], strict=True)):
             m, cal = seed_metrics(data, ix, z, t, t_m)
@@ -746,31 +709,86 @@ def write_tables(out: Path, tables: dict[str, pd.DataFrame], counts: dict) -> No
     (out / "counts.json").write_text(json.dumps(counts, indent=1))
 
 
-def stage_evaluate(config: DictConfig) -> None:
-    data = load_split(config, config.split)
+def write_thresholds(out: Path, data: dict) -> None:
+    (out / "thresholds.json").write_text(json.dumps(data["thresholds"], indent=1))
+
+
+def test_protocol(config: DictConfig, data: dict, models: list[str]) -> dict:
+    """What the test evaluation takes from validation: models, thresholds, bins, resamples."""
+    youden, matched = (data["thresholds"][k] for k in ("youden", "matched_fpr"))
+    return {
+        "models": models,
+        "reference": "control",
+        "youden_thresholds_logit": {m: youden[m] for m in models},
+        "matched_fpr": {
+            "target_fpr_validation": matched["target_fpr"],
+            "reference": matched["reference"],
+            "thresholds_logit": {m: matched["thresholds"][m] for m in models},
+        },
+        "evaluation": OmegaConf.to_container(config.evaluation, resolve=True),
+        "bootstrap": {
+            "resamples": str(config.bootstrap.resamples),
+            "resamples_seed": int(config.bootstrap.resamples_seed),
+            "ci_level": float(config.bootstrap.ci_level),
+        },
+    }
+
+
+def read_protocol(config: DictConfig, uri: str, models: list[str]) -> dict:
+    """The logged protocol, checked against the models and evaluation settings of the config."""
+    protocol = json.loads(Path(download_artifacts(uri)).read_text())
+    assert protocol["models"] == models, "models differ from the protocol"
+    evaluation = OmegaConf.to_container(config.evaluation, resolve=True)
+    assert protocol["evaluation"] == evaluation, (
+        "evaluation settings differ from the protocol"
+    )
+    return protocol
+
+
+def protocol_thresholds(protocol: dict) -> dict:
+    matched = protocol["matched_fpr"]
+    return {
+        "youden": protocol["youden_thresholds_logit"],
+        "matched_fpr": {
+            "reference": matched["reference"],
+            "target_fpr": matched["target_fpr_validation"],
+            "thresholds": matched["thresholds_logit"],
+        },
+    }
+
+
+def compared_models(config: DictConfig) -> list[str]:
+    return ["main", *map(str, config.report_models)]
+
+
+def stage_evaluate(config: DictConfig, out: Path) -> None:
+    """Validation metrics, the paired slide bootstrap against the control and the selection."""
+    data = load_split(config, "validation")
     ix = eval_index(config, data)
+    ix["near_um"] = float(config.evaluation.near_benign_um)
     scores = all_scores(config, data)
+    models = list(map(str, config.report_models))
+    missing = [m for m in models if m not in scores]
+    assert not missing, f"no validation predictions of {missing}"
     tables = evaluate_models(config, data, ix, scores)
-    out = Path(config.write_path) / "results" / config.split
-    write_tables(out, tables, split_counts(data, ix))
-    print(tables["summary"].drop(columns="label").to_string(index=False))
-    if config.split == "validation":
-        seed_spread(tables["per_seed"]).to_csv(out / "seed_spread.csv", index=False)
-        study = [m for m in config.study_models if m in scores and m != "control"]
-        if "control" in scores and study:
-            weights = validation_resamples(config, data, ix)
-            reps = {}
-            for name in ["control", *study]:
-                zs = scores[name][1]
-                ts = youden_thresholds(config, data, name, zs)
-                reps[name] = replicates(config, data, ix, zs, ts, weights)
-            comp = paired_differences(
-                reps,
-                tables["summary"],
-                [(m, "control") for m in study],
-                float(config.bootstrap.ci_level),
-            )
-            comp.to_csv(out / "bootstrap_vs_control.csv", index=False)
+    write_tables(out, tables, {**split_counts(data, ix), **extra_counts(data, ix)})
+    spread = seed_spread(tables["per_seed"])
+    spread.to_csv(out / "seed_spread.csv", index=False)
+    weights = validation_resamples(config, data, ix)
+    reps = bootstrap_models(config, data, ix, scores, models, weights)
+    ci = float(config.bootstrap.ci_level)
+    comp = paired_differences(
+        reps, tables["summary"], [(m, "control") for m in models if m != "control"], ci
+    )
+    comp.to_csv(out / "bootstrap_vs_control.csv", index=False)
+    model_cis(reps, ci).to_csv(out / "bootstrap_cis.csv", index=False)
+    selection(config, tables["summary"], ix["bin_labels"], comp, spread).to_csv(
+        out / "selection.csv", index=False
+    )
+    run_table(config, MlflowClient()).to_csv(out / "training_runs.csv", index=False)
+    write_thresholds(out, data)
+    protocol = test_protocol(config, data, compared_models(config))
+    (out / "test_protocol.json").write_text(json.dumps(protocol, indent=1))
 
 
 # --------------------------------------------------------------------------
@@ -778,10 +796,9 @@ def stage_evaluate(config: DictConfig) -> None:
 # --------------------------------------------------------------------------
 
 
-def stage_fusion(config: DictConfig) -> None:
+def stage_fusion(config: DictConfig, out: Path) -> None:
     f = config.fusion
     weights = [float(w) for w in f.weights]
-    out = Path(config.write_path) / "results" / "fusion"
     splits = {}
     for split in ("validation", "test"):
         data = load_split(config, split)
@@ -789,6 +806,7 @@ def stage_fusion(config: DictConfig) -> None:
         main = existing_scores(config, "main", data)
         self_ = existing_scores(config, "self", data)
         splits[split] = (data, ix, main, self_)
+    splits["test"][0]["thresholds"] = splits["validation"][0]["thresholds"]
 
     # weight curve on validation (w = weight of the main model)
     data, ix, main, self_ = splits["validation"]
@@ -803,7 +821,6 @@ def stage_fusion(config: DictConfig) -> None:
     mean_curve = curve.groupby("w_main").mean(numeric_only=True).reset_index()
     best = float(mean_curve.loc[mean_curve[str(f.selection_metric)].idxmax(), "w_main"])
 
-    results = {}
     for split, (data, ix, main, self_) in splits.items():
         scores = {
             "main": (config.existing_models.main.label, main),
@@ -819,7 +836,6 @@ def stage_fusion(config: DictConfig) -> None:
         }
         tables = evaluate_models(config, data, ix, scores)
         write_tables(out / split, tables, split_counts(data, ix))
-        results[split] = tables
         print(f"== fusion, {split}")
         print(tables["summary"].drop(columns="label").to_string(index=False))
     curve.to_csv(out / "weight_curve_validation.csv", index=False)
@@ -1118,23 +1134,9 @@ def paired_differences(
 
 
 def validation_resamples(config: DictConfig, data: dict, ix: dict) -> NDArray:
-    """Stratified slide resamples of the validation slides (made once, reused while they match)."""
+    """Stratified slide resamples of the validation slides."""
     b = config.selection.bootstrap
-    path = Path(b.resamples)
-    ids = data["slides"]["slide_id"].to_numpy(str)
-    positive = ix["positive_slides"]
-    if path.exists():
-        r = np.load(path)
-        if (
-            int(r["seed"]) == int(b.seed)
-            and np.array_equal(r["slide_ids"], ids)
-            and np.array_equal(r["positive"], positive)
-            and len(r["multiplicities"]) == int(b.n_resamples)
-        ):
-            return r["multiplicities"].astype(np.float64)
-    m = stratified_resamples(positive, int(b.n_resamples), int(b.seed))
-    path.parent.mkdir(parents=True, exist_ok=True)
-    np.savez(path, slide_ids=ids, positive=positive, multiplicities=m, seed=int(b.seed))
+    m = stratified_resamples(ix["positive_slides"], int(b.n_resamples), int(b.seed))
     return m.astype(np.float64)
 
 
@@ -1180,7 +1182,7 @@ def bootstrap_models(
     reps = {}
     for name in names:
         zs = scores[name][1]
-        ts = youden_thresholds(config, data, name, zs)
+        ts = youden_thresholds(data, name, zs)
         print(f"  bootstrap {name}")
         reps[name] = replicates(config, data, ix, zs, ts, weights, matched[name])
     return reps
@@ -1202,45 +1204,6 @@ def model_cis(reps: dict[str, dict[str, NDArray]], ci_level: float) -> pd.DataFr
     )
 
 
-def code_hashes() -> dict[str, str]:
-    import hashlib
-
-    return {f: hashlib.sha256((REPO / f).read_bytes()).hexdigest() for f in CODE}
-
-
-def find_run(client: MlflowClient, experiment_id: str, prefix: str) -> str:
-    runs = client.search_runs(
-        [experiment_id], filter_string="tags.study = 'small_foci'", max_results=1000
-    )
-    (run_id,) = [r.info.run_id for r in runs if r.info.run_id.startswith(prefix)]
-    return run_id
-
-
-def log_extra(
-    config: DictConfig, out: Path, run_name: str, role: str, allowed: set[str]
-) -> str:
-    """New MLflow run (experiment 37) nested under the shared validation evaluation."""
-    client = MlflowClient()
-    exp = str(config.metadata.experiment_id)
-    parent = find_run(client, exp, str(config.extra.validation_run))
-    preflight(out, allowed | {parent})
-    with mlflow.start_run(
-        experiment_id=exp,
-        run_name=run_name,
-        tags={
-            "study": "small_foci",
-            "role": role,
-            "mlflow.parentRunId": parent,
-            "code_commit": code_commit(*CODE),
-        },
-    ) as run:
-        for f in CODE:
-            mlflow.log_artifact(str(REPO / f), "code")
-        mlflow.log_artifacts(str(out), "results")
-        print(f"MLflow run {run.info.run_id} (parent {parent})")
-        return run.info.run_id
-
-
 def study_run_ids(config: DictConfig) -> set[str]:
     ids = {r for m in config.study_models.values() for r in m.training_runs}
     for m in config.existing_models.values():
@@ -1248,104 +1211,26 @@ def study_run_ids(config: DictConfig) -> set[str]:
     return ids
 
 
-def stage_extra(config: DictConfig) -> None:
-    """Step 1 (validation): near-benign AUROC (a), matched FPR (b), compartments (c).
-
-    With the paired slide bootstrap against control and seed units.
-    """
-    assert config.split == "validation", "step 1 is validation only"
-    data = load_split(config, "validation")
-    ix = eval_index(config, data)
-    ix["near_um"] = float(config.evaluation.near_benign_um)
-    scores = all_scores(config, data)
-    models = [str(m) for m in config.extra.report_models]
-    missing = [m for m in models if m not in scores]
-    assert not missing, f"no validation predictions of {missing}"
-    tables = evaluate_models(config, data, ix, scores)
-    out = Path(config.extra.results_dir)
-    write_tables(out, tables, {**split_counts(data, ix), **extra_counts(data, ix)})
-    spread = seed_spread(tables["per_seed"])
-    spread.to_csv(out / "seed_spread.csv", index=False)
-    weights = validation_resamples(config, data, ix)
-    reps = bootstrap_models(config, data, ix, scores, models, weights)
-    ci = float(config.bootstrap.ci_level)
-    comp = paired_differences(
-        reps, tables["summary"], [(m, "control") for m in models if m != "control"], ci
-    )
-    comp.to_csv(out / "bootstrap_vs_control.csv", index=False)
-    model_cis(reps, ci).to_csv(out / "bootstrap_cis.csv", index=False)
-    shutil.copy(matched_fpr_path(config), out / "thresholds_matched_fpr.json")
-    extra_report(config, out, "validation")
-    if config.log_mlflow:
-        log_extra(
-            config,
-            out,
-            "small_foci: extra validation analyses (near-benign AUROC, matched FPR, compartments)",
-            "evaluation_extra",
-            study_run_ids(config),
-        )
-
-
-def stage_freeze(config: DictConfig) -> None:
-    """Fixes the step-2 protocol before the test set is used: thresholds, bins, metrics, code."""
-    path = Path(config.extra.protocol)
-    assert not path.exists(), f"{path} exists: the protocol is fixed once"
-    assert (
-        Path(config.write_path) / "results" / "validation_extra" / "report.md"
-    ).exists(), "step 1 is not complete"
-    youden = json.loads(thresholds_path(config).read_text())
-    matched = json.loads(matched_fpr_path(config).read_text())
-    models = ["main", *[str(m) for m in config.extra.report_models]]
-    protocol = {
-        "fixed": pd.Timestamp.now(tz="UTC").isoformat(),
-        "models": models,
-        "reference": "control",
-        "youden_thresholds_logit": {m: youden[m] for m in models},
-        "matched_fpr": {
-            "target_fpr_validation": matched["target_fpr"],
-            "reference": matched["reference"],
-            "thresholds_logit": {m: matched["thresholds"][m] for m in models},
-        },
-        "evaluation": OmegaConf.to_container(config.evaluation, resolve=True),
-        "bootstrap": {
-            "resamples": str(config.bootstrap.resamples),
-            "resamples_seed": int(config.bootstrap.resamples_seed),
-            "ci_level": float(config.bootstrap.ci_level),
-        },
-        "code_sha256": code_hashes(),
-    }
-    path.write_text(json.dumps(protocol, indent=1))
-    print(f"protocol fixed: {path}")
-
-
-def check_protocol(config: DictConfig, models: list[str]) -> dict:
-    protocol = json.loads(Path(config.extra.protocol).read_text())
-    assert protocol["models"] == models, "models differ from the protocol"
-    assert protocol["code_sha256"] == code_hashes(), (
-        "code changed after the protocol was fixed"
-    )
-    ev = OmegaConf.to_container(config.evaluation, resolve=True)
-    assert protocol["evaluation"] == ev, "evaluation settings differ from the protocol"
-    youden = json.loads(thresholds_path(config).read_text())
-    matched = json.loads(matched_fpr_path(config).read_text())
-    for m in models:
-        assert youden[m] == protocol["youden_thresholds_logit"][m], m
-        assert (
-            matched["thresholds"][m] == protocol["matched_fpr"]["thresholds_logit"][m]
-        ), m
-    return protocol
-
-
-def stage_test(config: DictConfig) -> None:
-    """Step 2: the test set, once, with the protocol fixed by `freeze` (validation thresholds)."""
+def test_resamples(config: DictConfig, data: dict, ix: dict) -> NDArray:
+    """The canonical slide resamples, checked against the test slides."""
     b = config.bootstrap
-    models = ["main", *[str(m) for m in config.extra.report_models]]
-    check_protocol(config, models)
-    out = Path(config.write_path) / "results" / "test"
-    assert not (out / "summary.csv").exists(), (
-        f"{out}: the test set was already evaluated"
+    r = np.load(download_artifacts(b.resamples))
+    assert int(r["seed"]) == int(b.resamples_seed)
+    assert list(r["slide_ids"]) == data["slides"]["slide_id"].tolist(), (
+        "resamples are for other slides"
     )
+    assert np.array_equal(r["positive"], ix["positive_slides"]), (
+        "resample strata differ"
+    )
+    return r["multiplicities"].astype(np.float64)
+
+
+def stage_test(config: DictConfig, out: Path) -> None:
+    """The test set, with the models and validation thresholds of the protocol."""
+    models = compared_models(config)
+    protocol = read_protocol(config, config.test_protocol, models)
     data = load_split(config, "test")
+    data["thresholds"] = protocol_thresholds(protocol)
     ix = eval_index(config, data)
     ix["near_um"] = float(config.evaluation.near_benign_um)
     scores = all_scores(config, data)
@@ -1356,17 +1241,9 @@ def stage_test(config: DictConfig) -> None:
     write_tables(out, tables, {**split_counts(data, ix), **extra_counts(data, ix)})
     seed_spread(tables["per_seed"]).to_csv(out / "seed_spread.csv", index=False)
 
-    r = np.load(b.resamples)
-    assert int(r["seed"]) == int(b.resamples_seed)
-    assert list(r["slide_ids"]) == data["slides"]["slide_id"].tolist(), (
-        "resamples are for other slides"
-    )
-    assert np.array_equal(r["positive"], ix["positive_slides"]), (
-        "resample strata differ"
-    )
-    weights = r["multiplicities"].astype(np.float64)
+    weights = test_resamples(config, data, ix)
     reps = bootstrap_models(config, data, ix, scores, models, weights)
-    ci = float(b.ci_level)
+    ci = float(config.bootstrap.ci_level)
     pairs = [(m, "control") for m in models if m not in ("main", "control")]
     pairs += [(m, "main") for m in models if m != "main"]
     comp = paired_differences(reps, tables["summary"], pairs, ci)
@@ -1378,298 +1255,12 @@ def stage_test(config: DictConfig) -> None:
         out / "bootstrap_vs_control.csv", index=False
     )
     model_cis(reps, ci).to_csv(out / "bootstrap_cis.csv", index=False)
-    shutil.copy(Path(config.extra.protocol), out / "test_protocol.json")
-    extra_report(config, out, "test")
-    if config.log_mlflow:
-        log_extra(
-            config,
-            out,
-            "small_foci: test evaluation (step 2, once)",
-            "evaluation_test",
-            study_run_ids(config),
-        )
-
-
-def fmt_cell(
-    d: float, lo: float, hi: float, su: float | None = None, digits: int = 3
-) -> str:
-    if not np.isfinite(d):
-        return "-"
-    cell = f"{d:+.{digits}f} [{lo:+.{digits}f}, {hi:+.{digits}f}]"
-    if su is not None and np.isfinite(su):
-        cell += f" ({su:+.1f} su)"
-    return cell
-
-
-def wide_table(
-    comp: pd.DataFrame,
-    spread: pd.Series | None,
-    models: list[str],
-    metrics: dict[str, str],
-    digits: int = 3,
-) -> pd.DataFrame:
-    """Model rows, one cell per metric: difference from control [95 % CI] (seed units)."""
-    c = comp[comp["reference"] == "control"].set_index(["model", "metric"])
-    rows = []
-    for m in models:
-        row = {"model": m}
-        for k, title in metrics.items():
-            if (m, k) not in c.index:
-                row[title] = "-"
-                continue
-            r = c.loc[(m, k)]
-            su = None
-            if spread is not None and k in spread.index and spread[k] > 0:
-                su = float(r["difference"]) / (np.sqrt(2) * float(spread[k]))
-            row[title] = fmt_cell(
-                float(r["difference"]), float(r["ci_lo"]), float(r["ci_hi"]), su, digits
-            )
-        rows.append(row)
-    return pd.DataFrame(rows)
-
-
-def value_table(
-    summary: pd.DataFrame,
-    cis: pd.DataFrame,
-    models: list[str],
-    metrics: dict[str, str],
-    digits: int = 3,
-) -> pd.DataFrame:
-    """Model rows, one cell per metric: value [95 % CI]."""
-    s = summary.set_index("model")
-    c = cis.set_index(["model", "metric"])
-    rows = []
-    for m in models:
-        row = {"model": m}
-        for k, title in metrics.items():
-            v = float(s.loc[m, k]) if k in s.columns else np.nan
-            if (m, k) in c.index:
-                lo, hi = c.loc[(m, k), ["ci_lo", "ci_hi"]]
-                row[title] = f"{v:.{digits}f} [{lo:.{digits}f}, {hi:.{digits}f}]"
-            else:
-                row[title] = f"{v:.{digits}f}" if np.isfinite(v) else "-"
-        rows.append(row)
-    return pd.DataFrame(rows)
-
-
-def md(df: pd.DataFrame) -> str:
-    cols = list(df.columns)
-    head = "| " + " | ".join(cols) + " |\n| " + " | ".join("---" for _ in cols) + " |\n"
-    return (
-        head
-        + "\n".join(
-            "| " + " | ".join(str(v) for v in r) + " |"
-            for r in df.itertuples(index=False)
-        )
-        + "\n"
-    )
-
-
-def extra_report(config: DictConfig, out: Path, split: str) -> None:
-    """report.md and the wide CSV tables of the extra analyses (and, on test, the step-2 tables)."""
-    summary = pd.read_csv(out / "summary.csv")
-    comp = pd.read_csv(out / "bootstrap_vs_control.csv")
-    cis = pd.read_csv(out / "bootstrap_cis.csv")
-    spread_df = pd.read_csv(out / "seed_spread.csv").set_index("model")
-    sm = str(config.selection.seed_spread_model)
-    spread = spread_df.loc[sm] if sm in spread_df.index else None
-    counts = json.loads((out / "counts.json").read_text())
-    bins = list(counts["foci_per_bin"])
-    s1, s2 = bins[0], bins[1]
-    large = str(config.evaluation.large_bin)
-    models = [str(m) for m in config.extra.report_models]
-    others = [m for m in models if m != "control"]
-    s = summary.set_index("model")
-    near = int(config.evaluation.near_benign_um)
-    ci_pct = round(float(config.bootstrap.ci_level) * 100)
-    resamples = (
-        int(config.selection.bootstrap.n_resamples)
-        if split == "validation"
-        else "canonical test"
-    )
-    tables, parts = {}, []
-    parts.append(
-        f"# small_foci: extra analyses, {split}\n\n"
-        f"Each arm is a single seed (seed 0), so a difference below about 2 seed units (su) cannot be told "
-        f"apart from run-to-run variation. Cells: difference from control [{ci_pct} % paired stratified "
-        f"slide-bootstrap interval, {resamples} resamples] (su = difference / (sqrt 2 x the seed SD of "
-        f"{sm} on {split}, 3 seeds)). Thresholds are fixed within the resamples.\n\n"
-        f"{counts['slides']} slides ({counts['positive_slides']} with carcinoma nuclei, "
-        f"{counts['negative_slides_label']} labelled without carcinoma), {counts['nuclei']:,} nuclei; foci in "
-        f"the two smallest bins {list(counts['foci_per_bin'].values())[:2]}; benign nuclei {counts['benign_nuclei']:,}, "
-        f"near-benign (≤ {near} µm of a focus, inside included) {counts['near_benign_nuclei']:,}, of them outside "
-        f"the focus {counts['near_benign_nuclei_outside_focus']:,}; carcinoma nuclei in the {large} mm² bin "
-        f"{counts['carcinoma_nuclei_large_bin']:,}.\n"
-    )
-
-    if split == "test":
-        std = {
-            "AUPRC": "AUPRC",
-            "AUROC": "AUROC",
-            "recall_small": "recall small",
-            f"recall_bin_{s1}": f"recall {s1}",
-            f"recall_bin_{s2}": f"recall {s2}",
-            f"recall_bin_{large}": f"recall {large}",
-            "AUROC_small": "AUROC small",
-            "FPR": "FPR",
-            "FPR_out_0-50um": "FPR 0-50 µm",
-        }
-        t = wide_table(comp, spread, others, std)
-        tables["test_differences"] = t
-        parts.append(
-            "## Step 2: test, difference from control (Youden thresholds from validation)\n\n"
-            + md(t)
-        )
-        vals = value_table(
-            summary,
-            cis,
-            ["main", *models],
-            {**std, "threshold_logit": "threshold (logit)"},
-        )
-        tables["test_values"] = vals
-        parts.append("\nValues [interval]:\n\n" + md(vals))
-        cal = value_table(
-            summary, cis, models, {"calibrated_AUPRC_median": "calibrated AUPRC median"}
-        )
-        cal["slides"] = [int(s.loc[m, "low_prevalence_slides"]) for m in models]
-        cald = wide_table(
-            comp, None, others, {"calibrated_AUPRC_median": "difference from control"}
-        )
-        cal = cal.merge(cald, on="model", how="left").fillna("")
-        tables["test_calibrated_auprc"] = cal
-        parts.append(
-            "\nCalibrated AUPRC (π₀ = 0.385), median over the slides with < 5 % carcinoma and ≥ 50 "
-            "carcinoma nuclei: descriptive only.\n\n" + md(cal)
-        )
-
-    a = {
-        "AUROC_small": "AUROC small vs all benign",
-        "AUROC_near_small": f"AUROC small vs near benign (≤ {near} µm)",
-        "AUROC_nearout_small": f"AUROC small vs near benign outside (0-{near} µm)",
-        f"AUROC_bin_{s1}": f"{s1} vs all",
-        f"AUROC_near_bin_{s1}": f"{s1} vs near",
-        f"AUROC_bin_{s2}": f"{s2} vs all",
-        f"AUROC_near_bin_{s2}": f"{s2} vs near",
-        f"AUROC_bin_{large}": f"{large} vs all",
-        f"AUROC_near_bin_{large}": f"{large} vs near",
-    }
-    t = wide_table(comp, spread, others, a)
-    ratio = []
-    for m in others:
-        d_all = float(s.loc[m, "AUROC_small"] - s.loc["control", "AUROC_small"])
-        d_near = float(
-            s.loc[m, "AUROC_near_small"] - s.loc["control", "AUROC_near_small"]
-        )
-        ratio.append(f"{d_near / d_all:.2f}" if abs(d_all) > 1e-9 else "-")
-    t["Δnear / Δall (small)"] = ratio
-    tables["a_near_benign_auroc"] = t
-    parts.append(f"## 1a: near-benign AUROC ({split})\n\n" + md(t))
-    v = value_table(summary, cis, ["main", *models], {k: a[k] for k in list(a)[:3]})
-    tables["a_values"] = v
-    parts.append("\nValues [interval]:\n\n" + md(v))
-
-    b = {
-        "recall_small_mFPR": "recall small",
-        f"recall_bin_{s1}_mFPR": f"recall {s1}",
-        f"recall_bin_{s2}_mFPR": f"recall {s2}",
-        "recall_large_mFPR": f"recall {large} (large)",
-    }
-    t = wide_table(comp, spread, others, b)
-    tables["b_matched_fpr"] = t
-    target = json.loads(
-        (
-            out
-            / (
-                "thresholds_matched_fpr.json"
-                if split == "validation"
-                else "test_protocol.json"
-            )
-        ).read_text()
-    )
-    target_fpr = target.get(
-        "target_fpr", target.get("matched_fpr", {}).get("target_fpr_validation")
-    )
-    parts.append(
-        f"\n## 1b: recall at matched FPR ({split})\n\nThreshold per model: its FPR over all benign "
-        f"validation nuclei = control's at its Youden threshold ({target_fpr:.4f}); fixed on validation"
-        + (", reused here" if split == "test" else "")
-        + ".\n\n"
-        + md(t)
-    )
-    v = value_table(
-        summary,
-        cis,
-        ["main", *models],
-        {
-            "threshold_logit": "Youden threshold",
-            "threshold_logit_mFPR": "matched threshold",
-            "FPR_mFPR": "FPR (matched)",
-            **b,
-        },
-        4,
-    )
-    tables["b_values"] = v
-    parts.append("\nValues [interval]:\n\n" + md(v))
-
-    comp_models = [str(m) for m in config.extra.compartment_models]
-    names = ["benign_epithelium", "stroma", "other"]
-    c_metrics = {"FPR_neg": "FPR, all"}
-    c_metrics.update({f"FPR_neg_{n}": f"FPR, {n.replace('_', ' ')}" for n in names})
-    c_metrics.update(
-        {f"FPshare_neg_{n}": f"share of FP, {n.replace('_', ' ')}" for n in names}
-    )
-    v = value_table(summary, cis, comp_models, c_metrics, 4)
-    tables["c_compartments"] = v
-    d = wide_table(
-        comp, spread, [m for m in comp_models if m != "control"], c_metrics, 4
-    )
-    tables["c_compartments_differences"] = d
-    per = counts["negative_slide_nuclei_per_compartment"]
-    parts.append(
-        f"\n## 1c: false positives on the {counts['negative_slides_label']} slides labelled without "
-        f"carcinoma ({split}, Youden thresholds)\n\nCompartment = the Radboud label mask class by the "
-        f"vertex rule (≥ {config.overlap_threshold:g} of the polygon vertices on value 2 = benign "
-        f"epithelium, 1 = stroma; else other). Nuclei: "
-        + ", ".join(f"{k.replace('_', ' ')} {n:,}" for k, n in per.items())
-        + ".\n\n"
-        + md(v)
-        + "\nDifference from control:\n\n"
-        + md(d)
-    )
-    for k, t in tables.items():
-        t.to_csv(out / f"table_{k}.csv", index=False)
-    (out / "report.md").write_text("\n".join(parts))
-    print((out / "report.md").read_text())
+    (out / "test_protocol.json").write_text(json.dumps(protocol, indent=1))
 
 
 # --------------------------------------------------------------------------
-# Report
+# Selection, training runs
 # --------------------------------------------------------------------------
-
-
-SHOW = ("AUPRC", "AUROC", "recall_small")
-
-
-def fmt_table(df: pd.DataFrame, cols: list[str], digits: int = 3) -> str:
-    head = "| " + " | ".join(cols) + " |\n| " + " | ".join("---" for _ in cols) + " |\n"
-    lines = []
-    for _, r in df.iterrows():
-        cells = []
-        for c in cols:
-            v = r[c]
-            cells.append(
-                f"{v:.{digits}f}" if isinstance(v, (float, np.floating)) else str(v)
-            )
-        lines.append("| " + " | ".join(cells) + " |")
-    return head + "\n".join(lines) + "\n"
-
-
-VERDICTS = {
-    "eligible": "eligible: recall up in both smallest bins, AUPRC within the margin",
-    "trade-off": "trade-off: small-focus recall and AUROC up, AUPRC below the margin",
-    "threshold": "recall up only through the threshold: small-focus AUROC not up",
-    "none": "no small-focus recall gain",
-}
 
 
 def selection(
@@ -1679,7 +1270,7 @@ def selection(
     boot: pd.DataFrame | None = None,
     spread: pd.DataFrame | None = None,
 ) -> pd.DataFrame:
-    """Step 2 rule on validation: recall up in both smallest bins, AUPRC down by at most max_auprc_drop.
+    """Selection rule on validation: recall up in both smallest bins, AUPRC down by at most max_auprc_drop.
 
     `eligible` / `selected` are the preset rule alone. Next to it, descriptive only: the threshold-free
     small-focus AUROC, the calibrated AUPRC of low-prevalence slides and the near-focus FPR; the paired
@@ -1762,183 +1353,37 @@ def run_table(config: DictConfig, client: MlflowClient) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-def stage_report(config: DictConfig) -> None:
-    client = MlflowClient()
-    res = Path(config.write_path) / "results"
-    res.mkdir(parents=True, exist_ok=True)
-    parts = [
-        "# small_foci: interventions against context dilution on small foci (PANDA Radboud)\n"
-    ]
-    parts.append(
-        "Shared evaluation: foci = components of the G3-5 mask after a 50 µm closing (7287d498); "
-        "recall at each seed's Youden threshold (validation nuclei) pooled over the carcinoma nuclei of "
-        "the foci (≥ 5 carcinoma nuclei) in each closed-area bin; FPR of benign nuclei of positive slides "
-        "by distance outside the nearest focus; calibrated AUPRC (π₀ = 0.385) median over positive slides "
-        "with < 5 % carcinoma and ≥ 50 carcinoma nuclei (per slide, the seed mean). Metrics per seed, then the "
-        "mean. µm from the slide table mpp 0.4862 µm/px (= Radboud TIFF header).\n"
-    )
-    runs = run_table(config, client)
-    if len(runs):
-        runs.to_csv(res / "training_runs.csv", index=False)
-        parts.append(
-            "## Training runs\n\n"
-            + fmt_table(
-                runs,
-                [
-                    "model",
-                    "seed",
-                    "training_run",
-                    "status",
-                    "commit",
-                    "hours",
-                    "best_epoch",
-                ],
-                1,
-            )
-        )
-    for sub, title in (
-        ("fusion/validation", "Step 0 (fusion), validation"),
-        ("fusion/test", "Step 0 (fusion), test"),
-        ("validation", "Validation"),
-        ("test", "Test (step 3)"),
-    ):
-        path = res / sub / "summary.csv"
-        if not path.exists():
-            continue
-        summ = pd.read_csv(path)
-        counts = json.loads((res / sub / "counts.json").read_text())
-        bins = list(counts["foci_per_bin"])
-        bands = list(counts["benign_nuclei_per_band"])
-        cols = [
-            "model",
-            "seeds",
-            *SHOW,
-            *[f"recall_bin_{b}" for b in bins[:2]],
-            *[c for c in ("AUROC_small",) if c in summ.columns],
-            *[f"FPR_out_{b}um" for b in bands],
-            "calibrated_AUPRC_median",
-            "low_prevalence_slides",
-        ]
-        parts.append(f"## {title}\n\n" + fmt_table(summ, cols))
-        parts.append(
-            f"\n{counts['slides']} slides ({counts['positive_slides']} positive), {counts['nuclei']:,} nuclei; "
-            f"foci in the two smallest bins: {list(counts['foci_per_bin'].values())[:2]}; "
-            f"benign nuclei per band: {list(counts['benign_nuclei_per_band'].values())}.\n"
-        )
-        if sub == "validation":
-            boot_path = res / sub / "bootstrap_vs_control.csv"
-            spread_path = res / sub / "seed_spread.csv"
-            sel = selection(
-                config,
-                summ,
-                bins,
-                pd.read_csv(boot_path) if boot_path.exists() else None,
-                pd.read_csv(spread_path) if spread_path.exists() else None,
-            )
-            if len(sel):
-                sel.to_csv(res / "selection_validation.csv", index=False)
-                rule = [
-                    "model",
-                    "seeds",
-                    *[c for c in sel.columns if c.startswith("delta_recall_bin_")],
-                    "delta_AUPRC",
-                    "eligible",
-                    "selected",
-                    "verdict",
-                ]
-                rest = ["model", *[c for c in sel.columns if c not in rule]]
-                parts.append(
-                    "\n### Selection (step 2 rule)\n\n"
-                    + fmt_table(sel, rule, 4)
-                    + "\nVerdicts: "
-                    + "; ".join(VERDICTS.values())
-                    + ". Pooled AUPRC is dominated by the large foci, so a run that moves weight to "
-                    "small foci can lose it by design: a trade-off is reported as such, with the "
-                    "calibrated AUPRC of the low-prevalence slides as the fairer view.\n"
-                    "\n### Selection, uncertainty and checks (descriptive)\n\n"
-                    + fmt_table(sel, rest, 4)
-                    + "\nCIs: paired stratified slide bootstrap of run - control on validation "
-                    f"({int(config.selection.bootstrap.n_resamples)} resamples). *_seed_units: the "
-                    "difference over sqrt 2 x the seed SD of "
-                    f"{config.selection.seed_spread_model} (validation), the SD of a difference of two "
-                    "single-seed runs; |value| < 2 is within run-to-run noise. AUROC_small is "
-                    "threshold-free: a recall gain without it comes from a lower threshold.\n"
-                )
-    comp = res / "test" / "bootstrap_comparisons.csv"
-    if comp.exists():
-        c = pd.read_csv(comp)
-        c = c[
-            c["metric"].isin(
-                [
-                    "AUPRC",
-                    "AUROC",
-                    "recall_small",
-                    "AUROC_small",
-                    "FPR_out_0-50um",
-                    "calibrated_AUPRC_median",
-                ]
-            )
-        ]
-        parts.append(
-            "## Step 3 paired bootstrap (test)\n\n"
-            + fmt_table(
-                c,
-                [
-                    "model",
-                    "reference",
-                    "metric",
-                    "difference",
-                    "ci_lo",
-                    "ci_hi",
-                    "p",
-                    "p_holm",
-                ],
-                4,
-            )
-        )
-    (res / "report.md").write_text("\n".join(parts))
-    preflight(res, set(runs["training_run"]) if len(runs) else set())
-    if config.log_mlflow:
-        log_results(config, res)
-
-
-def log_results(config: DictConfig, res: Path) -> None:
-    info = {"code_commit": code_commit(*CODE)}
-    with mlflow.start_run(
-        experiment_id=str(config.metadata.experiment_id),
-        run_name="small_foci: shared evaluation",
-        tags={"study": "small_foci", "role": "evaluation", **info},
-    ) as run:
-        mlflow.log_artifacts(str(res), "results")
-        print(f"MLflow run {run.info.run_id}")
-
-
 # --------------------------------------------------------------------------
 # Main
 # --------------------------------------------------------------------------
 
 
-@with_cli_args(["+postprocessing=small_foci_radboud"])
-@hydra.main(config_path="../configs", config_name="postprocessing", version_base=None)
-def main(config: DictConfig) -> None:
-    OmegaConf.resolve(config)
-    mlflow.set_tracking_uri(config.mlflow_tracking_uri)
-    for stage in config.stages:
-        print(f"== {stage}")
-        STAGES[stage](config)
-
-
-STAGES = {
-    "geometry": stage_geometry,
+DISK_STAGES = {"geometry": stage_geometry, "predict": stage_predict}
+RESULT_STAGES = {
     "foci_table": stage_foci_table,
-    "predict": stage_predict,
     "evaluate": stage_evaluate,
     "fusion": stage_fusion,
     "test": stage_test,
-    "report": stage_report,
-    "extra": stage_extra,
-    "freeze": stage_freeze,
 }
+
+
+@with_cli_args(["+postprocessing=small_foci_radboud"])
+@hydra.main(config_path="../configs", config_name="postprocessing", version_base=None)
+@autolog
+def main(config: DictConfig, logger: MLFlowLogger) -> None:
+    if "test" in config.stages:
+        tag_parent_run(logger.run_id, config.validation_run)
+    logger.experiment.set_tag(logger.run_id, "code_commit", code_commit(*CODE))
+    with TemporaryDirectory() as tmp:
+        for name in config.stages:
+            if name in DISK_STAGES:
+                DISK_STAGES[name](config)
+                continue
+            out = Path(tmp, name)
+            out.mkdir()
+            RESULT_STAGES[name](config, out)
+        preflight(Path(tmp), study_run_ids(config))
+        logger.log_artifacts(tmp)
 
 
 if __name__ == "__main__":
