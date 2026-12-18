@@ -43,5 +43,5 @@ metadata:
   run_name: "Exploration: nuclei per dataset"
   description: >-
     Nuclei per slide of MMCI, PANDA Radboud and iCAIRD over the slides of the thesis dataset tables
-    (training / validation / test as in training); nuclei_counts.csv and the LaTeX tables
-    (tab:data-nuclei). No slide identifiers are logged.
+    (training / validation / test as in training); nuclei_counts.csv and
+    nuclei_counts_by_class.csv (tab:data-nuclei). No slide identifiers are logged.

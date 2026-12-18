@@ -56,7 +56,7 @@ gap:
   min_foci: 20 # per side and stratum
   benign_h_max: 0.5 # C3: FPR over benign nuclei with h < 0.5
 
-  colours: {negative: "#4A7FC1", positive: "#D9822B"} # sae_fig.tex conneg / conpos
+  colours: {negative: "#4A7FC1", positive: "#D9822B"}
   run_name: "Logit gap of small foci by concept (POST HOC, exploratory; Radboud test)"
   run_description: >-
     POST HOC, EXPLORATORY analysis (not pre-registered; no training, no new autoencoder, no forward pass of the model). Thesis model c8f26853 (k-NN +
