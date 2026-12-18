@@ -29,7 +29,7 @@ import postprocessing.receptive_field_radboud as rf
 @hydra.main(config_path="../configs", config_name="postprocessing", version_base=None)
 def main(config: DictConfig) -> None:
     OmegaConf.resolve(config)
-    mlflow.set_tracking_uri(config.mlflow_tracking_uri)
+    mlflow.set_tracking_uri(config.logger.tracking_uri)
     out = Path(config.output_path)
     data, ix = rf.test_data(config)
     focus = np.where(data["y"] == 1, data["focus"], 0).astype(np.int32)

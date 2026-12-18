@@ -410,7 +410,7 @@ STAGES = {
 @hydra.main(config_path="../configs", config_name="postprocessing", version_base=None)
 def main(config: DictConfig) -> None:
     OmegaConf.resolve(config)
-    mlflow.set_tracking_uri(config.mlflow_tracking_uri)
+    mlflow.set_tracking_uri(config.logger.tracking_uri)
     Path(config.work_dir).mkdir(parents=True, exist_ok=True)
     for stage in config.stages:
         print(f"== {stage}", flush=True)

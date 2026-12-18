@@ -6,36 +6,37 @@ Stages:
              (`receptive_field_inference_at_commit.py`, with the evaluation runs' code)
     radius   share of carcinoma nuclei around each carcinoma nucleus
     probe    attention and input gradients by distance
-    analyze  tables with slide-bootstrap intervals, logged to one MLflow run
+    analyze  tables with slide-bootstrap intervals, logged to MLflow
 
-Foci and size bins are those of `postprocessing.foci_radboud`. Results hold no slide ids.
+The first four stages write per-nucleus data to disk (`rf_path`). Foci and size bins are those of
+`postprocessing.foci_radboud`. Results hold no slide ids.
 """
 
-import hashlib
 import json
 import os
 import subprocess
 import sys
 from itertools import pairwise
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import hydra
-import mlflow
 import numpy as np
 import pandas as pd
 import torch
 import yaml
-from mlflow.tracking import MlflowClient
+from mlflow.artifacts import download_artifacts
 from numpy.typing import NDArray
-from omegaconf import DictConfig, OmegaConf
-from rationai.mlkit import with_cli_args
+from omegaconf import DictConfig
+from rationai.mlkit import autolog, with_cli_args
+from rationai.mlkit.lightning.loggers import MLFlowLogger
 from scipy.spatial import cKDTree
 from scipy.stats import rankdata
 from tqdm import tqdm
 
 import postprocessing.foci_radboud as fr
 from postprocessing.bootstrap_sources import nucleus_keys
-from postprocessing.common import REPO, code_commit, markdown_table
+from postprocessing.common import REPO, code_commit
 
 
 INFERENCE = "postprocessing/receptive_field_inference_at_commit.py"
@@ -107,18 +108,12 @@ def centroids(config: DictConfig, data: dict) -> NDArray[np.float64]:
 
 def check_training(config: DictConfig) -> dict:
     """The proposed model's training crop range, alpha and k from its training runs' configs."""
-    client = MlflowClient()
-    tmp = rf_dir(config, "tmp_dir") / "training_configs"
     out = {}
     for run in config.proposed_model.training_runs:
-        (tmp / run).mkdir(parents=True, exist_ok=True)
-        cfg = yaml.safe_load(
-            Path(
-                client.download_artifacts(
-                    run, "configs/config-resolved.yaml", str(tmp / run)
-                )
-            ).read_text()
+        path = download_artifacts(
+            run_id=run, artifact_path="configs/config-resolved.yaml"
         )
+        cfg = yaml.safe_load(Path(path).read_text())
         d = cfg["data"]
         got = (
             [int(d["dataset"]["crop_size_min"]), int(d["dataset"]["crop_size_max"])],
@@ -460,7 +455,7 @@ def stage_radius(config: DictConfig) -> None:
 
 
 def resample_weights(config: DictConfig, data: dict, ix: dict) -> NDArray[np.float64]:
-    r = np.load(config.rf.bootstrap_resamples)
+    r = np.load(download_artifacts(config.bootstrap.resamples))
     assert int(r["seed"]) == int(config.bootstrap.resamples_seed) == 20261108
     assert list(r["slide_ids"]) == data["slides"]["slide_id"].tolist(), (
         "resample slides"
@@ -812,233 +807,7 @@ def probe_tables(
     return att_tab, pd.DataFrame(rows), check
 
 
-def fmt(v: float, lo: float | None = None, hi: float | None = None, d: int = 3) -> str:
-    if lo is None:
-        return f"{v:.{d}f}"
-    return f"{v:+.{d}f} [{lo:+.{d}f}, {hi:+.{d}f}]"
-
-
-def report(
-    config: DictConfig,
-    crop: pd.DataFrame,
-    radius: pd.DataFrame,
-    probe: tuple | None,
-    counts: dict,
-) -> str:
-    lines = [
-        "# Receptive field around small foci: PANDA Radboud test (POST HOC, exploratory)",
-        "",
-        str(config.rf.run_description),
-        "",
-        (
-            "Means over three seeds; 95% intervals over the canonical slide resamples. "
-            "N = 128 and 256 (*) are below the training range 512-8192."
-        ),
-        "",
-        "## Counts",
-        "",
-        "```",
-        json.dumps(counts, indent=1),
-        "```",
-        "",
-        "## 1. Crop intervention",
-    ]
-    for group in GROUPS:
-        g = crop[crop["group"] == group]
-        cols = {
-            "N": [
-                f"{n}{'*' if b else ''}"
-                for n, b in zip(g["N"], g["below_training_range"], strict=True)
-            ],
-            "crop n (median)": g["crop_n_median"].map(lambda v: f"{v:.0f}"),
-            "crops = whole slide": g["crops_whole_slide"].map(lambda v: f"{v:.1%}"),
-            "crop radius um": g["crop_radius_um_median"].map(lambda v: f"{v:.0f}"),
-            "median logit crop": [
-                fmt(*r)
-                for r in g[
-                    [
-                        "region_median_crop",
-                        "region_median_crop_lo",
-                        "region_median_crop_hi",
-                    ]
-                ].to_numpy()
-            ],
-            "median logit whole slide": [
-                fmt(*r)
-                for r in g[
-                    ["region_median_ws", "region_median_ws_lo", "region_median_ws_hi"]
-                ].to_numpy()
-            ],
-            "median Δ (crop - whole)": [
-                fmt(*r)
-                for r in g[
-                    [
-                        "region_median_diff",
-                        "region_median_diff_lo",
-                        "region_median_diff_hi",
-                    ]
-                ].to_numpy()
-            ],
-        }
-        if group == "small_focus":
-            cols["recall crop"] = [
-                fmt(*r)
-                for r in g[
-                    ["recall_crop", "recall_crop_lo", "recall_crop_hi"]
-                ].to_numpy()
-            ]
-            cols["recall whole"] = [
-                fmt(*r)
-                for r in g[["recall_ws", "recall_ws_lo", "recall_ws_hi"]].to_numpy()
-            ]
-            cols["Δ recall"] = [
-                fmt(*r)
-                for r in g[
-                    ["recall_diff", "recall_diff_lo", "recall_diff_hi"]
-                ].to_numpy()
-            ]
-        lines += [
-            "",
-            f"### {group} ({int(g['regions'].iloc[0])} regions)",
-            "",
-            markdown_table(pd.DataFrame(cols)),
-        ]
-        if group != "benign_control":
-            nb = pd.DataFrame(
-                {
-                    "N": g["N"],
-                    "regions with near-benign in crop": g[
-                        "near_benign_regions_with_nuclei"
-                    ].astype(int),
-                    "near-benign median logit crop": [
-                        fmt(*r)
-                        for r in g[
-                            [
-                                "near_benign_median_crop",
-                                "near_benign_median_crop_lo",
-                                "near_benign_median_crop_hi",
-                            ]
-                        ].to_numpy()
-                    ],
-                    "whole slide": [
-                        fmt(*r)
-                        for r in g[
-                            [
-                                "near_benign_median_ws",
-                                "near_benign_median_ws_lo",
-                                "near_benign_median_ws_hi",
-                            ]
-                        ].to_numpy()
-                    ],
-                    "median Δ": [
-                        fmt(*r)
-                        for r in g[
-                            [
-                                "near_benign_median_diff",
-                                "near_benign_median_diff_lo",
-                                "near_benign_median_diff_hi",
-                            ]
-                        ].to_numpy()
-                    ],
-                }
-            )
-            lines += [
-                "",
-                f"Benign nuclei within {config.rf.near_benign_um} um of the focus, inside the crop:",
-                "",
-                markdown_table(nb),
-            ]
-    lines += ["", "## 2. Radius curve (stored whole-slide test predictions)", ""]
-    r = radius.copy()
-    lines.append(
-        markdown_table(
-            pd.DataFrame(
-                {
-                    "subset": r["subset"],
-                    "radius": r["radius"],
-                    "nuclei": r["nuclei"],
-                    "median share": r["median_share"].map(lambda v: f"{v:.3f}"),
-                    "Spearman": [
-                        fmt(*x)
-                        for x in r[
-                            ["spearman", "spearman_lo", "spearman_hi"]
-                        ].to_numpy()
-                    ],
-                    "partial | log area": [
-                        fmt(*x)
-                        for x in r[
-                            ["partial_spearman_log_area", "partial_lo", "partial_hi"]
-                        ].to_numpy()
-                    ],
-                }
-            )
-        )
-    )
-    if probe is not None:
-        att, grad, check = probe
-        lines += [
-            "",
-            "## 3. Attention distances and input gradients",
-            "",
-            f"Reconstruction check: {json.dumps(check)}",
-            "",
-            markdown_table(
-                pd.DataFrame(
-                    {
-                        "group": att["group"],
-                        "layer": att["layer"],
-                        "attention-weighted mean distance um": [
-                            fmt(*x, d=1)
-                            for x in att[
-                                ["mean_um", "mean_um_lo", "mean_um_hi"]
-                            ].to_numpy()
-                        ],
-                        "attention p90 distance um": [
-                            fmt(*x, d=1)
-                            for x in att[["q_um", "q_um_lo", "q_um_hi"]].to_numpy()
-                        ],
-                        "admitted keys": att["n_keys"].map(lambda v: f"{v:.0f}"),
-                    }
-                )
-            ),
-            "",
-            markdown_table(
-                pd.DataFrame(
-                    {
-                        "group": grad["group"],
-                        "distance": grad["distance"],
-                        "mean abs dz/dx": [
-                            f"{a:.3e} [{b:.3e}, {c:.3e}]"
-                            for a, b, c in grad[
-                                [
-                                    "mean_abs_grad",
-                                    "mean_abs_grad_lo",
-                                    "mean_abs_grad_hi",
-                                ]
-                            ].to_numpy()
-                        ],
-                        "share of gradient mass": [
-                            fmt(*x)
-                            for x in grad[
-                                [
-                                    "share_of_total",
-                                    "share_of_total_lo",
-                                    "share_of_total_hi",
-                                ]
-                            ].to_numpy()
-                        ],
-                    }
-                )
-            ),
-        ]
-    return "\n".join(lines) + "\n"
-
-
-def code_hashes() -> dict[str, str]:
-    return {f: hashlib.sha256((REPO / f).read_bytes()).hexdigest() for f in CODE}
-
-
-def stage_analyze(config: DictConfig) -> None:
+def stage_analyze(config: DictConfig, out: Path) -> None:
     rf = config.rf
     data, ix = test_data(config)
     weights = resample_weights(config, data, ix)
@@ -1065,7 +834,6 @@ def stage_analyze(config: DictConfig) -> None:
         "whole_slide_check": whole_check,
         "seed_not_in_crop": int((~meta["seed_in_crop"]).sum()),
     }
-    out = rf_dir(config, "results_dir")
     crop_tab.to_csv(out / "crop_intervention.csv", index=False)
     crop_seeds.to_csv(out / "crop_intervention_per_seed.csv", index=False)
     radius_tab.to_csv(out / "radius_curve.csv", index=False)
@@ -1074,64 +842,33 @@ def stage_analyze(config: DictConfig) -> None:
         probe[0].to_csv(out / "attention_distance.csv", index=False)
         probe[1].to_csv(out / "input_gradients.csv", index=False)
     (out / "counts.json").write_text(json.dumps(counts, indent=1))
-    (out / "report.md").write_text(report(config, crop_tab, radius_tab, probe, counts))
-    print((out / "report.md").read_text())
-
+    print(crop_tab.round(3).to_string(), radius_tab.round(3).to_string(), sep="\n\n")
     m = config.proposed_model
-    allowed = set(m.training_runs) | set(m.eval_runs)
-    fr.preflight(out, allowed)
-    if not bool(rf.log_mlflow):
-        return
-    hashes = code_hashes()
-    with mlflow.start_run(
-        experiment_id=str(config.metadata.experiment_id),
-        run_name=str(rf.run_name),
-        tags={
-            "study": "receptive_field",
-            "role": "post_hoc_exploratory",
-            "post_hoc": "true",
-            "mlflow.note.content": str(rf.run_description),
-            "code_commit": code_commit(*CODE),
-        },
-    ) as run:
-        mlflow.log_params(
-            {
-                "post_hoc": True,
-                "split": "test",
-                "model": "main",
-                "evaluation_commit": str(rf.commit),
-                "bootstrap_seed": int(config.bootstrap.resamples_seed),
-                "control_seed": int(rf.control.seed),
-                "probe_seed": int(rf.probe.seed),
-                "crop_sizes": ",".join(str(n) for n in rf.crop_sizes),
-                **{f"training_run_seed{i}": r for i, r in enumerate(m.training_runs)},
-                **{f"code_sha256_{Path(f).name}": h[:16] for f, h in hashes.items()},
-            }
-        )
-        for f in CODE:
-            mlflow.log_artifact(str(REPO / f), "code")
-        (out / "code_sha256.json").write_text(json.dumps(hashes, indent=1))
-        mlflow.log_artifacts(str(out), "results")
-        print(f"MLflow run {run.info.run_id}")
+    fr.preflight(out, set(m.training_runs) | set(m.eval_runs))
 
 
-STAGES = {
+DISK_STAGES = {
     "regions": stage_regions,
     "predict": stage_predict,
     "radius": stage_radius,
     "probe": stage_probe,
-    "analyze": stage_analyze,
 }
 
 
 @with_cli_args(["+postprocessing=receptive_field_radboud"])
 @hydra.main(config_path="../configs", config_name="postprocessing", version_base=None)
-def main(config: DictConfig) -> None:
-    OmegaConf.resolve(config)
-    mlflow.set_tracking_uri(config.mlflow_tracking_uri)
+@autolog
+def main(config: DictConfig, logger: MLFlowLogger) -> None:
+    logger.experiment.set_tag(logger.run_id, "code_commit", code_commit(*CODE))
     for stage in config.stages:
-        print(f"== {stage}")
-        STAGES[stage](config)
+        print(f"== {stage}", flush=True)
+        if stage in DISK_STAGES:
+            DISK_STAGES[stage](config)
+            continue
+        assert stage == "analyze", stage
+        with TemporaryDirectory() as tmp:
+            stage_analyze(config, Path(tmp))
+            logger.log_artifacts(tmp)
 
 
 if __name__ == "__main__":

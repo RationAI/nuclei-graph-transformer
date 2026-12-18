@@ -1,8 +1,8 @@
 """Nucleus metrics of the runs listed in markdown tables, one tidy CSV per table.
 
 The configuration of a row (position encoding, attention, k, ...) is read from the table, its metric
-values and intervals from the MLflow run linked in the column "Evaluation". Writes the CSVs to
-`output_dir`.
+values and intervals from the MLflow run linked in the column "Evaluation". The CSVs are logged to
+MLflow.
 
     python -m postprocessing.results input_path=<tables.md>
 """

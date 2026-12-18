@@ -9,7 +9,7 @@ Modes (`mode` in the job):
     pieces    tumour pieces grown from the piece seeds, cut at the carcinoma count of their focus
     build     unmodified and modified crops: the non-target nuclei within R of the target are
               replaced by donor nuclei, not closer than d_min; no rotation
-    predict   logits of the target nuclei and those within `spill_um` (all for example crops)
+    predict   logits of the target nuclei and those within `spill_um`
 """
 
 import argparse
@@ -341,7 +341,6 @@ def run_predict(job: dict, slides, shard: int) -> None:
             ref["polygons"], float(ref["mpp_x"]), float(ref["mpp_y"])
         )
         assert np.array_equal(f, ref["feat"]), "EFD features differ from the cache"
-    examples = set(job.get("example_crops", []))
     out = Path(job["out_dir"])
     tag = job["tag"]
     for j in range(int(job["build_shards"])):
@@ -357,7 +356,7 @@ def run_predict(job: dict, slides, shard: int) -> None:
             mem = {
                 k: z[k] for k in ("gid", "src", "role")
             }  # read once: NpzFile re-reads per access
-        rows, ex_rows = [], []
+        rows = []
         t0 = time.time()
         for c in tqdm(meta.itertuples(), total=len(meta), desc=f"predict {tag} {j}"):
             sl = slice(int(c.start), int(c.start) + int(c.length))
@@ -375,20 +374,6 @@ def run_predict(job: dict, slides, shard: int) -> None:
                 z = runner.logits(s, np.arange(len(gid)))
                 for m, run in enumerate(g["runs"]):
                     cols[run["name"]] = z[m]
-                if g["name"] == job.get("example_group") and int(c.crop_id) in examples:
-                    ex_rows.append(
-                        pd.DataFrame(
-                            {
-                                "crop_id": int(c.crop_id),
-                                "gid": gid,
-                                "src": src,
-                                "role": role,
-                                "x": xy[:, 0],
-                                "y": xy[:, 1],
-                                **{r["name"]: z[m] for m, r in enumerate(g["runs"])},
-                            }
-                        )
-                    )
             if not cols:
                 continue
             rows.append(
@@ -401,10 +386,6 @@ def run_predict(job: dict, slides, shard: int) -> None:
                         **{k: v[keep].astype(np.float32) for k, v in cols.items()},
                     }
                 )
-            )
-        if ex_rows:
-            pd.concat(ex_rows, ignore_index=True).to_parquet(
-                out / f"examples_{tag}_{j}.parquet"
             )
         tmp = done.with_suffix(".tmp.parquet")
         pd.concat(rows, ignore_index=True).to_parquet(tmp)

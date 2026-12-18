@@ -12,36 +12,40 @@ Stages:
     build, predict  modified crops (CPU) and their logits (GPU)
     pilot_estimate  run time of all foci, extrapolated from a pilot
     observe         O1-O4
-    analyze         checks, tables and report, logged to one MLflow run
+    analyze         checks and tables
+
+The first four stages write per-nucleus data to disk (`ct.out_dir`), the others log to MLflow.
 
     python -m postprocessing.context_transplant stages=[units,build]
 """
 
-import hashlib
 import json
 import os
 import subprocess
 import sys
 import time
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import hydra
-import mlflow
 import numpy as np
 import pandas as pd
 import torch
 import yaml
+from mlflow.artifacts import download_artifacts
 from numpy.typing import NDArray
-from omegaconf import DictConfig, OmegaConf
-from rationai.mlkit import with_cli_args
+from omegaconf import DictConfig
+from rationai.mlkit import autolog, with_cli_args
+from rationai.mlkit.lightning.loggers import MLFlowLogger
 from scipy.spatial import cKDTree
 from tqdm import tqdm
 
 import postprocessing.receptive_field_radboud as rf
+from postprocessing.common import REPO, code_commit
 from postprocessing.context_probes_extract import with_context
+from postprocessing.foci_radboud import preflight
 
 
-REPO = Path(__file__).parents[1]
 WORKER = "postprocessing/context_transplant_at_commit.py"
 CODE = (
     "postprocessing/context_transplant.py",
@@ -174,9 +178,6 @@ def slides_table(config: DictConfig, data: dict, rows: NDArray | None = None) ->
 
 def model_table(config: DictConfig) -> pd.DataFrame:
     """One row per (configuration, seed): eval run, commit, checkpoint, config, name."""
-    path = base_dir(config, "cache") / "models.csv"
-    if path.exists():
-        return pd.read_csv(path)
     main_runs = rf.model_runs(config)  # asserts the main runs' commit
     root = Path(config.ct.context_models_dir)
     rows = []
@@ -215,25 +216,15 @@ def model_table(config: DictConfig) -> pd.DataFrame:
     assert (df["embedding_mode"] == "efd").all() and df["efd_order"].nunique() == 1
     assert set(df.loc[df["configuration"] == "self", "data_context"]) == {"none"}
     assert set(df.loc[df["configuration"] != "self", "data_context"]) == {"knn"}
-    df.to_csv(path, index=False)
     return df
 
 
 def thresholds(config: DictConfig) -> dict:
     """Per configuration: the per-seed validation Youden thresholds (logits) and their mean."""
-    path = base_dir(config, "cache") / "thresholds.json"
-    if path.exists():
-        return json.loads(path.read_text())
     out = {"main": rf.thresholds(config)}
-    ref = base_dir(config, "cache", "reference")
-    csv = ref / "thresholds.csv"
-    if not csv.exists():
-        mlflow.artifacts.download_artifacts(
-            run_id=str(config.ct.groups_run),
-            artifact_path="thresholds.csv",
-            dst_path=str(ref),
-        )
-    th = pd.read_csv(csv).set_index("configuration")
+    th = pd.read_csv(download_artifacts(config.ct.groups_thresholds)).set_index(
+        "configuration"
+    )
     for name in ("self", "knn"):
         p = [float(th.loc[name, f"seed{i}_threshold"]) for i in (1, 2, 3)]
         out[name] = [float(np.log(v) - np.log1p(-v)) for v in p]
@@ -246,13 +237,20 @@ def thresholds(config: DictConfig) -> dict:
         ).max()
     )
     out["mean"] = {n: float(np.mean(out[n])) for n in ("main", "self", "knn")}
-    path.write_text(json.dumps(out, indent=1))
     return out
 
 
 # --------------------------------------------------------------------------
 # prepare
 # --------------------------------------------------------------------------
+
+
+def run_ids(config: DictConfig) -> set[str]:
+    """The run ids that may appear in logged tables."""
+    ct = config.ct
+    ids = {ev for m in ct.models.values() for ev in m.eval_runs}
+    ids |= set(config.proposed_model.training_runs)
+    return ids | {ct.rf_run, ct.homophily_run, ct.groups_run, config.gleason.run}
 
 
 def dataset_params(config: DictConfig) -> dict:
@@ -698,11 +696,6 @@ def stage_units(config: DictConfig) -> None:
     host = donors.merge(targets[["unit", "target", "row"]], on=["unit", "target"])
     assert len(host) == len(donors) and (host["donor_row"] != host["row"]).all()
 
-    # example candidates: random units whose T1 / T2 crops at the example radius keep every nucleus
-    rng = np.random.default_rng(int(ct.seeds.examples))
-    k = min(int(ct.example_candidates), len(units))
-    examples = np.sort(rng.choice(len(units), k, replace=False))
-
     units.drop(columns=["members"]).to_parquet(out / "units.parquet", index=False)
     targets.to_parquet(out / "targets.parquet", index=False)
     tmembers.to_parquet(out / "target_members.parquet", index=False)
@@ -729,7 +722,6 @@ def stage_units(config: DictConfig) -> None:
             for cond, g in donors.groupby("condition")
         },
         "donor_draws_median": donors.groupby("condition")["draws"].median().to_dict(),
-        "example_units": examples.tolist(),
     }
     (out / "units.json").write_text(json.dumps(info, indent=1, default=int))
     print(json.dumps(info, indent=1, default=int))
@@ -768,18 +760,6 @@ def stage_build(config: DictConfig) -> None:
     print(f"build: {secs:.0f} s")
 
 
-def example_crops(config: DictConfig) -> list[int]:
-    info = json.loads((run_dir(config, "units") / "units.json").read_text())
-    radii = [float(r) for r in config.ct.radii_um]
-    r_i = radii.index(float(config.ct.example_radius_um))
-    # crop ids: unit * 100 + (0 F | 50 P) + 1 + condition index * len(radii) + radius index
-    return [
-        int(u) * 100 + base + 1 + r_i
-        for u in info["example_units"]
-        for base in (0, 50)  # T1 (first condition of F), T2 (first condition of P)
-    ]
-
-
 def stage_predict(config: DictConfig) -> None:
     ct = config.ct
     data, _ = rf.test_data(config)
@@ -815,8 +795,6 @@ def stage_predict(config: DictConfig) -> None:
             "build_shards": int(ct.shards_cpu),
             "groups": groups,
             "feature_check": feature_check_file(config, data),
-            "example_crops": example_crops(config) if commit == str(ct.commit) else [],
-            "example_group": "main",
             "out_dir": str(out),
             **params,
         }
@@ -826,7 +804,7 @@ def stage_predict(config: DictConfig) -> None:
         print(f"predict {commit}: {secs:.0f} s")
 
 
-def stage_pilot_estimate(config: DictConfig) -> None:
+def stage_pilot_estimate(config: DictConfig, out: Path) -> None:
     """Extrapolated runtime of all 4,621 small foci from the pilot's build and predict times."""
     assert int(config.ct.pilot_units) > 0
     t = json.loads((run_dir(config) / "timing.json").read_text())
@@ -842,35 +820,29 @@ def stage_pilot_estimate(config: DictConfig) -> None:
         "max_runtime_h": float(config.ct.max_runtime_h),
         "use_sample": bool(total_h > float(config.ct.max_runtime_h)),
     }
-    (base_dir(config) / "pilot.json").write_text(json.dumps(est, indent=1))
+    (out / "pilot.json").write_text(json.dumps(est, indent=1))
     print(json.dumps(est, indent=1))
 
 
-def code_hashes() -> dict[str, str]:
-    return {
-        f: hashlib.sha256((REPO / f).read_bytes()).hexdigest()
-        for f in CODE
-        if (REPO / f).exists()
-    }
-
-
-def stage_observe(config: DictConfig) -> None:
+def stage_observe(config: DictConfig, out: Path) -> None:
     from postprocessing.context_transplant_analysis import observe
 
-    observe(config)
+    observe(config, out)
 
 
-def stage_analyze(config: DictConfig) -> None:
+def stage_analyze(config: DictConfig, out: Path) -> None:
     from postprocessing.context_transplant_analysis import analyze
 
-    analyze(config)
+    analyze(config, out)
 
 
-STAGES = {
+DISK_STAGES = {
     "prepare": stage_prepare,
     "units": stage_units,
     "build": stage_build,
     "predict": stage_predict,
+}
+RESULT_STAGES = {
     "pilot_estimate": stage_pilot_estimate,
     "observe": stage_observe,
     "analyze": stage_analyze,
@@ -879,12 +851,18 @@ STAGES = {
 
 @with_cli_args(["+postprocessing=context_transplant"])
 @hydra.main(config_path="../configs", config_name="postprocessing", version_base=None)
-def main(config: DictConfig) -> None:
-    OmegaConf.resolve(config)
-    mlflow.set_tracking_uri(config.mlflow_tracking_uri)
-    for stage in config.stages:
-        print(f"== {stage}", flush=True)
-        STAGES[stage](config)
+@autolog
+def main(config: DictConfig, logger: MLFlowLogger) -> None:
+    logger.experiment.set_tag(logger.run_id, "code_commit", code_commit(*CODE))
+    with TemporaryDirectory() as tmp:
+        for stage in config.stages:
+            print(f"== {stage}", flush=True)
+            if stage in DISK_STAGES:
+                DISK_STAGES[stage](config)
+            else:
+                RESULT_STAGES[stage](config, Path(tmp))
+        preflight(Path(tmp), run_ids(config))
+        logger.log_artifacts(tmp)
 
 
 if __name__ == "__main__":

@@ -1,20 +1,19 @@
-# ruff: noqa: RUF001, N803, ISC004  (symbols in text; W and R as in the text)
-"""Analysis stages of `postprocessing.context_transplant`: checks, tables, report and MLflow run."""
+# ruff: noqa: N803  (symbols in text; W and R as in the text)
+"""Analysis stages of `postprocessing.context_transplant`: checks and tables."""
 
 import json
 from itertools import pairwise
 from pathlib import Path
 
-import mlflow
 import numpy as np
 import pandas as pd
+from mlflow.artifacts import download_artifacts
 from numpy.typing import NDArray
 from omegaconf import DictConfig
 
 import postprocessing.context_transplant as ct_mod
 import postprocessing.receptive_field_radboud as rf
-from postprocessing.common import code_commit, markdown_table
-from postprocessing.foci_radboud import preflight, stored_scores, weighted_median
+from postprocessing.foci_radboud import stored_scores, weighted_median
 
 
 MODELS = ("main", "knn", "self")
@@ -36,20 +35,6 @@ def safe_weighted_median(values: NDArray, weights: NDArray) -> NDArray:
 
 def ci(reps: NDArray, level: float) -> tuple[float, float]:
     return rf.ci(np.asarray(reps, float), level)
-
-
-def fmt(v: float, lo: float | None = None, hi: float | None = None, d: int = 3) -> str:
-    if v is None or (isinstance(v, float) and np.isnan(v)):
-        return "–"
-    if lo is None:
-        return f"{v:+.{d}f}"
-    return f"{v:+.{d}f} [{lo:+.{d}f}, {hi:+.{d}f}]"
-
-
-def pct(v: float, lo: float | None = None, hi: float | None = None) -> str:
-    if lo is None:
-        return f"{100 * v:.1f}"
-    return f"{100 * v:.1f} [{100 * lo:.1f}, {100 * hi:.1f}]"
 
 
 # --------------------------------------------------------------------------
@@ -196,7 +181,7 @@ def rf_reproduction(
         diffs.append(float(m.groupby("unit")[f"d_{s}"].median().median()))
     row["median_dlogit_crop_minus_whole"] = float(np.mean(diffs))
     row["recall_diff_crop_minus_whole"] = row["recall_crop"] - row["recall_ws"]
-    printed = pd.read_csv(config.ct.rf_results)
+    printed = pd.read_csv(download_artifacts(config.ct.rf_results))
     p = printed[
         (printed["group"] == "small_focus") & (printed["N"] == int(config.ct.crop_size))
     ]
@@ -547,12 +532,11 @@ def focus_groups(data: dict, ix: dict, which: str) -> list[NDArray]:
     return np.split(idx, np.flatnonzero(np.diff(gid)) + 1)
 
 
-def observe(config: DictConfig) -> None:
+def observe(config: DictConfig, out: Path) -> None:
     import postprocessing.disagreement_groups as dg
 
     ct = config.ct
     level = float(config.rf.ci_level)
-    out = ct_mod.base_dir(config, "observe")
     data, ix = rf.test_data(config)
     W = rf.resample_weights(config, data, ix)
     th = ct_mod.thresholds(config)
@@ -717,7 +701,7 @@ def observe(config: DictConfig) -> None:
     checks["thresholds_mean_logit"] = th["mean"]
 
     # O4: the homophily run's thesis-model columns, and the definition of A4
-    hres = Path(ct.homophily_results)
+    hres = Path(download_artifacts(ct.homophily_results))
     deltas = pd.read_csv(hres / "deltas.csv")
     secs = {
         "h: carcinoma": "A1",
@@ -760,37 +744,8 @@ def observe(config: DictConfig) -> None:
 # --------------------------------------------------------------------------
 
 
-def choose_examples(config: DictConfig, st_main: pd.DataFrame) -> dict:
-    """The typical T1 and T2 crops at the example radius among the example candidates.
-
-    Typical: the per-target Δ median logit closest to the median over all targets.
-    """
-    R = float(config.ct.example_radius_um)
-    d = ct_mod.run_dir(config, "predictions")
-    ex = pd.concat([pd.read_parquet(f) for f in sorted(d.glob("examples_*.parquet"))])
-    have = set(ex["crop_id"])
-    out = {}
-    for cond, tgt, base in (("T1", "F", 0), ("T2", "P", 50)):
-        s = st_main[(st_main["condition"] == cond) & (st_main["R_um"] == R)]
-        med = float(np.median(s["med_d"]))
-        radii = [float(r) for r in config.ct.radii_um]
-        s = s.assign(crop_id=s["unit"] * 100 + base + 1 + radii.index(R))
-        s = s[s["crop_id"].isin(have)]
-        best = s.iloc[np.argmin(np.abs(s["med_d"] - med))]
-        out[cond] = {
-            "crop_id": int(best["crop_id"]),
-            "unit": int(best["unit"]),
-            "target": tgt,
-            "median_dlogit_this_crop": float(best["med_d"]),
-            "median_dlogit_all_targets": med,
-            "nuclei": ex[ex["crop_id"] == best["crop_id"]],
-        }
-    return out
-
-
-def analyze(config: DictConfig) -> None:
+def analyze(config: DictConfig, out: Path) -> None:
     ct = config.ct
-    res = ct_mod.run_dir(config, "results")
     data, ix = rf.test_data(config)
     W = rf.resample_weights(config, data, ix)
     th = ct_mod.thresholds(config)
@@ -804,12 +759,11 @@ def analyze(config: DictConfig) -> None:
 
     checks = {"units": uinfo}
     checks["self_pipeline"] = self_check(config, pt)
-    (res / "checks.json").write_text(json.dumps(checks, indent=1, default=int))
     if not checks["self_pipeline"]["passed"]:
         raise PipelineCheckError(json.dumps(checks["self_pipeline"], indent=1))
     rep, rep_tab = rf_reproduction(config, data, units, pt, th["main"])
     checks["receptive_field_reproduction"] = rep
-    rep_tab.to_csv(res / "reproduction_rf_4096.csv", index=False)
+    rep_tab.to_csv(out / "reproduction_rf_4096.csv", index=False)
     max_rep = max(rep[f"seed{s}_max_abs_dlogit_vs_rf_crop"] for s in SEEDS)
     checks["targets_all_in_crop"] = bool(
         (meta["targets_in_crop"] == meta["n_target"]).all()
@@ -826,9 +780,6 @@ def analyze(config: DictConfig) -> None:
     checks["thresholds"] = th
     timing = ct_mod.run_dir(config) / "timing.json"
     checks["timing_s"] = json.loads(timing.read_text()) if timing.exists() else None
-    pilot = ct_mod.base_dir(config) / "pilot.json"
-    checks["pilot_estimate"] = json.loads(pilot.read_text()) if pilot.exists() else None
-    (res / "checks.json").write_text(json.dumps(checks, indent=1, default=int))
     assert checks["targets_all_in_crop"], "target nuclei missing from crops"
     if max_rep > 1e-2:
         raise PipelineCheckError(
@@ -838,34 +789,17 @@ def analyze(config: DictConfig) -> None:
     scores, effects, closure, _ = transplant_tables(config, pt, W, th)
     dose = dose_table(config, meta, donors)
     spill = spill_table(config, logits, meta, W, th)
-    scores.to_csv(res / "scores.csv", index=False)
-    effects.to_csv(res / "content_effects.csv", index=False)
-    closure.to_csv(res / "gap_closure.csv", index=False)
-    dose.to_csv(res / "dose.csv", index=False)
-    spill.to_csv(res / "spill.csv", index=False)
+    scores.to_csv(out / "scores.csv", index=False)
+    effects.to_csv(out / "content_effects.csv", index=False)
+    closure.to_csv(out / "gap_closure.csv", index=False)
+    dose.to_csv(out / "dose.csv", index=False)
+    spill.to_csv(out / "spill.csv", index=False)
     per_seed = per_seed_table(config, pt, th)
-    per_seed.to_csv(res / "scores_per_seed.csv", index=False)
+    per_seed.to_csv(out / "scores_per_seed.csv", index=False)
 
-    st_main = target_stats(pt, "main", th["mean"]["main"])
-    ex = choose_examples(config, st_main)
-    checks["examples"] = {
-        k: {kk: vv for kk, vv in v.items() if kk != "nuclei"} for k, v in ex.items()
-    }
-    (res / "checks.json").write_text(json.dumps(checks, indent=1, default=int))
-
-    obs = ct_mod.base_dir(config, "observe")
-    report = write_report(
-        config, checks, scores, effects, closure, dose, spill, rep_tab, obs
-    )
-    (res / "report.md").write_text(report)
-    print(report)
-    for f in obs.glob("*"):
-        if f.is_file():
-            (res / f.name).write_bytes(f.read_bytes())
-    allowed = allowed_ids(config, models)
-    preflight(res, allowed)
-    if bool(ct.log_mlflow) and int(ct.pilot_units) == 0:
-        log_run(config, res, models)
+    (out / "checks.json").write_text(json.dumps(checks, indent=1, default=int))
+    print(json.dumps(checks, indent=1, default=int))
+    print(effects.round(3).to_string())
 
 
 def per_seed_table(config: DictConfig, pt: pd.DataFrame, th: dict) -> pd.DataFrame:
@@ -896,476 +830,3 @@ def per_seed_table(config: DictConfig, pt: pd.DataFrame, th: dict) -> pd.DataFra
                     }
                 )
     return pd.DataFrame(rows)
-
-
-def allowed_ids(config: DictConfig, models: pd.DataFrame) -> set[str]:
-    ids = set(models["eval_run"])
-    ids |= set(config.proposed_model.training_runs)
-    ids |= {
-        str(config.ct.rf_run),
-        str(config.ct.homophily_run),
-        str(config.ct.groups_run),
-        str(config.gleason.run),
-    }
-    return ids
-
-
-def log_run(config: DictConfig, res: Path, models: pd.DataFrame) -> None:
-    ct = config.ct
-    hashes = ct_mod.code_hashes()
-    with mlflow.start_run(
-        experiment_id=str(config.metadata.experiment_id),
-        run_name=str(ct.run_name),
-        tags={
-            "study": "context_transplant",
-            "role": "post_hoc",
-            "post_hoc": "true",
-            "mlflow.note.content": str(ct.run_description),
-            "code_commit": code_commit(*ct_mod.CODE),
-        },
-    ) as run:
-        mlflow.log_params(
-            {
-                "post_hoc": True,
-                "split": "test",
-                "evaluation_commit": str(ct.commit),
-                "radii_um": ",".join(f"{r:g}" for r in ct.radii_um),
-                "crop_size": int(ct.crop_size),
-                "bootstrap_seed": int(config.bootstrap.resamples_seed),
-                "seeds": json.dumps(dict(ct.seeds)),
-                "receptive_field_run": str(ct.rf_run),
-                "homophily_run": str(ct.homophily_run),
-                "groups_run": str(ct.groups_run),
-                **{f"eval_run_{r.name}": r.eval_run for r in models.itertuples()},
-                **{f"code_sha256_{Path(f).name}": h[:16] for f, h in hashes.items()},
-            }
-        )
-        for f in ct_mod.CODE:
-            if (ct_mod.REPO / f).exists():
-                mlflow.log_artifact(str(ct_mod.REPO / f), "code")
-        (res / "code_sha256.json").write_text(json.dumps(hashes, indent=1))
-        mlflow.log_artifacts(str(res), "results")
-        print(f"MLflow run {run.info.run_id}")
-        (res / "mlflow_run.txt").write_text(run.info.run_id)
-
-
-# --------------------------------------------------------------------------
-# report
-# --------------------------------------------------------------------------
-
-
-COND_TEXT = {
-    "none": "unmodified",
-    "T1": "T1 focus + carcinoma donor",
-    "S1": "S1 focus + benign donor (sham)",
-    "T2": "T2 piece + benign donor",
-    "S2": "S2 piece + carcinoma donor (sham)",
-}
-
-
-def score_md(scores: pd.DataFrame, model: str) -> str:
-    s = scores[scores["model"] == model]
-    t = pd.DataFrame(
-        {
-            "condition": s["condition"].map(COND_TEXT),
-            "R (µm)": s["R_um"].map(lambda v: "–" if v == 0 else f"{v:g}"),
-            "targets / slides / nuclei": [
-                f"{a} / {b} / {c}"
-                for a, b, c in zip(s["targets"], s["slides"], s["nuclei"], strict=True)
-            ],
-            "median logit": [
-                fmt(*r)
-                for r in s[
-                    ["median_logit", "median_logit_lo", "median_logit_hi"]
-                ].to_numpy()
-            ],
-            "recall %": [
-                pct(*r) for r in s[["recall", "recall_lo", "recall_hi"]].to_numpy()
-            ],
-            "Δ median logit": [
-                fmt(*r) if not np.isnan(r[0]) else "–"
-                for r in s[
-                    ["dmedian_logit", "dmedian_logit_lo", "dmedian_logit_hi"]
-                ].to_numpy()
-            ],
-            "Δ recall (pp)": [
-                fmt(100 * r[0], 100 * r[1], 100 * r[2], 1)
-                if not np.isnan(r[0])
-                else "–"
-                for r in s[["drecall", "drecall_lo", "drecall_hi"]].to_numpy()
-            ],
-        }
-    )
-    return markdown_table(t)
-
-
-def effect_md(effects: pd.DataFrame, model: str) -> str:
-    e = effects[effects["model"] == model]
-    t = pd.DataFrame(
-        {
-            "contrast": e["contrast"],
-            "R (µm)": e["R_um"].map(lambda v: f"{v:g}"),
-            "Δ median logit (paired Δs)": [
-                fmt(*r)
-                for r in e[
-                    ["dmedian_logit", "dmedian_logit_lo", "dmedian_logit_hi"]
-                ].to_numpy()
-            ],
-            "difference of median logits": [
-                fmt(*r)
-                for r in e[
-                    [
-                        "median_logit_diff",
-                        "median_logit_diff_lo",
-                        "median_logit_diff_hi",
-                    ]
-                ].to_numpy()
-            ],
-            "Δ recall (pp)": [
-                fmt(100 * a, 100 * b, 100 * c, 1)
-                for a, b, c in e[["drecall", "drecall_lo", "drecall_hi"]].to_numpy()
-            ],
-        }
-    )
-    return markdown_table(t)
-
-
-def closure_md(closure: pd.DataFrame, model: str) -> str:
-    c = closure[closure["model"] == model]
-    t = pd.DataFrame(
-        {
-            "R (µm)": c["R_um"].map(lambda v: f"{v:g}"),
-            "baseline gap (P − F)": [
-                fmt(*r) for r in c[["gap", "gap_lo", "gap_hi"]].to_numpy()
-            ],
-            "T1: share closed %": [
-                pct(*r)
-                for r in c[["T1_closed", "T1_closed_lo", "T1_closed_hi"]].to_numpy()
-            ],
-            "T1 − S1 (net of sham) %": [
-                pct(*r)
-                for r in c[
-                    [
-                        "T1_minus_S1_closed",
-                        "T1_minus_S1_closed_lo",
-                        "T1_minus_S1_closed_hi",
-                    ]
-                ].to_numpy()
-            ],
-            "T2: share opened %": [
-                pct(*r)
-                for r in c[["T2_opened", "T2_opened_lo", "T2_opened_hi"]].to_numpy()
-            ],
-            "S2 − T2 (net of sham) %": [
-                pct(*r)
-                for r in c[
-                    [
-                        "S2_minus_T2_opened",
-                        "S2_minus_T2_opened_lo",
-                        "S2_minus_T2_opened_hi",
-                    ]
-                ].to_numpy()
-            ],
-            "P under T2 − F under T1": [
-                fmt(*r)
-                for r in c[
-                    [
-                        "residual_P_T2_minus_F_T1",
-                        "residual_P_T2_minus_F_T1_lo",
-                        "residual_P_T2_minus_F_T1_hi",
-                    ]
-                ].to_numpy()
-            ],
-        }
-    )
-    return markdown_table(t)
-
-
-def write_report(
-    config: DictConfig,
-    checks: dict,
-    scores: pd.DataFrame,
-    effects: pd.DataFrame,
-    closure: pd.DataFrame,
-    dose: pd.DataFrame,
-    spill: pd.DataFrame,
-    rep_tab: pd.DataFrame,
-    obs: Path,
-) -> str:
-    ct = config.ct
-    u = checks["units"]
-    sp = checks["self_pipeline"]
-    rep = checks["receptive_field_reproduction"]
-    L = [
-        "# Context transplants around small carcinoma foci: PANDA Radboud test (POST HOC)",
-        "",
-        "**POST HOC.** Not pre-registered; no training; existing checkpoints, labels and inference code.",
-        "",
-        str(ct.run_description),
-        "",
-        "## Predictions (stated before the results)",
-        "",
-        *[f"- {p}" for p in ct.predictions],
-        "",
-        "## Units",
-        "",
-        f"- Selection: {u['selection']}; {u['units']} small foci on {u['focus_slides']} slides, "
-        f"each paired with one tumour piece ({u['piece_slides']} piece slides).",
-    ]
-    pe = checks.get("pilot_estimate")
-    if pe:
-        L.append(
-            f"- Runtime rule: the pilot ({pe['pilot_units']} foci) took {pe['seconds_per_unit']:.1f} s per "
-            f"focus, so all 4,621 foci would take {pe['estimated_hours_all_4621']:.1f} h "
-            f"(limit {pe['max_runtime_h']:g} h); sample used: {pe['use_sample']}."
-        )
-    ts = checks.get("timing_s")
-    if ts:
-        L.append(
-            f"- Actual runtime of the full run (build + prediction): {sum(ts.values()) / 3600:.1f} h "
-            f"({', '.join(f'{k} {v / 3600:.2f} h' for k, v in ts.items())}); the pilot underestimated it, "
-            "so the 4 h limit was exceeded after the decision. All foci were kept, as decided before the run."
-        )
-    L += [
-        f"- Piece seeds: {u['piece_seed_pool']} carcinoma nuclei on {u['piece_seed_pool_slides']} slides "
-        f"have ≥ {ct.piece_seed_share:g} carcinoma among the other nuclei within {ct.piece_seed_radius_um:g} µm; "
-        f"median non-carcinoma nuclei grown inside a piece: {u['piece_grown_benign_median']:g} (context, not part of P).",
-        f"- Donor pools: {json.dumps(u['donor_pools'])} nuclei on {json.dumps(u['donor_pool_slides'])} slides. "
-        f"Donors below the {ct.donor_share:g} rule (best available share used), by condition and R: "
-        f"{json.dumps(u['donor_below_share_by_R'])}; fallbacks: {json.dumps(u['donor_fallbacks'])}.",
-        "",
-        "## Checks",
-        "",
-        f"- Self-only pipeline check: max |Δ logit| of the target nuclei over all transplants = "
-        f"{sp['seed_mean_max_abs_dlogit']:.2e} (seed mean); per seed "
-        + ", ".join(f"{sp[f'self_{s}_max_abs_dlogit']:.2e}" for s in SEEDS)
-        + f"; tolerance {sp['tolerance']:g}; passed: {sp['passed']} ({sp['target_nuclei_compared']} nucleus-crops).",
-        f"- Unmodified focus crops vs the receptive-field run's 4,096 crops (same nuclei, {rep['nuclei']} nuclei of "
-        f"{rep['foci']} foci): max |Δ logit| per seed "
-        + ", ".join(f"{rep[f'seed{s}_max_abs_dlogit_vs_rf_crop']:.1e}" for s in SEEDS)
-        + ".",
-        "- The N = 4,096 row of tab:app-receptive-crops (small foci), recomputed on these foci as the "
-        "receptive-field run did (per seed, then the seed mean; each seed at its own threshold). "
-        "Note: the printed −0.25 is the crop's median logit; the median Δ (crop − whole slide) is +0.024.",
-        "",
-        markdown_table(rep_tab.round(4)),
-        "",
-        f"- Every target nucleus is inside its crop: {checks['targets_all_in_crop']}.",
-        f"- Inserted nuclei (R = 450 µm) that did not end up in the crop, share by condition: "
-        f"{json.dumps({k: round(v, 5) for k, v in checks['inserted_within_450_not_in_crop'].items()})}.",
-        f"- Contours: the EFD features are centroid-relative (no DC term) and the donor nuclei keep the "
-        f"features computed on their own slide; every commit's EFD code reproduces the cached features "
-        f"(asserted). Dataset vs receptive-field centroids: max {checks['arrays']['max_abs_centroid_diff_um_vs_rf']:.1e} µm.",
-        f"- Thresholds (seed-mean validation Youden, logits): {json.dumps({k: round(v, 4) for k, v in checks['thresholds']['mean'].items()})}.",
-        "",
-        "## Results: proposed model (primary)",
-        "",
-        "Median logit: median over each target's nuclei, then over targets. Recall pooled over nuclei. "
-        "Δ: paired against the unmodified 4,096 crop of the same target (per-nucleus differences, median "
-        "per target, then over targets). 95 % intervals over slide resamples (T1/S1: focus slides; "
-        "T2/S2: piece slides).",
-        "",
-        score_md(scores, "main"),
-        "",
-        "### Content effects",
-        "",
-        effect_md(effects, "main"),
-        "",
-        "### Gap closure",
-        "",
-        closure_md(closure, "main"),
-        "",
-        "## Delivered dose",
-        "",
-        markdown_table(dose.round(3)),
-        "",
-        "Densities: nuclei per mm² of the zone (the union of the discs of radius R around the target nuclei); "
-        "the same zone area is the denominator for removed and inserted nuclei.",
-        "",
-        "## Spill (secondary): benign nuclei within 50 µm of the target",
-        "",
-        markdown_table(spill.round(4)),
-        "",
-        "## Secondary: k-NN without positions (H3), R = 200 and 450 µm",
-        "",
-        score_md(scores, "knn"),
-        "",
-        effect_md(effects, "knn"),
-        "",
-        closure_md(closure, "knn"),
-        "",
-        "## Self-only (H3): pipeline check model",
-        "",
-        score_md(scores, "self"),
-        "",
-    ]
-    L += observe_md(obs)
-    L += [
-        "",
-        "## Runs and code",
-        "",
-        f"- Receptive-field run {ct.rf_run} (foci, seeds, unmodified crops, thresholds); groups run "
-        f"{ct.groups_run} (self-only / k-NN thresholds); homophily run {ct.homophily_run} (O4, code "
-        f"{ct.homophily_commit}); Gleason cache of run {config.gleason.run}.",
-        "- Evaluation runs (seeds 0-2): "
-        + "; ".join(f"{k}: " + ", ".join(m.eval_runs) for k, m in ct.models.items()),
-        f"- Evaluation commits: {sorted({c for m in ct.models.values() for c in m.commits})}; crop "
-        f"growth and features at {ct.commit}.",
-        f"- Code: {code_commit(*ct_mod.CODE)}.",
-    ]
-    return "\n".join(L)
-
-
-def observe_md(obs: Path) -> list[str]:
-    if not (obs / "o1_local_vs_slide.csv").exists():
-        return ["## Observational checks", "", "(not run)"]
-    o1 = pd.read_csv(obs / "o1_local_vs_slide.csv")
-    o2 = pd.read_csv(obs / "o2_grade_gap.csv")
-    o3 = pd.read_csv(obs / "o3_dose_response.csv")
-    o4 = pd.read_csv(obs / "o4_homophily_thesis_minus_self.csv")
-    a4 = pd.read_csv(obs / "o4_a4_within_slide_spearman.csv")
-    L = [
-        "## Observational checks (stored test predictions)",
-        "",
-        "### O1. Local vs slide-wide",
-        "",
-        "Small-focus nuclei by the carcinoma share among the other nuclei within 200 µm, split by the "
-        "carcinoma share of their slide (< 5 % vs > 50 %). Nucleus-level median logit and recall.",
-        "",
-    ]
-    t = o1.assign(
-        median=[
-            fmt(a, b, c) if not np.isnan(b) else fmt(a)
-            for a, b, c in o1[
-                ["median_logit", "median_logit_lo", "median_logit_hi"]
-            ].to_numpy()
-        ],
-        recall_pct=[
-            pct(a, b, c) if not np.isnan(b) else (pct(a) if not np.isnan(a) else "–")
-            for a, b, c in o1[["recall", "recall_lo", "recall_hi"]].to_numpy()
-        ],
-    )
-    cols = [
-        "local_share_200um",
-        "model",
-        "slide_share",
-        "nuclei",
-        "foci",
-        "slides",
-        "median",
-        "recall_pct",
-    ]
-    L += [markdown_table(t[[c for c in cols if c in t.columns]].fillna("")), ""]
-    L += [
-        "### O2. Small-vs-large gap within Gleason pattern",
-        "",
-        "Per focus the median over its pattern-g nuclei, then the median over foci; gap = large − small.",
-        "",
-    ]
-    keep = o2[~o2["skipped"]]
-    t = pd.DataFrame(
-        {
-            "stratum": keep["stratum"],
-            "model": keep["model"],
-            "small foci / nuclei": [
-                f"{a} / {b}" for a, b in keep[["small_foci", "small_nuclei"]].to_numpy()
-            ],
-            "large foci / nuclei": [
-                f"{a} / {b}" for a, b in keep[["large_foci", "large_nuclei"]].to_numpy()
-            ],
-            "median small": [
-                fmt(*r)
-                for r in keep[
-                    ["median_small", "median_small_lo", "median_small_hi"]
-                ].to_numpy()
-            ],
-            "median large": [
-                fmt(*r)
-                for r in keep[
-                    ["median_large", "median_large_lo", "median_large_hi"]
-                ].to_numpy()
-            ],
-            "gap": [
-                fmt(*r)
-                for r in keep[["gap_large_minus_small", "gap_lo", "gap_hi"]].to_numpy()
-            ],
-        }
-    )
-    L += [markdown_table(t), ""]
-    sk = o2[o2["skipped"]]
-    if len(sk):
-        L += [f"Skipped (< 20 foci on a side): {sorted(set(sk['stratum']))}.", ""]
-    L += [
-        "### O3. Dose-response by model",
-        "",
-        "Median logit per bin of the carcinoma share among the other nuclei within 200 µm (all test nuclei).",
-        "",
-    ]
-    t = pd.DataFrame(
-        {
-            "class": o3["class"],
-            "share bin": o3["local_share_200um"],
-            "nuclei": o3["nuclei"],
-            "self": [
-                fmt(*r)
-                for r in o3[
-                    ["median_self", "median_self_lo", "median_self_hi"]
-                ].to_numpy()
-            ],
-            "k-NN": [
-                fmt(*r)
-                for r in o3[["median_knn", "median_knn_lo", "median_knn_hi"]].to_numpy()
-            ],
-            "proposed": [
-                fmt(*r)
-                for r in o3[
-                    ["median_main", "median_main_lo", "median_main_hi"]
-                ].to_numpy()
-            ],
-            "k-NN − self": [
-                fmt(*r)
-                for r in o3[
-                    ["knn_minus_self", "knn_minus_self_lo", "knn_minus_self_hi"]
-                ].to_numpy()
-            ],
-            "proposed − self": [
-                fmt(*r)
-                for r in o3[
-                    ["main_minus_self", "main_minus_self_lo", "main_minus_self_hi"]
-                ].to_numpy()
-            ],
-        }
-    )
-    L += [
-        markdown_table(t),
-        "",
-        "### O4. Homophily run (thesis model − self-only columns)",
-        "",
-        markdown_table(
-            o4.assign(
-                **{
-                    c: o4[c].round(2)
-                    for c in (
-                        "value_x_pct",
-                        "value_y_pct",
-                        "delta_pp",
-                        "ci_lo",
-                        "ci_hi",
-                    )
-                }
-            )
-        ),
-        "",
-        "A4, exactly as computed (postprocessing/homophily_groups.py, within_slide): per slide with at "
-        "least 50 carcinoma nuclei whose homophily is defined, the Spearman correlation between (i) h, the "
-        "share of the labelled nuclei among the 24 nearest nuclei of the same slide (centroid distance, the "
-        "nucleus itself excluded) that carry the nucleus's own label (undefined with fewer than 12 labelled; "
-        "every test nucleus is labelled), and (ii) the logit of the seed-mean probability (three seeds, "
-        "clipped at ±20) of each model, over that slide's carcinoma nuclei; slides with constant h are dropped. "
-        "Reported: the median over slides with a 95 % slide-resample interval, and the paired median "
-        "difference to self-only. Nuclei: carcinoma only. Slides: Radboud test slides with ≥ 50 carcinoma nuclei.",
-        "",
-        markdown_table(a4.round(4)),
-        "",
-    ]
-    return L

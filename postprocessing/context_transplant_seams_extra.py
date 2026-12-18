@@ -1,4 +1,4 @@
-# ruff: noqa: N803, RUF001  (symbols in text; typographic minus in the report text)
+# ruff: noqa: N803  (symbols in text)
 """Further checks of the context transplants (post hoc).
 
 Gleason split  content effects for foci and pieces of pattern 3 and of pattern 4 (by majority of
@@ -8,6 +8,7 @@ hull rule      donor nuclei inside the convex hull of the target; inference only
 compartments   a benign donor of at least 70 % stroma in place of the epithelial one
 """
 
+import json
 import multiprocessing as mp
 from pathlib import Path
 
@@ -20,7 +21,6 @@ from tqdm import tqdm
 
 import postprocessing.context_transplant as ct_mod
 import postprocessing.context_transplant_analysis as an
-from postprocessing.common import markdown_table
 
 
 MIN_UNITS = 50
@@ -338,50 +338,54 @@ def _common(config: DictConfig):
     import postprocessing.receptive_field_radboud as rf
 
     data, ix = rf.test_data(config)
-    W = rf.resample_weights(config, data, ix)
-    return cs, W, float(config.rf.ci_level), cs.seams_dir(config, "results")
+    return cs, rf.resample_weights(config, data, ix)
 
 
-def stage_gleason(config: DictConfig) -> None:
-    cs, W, _, res = _common(config)
+def stage_gleason(config: DictConfig, out: Path) -> None:
+    cs, W = _common(config)
     units = pd.read_parquet(cs.seams_dir(config, "cache") / "sham_units.parquet")
     tab, counts = gleason_table(config, units, W)
-    tab.to_csv(res / "gleason_split.csv", index=False)
-    counts.to_csv(res / "gleason_strata_counts.csv", index=False)
+    tab.to_csv(out / "gleason_split.csv", index=False)
+    counts.to_csv(out / "gleason_strata_counts.csv", index=False)
     with pd.option_context("display.width", 250, "display.max_columns", 30):
         print(counts.to_string())
         print(tab.round(4).to_string())
 
 
-def stage_hull_geometry(config: DictConfig) -> None:
-    import json
-
-    cs, _, _, res = _common(config)
-    h = hull_geometry(config, cs.main_dir(config, "build"), int(config.seams.workers))
-    h.to_parquet(cs.seams_dir(config, "cache") / "hull_units.parquet")
-    summ = hull_summary(h)
-    summ.to_csv(res / "hull_geometry.csv", index=False)
-    mod = h[(h["condition"] != "none")]
-    share = mod.groupby(["condition", "R_um"]).apply(
-        lambda g: float((g["inserted_inside"] > 0).mean()), include_groups=False
+def hull_decision(h: pd.DataFrame) -> dict:
+    """Inference with the hull rule only if it concerns more than 10 % of the units."""
+    share = (
+        h[h["condition"] != "none"]
+        .groupby(["condition", "R_um"])
+        .apply(lambda g: float((g["inserted_inside"] > 0).mean()), include_groups=False)
     )
-    decision = {
+    return {
         "max_share_units_with_inserted_inside": float(share.max()),
         "share_by_condition_R": {f"{c} {r:g}": v for (c, r), v in share.items()},
         "threshold": 0.10,
         "run_inference": bool(share.max() > 0.10),
     }
-    (res / "hull_decision.json").write_text(json.dumps(decision, indent=1))
+
+
+def stage_hull_geometry(config: DictConfig, out: Path) -> None:
+    import postprocessing.context_transplant_seams as cs
+
+    h = hull_geometry(config, cs.main_dir(config, "build"), int(config.seams.workers))
+    h.to_parquet(cs.seams_dir(config, "cache") / "hull_units.parquet")
+    summ = hull_summary(h)
+    summ.to_csv(out / "hull_geometry.csv", index=False)
+    decision = hull_decision(h)
+    (out / "hull_decision.json").write_text(json.dumps(decision, indent=1))
     with pd.option_context("display.width", 250, "display.max_columns", 30):
         print(summ.round(3).to_string())
     print(decision)
 
 
 def stage_hull(config: DictConfig) -> None:
-    import json
+    import postprocessing.context_transplant_seams as cs
 
-    cs, _, _, res = _common(config)
-    decision = json.loads((res / "hull_decision.json").read_text())
+    h = pd.read_parquet(cs.seams_dir(config, "cache") / "hull_units.parquet")
+    decision = hull_decision(h)
     if not decision["run_inference"]:
         print("hull inference not needed", decision)
         return
@@ -392,7 +396,8 @@ def stage_hull(config: DictConfig) -> None:
 
 
 def stage_stromal(config: DictConfig) -> None:
-    cs, _, _, _ = _common(config)
+    import postprocessing.context_transplant_seams as cs
+
     path = cs.seams_dir(config, "cache") / "stromal_donors.parquet"
     donors = stromal_donors(config, path)
     print(donors.groupby("condition")["fallback"].agg(["size", "sum"]))
@@ -404,7 +409,7 @@ def stage_stromal(config: DictConfig) -> None:
 
 
 # --------------------------------------------------------------------------
-# summaries for the report
+# summaries of the variants
 # --------------------------------------------------------------------------
 
 
@@ -420,7 +425,7 @@ def hull_table(
     rows = contrast_rows(
         st[st["condition"] != "none"], W, level, {"variant": "hull rule"}
     )
-    main = pd.read_csv(cs.main_dir(config, "results") / "content_effects.csv")
+    main = cs.main_table(config, "content_effects")
     main = main[(main["model"] == "main") & (main["R_um"] == 200.0)]
     for _, r in main.iterrows():
         rows.append(
@@ -516,101 +521,42 @@ def stromal_table(
     return pd.DataFrame(rows), pd.DataFrame(deliv)
 
 
-def _ci(r, k: str, fmt: str = "+.3f", scale: float = 1.0) -> str:
-    return f"{r[k] * scale:{fmt}} [{r[f'{k}_lo'] * scale:{fmt}}, {r[f'{k}_hi'] * scale:{fmt}}]"
-
-
-def report_parts(
-    config: DictConfig, W: NDArray, th: dict, res: Path, clear: pd.DataFrame
+def variant_tables(
+    config: DictConfig, W: NDArray, th: dict, out: Path, clear: pd.DataFrame
 ) -> dict:
-    """Verdict lines and sections of items 4, 5 and 6 (skipped where not run)."""
-    import json
+    """Tables of the hull and stromal variants (where predicted) and whether the hull rule passes.
 
+    The hull rule passes if its content effects keep the sign of the transplant run's (first row of
+    `clear`) and lie inside their intervals.
+    """
     import postprocessing.context_transplant_seams as cs
 
-    verdicts, sections = [], []
-    # item 4: hull rule
-    if (res / "hull_geometry.csv").exists():
-        hg = pd.read_csv(res / "hull_geometry.csv")
-        dec = json.loads((res / "hull_decision.json").read_text())
-        hv = cs.seams_dir(config, "variants", "hull")
-        if dec["run_inference"] and any((hv / "predictions").glob("logits_*.parquet")):
-            ht, hdose = hull_table(config, W, th)
-            ht.to_csv(res / "hull_effects.csv", index=False)
-            hdose.to_csv(res / "hull_dose.csv", index=False)
-            ref = clear.iloc[0]
-            ok = True
-            for contrast, key in (("T1 - S1", "T1-S1"), ("T2 - S2", "T2-S2")):
-                r = ht[
-                    (ht["variant"] == "hull rule") & (ht["contrast"] == contrast)
-                ].iloc[0]
-                for m in ("dmedian_logit", "drecall"):
-                    k = f"{key}_{m}"
-                    ok &= bool(np.sign(r[m]) == np.sign(ref[k])) and bool(
-                        ref[f"{k}_lo"] <= r[m] <= ref[f"{k}_hi"]
-                    )
-            verdicts.append(
-                f"- **Item 4, hull rule: {'passed' if ok else 'failed'}** (inference run: "
-                f"{100 * dec['max_share_units_with_inserted_inside']:.0f} % of units had an "
-                "inserted nucleus inside the hull, threshold 10 %; same rule as item 3: same sign "
-                "as, and inside the interval of, the transplant run at R = 200 um, in Δ median "
-                "logit and Δ recall)."
-            )
-            rows = [
-                {
-                    "variant": r["variant"],
-                    "contrast": r["contrast"].replace("-", "−"),
-                    "units": r.get("units", ""),
-                    "Δ median logit": _ci(r, "dmedian_logit"),
-                    "Δ recall (pp)": _ci(r, "drecall", "+.1f", 100),
-                }
-                for _, r in ht.iterrows()
-            ]
-            inf = [
-                (
-                    "Inference (R = 200 um, proposed model, three seeds; clearance 0.8 x median NN as "
-                    "in the transplant run): host nuclei inside the convex hull of the target nuclei "
-                    "are kept (part of the focus or piece; the readout stays on the original target "
-                    "nuclei, as in the transplant run), the hull is excluded from the replaced zone, "
-                    "and donor nuclei inside the hull dilated by the clearance are dropped."
-                ),
-                "",
-                markdown_table(pd.DataFrame(rows)),
-                "",
-                markdown_table(hdose.round(3)),
-                "",
-            ]
-        else:
-            verdicts.append(
-                "- **Item 4, hull rule: geometry only** (at most "
-                f"{100 * dec['max_share_units_with_inserted_inside']:.0f} % of units had an "
-                "inserted nucleus inside the hull; inference only above 10 %)."
-            )
-            inf = []
-        sections += [
-            "## Item 4. Hull rule",
-            "",
-            (
-                "Geometry on the transplant run's crops: inserted nuclei whose centroid lies inside "
-                "the convex hull of the focus or piece nuclei (R = 200 and 450 um); for reference, host "
-                "nuclei inside the hull in the unmodified crops."
-            ),
-            "",
-            markdown_table(hg.round(3)),
-            "",
-            *inf,
-        ]
-    else:
-        verdicts.append("- **Item 4, hull rule: skipped** (not run).")
-    # item 5: compartments (stromal benign donor)
-    sv = cs.seams_dir(config, "variants", "stromal")
-    if any((sv / "predictions").glob("logits_*.parquet")):
+    checks = {}
+
+    def predicted(name: str) -> bool:
+        d = cs.seams_dir(config, "variants", name, "predictions")
+        return any(d.glob("logits_*.parquet"))
+
+    if predicted("hull"):
+        effects, dose = hull_table(config, W, th)
+        effects.to_csv(out / "hull_effects.csv", index=False)
+        dose.to_csv(out / "hull_dose.csv", index=False)
+        ref, ok = clear.iloc[0], True
+        hull = effects[effects["variant"] == "hull rule"].set_index("contrast")
+        for contrast, key in (("T1 - S1", "T1-S1"), ("T2 - S2", "T2-S2")):
+            for m in ("dmedian_logit", "drecall"):
+                v, k = hull.loc[contrast, m], f"{key}_{m}"
+                ok &= bool(np.sign(v) == np.sign(ref[k])) and bool(
+                    ref[f"{k}_lo"] <= v <= ref[f"{k}_hi"]
+                )
+        checks["hull_rule_passed"] = ok
+    if predicted("stromal"):
         units = pd.read_parquet(cs.seams_dir(config, "cache") / "sham_units.parquet")
-        stt, deliv = stromal_table(config, W, th, units)
+        effects, delivered = stromal_table(config, W, th, units)
         donors = pd.read_parquet(
             cs.seams_dir(config, "cache") / "stromal_donors.parquet"
         )
-        dd = (
+        summary = (
             donors.groupby("condition")
             .agg(
                 units=("unit", "size"),
@@ -621,92 +567,7 @@ def report_parts(
             )
             .reset_index()
         )
-        for name, df in (
-            ("stromal_effects.csv", stt),
-            ("stromal_delivered.csv", deliv),
-            ("stromal_donors_summary.csv", dd),
-        ):
-            df.to_csv(res / name, index=False)
-        verdicts.append(
-            "- **Item 5, compartments (stromal benign donor): done** (descriptive; no pass "
-            f"criterion given). The 70 % stroma rule was not met for {int(dd['fallback'].sum())} of "
-            f"{int(dd['units'].sum())} donors (highest available share used)."
-        )
-        rows = [
-            {
-                "donor": r["donor"],
-                "R (um)": f"{r['R_um']:g}",
-                "T2 − S2 Δ median logit": _ci(r, "T2-S2_dmedian_logit"),
-                "T2 − S2 Δ recall (pp)": _ci(r, "T2-S2_drecall", "+.1f", 100),
-                "S1 vs unmodified Δ median logit": _ci(r, "S1_dmedian_logit"),
-                "S1 vs unmodified Δ recall (pp)": _ci(r, "S1_drecall", "+.1f", 100),
-            }
-            for _, r in stt.iterrows()
-        ]
-        sections += [
-            "## Item 5. Compartments: stromal benign donor",
-            "",
-            (
-                "Donor core: a stroma nucleus (mask class 1) on a negative slide other than the host's; "
-                "among the labelled nuclei (mask class >= 1) within R + r_T at R = 200 and 450 um, "
-                ">= 90 % benign (classes 1-2) and >= 70 % stroma; the same donor at both R; else the "
-                "candidate with the highest worst-radius stroma share among those meeting the benign "
-                "rule. T2 and S1 with this donor; S2 from the transplant run (same units)."
-            ),
-            "",
-            markdown_table(dd.round(3)),
-            "",
-            markdown_table(pd.DataFrame(rows)),
-            "",
-            "Delivered (inserted nuclei within R; shares among the labelled inserted nuclei):",
-            "",
-            markdown_table(deliv.round(3)),
-            "",
-        ]
-    else:
-        verdicts.append("- **Item 5, compartments: skipped** (not run before 20:00).")
-    # item 6: Gleason split
-    if (res / "gleason_split.csv").exists():
-        gs = pd.read_csv(res / "gleason_split.csv")
-        gc = pd.read_csv(res / "gleason_strata_counts.csv")
-        skipped = (
-            gs[gs.get("skipped", pd.Series(dtype=object)).notna()]
-            if "skipped" in gs
-            else gs.iloc[:0]
-        )
-        verdicts.append(
-            "- **Item 6, Gleason split: done** (descriptive; no pass criterion given; "
-            f"{len(skipped)} strata skipped for fewer than {MIN_UNITS} units)."
-        )
-        rows = [
-            {
-                "target": r["target"],
-                "stratum": r["stratum"],
-                "R (um)": f"{r['R_um']:g}",
-                "contrast": r["contrast"].replace("-", "−"),
-                "units / slides / nuclei": f"{int(r['units'])} / {int(r['slides'])} / {int(r['nuclei'])}",
-                "Δ median logit": _ci(r, "dmedian_logit")
-                if pd.notna(r.get("dmedian_logit"))
-                else r.get("skipped"),
-                "Δ recall (pp)": _ci(r, "drecall", "+.1f", 100)
-                if pd.notna(r.get("drecall"))
-                else "",
-            }
-            for _, r in gs.iterrows()
-        ]
-        sections += [
-            "## Item 6. Gleason split (stored per-nucleus logits; no inference)",
-            "",
-            (
-                "A unit is pattern 3 (4) if more than half of its carcinoma nuclei carry mask class 3 "
-                "(4); ties and other majorities excluded. Foci: T1 − S1; pieces: T2 − S2."
-            ),
-            "",
-            markdown_table(gc),
-            "",
-            markdown_table(pd.DataFrame(rows)),
-            "",
-        ]
-    else:
-        verdicts.append("- **Item 6, Gleason split: skipped** (not run).")
-    return {"verdicts": verdicts, "sections": sections}
+        effects.to_csv(out / "stromal_effects.csv", index=False)
+        delivered.to_csv(out / "stromal_delivered.csv", index=False)
+        summary.to_csv(out / "stromal_donors_summary.csv", index=False)
+    return checks

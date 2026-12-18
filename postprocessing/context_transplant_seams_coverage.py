@@ -249,12 +249,11 @@ def contrast_table(
 # --------------------------------------------------------------------------
 
 
-def stage_coverage(config: DictConfig) -> None:
+def stage_coverage(config: DictConfig, out: Path) -> None:
     import postprocessing.context_transplant_seams as cs
     import postprocessing.receptive_field_radboud as rf
 
     level = float(config.rf.ci_level)
-    res = cs.seams_dir(config, "results")
     path = (
         cs.seams_dir(config, "cache") / "coverage_units.parquet"
     )  # per unit: not logged
@@ -295,7 +294,7 @@ def stage_coverage(config: DictConfig) -> None:
     tab = contrast_table(stats, cov, W, level)
 
     # the all-units rows reproduce the logged content effects of the transplant run
-    eff = pd.read_csv(cs.main_dir(config, "results") / "content_effects.csv")
+    eff = cs.main_table(config, "content_effects")
     eff = eff[eff["model"] == "main"].set_index(["contrast", "R_um"])
     rep = []
     for r in tab[
@@ -312,9 +311,9 @@ def stage_coverage(config: DictConfig) -> None:
     checks["all_units_reproduce_content_effects_max_abs"] = float(max(rep))
     assert max(rep) < 1e-9, rep
 
-    summ.to_csv(res / "coverage.csv", index=False)
-    tab.to_csv(res / "coverage_well_covered_contrasts.csv", index=False)
-    (res / "coverage_checks.json").write_text(json.dumps(checks, indent=1))
+    summ.to_csv(out / "coverage.csv", index=False)
+    tab.to_csv(out / "coverage_well_covered_contrasts.csv", index=False)
+    (out / "coverage_checks.json").write_text(json.dumps(checks, indent=1))
     with pd.option_context("display.width", 250, "display.max_columns", 40):
         print(summ.round(3).to_string())
         cols = [

@@ -13,7 +13,10 @@ Stages:
     coverage   tissue coverage of the replaced zone (`context_transplant_seams_coverage`)
     gleason, hull_geometry, hull, stromal
                further checks (`context_transplant_seams_extra`)
-    analyze    tables and report with a pass or fail per check, logged to one MLflow run
+    analyze    tables with a pass or fail per check
+
+geometry, identity, clearance, density, hull and stromal write per-nucleus data to disk, the others
+log their tables to MLflow. analyze needs sham, coverage the stages sham and stromal.
 
     python -m postprocessing.context_transplant_seams stages=[geometry]
 """
@@ -21,14 +24,16 @@ Stages:
 import json
 import multiprocessing as mp
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import hydra
-import mlflow
 import numpy as np
 import pandas as pd
+from mlflow.artifacts import download_artifacts
 from numpy.typing import NDArray
-from omegaconf import DictConfig, OmegaConf
-from rationai.mlkit import with_cli_args
+from omegaconf import DictConfig
+from rationai.mlkit import autolog, with_cli_args
+from rationai.mlkit.lightning.loggers import MLFlowLogger
 from scipy import ndimage
 from scipy.spatial import cKDTree
 from tqdm import tqdm
@@ -36,6 +41,7 @@ from tqdm import tqdm
 import postprocessing.context_transplant as ct_mod
 import postprocessing.context_transplant_analysis as an
 import postprocessing.receptive_field_radboud as rf
+from postprocessing.common import code_commit
 from postprocessing.context_transplant_seams_coverage import stage_coverage
 from postprocessing.context_transplant_seams_extra import (
     stage_gleason,
@@ -43,6 +49,7 @@ from postprocessing.context_transplant_seams_extra import (
     stage_hull_geometry,
     stage_stromal,
 )
+from postprocessing.foci_radboud import preflight
 
 
 WORKER = "postprocessing/context_transplant_seams_at_commit.py"
@@ -50,7 +57,7 @@ CODE = (
     "postprocessing/context_transplant_seams.py",
     WORKER,
     "configs/postprocessing/context_transplant_seams.yaml",
-    "postprocessing/context_transplant_seams_report.py",
+    "postprocessing/context_transplant_seams_analysis.py",
     "postprocessing/context_transplant_seams_sham.py",
     "postprocessing/context_transplant_seams_extra.py",
     "postprocessing/context_transplant_seams_coverage.py",
@@ -64,6 +71,12 @@ def seams_dir(config: DictConfig, *parts: str) -> Path:
 
 def main_dir(config: DictConfig, *parts: str) -> Path:
     return ct_mod.base_dir(config, "main", *parts)
+
+
+def main_table(config: DictConfig, name: str) -> pd.DataFrame:
+    """A result table of the transplant analysis."""
+    root = str(config.seams.transplant_results)
+    return pd.read_csv(download_artifacts(f"{root}/{name}.csv"))
 
 
 # --------------------------------------------------------------------------
@@ -442,12 +455,11 @@ def variant_pairs(config: DictConfig, name: str) -> tuple[pd.DataFrame, pd.DataF
 # --------------------------------------------------------------------------
 
 
-def stage_sham(config: DictConfig) -> None:
+def stage_sham(config: DictConfig, out: Path) -> None:
     """Sham diagnosis from the transplant run's stored outputs (no inference)."""
     import postprocessing.context_transplant_seams_sham as sh
 
     level = float(config.rf.ci_level)
-    res = seams_dir(config, "results")
     data, ix = rf.test_data(config)
     W = rf.resample_weights(config, data, ix)
     th = ct_mod.thresholds(config)
@@ -473,34 +485,36 @@ def stage_sham(config: DictConfig) -> None:
     )  # per unit: not logged
     dose = sh.dose_summary(u)
     reg = sh.regression_table(u, W, level, ["R_um"])
-    s2 = sh.s2_table(pd.read_csv(main_dir(config, "results") / "scores.csv"))
+    s2 = sh.s2_table(main_table(config, "scores"))
     for name, df in (
         ("sham_s2.csv", s2),
         ("sham_dose.csv", dose),
         ("sham_dose_response_pooled.csv", reg),
     ):
-        df.to_csv(res / name, index=False)
+        df.to_csv(out / name, index=False)
     with pd.option_context("display.width", 250, "display.max_columns", 40):
         for df in (s2, dose, reg):
             print(df.round(4).to_string())
 
 
-def stage_analyze(config: DictConfig) -> None:
-    from postprocessing.context_transplant_seams_report import analyze
+def stage_analyze(config: DictConfig, out: Path) -> None:
+    from postprocessing.context_transplant_seams_analysis import analyze
 
-    analyze(config)
+    analyze(config, out)
 
 
-STAGES = {
+DISK_STAGES = {
     "geometry": stage_geometry,
-    "sham": stage_sham,
     "identity": stage_identity,
     "clearance": stage_clearance,
     "density": stage_density,
-    "gleason": stage_gleason,
-    "hull_geometry": stage_hull_geometry,
     "hull": stage_hull,
     "stromal": stage_stromal,
+}
+RESULT_STAGES = {
+    "sham": stage_sham,
+    "gleason": stage_gleason,
+    "hull_geometry": stage_hull_geometry,
     "coverage": stage_coverage,
     "analyze": stage_analyze,
 }
@@ -508,12 +522,18 @@ STAGES = {
 
 @with_cli_args(["+postprocessing=context_transplant_seams"])
 @hydra.main(config_path="../configs", config_name="postprocessing", version_base=None)
-def main(config: DictConfig) -> None:
-    OmegaConf.resolve(config)
-    mlflow.set_tracking_uri(config.mlflow_tracking_uri)
-    for stage in config.stages:
-        print(f"== {stage}", flush=True)
-        STAGES[stage](config)
+@autolog
+def main(config: DictConfig, logger: MLFlowLogger) -> None:
+    logger.experiment.set_tag(logger.run_id, "code_commit", code_commit(*CODE))
+    with TemporaryDirectory() as tmp:
+        for stage in config.stages:
+            print(f"== {stage}", flush=True)
+            if stage in DISK_STAGES:
+                DISK_STAGES[stage](config)
+            else:
+                RESULT_STAGES[stage](config, Path(tmp))
+        preflight(Path(tmp), ct_mod.run_ids(config))
+        logger.log_artifacts(tmp)
 
 
 if __name__ == "__main__":

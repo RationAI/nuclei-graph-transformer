@@ -25,11 +25,12 @@ seams:
   clearances_um: [7, 10, 13, 16]
   match_seed: 20261215 # density matching (thinning)
   identity_tolerance: 1.0e-4
-  figure_radii_um: [50, 200, 450]
-  transplant_run: null # MLflow run of the transplant analysis (filled in when it is logged)
-  log_mlflow: true
+  # tables of the transplant analysis (stage analyze of context_transplant): a folder or artifact URI
+  transplant_results: ${ct.out_dir}/main/results
+
+metadata:
   run_name: "Context transplants: seam diagnostics and clearance sensitivity (POST HOC)"
-  run_description: >-
+  description: >-
     POST HOC addendum to the context-transplant run (PANDA Radboud test; not pre-registered; no
     training). Same code, commit, seeds, foci, tumour pieces, donors and crops. (1) Geometry only:
     radial density of the non-target nuclei in 10 um rings by distance from the nearest target

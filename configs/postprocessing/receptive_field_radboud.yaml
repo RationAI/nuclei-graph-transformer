@@ -25,7 +25,6 @@ rf:
   regions_dir: ${rf_path}/regions
   predictions_dir: ${rf_path}/predictions
   probe_dir: ${rf_path}/probe
-  results_dir: ${rf_path}/results
   tmp_dir: ${rf_path}/_tmp
   shards: 6 # inference processes on the one GPU
   threads_per_shard: 2
@@ -52,12 +51,11 @@ rf:
     distance_bins_um: [0, 25, 50, 100, 200, 400]
     quantile: 0.9
 
-  bootstrap_resamples: ${bootstrap.resamples}
   ci_level: 0.95
 
-  log_mlflow: true # false: write the results only
+metadata:
   run_name: "receptive field (post hoc): proposed model, Radboud test"
-  run_description: >-
+  description: >-
     POST HOC, EXPLORATORY analysis (not pre-registered; inference only, no retraining) of the receptive
     field of the proposed model (shape, k-NN, rotated values, k = 24; training runs 5401eebe, 084da1a0,
     c8f26853, seeds 0-2; evaluated with the code of their evaluation runs, commit 96860cec) on the

@@ -10,7 +10,8 @@ defaults:
   - /data/sources/panda
   - _self_
 
-mlflow_tracking_uri: ${mlflow_public_uri} # credentials from the environment
+logger:
+  tracking_uri: ${mlflow_public_uri} # credentials from the environment
 
 stages: [prepare, sample, test_rows, extract, check]
 model_set: context # context, sources
