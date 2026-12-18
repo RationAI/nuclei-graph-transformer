@@ -124,7 +124,7 @@ Evaluates predictions stored by the prediction runs. Most modules do not run the
 |---|---|
 | General metrics | `crop/` (nuclei and slides), `tile/` (pooling of nuclei into tiles, thresholds, metrics, heatmaps) |
 | Main results | `nucleus_results.py` (Radboud), `nucleus_results_mmci.py`, `icaird_test_results.py`, `case_balanced.py` |
-| Comparison with pixel-based models | `tile/bootstrap_pixel_vs_nuclei.py`, `tile/per_patient_breakdown.py`, `tile/case_balanced_tile.py` |
+| Comparison with pixel-based models | `tile/bootstrap_pixel_vs_nuclei.py`, `tile/case_balanced_tile.py` |
 | Shape, texture, position and context | `bootstrap_sources.py`, `results_sources.py`, `results_sources_epithelium.py`, `results_context.py`, `disagreement_*.py`, `source_probes.py`, `positions_checks.py` |
 | Error analyses | `slide_error_analysis_*.py`, `patient_*_mmci.py`, `icaird_zone_inspection.py` |
 | Small carcinoma foci | `focus_*_radboud.py`, `foci_radboud.py`, `receptive_field_*.py`, `homophily_*.py`, `context_transplant*.py` |
