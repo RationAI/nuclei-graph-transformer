@@ -16,10 +16,8 @@ defaults:
 
 # this pod: the public project is mounted at /mnt/projects (the groups run read /mnt/public_projects)
 inputs_path: ${project_path}
-# public MLflow (experiment 37); credentials from the environment
-mlflow_tracking_uri: ${mlflow_public_uri}
-metadata:
-  experiment_id: ${mlflow_public_experiment_id}
+logger:
+  tracking_uri: ${mlflow_public_uri}
 
 stages: [export]
 
@@ -36,8 +34,7 @@ hom:
   configurations: [self, knn, dense, shape_knn]
   # the groups run: its thresholds (seed-mean validation Youden, full precision) are used as logged;
   # its overall Δ and benign compartment counts are reproduced (asserted)
-  groups_run: f666d5c2a59f4947ad43f2cfddaee407
-  groups_commit: 47ad7c8be25c7ca4e8b11b64d040726eee530df3
+  groups_uri: ${mlflow_project_pc}/f666d5c2a59f4947ad43f2cfddaee407/artifacts
   # shape_knn's threshold is also recomputed from its validation predictions as the groups run read
   # them (inference cache at 96860cec; here Wave 2's re-prediction at the same commit), checked 1e-4
   validation_check_source: inference
@@ -78,18 +75,14 @@ hom:
       a2_focus_weight: {drawing: control, run: 17c151b78875422383793c8b1b4aa175, loss: focus_weighted, power: 0.5}
       a3_crop_balanced: {drawing: control, run: 1efaa80fb2824274be22aaddb71590bb, loss: crop_balanced}
       a4_floored_focus_weight: {drawing: control, run: 102b80d9299f4869901a125f85050ecd, loss: floored_focus_weighted, n0: 2000.0, exponent: 0.35, cap: 4.0}
-    arm_configs: # the arms' training configs, checked against the losses above
-      a2_focus_weight: ${project_path}/evaluation/radboud_small_foci/_tmp/17c151b78875422383793c8b1b4aa175/config-remapped.yaml
-      a3_crop_balanced: ${project_path}/evaluation/radboud_small_foci/_tmp/1efaa80fb2824274be22aaddb71590bb/config-remapped.yaml
-      a4_floored_focus_weight: ${project_path}/evaluation/radboud_small_foci_w2/_tmp/102b80d9299f4869901a125f85050ecd/config-remapped.yaml
   # B5: Δ small-focus recall at matched FPR (test, vs control) of Appendix E.4 / Wave 2
-  recall_runs:
-    wave1_test: 5108531a # small_foci test run (A1-A3), results/bootstrap_vs_control.csv
-    wave2_test: bd891ca02ed44c97add5b81eea721c16 # A4
-  wave2_test_table: ${project_path}/evaluation/radboud_small_foci_w2/results/test/bootstrap_vs_control.csv
+  recall_tables:
+    wave1: ${mlflow_project_pc}/5108531a198d44c0b90ad62d97202230/artifacts/results/bootstrap_vs_control.csv # A1-A3
+    wave2: ${mlflow_project_pc}/bd891ca02ed44c97add5b81eea721c16/artifacts/results/bootstrap_vs_control.csv # A4
 
+metadata:
   run_name: "Local homophily and small foci (POST HOC, exploratory; Radboud test)"
-  run_description: >-
+  description: >-
     POST HOC, EXPLORATORY analysis for the thesis appendix (not pre-registered; no training, no
     inference). Grouping variable: local homophily h_i, the share of the labelled nuclei among the
     24 nearest nuclei of the same slide (centroid distance, i excluded; the model's k-NN

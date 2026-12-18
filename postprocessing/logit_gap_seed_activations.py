@@ -20,20 +20,18 @@ import sys
 from pathlib import Path
 
 import hydra
-import mlflow
 import numpy as np
 import pandas as pd
 import torch
-from omegaconf import DictConfig, OmegaConf
-from rationai.mlkit import with_cli_args
+from mlflow.artifacts import download_artifacts
+from omegaconf import DictConfig
+from rationai.mlkit import autolog, with_cli_args
+from rationai.mlkit.lightning.loggers import MLFlowLogger
 
 from nuclei_graph.xai.sae import encode, load_autoencoder
-from postprocessing.logit_gap_seeds import fetch
+from postprocessing.common import REPO
 from xai.common import concept_letters
 from xai.seeds.cross_model_prepare import prepare as prepare_model
-
-
-REPO = Path(__file__).parents[1]
 
 
 def prepare(c: DictConfig, model: DictConfig) -> None:
@@ -70,20 +68,13 @@ def extract(c: DictConfig, model: DictConfig) -> None:
     subprocess.run(cmd, cwd=REPO, check=True)
 
 
-def verify(c: DictConfig, m: DictConfig) -> None:
-    out = Path(c.seeds.other_root) / m.run
+def verify(c: DictConfig, m: DictConfig) -> dict:
     s = c.seeds
-    cache = Path(str(s.cache_dir))
-    match = pd.read_csv(fetch(str(s.matching_run), str(s.matching_artifact), cache))
+    out = Path(s.other_root) / m.run
+    match = pd.read_csv(download_artifacts(s.matching_uri))
     match = match[match.model == m.name].set_index("letter")
-    sae_path = cache / m.name / "sae" / s.sae_file
-    if not sae_path.exists():
-        mlflow.artifacts.download_artifacts(
-            run_id=str(m.sae_run),
-            artifact_path=f"sae/{s.sae_file}",
-            dst_path=str(cache / m.name),
-        )
-    sae, meta = load_autoencoder(str(sae_path))
+    sae_path = download_artifacts(run_id=m.sae_run, artifact_path=f"sae/{s.sae_file}")
+    sae, meta = load_autoencoder(sae_path)
     assert (meta["k"], meta["seed"]) == (16, 1), meta
     torch.set_float32_matmul_precision(str(c.gap.matmul_precision))
     device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -118,34 +109,26 @@ def verify(c: DictConfig, m: DictConfig) -> None:
             "abs_diff": abs(float(r) - logged),
         }
     summary = json.loads((out / "activations" / "activations_summary.json").read_text())
-    report = {
-        "model": m.name,
-        "correlations": result,
-        "activations_summary": summary,
-        "tolerance": s.max_r_difference,
-    }
-    (out / "verify.json").write_text(json.dumps(report, indent=2))
-    print(json.dumps(report, indent=2))
     assert all(v["abs_diff"] < s.max_r_difference for v in result.values()), (
-        "re-extracted h do not reproduce the logged r"
+        f"re-extracted h do not reproduce the logged r: {result}"
     )
-
-
-STAGES = {"prepare": prepare, "extract": extract, "verify": verify}
+    return {"model": m.name, "correlations": result, "activations_summary": summary}
 
 
 @with_cli_args(["+postprocessing=logit_gap_seed_activations"])
 @hydra.main(config_path="../configs", config_name="postprocessing", version_base=None)
-def main(config: DictConfig) -> None:
-    OmegaConf.resolve(config)
-    os.environ["MLFLOW_TRACKING_URI"] = config.mlflow_tracking_uri  # also for `extract`
-    mlflow.set_tracking_uri(config.mlflow_tracking_uri)
+@autolog
+def main(config: DictConfig, logger: MLFlowLogger) -> None:
+    os.environ["MLFLOW_TRACKING_URI"] = config.logger.tracking_uri  # for `extract`
     for model in config.seeds.models:
         if model.role != "other":
             continue
-        for stage in config.stages:
-            print(f"== {model.name} {stage}")
-            STAGES[stage](config, model)
+        if "prepare" in config.stages:
+            prepare(config, model)
+        if "extract" in config.stages:
+            extract(config, model)
+        if "verify" in config.stages:
+            logger.log_table(verify(config, model), f"verify_{model.name}.json")
 
 
 if __name__ == "__main__":

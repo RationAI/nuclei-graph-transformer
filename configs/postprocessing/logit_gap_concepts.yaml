@@ -26,10 +26,9 @@ gap:
   refit_run: 6532785defde40c7a9669fa4ff6c5774 # primary: L1 (tab:res-concepts); refit only in the c1_refit sensitivity stage
   refit_codes: ${gap.xai_dir}/concepts/k16_seed1/refit_nnls/codes_refit_test.npy # κ̃, rows as codes_test
   refit_validation_codes: ${gap.xai_dir}/concepts/k16_seed1/refit_nnls/codes_refit_validation.npy
-  # primary contribution version (user, 2026-12-10): the NNLS refit; l1 = the tab:res-concepts
-  # magnitudes, kept as the sensitivity (results/ of the logged run)
+  # primary: the NNLS refit; l1: the tab:res-concepts magnitudes, as a sensitivity analysis
   version: refit
-  logged_run: 1d300fded0684fababe95259de259a65 # the C1-C3 run; c1_refit adds sensitivity_refit/ to it
+  logged_run: 1d300fded0684fababe95259de259a65 # the C1-C3 run of the thesis
   xai_dir: ${inputs_path}/xai/c8f268536be8416f9fe395eea95c458e
   activations: ${gap.xai_dir}/activations
   head: ${gap.xai_dir}/activations/head.npz
@@ -56,9 +55,9 @@ gap:
   min_foci: 20 # per side and stratum
   benign_h_max: 0.5 # C3: FPR over benign nuclei with h < 0.5
 
-  colours: {negative: "#4A7FC1", positive: "#D9822B"}
+metadata:
   run_name: "Logit gap of small foci by concept (POST HOC, exploratory; Radboud test)"
-  run_description: >-
+  description: >-
     POST HOC, EXPLORATORY analysis (not pre-registered; no training, no new autoencoder, no forward pass of the model). Thesis model c8f26853 (k-NN +
     RoVE, the seed analysed in Section 6.4) and its analysed SAE (k = 16, L1, seed 1, training run
     4cf1db8f) with the L1 magnitudes of tab:res-concepts (not the refit 6532785d). φ_ij = κ_ij
@@ -70,8 +69,3 @@ gap:
     homophily bin (carcinoma; benign by compartment); C3: readout ablation of each stable
     concept at the validation Youden threshold of ẑ. 95% percentile intervals from the shared
     stratified slide resamples (seed 20261108, B = 2000).
-
-# the Gleason run's checks.json (reference pattern counts) is not on this mount: the copy logged to
-# its MLflow run (fa36b112, artifact checks.json), downloaded into the work folder
-gleason:
-  checks: ${gap.out_dir}/cache/gleason_run/checks.json

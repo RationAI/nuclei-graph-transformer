@@ -3,11 +3,11 @@
 Stages:
     runs: per evaluation run, whether the model settings are those of its configuration and of
         the training run, whether the checkpoint is the best epoch, the evaluation commit and the
-        test table. Downloads the predictions, configs and checkpoints for the next stage and
-        writes preflight_runs.csv.
+        test table (preflight_runs.csv). Downloads the predictions, configs and checkpoints for the
+        next stage.
     commits: whether the stored predictions of runs evaluated at another commit reproduce at
         `reference_commit`. Re-predicts a sample of slides at both commits (the run's own commit
-        gives the noise of re-prediction) and writes commit_check.csv.
+        gives the noise of re-prediction; commit_check.csv). On its own it reads `runs_table`.
 
     python -m postprocessing.positions_checks
 """
@@ -15,16 +15,17 @@ Stages:
 import re
 import subprocess
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import hydra
-import mlflow
 import numpy as np
 import pandas as pd
 import yaml
 from mlflow.artifacts import download_artifacts
 from mlflow.tracking import MlflowClient
-from omegaconf import DictConfig, OmegaConf
-from rationai.mlkit import with_cli_args
+from omegaconf import DictConfig
+from rationai.mlkit import autolog, with_cli_args
+from rationai.mlkit.lightning.loggers import MLFlowLogger
 
 from postprocessing.bootstrap_sources import label_predictions, load_labels, load_run
 from postprocessing.context_probes_extract import compare, remap, run_job
@@ -141,7 +142,7 @@ def check_run(
     }
 
 
-def check_runs(config: DictConfig) -> None:
+def check_runs(config: DictConfig) -> pd.DataFrame:
     client = MlflowClient()
     slides = pd.read_parquet(download_artifacts(config.metadata_uri))
     slide_ids = sorted(slides["slide_id"])
@@ -152,7 +153,6 @@ def check_runs(config: DictConfig) -> None:
             row = check_run(client, eval_run, training_run, expected, slide_ids, config)
             rows.append({"configuration": name, "seed": seed, **row})
     table = pd.DataFrame(rows)
-    table.to_csv(Path(config.output_dir) / "preflight_runs.csv", index=False)
     checks = [
         "config_as_expected",
         "checkpoint_from_training_run",
@@ -161,6 +161,7 @@ def check_runs(config: DictConfig) -> None:
     ]
     columns = ["configuration", "seed", "eval_commit", *checks]
     print(table[[*columns, "train_eval_model_differ_in"]].to_string(index=False))
+    return table
 
 
 # --------------------------------------------------------------------------
@@ -192,8 +193,7 @@ def repredict(run: pd.Series, commit: str, config: DictConfig) -> pd.DataFrame:
     return pd.read_parquet(out)
 
 
-def check_commits(config: DictConfig) -> None:
-    runs = pd.read_csv(Path(config.output_dir) / "preflight_runs.csv")
+def check_commits(config: DictConfig, runs: pd.DataFrame) -> pd.DataFrame:
     runs = runs.set_index("eval_run", drop=False)
     slides = pd.read_parquet(config.commit_check.slides)
     test = pd.read_parquet(download_artifacts(config.metadata_uri))
@@ -233,22 +233,23 @@ def check_commits(config: DictConfig) -> None:
                 row |= {"sample_slides": len(slides), **compare(stored, new, y)}
             rows.append(row)
             print(row, flush=True)
-    table = pd.DataFrame(rows)
-    table.to_csv(Path(config.output_dir) / "commit_check.csv", index=False)
-
-
-STAGES = {"runs": check_runs, "commits": check_commits}
+    return pd.DataFrame(rows)
 
 
 @with_cli_args(["+postprocessing=positions_checks"])
 @hydra.main(config_path="../configs", config_name="postprocessing", version_base=None)
-def main(config: DictConfig) -> None:
-    OmegaConf.resolve(config)
-    mlflow.set_tracking_uri(config.mlflow_tracking_uri)
-    Path(config.output_dir).mkdir(parents=True, exist_ok=True)
-    for stage in config.stages:
-        print(f"== {stage}", flush=True)
-        STAGES[stage](config)
+@autolog
+def main(config: DictConfig, logger: MLFlowLogger) -> None:
+    with TemporaryDirectory() as tmp:
+        if "runs" in config.stages:
+            runs = check_runs(config)
+            runs.to_csv(Path(tmp, "preflight_runs.csv"), index=False)
+        else:
+            runs = pd.read_csv(download_artifacts(config.runs_table))
+        if "commits" in config.stages:
+            commits = check_commits(config, runs)
+            commits.to_csv(Path(tmp, "commit_check.csv"), index=False)
+        logger.log_artifacts(tmp)
 
 
 if __name__ == "__main__":

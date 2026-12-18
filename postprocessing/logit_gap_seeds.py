@@ -1,4 +1,3 @@
-# ruff: noqa: RUF001  (mathematical symbols in text are intended)
 r"""C1 of the logit-gap analysis for the three training seeds of the thesis model (POST HOC, exploratory).
 
 Same nuclei, foci, strata (all carcinoma, Gleason pattern 3 and 4) and slide resamples as
@@ -10,47 +9,39 @@ models' codes encoded from their stored test h with their SAE, as the stored cod
 Terms: analysed model — A-H individually, the eight unstable concepts pooled, the residual. Other
 models — their concepts mapped to A-H by the matching of the recurrence analysis (run fa32960b;
 recurs: κ correlation ≥ 0.7 and the same sign of wᵀu): G, B, A, E, D individually; every other
-concept pooled as "unmatched"; the residual. Output: the A and B shares of the gap per seed side by
-side, and each seed's full decomposition. Only the small- and large-focus nuclei are read.
+concept pooled as "unmatched"; the residual. Output: each seed's full decomposition. Only the small- and large-focus nuclei are read.
 """
 
 import json
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import hydra
-import mlflow
 import numpy as np
 import pandas as pd
 import torch
+from mlflow.artifacts import download_artifacts
 from mlflow.tracking import MlflowClient
 from numpy.typing import NDArray
-from omegaconf import DictConfig, OmegaConf
-from rationai.mlkit import with_cli_args
+from omegaconf import DictConfig
+from rationai.mlkit import autolog, with_cli_args
+from rationai.mlkit.lightning.loggers import MLFlowLogger
 
 import postprocessing.disagreement_groups as dg
 import postprocessing.logit_gap_concepts as lg
+from nuclei_graph.mlflow_utils import tag_parent_run
 from nuclei_graph.xai.metrics import LinearHead, baseline, concept_logit_weights
 from nuclei_graph.xai.sae import encode, load_autoencoder
 from postprocessing.common import code_commit
-from postprocessing.foci_radboud import HEX32
+from postprocessing.foci_radboud import preflight
 
 
-REPO = Path(__file__).parents[1]
 CODE = (
     "postprocessing/logit_gap_seeds.py",
     "configs/postprocessing/logit_gap_seeds.yaml",
     *lg.CODE,
 )
 UNMATCHED = "unmatched"
-
-
-def fetch(run: str, artifact: str, dst: Path) -> Path:
-    path = dst / artifact
-    if not path.exists():
-        mlflow.artifacts.download_artifacts(
-            run_id=run, artifact_path=artifact, dst_path=str(dst)
-        )
-    return path
 
 
 def child_run(experiment_id: str, parent: str, name: str) -> str:
@@ -95,16 +86,16 @@ def model_terms(
             list(config.gap.positive),
             {"codes": "stored codes (L1)", "terms": "A-H, unstable (8), residual"},
         )
-    cache = Path(str(s.cache_dir)) / model.name
-    sae_path = fetch(str(model.sae_run), f"sae/{s.sae_file}", cache)
-    head_path = fetch(
-        child_run(
+    sae_path = download_artifacts(
+        run_id=model.sae_run, artifact_path=f"sae/{s.sae_file}"
+    )
+    head_path = download_artifacts(
+        run_id=child_run(
             config.mlflow_public_experiment_id,
             str(model.run),
             "Radboud: XAI Activations",
         ),
-        "activations/head.npz",
-        cache,
+        artifact_path="activations/head.npz",
     )
     xai_dir = Path(str(s.other_root)) / str(model.run)
     h_file = xai_dir / "activations" / "test" / "h.npy"
@@ -133,9 +124,7 @@ def model_terms(
     del h
     phi = kappa.astype(np.float64) * wu
 
-    m = pd.read_csv(
-        fetch(str(s.matching_run), str(s.matching_artifact), Path(str(s.cache_dir)))
-    )
+    m = pd.read_csv(download_artifacts(s.matching_uri))
     m = m[(m.model == model.name) & m.matched.astype(bool)]
     letter_of = {int(r.partner): str(r.letter) for r in m.itertuples()}
     recurring = [c for c in s.recurring if c in letter_of.values()]
@@ -168,10 +157,8 @@ def model_terms(
     )
 
 
-def run(config: DictConfig) -> None:
+def compute(config: DictConfig, out: Path) -> None:
     s = config.seeds
-    out = Path(str(s.out_dir))
-    out.mkdir(parents=True, exist_ok=True)
     keep = lg.c1_rows(config)
     base = lg.load_data(config, "l1", keep=keep)
     order = np.load(lg.out_dir(config, "cache") / "xai_order.npy")
@@ -197,99 +184,21 @@ def run(config: DictConfig) -> None:
         acts.append(act.assign(model=model.name, role=model.role))
         infos[model.name] = {**info, "strata": strata}
         print(f"{model.name}: done", flush=True)
-    gap, act = pd.concat(gaps), pd.concat(acts)
-    gap.to_csv(out / "c1_seeds_gap_decomposition.csv", index=False)
-    act.to_csv(out / "c1_seeds_concept_activity.csv", index=False)
-    side = (
-        gap[gap.term.isin(["A", "B"])]
-        .assign(
-            value=lambda x: [
-                f"{r.diff_small_minus_large:+.3f} [{r.ci_lo:.3f}, {r.ci_hi:.3f}] ({r.share_of_gap_pct:.0f}%)"
-                for r in x.itertuples()
-            ]
-        )
-        .pivot_table(
-            index=["stratum", "term"], columns="model", values="value", aggfunc="first"
-        )
-        .reset_index()
-    )
-    side = side[["stratum", "term", *[m.name for m in s.models]]]
-    side.to_csv(out / "c1_seeds_A_B_side_by_side.csv", index=False)
-    git = {"code_commit": code_commit(*CODE)}
-    (out / "checks_seeds.json").write_text(
-        json.dumps({"models": infos, "git": git}, indent=2, default=float)
-    )
-    L = [
-        "# Seed replication of C1 — POST HOC, EXPLORATORY",
-        "",
-        (
-            "C1 (mean z(small) − mean z(large); small = binned foci < 0.003 mm², large = the 1–3 mm² "
-            "bin) for the three training seeds of the thesis model, each with its own SAE (k = 16, L1, "
-            "SAE seed 1, λ = 3). Only the analysed model has an NNLS refit, so all three use the L1 "
-            "magnitudes (for the analysed model these are the L1 sensitivity numbers, not the refit "
-            "primary). Concepts of the other two models are mapped to A–H by the matching of the "
-            f"recurrence analysis (tab:res-model-seeds, run {s.matching_run}): G, B, A, E and D recur "
-            "in both; all other concepts of those models (including the best partners of H, F and C, "
-            "which are not recurring across model seeds) are pooled as 'unmatched'. Same nuclei, "
-            "strata and slide resamples (seed 20261108, B = 2,000); 95% percentile intervals. "
-            f"Code commit: {git.get('code_commit', '')}."
-        ),
-        "",
-        "Shares of A and B in the gap (difference small − large [95% CI] (share of the gap)):",
-        "",
-        lg.md(side),
-        "",
-    ]
-    for model in s.models:
-        sub = gap[gap.model == model.name]
-        for name in sub.stratum.unique():
-            t = sub[sub.stratum == name]
-            L += [
-                f"**{model.name} ({model.role}) — {name}**",
-                "",
-                lg.md(
-                    pd.DataFrame(
-                        {
-                            "term": t.term,
-                            "small − large [95% CI]": [
-                                lg.fi(r.diff_small_minus_large, r.ci_lo, r.ci_hi)
-                                for r in t.itertuples()
-                            ],
-                            "share of gap": t.share_of_gap_pct.map(
-                                lambda v: f"{v:.0f}%"
-                            ),
-                        }
-                    )
-                ),
-                "",
-            ]
-    text = "\n".join(L)
-    (out / "report_seeds.md").write_text(text)
-    allowed = (
-        {str(m.run) for m in s.models}
-        | {str(s.matching_run)}
-        | {str(m.sae_run) for m in s.models if m.get("sae_run")}
-    )
-    for p in out.rglob("*"):
-        if p.suffix in {".csv", ".json", ".md"}:
-            assert not set(HEX32.findall(p.read_text())) - allowed, p
-    print(text)
-    if bool(s.log_mlflow) and bool(config.gap.get("log_mlflow", True)):
-        client = MlflowClient()
-        run_id = str(config.gap.logged_run)
-        client.log_artifacts(run_id, str(out), "seeds")
-        for p in CODE[:2]:
-            client.log_artifact(run_id, str(REPO / p), "seeds/code")
-        client.set_tag(run_id, "seeds_code_commit", git.get("code_commit", ""))
-        print(f"logged to MLflow run {run_id} under seeds/")
+    pd.concat(gaps).to_csv(out / "c1_seeds_gap_decomposition.csv", index=False)
+    pd.concat(acts).to_csv(out / "c1_seeds_concept_activity.csv", index=False)
+    (out / "checks_seeds.json").write_text(json.dumps(infos, indent=2, default=float))
+    preflight(out, {m.sae_run for m in s.models if m.get("sae_run")})
 
 
 @with_cli_args(["+postprocessing=logit_gap_seeds"])
 @hydra.main(config_path="../configs", config_name="postprocessing", version_base=None)
-def main(config: DictConfig) -> None:
-    OmegaConf.resolve(config)
-    mlflow.set_tracking_uri(config.mlflow_tracking_uri)
-    run(config)
+@autolog
+def main(config: DictConfig, logger: MLFlowLogger) -> None:
+    tag_parent_run(logger.run_id, config.gap.logged_run)
+    logger.experiment.set_tag(logger.run_id, "code_commit", code_commit(*CODE))
+    with TemporaryDirectory() as tmp:
+        compute(config, Path(tmp))
+        logger.log_artifacts(tmp)
 
 
 if __name__ == "__main__":

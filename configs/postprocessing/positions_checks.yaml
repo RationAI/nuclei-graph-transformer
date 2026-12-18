@@ -8,11 +8,13 @@ defaults:
   - /data/sources/panda
   - _self_
 
-mlflow_tracking_uri: ${mlflow_public_uri} # credentials from the environment
+logger:
+  tracking_uri: ${mlflow_public_uri}
+
 stages: [runs, commits]
 
 test_dir: ${project_path}/evaluation/radboud_test
-output_dir: ${test_dir}/positions_ablation
+runs_table: ${test_dir}/positions_ablation/preflight_runs.csv # of an earlier stage `runs`, for `commits` alone
 work_dir: ${test_dir}/_tmp_commit_check # configs, checkpoints and the test sample
 predictions_cache_dir: ${test_dir}/predictions # stored test predictions, downloaded if missing
 predictions_artifact: predictions
@@ -62,4 +64,5 @@ commit_check: # runs evaluated at another commit, re-predicted on a sample of te
 device: cuda
 
 metadata:
-  run_name: "Checks of the position ablation" # not logged
+  run_name: "Checks of the position ablation"
+  description: "Settings, checkpoints and evaluation commits of the runs behind tab:res-positions."

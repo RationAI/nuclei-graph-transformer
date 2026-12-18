@@ -1,4 +1,4 @@
-# ruff: noqa: RUF001, RUF002  (mathematical symbols in text are intended)
+# ruff: noqa: RUF002  (mathematical symbols in text are intended)
 """Which concepts account for the lower logits of carcinoma nuclei in small foci?
 
 Post hoc analysis of stored activations and codes (PANDA Radboud test). The logit of a nucleus is
@@ -10,24 +10,25 @@ C1: the difference and its terms, overall and within Gleason patterns 3 and 4, e
 C3: the effect of removing each stable concept from the reconstructed logit, at the validation
     Youden threshold.
 
-Stages: export (foci and their size bins), encode (validation codes), analyze (tables, report and
-MLflow run), c1_refit (C1 with the refitted codes). `gap.version` chooses the codes.
+Stages: export (foci and their size bins) and encode (validation codes) write per-nucleus data to
+`gap.out_dir`; analyze (C1-C3) and c1_refit (C1 with the refitted against the original codes) log
+their tables to MLflow. `gap.version` chooses the codes of analyze.
 """
 
 import json
 import subprocess
 import sys
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import hydra
-import mlflow
 import numpy as np
 import pandas as pd
 import torch
-from mlflow.tracking import MlflowClient
 from numpy.typing import NDArray
-from omegaconf import DictConfig, OmegaConf
-from rationai.mlkit import with_cli_args
+from omegaconf import DictConfig
+from rationai.mlkit import autolog, with_cli_args
+from rationai.mlkit.lightning.loggers import MLFlowLogger
 
 import postprocessing.disagreement_groups as dg
 import postprocessing.homophily_groups as hg
@@ -35,13 +36,12 @@ from nuclei_graph.xai.activations import load_activations
 from nuclei_graph.xai.metrics import LinearHead, baseline, concept_logit_weights
 from nuclei_graph.xai.sae import encode, load_autoencoder
 from postprocessing.bootstrap_sources import nucleus_keys
-from postprocessing.common import code_commit
-from postprocessing.foci_radboud import HEX32
+from postprocessing.common import REPO, code_commit
+from postprocessing.foci_radboud import preflight
 from postprocessing.patient_score_quantiles_mmci import youden_threshold
 from xai.common import concept_letters
 
 
-REPO = Path(__file__).parents[1]
 CODE = (
     "postprocessing/logit_gap_concepts.py",
     "postprocessing/foci_export.py",
@@ -742,337 +742,14 @@ def c3(
 
 
 # --------------------------------------------------------------------------
-# report
-# --------------------------------------------------------------------------
-
-
-def f(v: float, d: int = 3) -> str:
-    return "–" if not np.isfinite(v) else f"{v:+.{d}f}"
-
-
-def fi(v: float, lo: float, hi: float, d: int = 3, sign: bool = True) -> str:
-    s = f"{v:+.{d}f}" if sign else f"{v:.{d}f}"
-    return f"{s} [{lo:.{d}f}, {hi:.{d}f}]"
-
-
-def md(df: pd.DataFrame) -> str:
-    cols = list(df.columns)
-    out = ["| " + " | ".join(cols) + " |", "|" + "---|" * len(cols)]
-    for _, r in df.iterrows():
-        out.append("| " + " | ".join(str(r[c]) for c in cols) + " |")
-    return "\n".join(out)
-
-
-def version_text(g: DictConfig, d: dict) -> str:
-    c = d["checks"]
-    if "refit_shares_pct" in c:
-        return (
-            f"Contribution version (primary): the NNLS-refitted magnitudes κ̃ of refit run {g.refit_run} "
-            "(the encoder's support kept, magnitudes refitted without the L1 penalty; "
-            f"{c['refit_active_entries_set_to_zero']:,} active test entries set to 0; active = κ̃ > 0); "
-            f"φ_ij = κ̃_ij wᵀu_j. Test shares of |φ̃|: {c['refit_shares_pct']} (reproduce the refit "
-            f"run's importance.csv to {c['refit_shares_vs_refit_run_importance_max_abs_diff']:.0e}). "
-            "C1-C3 all use the refit; the C3 threshold is the validation Youden "
-            "threshold of the refitted ẑ."
-        )
-    return (
-        "Contribution version: the raw L1 magnitudes (codes κ of the encoder), the version of "
-        f"tab:res-concepts — its shares are reproduced exactly from them "
-        f"({c['tab_res_concepts_shares_reproduced_l1']}); the NNLS refit ({g.refit_run}) is not used."
-    )
-
-
-def l1_sensitivity_line(config: DictConfig, gap: pd.DataFrame) -> list[str]:
-    """One line comparing C1 with the L1 magnitudes (results/ of the L1 analysis)."""
-    path = Path(config.gap.out_dir) / "results" / "c1_gap_decomposition.csv"
-    if not path.exists():
-        return []
-    l1 = pd.read_csv(path).query("stratum == 'all carcinoma'").set_index("term")
-    rf = gap.query("stratum == 'all carcinoma'").set_index("term")
-    terms = ["A", "B", "F", UNSTABLE, RESID]
-    pairs = ", ".join(
-        f"{t} {l1.loc[t, 'share_of_gap_pct']:.0f}% (refit {rf.loc[t, 'share_of_gap_pct']:.0f}%)"
-        for t in terms
-    )
-    return [
-        "## Sensitivity: L1 magnitudes",
-        "",
-        (
-            "With the raw L1 magnitudes (codes κ, the version of tab:res-concepts; the C1-C3 "
-            "tables in results/ of the same MLflow run), the residual takes "
-            f"{l1.loc[RESID, 'share_of_gap_pct']:.0f}% of the gap (all carcinoma) instead of "
-            f"{rf.loc[RESID, 'share_of_gap_pct']:.0f}%, and the concept shares are smaller: {pairs}."
-        ),
-        "",
-    ]
-
-
-def report(
-    config: DictConfig,
-    d: dict,
-    gap: pd.DataFrame,
-    act: pd.DataFrame,
-    info: list[dict],
-    sizes: pd.DataFrame,
-    c2t: pd.DataFrame,
-    c3t: pd.DataFrame,
-    c3i: dict,
-    enc: dict,
-    commit: str,
-) -> str:
-    g = config.gap
-    L = [
-        "# Logit gap of small foci by concept — POST HOC, EXPLORATORY",
-        "",
-        (
-            "Not pre-registered; no training, no forward pass, no new autoencoder; intervals are not "
-            "adjusted for multiplicity and no test is made. PANDA Radboud test set."
-        ),
-        "",
-        (
-            f"- Model: {g.model_run} (thesis model, k-NN + RoVE, seed analysed in Section 6.4). "
-            f"SAE: k = 16, L1, seed 1 (training run {g.sae_training_run}). "
-            + version_text(g, d)
-        ),
-        (
-            f"- z = class head on the stored h (max |z − stored logit| = "
-            f"{d['checks']['max_abs_head_vs_stored_logits']:.2e}); b_0 = {d['b0']:.4f}; "
-            f"max |b_0 + Σφ + r − z| = {d['checks']['max_abs_decomposition_error']:.1e}; max |stored φ − κ wᵀu| = "
-            f"{d['checks']['max_abs_stored_phi_vs_kappa_wu']:.1e}."
-        ),
-        "- wᵀu_j: " + ", ".join(f"{c} {v:+.3f}" for c, v in d["wu"].items()) + ".",
-        (
-            "- Foci (Appendix E.4): 50 µm closing, closed area, binned only with ≥ 5 "
-            "carcinoma nuclei. Small: area < 0.003 mm² (the two smallest bins). Large: the 1–3 mm² bin "
-            "(closed area in [1, 3) mm²). "
-            "Medium: every other binned focus — this includes the foci ≥ 3 mm² (3–10 and ≥ 10 mm² bins), "
-            "as the definition was applied as written. Carcinoma nuclei of foci with < 5 carcinoma nuclei "
-            "are not binned and are in no group."
-        ),
-        (
-            "- h: the label composition of the 24 nearest nuclei — the share of the 24 nearest "
-            "nuclei of the same slide (centroid distance, the nucleus itself excluded) that carry the "
-            "nucleus's own label (Analysis A); bins [0, 0.2), …, [0.8, 1), h = 1."
-        ),
-        (
-            "- Terms: the eight stable concepts A–H individually (stable across autoencoder seeds); "
-            "'unstable (8)' is only the pooled group of the eight concepts that are not. Of A–H, F and "
-            "H are not recurring across model seeds (tab:res-model-seeds; C recurs only with the "
-            "opposite sign)."
-        ),
-        (
-            "- Grade: Gleason pattern of each carcinoma nucleus as the groups analysis (run fa36b112 "
-            "cache: centroid class, vertex rule where the centroid lies outside G3–5). A focus counts in "
-            "a stratum if at least one of its nuclei has that pattern."
-        ),
-        (
-            "- Intervals: 95% percentile, shared stratified slide resamples (seed 20261108, B = 2,000), the "
-            "same resamples for every term."
-        ),
-        f"- Code commit: {commit}.",
-        "",
-        "## Focus groups",
-        "",
-        md(
-            sizes[
-                ["group", "n_nuclei", "n_foci", "n_slides", "mean_z", "mean_z_hat"]
-            ].round(3)
-        ),
-        "",
-        "## C1. Decomposition of the logit gap (mean z(small) − mean z(large))",
-        "",
-        (
-            "Activity rates of A, B and F in small vs large foci (share of nuclei with "
-            + (
-                "κ̃ > 0, refitted magnitudes"
-                if "refit_shares_pct" in d["checks"]
-                else "κ > 0"
-            )
-            + "), with 95% intervals:"
-        ),
-        "",
-        md(
-            pd.DataFrame(
-                [
-                    {
-                        "concept": r.concept,
-                        "stratum": r.stratum,
-                        "small foci (%)": f"{r.active_small_pct:.1f} [{r.active_small_pct_lo:.1f}, "
-                        f"{r.active_small_pct_hi:.1f}]",
-                        "large foci (%)": f"{r.active_large_pct:.1f} [{r.active_large_pct_lo:.1f}, "
-                        f"{r.active_large_pct_hi:.1f}]",
-                        "small − large (pp)": fi(
-                            r.active_diff_pp,
-                            r.active_diff_pp_lo,
-                            r.active_diff_pp_hi,
-                            1,
-                        ),
-                    }
-                    for c in ("A", "B", "F")
-                    for r in act.itertuples()
-                    if r.concept == c
-                ]
-            )
-        ),
-        "",
-    ]
-    for i in info:
-        L.append(
-            f"**{i['stratum']}**: small {i['n_nuclei_small']:,} nuclei / {i['n_foci_small']:,} foci; "
-            f"large {i['n_nuclei_large']:,} nuclei / {i['n_foci_large']:,} foci"
-            + (
-                f" — SKIPPED ({i['skipped']})."
-                if "skipped" in i
-                else f"; slides {i['n_slides_small']} / {i['n_slides_large']}. Exactness: point "
-                f"{i['exactness']['point_abs_error']:.1e}, replicates {i['exactness']['replicates_max_abs_error']:.1e}."
-            )
-        )
-        if "skipped" in i:
-            continue
-        sub = gap[gap.stratum == i["stratum"]]
-        tab = pd.DataFrame(
-            {
-                "term": sub.term,
-                "small": sub.mean_small.map(lambda v: f"{v:+.3f}"),
-                "large": sub.mean_large.map(lambda v: f"{v:+.3f}"),
-                "small − large [95% CI]": [
-                    fi(r.diff_small_minus_large, r.ci_lo, r.ci_hi)
-                    for r in sub.itertuples()
-                ],
-                "share of gap": sub.share_of_gap_pct.map(lambda v: f"{v:.0f}%"),
-            }
-        )
-        L += ["", md(tab), ""]
-        a = act[act.stratum == i["stratum"]]
-        tab = pd.DataFrame(
-            {
-                "concept": a.concept,
-                "active small / large (%)": [
-                    f"{r.active_small_pct:.1f} / {r.active_large_pct:.1f}"
-                    for r in a.itertuples()
-                ],
-                "Δ active (pp)": [
-                    fi(r.active_diff_pp, r.active_diff_pp_lo, r.active_diff_pp_hi, 1)
-                    for r in a.itertuples()
-                ],
-                "φ when active small / large": [
-                    f"{r.mean_when_active_small:+.3f} / {r.mean_when_active_large:+.3f}"
-                    for r in a.itertuples()
-                ],
-                "Δ φ when active": [
-                    fi(
-                        r.mean_when_active_diff,
-                        r.mean_when_active_diff_lo,
-                        r.mean_when_active_diff_hi,
-                    )
-                    for r in a.itertuples()
-                ],
-                "frequency part": [
-                    fi(r.frequency_part, r.frequency_part_lo, r.frequency_part_hi)
-                    for r in a.itertuples()
-                ],
-                "strength part": [
-                    fi(r.strength_part, r.strength_part_lo, r.strength_part_hi)
-                    for r in a.itertuples()
-                ],
-            }
-        )
-        L += [
-            (
-                "Per concept: share of nuclei with κ > 0, mean φ over the active nuclei, and the exact "
-                "split Δφ̄ = Δp·(m_S + m_L)/2 (frequency) + Δm·(p_S + p_L)/2 (strength)."
-            ),
-            "",
-            md(tab),
-            "",
-        ]
-
-    L += [
-        "## C2. Mean contributions by h (label composition of the 24 nearest nuclei)",
-        "",
-        (
-            "Means per h bin; 95% intervals in c2_by_homophily.csv. Columns: stable concepts, the "
-            "unstable group, the residual, the mean logit z."
-        ),
-        "",
-    ]
-    for gname in c2t.group.unique():
-        sub = c2t[(c2t.group == gname) & (c2t.h_bin_index >= 0)]
-        piv = sub.pivot_table(
-            index=["h_bin_index", "h_bin", "n_nuclei"], columns="term", values="mean"
-        )
-        cols = [*config.gap.concepts, UNSTABLE, RESID, "logit z"]
-        piv = piv[cols].reset_index().drop(columns="h_bin_index")
-        und = c2t[(c2t.group == gname) & (c2t.h_bin_index < 0)].n_nuclei.iloc[0]
-        L += [f"**{gname}** (h undefined: {und:,} nuclei)", "", md(piv.round(3)), ""]
-
-    L += [
-        "## C3. Readout ablation (φ_ij := 0 for all nuclei; exact, no forward pass)",
-        "",
-        (
-            f"Threshold: validation Youden threshold of ẑ, t = {c3i['threshold_z_hat_validation_youden']:.4f} "
-            f"(probability {c3i['threshold_probability']:.4f}, J = {c3i['J_validation']:.4f}; "
-            f"{c3i['n_validation']:,} validation nuclei, {c3i['n_validation_carcinoma']:,} carcinoma), fixed; "
-            "a nucleus is positive if its score ≥ t. For reference only: the Youden threshold of the "
-            f"model's z on the same nuclei is {c3i['for_reference_threshold_z_validation_youden']:.4f}. "
-            + (
-                "Validation ẑ from the refit run's stored validation codes κ̃ (their |φ̃| shares "
-                "reproduce its importance.csv to "
-                f"{c3i.get('validation_refit_shares_vs_refit_run_max_abs_diff', float('nan')):.0e})."
-                if c3i.get("contribution_version") == "refit"
-                else f"Validation codes encoded with the analysed SAE ({enc['device']}, matmul precision "
-                f"{enc['matmul_precision']}); the same encoding of the test nuclei against the stored codes: "
-                f"max |Δκ| = {enc['test_reencoding_vs_stored_codes']['max_abs_diff']:.2e}, "
-                f"{enc['test_reencoding_vs_stored_codes']['support_mismatch_entries']:,} of "
-                f"{enc['test_reencoding_vs_stored_codes']['entries']:,} entries differ in support."
-            )
-        ),
-        "",
-        "n: " + ", ".join(f"{k} {v:,}" for k, v in c3i["n"].items()) + ".",
-        "",
-    ]
-    keys = list(c3i["n"])
-    tab = {"ablated": c3t.ablated}
-    for k in keys:
-        tab[k + " (%)"] = [
-            fi(r[k], r[f"{k}_lo"], r[f"{k}_hi"], 1, sign=False)
-            for _, r in c3t.iterrows()
-        ]
-        tab["Δ " + k + " (pp)"] = [
-            "–"
-            if not np.isfinite(r.get(f"{k}_delta", np.nan))
-            else fi(r[f"{k}_delta"], r[f"{k}_delta_lo"], r[f"{k}_delta_hi"], 1)
-            for _, r in c3t.iterrows()
-        ]
-    L += [
-        md(pd.DataFrame(tab)),
-        "",
-        (
-            "The ablation sets φ_ij = 0 in the reconstructed logit ẑ_i = b_0 + Σ_j φ_ij for all "
-            "nuclei; the residual r_i = z_i − ẑ_i is not part of the score, and the threshold t is "
-            "chosen on the validation ẑ of the same contribution version and kept fixed. It is the "
-            "exact effect of removing a concept at the readout; nothing upstream of the SAE is "
-            "ablated, and the other concepts' activations are unchanged. Every row reports "
-            "small-focus recall, large-focus recall, the FPR over all benign test nuclei and the "
-            "FPR over benign nuclei with h < 0.5, each with its 95% interval."
-        ),
-        "",
-    ]
-    return "\n".join(L)
-
-
-# --------------------------------------------------------------------------
 # analyze
 # --------------------------------------------------------------------------
 
 
-def stage_analyze(config: DictConfig) -> None:
+def stage_analyze(config: DictConfig, out: Path) -> None:
     global NEG, POS
     NEG, POS = list(config.gap.negative), list(config.gap.positive)
     version = str(config.gap.version)
-    out = out_dir(
-        config, "results" if version == "l1" else f"results_{version}_primary"
-    )
     d = load_data(config, version)
     boot = dg.Bootstrap(config, d["slide"], d["n_slides"])
     sums = Sums(boot, d["slide"], d["n_slides"])
@@ -1080,8 +757,6 @@ def stage_analyze(config: DictConfig) -> None:
     c2t = c2(config, d, sums, boot)
     c3t, c3i = c3(config, d, sums, boot, version)
     enc = json.loads((out_dir(config, "cache") / "encode_checks.json").read_text())
-    git = {"code_commit": code_commit(*CODE)}
-    commit = git.get("code_commit", "") or json.dumps(git)
 
     gap.to_csv(out / "c1_gap_decomposition.csv", index=False)
     act.to_csv(out / "c1_concept_activity.csv", index=False)
@@ -1095,7 +770,6 @@ def stage_analyze(config: DictConfig) -> None:
         "encode": enc,
         "model_run": str(config.gap.model_run),
         "sae_training_run": str(config.gap.sae_training_run),
-        "git": git,
         "focus_definitions": {
             "small": f"binned focus (>= 5 carcinoma nuclei), closed area < {config.gap.small_max_mm2} mm2",
             "large": f"binned focus in the {config.gap.large_bin} mm2 bin (closed area in [1, 3) mm2)",
@@ -1104,86 +778,6 @@ def stage_analyze(config: DictConfig) -> None:
         },
     }
     (out / "checks.json").write_text(json.dumps(checks, indent=2, default=float))
-
-    text = report(config, d, gap, act, info, sizes, c2t, c3t, c3i, enc, commit)
-    if version != "l1":
-        text += "\n" + "\n".join(l1_sensitivity_line(config, gap))
-        import shutil
-
-        l1_dir = Path(config.gap.out_dir) / "results"
-        sens = out_dir(config, out.name, "sensitivity_l1")
-        for name in (
-            "c1_gap_decomposition.csv",
-            "c1_concept_activity.csv",
-            "c2_by_homophily.csv",
-            "c3_readout_ablation.csv",
-            "report.md",
-        ):
-            if (l1_dir / name).exists():
-                shutil.copy(l1_dir / name, sens / name)
-    text += f"\nRuns: model {config.gap.model_run}; SAE training {config.gap.sae_training_run}.\n"
-    (out / "report.md").write_text(text)
-    allowed = {
-        str(config.gap.model_run),
-        str(config.gap.sae_training_run),
-        str(config.gap.refit_run),
-        str(config.gleason.run),
-    }
-    for p in out.rglob("*"):
-        if p.suffix in {".csv", ".json", ".md"}:
-            bad = set(HEX32.findall(p.read_text())) - allowed
-            bad = {b for b in bad if not git.get("code_commit", "").startswith(b)}
-            assert not bad, f"{p}: unexpected 32-hex tokens {bad}"
-    print(text)
-    if not bool(config.gap.get("log_mlflow", True)):
-        return
-    if (
-        version != "l1"
-    ):  # the run of the L1 analysis: the primary version is added to it
-        run_id = str(config.gap.logged_run)
-        client = MlflowClient()
-        client.log_artifacts(run_id, str(out), f"{version}_primary")
-        for p in CODE:
-            client.log_artifact(run_id, str(REPO / p), f"{version}_primary/code")
-        client.set_tag(run_id, "primary_contribution_version", version)
-        client.set_tag(
-            run_id, f"{version}_primary_code_commit", git.get("code_commit", "")
-        )
-        client.set_tag(
-            run_id,
-            f"{version}_primary_threshold_z_hat",
-            str(c3i["threshold_z_hat_validation_youden"]),
-        )
-        print(f"logged to MLflow run {run_id} under {version}_primary/")
-        return
-    with mlflow.start_run(
-        experiment_id=config.mlflow_public_experiment_id,
-        run_name=str(config.gap.run_name),
-        tags={
-            "study": "logit_gap_concepts",
-            "post_hoc": "true",
-            "role": "post_hoc_exploratory",
-            "model_run": str(config.gap.model_run),
-            "sae_training_run": str(config.gap.sae_training_run),
-            "mlflow.note.content": str(config.gap.run_description),
-            **git,
-        },
-    ) as run:
-        mlflow.log_params(
-            {
-                "post_hoc": True,
-                "contribution_version": "l1 (tab:res-concepts)",
-                "small_max_mm2": float(config.gap.small_max_mm2),
-                "large_bin_mm2": str(config.gap.large_bin),
-                "bootstrap_seed": 20261108,
-                "min_foci": int(config.gap.min_foci),
-                "threshold_z_hat": c3i["threshold_z_hat_validation_youden"],
-            }
-        )
-        mlflow.log_artifacts(str(out), "results")
-        for p in CODE:
-            mlflow.log_artifact(str(REPO / p), "code")
-        print(f"MLflow run {run.info.run_id}")
 
 
 # --------------------------------------------------------------------------
@@ -1207,11 +801,10 @@ def c1_rows(config: DictConfig) -> NDArray[np.bool_]:
     return small | (carc & (fbin == int(ex["large_bin"])))
 
 
-def stage_c1_refit(config: DictConfig) -> None:
+def stage_c1_refit(config: DictConfig, out: Path) -> None:
     global NEG, POS
     NEG, POS = list(config.gap.negative), list(config.gap.positive)
     g = config.gap
-    out = out_dir(config, "results_refit")
     d1 = load_data(config, "l1", keep=c1_rows(config))
     dr = load_data(config, "refit", keep=c1_rows(config))
     assert np.array_equal(d1["z"], dr["z"])
@@ -1266,12 +859,10 @@ def stage_c1_refit(config: DictConfig) -> None:
                     "refit_minus_l1_hi": hid,
                 }
             )
-    comp = pd.DataFrame(rows)
-    git = {"code_commit": code_commit(*CODE)}
     gap.to_csv(out / "c1_gap_decomposition_refit.csv", index=False)
     act.to_csv(out / "c1_concept_activity_refit.csv", index=False)
     sizes.to_csv(out / "c1_focus_groups_refit.csv", index=False)
-    comp.to_csv(out / "c1_refit_vs_l1.csv", index=False)
+    pd.DataFrame(rows).to_csv(out / "c1_refit_vs_l1.csv", index=False)
     checks = {
         k: dr["checks"][k]
         for k in (
@@ -1281,109 +872,32 @@ def stage_c1_refit(config: DictConfig) -> None:
             "max_abs_decomposition_error",
         )
     }
-    checks |= {"c1_strata": info, "git": git, "refit_run": str(g.refit_run)}
+    checks |= {"c1_strata": info, "refit_run": str(g.refit_run)}
     (out / "checks_refit.json").write_text(json.dumps(checks, indent=2, default=float))
 
-    L = [
-        "# Sensitivity: C1 with the NNLS-refitted magnitudes — POST HOC, EXPLORATORY",
-        "",
-        (
-            f"Same nuclei, foci, strata and slide resamples as C1; φ̃_ij = κ̃_ij wᵀu_j with κ̃ the NNLS "
-            f"refit of refit run {g.refit_run} (encoder support kept; "
-            f"{checks['refit_active_entries_set_to_zero']:,} active test entries set to 0 by NNLS; "
-            "active = κ̃ > 0). Test shares of |φ̃| reproduce the refit run's importance.csv (max abs "
-            f"diff {checks['refit_shares_vs_refit_run_importance_max_abs_diff']:.1e}): "
-            f"{checks['refit_shares_pct']}. b_0 and z unchanged, so the gap is identical; only the split "
-            "between concepts and residual changes. Refit − L1: paired over the same resamples. "
-            f"Code commit: {git.get('code_commit', '')}."
-        ),
-        "",
-    ]
-    for name in comp.stratum.unique():
-        sub = comp[comp.stratum == name]
-        tab = pd.DataFrame(
-            {
-                "term": sub.term,
-                "L1: small − large (share)": [
-                    f"{r.diff_l1:+.3f} ({r.share_l1_pct:.0f}%)"
-                    for r in sub.itertuples()
-                ],
-                "refit: small − large [95% CI]": [
-                    fi(r.diff_refit, r.diff_refit_lo, r.diff_refit_hi)
-                    for r in sub.itertuples()
-                ],
-                "refit share [95% CI]": [
-                    f"{r.share_refit_pct:.0f}% [{r.share_refit_pct_lo:.0f}, {r.share_refit_pct_hi:.0f}]"
-                    for r in sub.itertuples()
-                ],
-                "refit − L1 [95% CI]": [
-                    fi(r.refit_minus_l1, r.refit_minus_l1_lo, r.refit_minus_l1_hi)
-                    for r in sub.itertuples()
-                ],
-            }
-        )
-        L += [f"**{name}**", "", md(tab), ""]
-    a = act
-    for name in a.stratum.unique():
-        s = a[a.stratum == name]
-        tab = pd.DataFrame(
-            {
-                "concept": s.concept,
-                "active small / large (%)": [
-                    f"{r.active_small_pct:.1f} / {r.active_large_pct:.1f}"
-                    for r in s.itertuples()
-                ],
-                "φ̃ when active small / large": [
-                    f"{r.mean_when_active_small:+.3f} / {r.mean_when_active_large:+.3f}"
-                    for r in s.itertuples()
-                ],
-                "frequency part": [
-                    fi(r.frequency_part, r.frequency_part_lo, r.frequency_part_hi)
-                    for r in s.itertuples()
-                ],
-                "strength part": [
-                    fi(r.strength_part, r.strength_part_lo, r.strength_part_hi)
-                    for r in s.itertuples()
-                ],
-            }
-        )
-        L += [f"Activity, refit — **{name}**", "", md(tab), ""]
-    text = "\n".join(L)
-    (out / "report_refit.md").write_text(text)
-    allowed = {
-        str(g.model_run),
-        str(g.sae_training_run),
-        str(g.refit_run),
-        str(config.gleason.run),
-    }
-    for p in out.rglob("*"):
-        if p.suffix in {".csv", ".json", ".md"}:
-            assert not set(HEX32.findall(p.read_text())) - allowed, p
-    print(text)
-    run = g.get("logged_run")
-    if run and bool(g.get("log_mlflow", True)):
-        client = MlflowClient()
-        client.log_artifacts(run, str(out), "sensitivity_refit")
-        client.set_tag(run, "sensitivity_refit_code_commit", git.get("code_commit", ""))
-        print(f"logged to MLflow run {run} under sensitivity_refit/")
 
-
-STAGES = {
-    "export": stage_export,
-    "encode": stage_encode,
-    "analyze": stage_analyze,
-    "c1_refit": stage_c1_refit,
-}
+DISK_STAGES = {"export": stage_export, "encode": stage_encode}
+RESULT_STAGES = {"analyze": stage_analyze, "c1_refit": stage_c1_refit}
 
 
 @with_cli_args(["+postprocessing=logit_gap_concepts"])
 @hydra.main(config_path="../configs", config_name="postprocessing", version_base=None)
-def main(config: DictConfig) -> None:
-    OmegaConf.resolve(config)
-    mlflow.set_tracking_uri(config.mlflow_tracking_uri)
-    for stage in config.stages:
-        print(f"== {stage}")
-        STAGES[stage](config)
+@autolog
+def main(config: DictConfig, logger: MLFlowLogger) -> None:
+    logger.experiment.set_tag(logger.run_id, "code_commit", code_commit(*CODE))
+    g = config.gap
+    for name, stage in DISK_STAGES.items():
+        if name in config.stages:
+            stage(config)
+    with TemporaryDirectory() as tmp:
+        out = Path(tmp)
+        for name, stage in RESULT_STAGES.items():
+            if name in config.stages:
+                stage(config, out)
+        preflight(
+            out, {g.model_run, g.sae_training_run, g.refit_run, config.gleason.run}
+        )
+        logger.log_artifacts(tmp)
 
 
 if __name__ == "__main__":

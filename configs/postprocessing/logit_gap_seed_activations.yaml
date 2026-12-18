@@ -11,3 +11,9 @@ stages: [prepare, extract, verify]
 seeds:
   checked_sections: [model, data, trainer] # training configs: equal to the analysed model's
   max_r_difference: 2.0e-3 # |r re-extracted - r logged|
+
+metadata:
+  run_name: "Re-extracted test activations of the other model seeds: check (POST HOC)"
+  description: >-
+    Correlation of concepts A and B with their partners, from the re-extracted activations, against
+    the logged recurrence analysis.

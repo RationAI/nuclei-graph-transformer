@@ -1,4 +1,3 @@
-# ruff: noqa: RUF001  (mathematical symbols in text are intended)
 """Homophily by focus size and compartment, and seed spread of the small-foci results (post hoc).
 
 1. The comparison of `postprocessing.homophily_groups` for the carcinoma nuclei of small foci and
@@ -11,15 +10,16 @@ python -m postprocessing.appendix_e_additions
 import json
 import math
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import hydra
-import mlflow
 import numpy as np
 import pandas as pd
-from mlflow.tracking import MlflowClient
+from mlflow.artifacts import download_artifacts
 from numpy.typing import NDArray
-from omegaconf import DictConfig, OmegaConf
-from rationai.mlkit import with_cli_args
+from omegaconf import DictConfig
+from rationai.mlkit import autolog, with_cli_args
+from rationai.mlkit.lightning.loggers import MLFlowLogger
 
 import postprocessing.disagreement_groups as dg
 import postprocessing.homophily_groups as hg
@@ -28,7 +28,6 @@ from postprocessing.common import code_commit
 from postprocessing.foci_radboud import preflight
 
 
-REPO = Path(__file__).parents[1]
 CODE = (
     "postprocessing/appendix_e_additions.py",
     "configs/postprocessing/appendix_e_additions.yaml",
@@ -72,9 +71,9 @@ def group_row(
 def homophily_tables(config: DictConfig) -> tuple[pd.DataFrame, pd.DataFrame, dict]:
     ap = config.appendix_e
     data, ex = hg.test_data(config)
-    cache = Path(config.hom.out_dir) / "cache"
-    hom = dict(np.load(cache / "homophily_test.npz"))
-    th = pd.read_csv(cache / "groups_run" / "thresholds.csv").set_index("configuration")
+    hom = dict(np.load(Path(config.hom.out_dir) / "cache" / "homophily_test.npz"))
+    th = pd.read_csv(hg.groups_table(config, "thresholds.csv"))
+    th = th.set_index("configuration")
     t = th["threshold"]
     y = data["y"]
     carc, ben = y == 1, y == 0
@@ -145,7 +144,7 @@ def homophily_tables(config: DictConfig) -> tuple[pd.DataFrame, pd.DataFrame, di
         )
     table = pd.DataFrame(rows)
     # the same against the run's own table, at full precision (points and intervals)
-    ref = pd.read_csv(Path(config.hom.out_dir) / "results" / "deltas.csv")
+    ref = pd.read_csv(download_artifacts(f"{ap.homophily_uri}/deltas.csv"))
     ref = ref[ref["pair"] == "knn_vs_self"].set_index(["section", "group"])
     worst = 0.0
     for r in table[table["group"] == "pooled"].itertuples():
@@ -170,14 +169,9 @@ def homophily_tables(config: DictConfig) -> tuple[pd.DataFrame, pd.DataFrame, di
 
 
 def logged(config: DictConfig, wave: str, name: str) -> pd.DataFrame:
-    """A table of a test evaluation run (downloaded to the work folder)."""
-    tmp = Path(config.appendix_e.out_dir) / "cache" / wave
-    tmp.mkdir(parents=True, exist_ok=True)
-    path = tmp / "results" / name
-    if not path.exists():
-        run = str(config.appendix_e[f"{wave}_test_run"])
-        MlflowClient().download_artifacts(run, f"results/{name}", str(tmp))
-    return pd.read_csv(path)
+    """A table of a test evaluation run."""
+    uri = config.appendix_e[f"{wave}_test_uri"]
+    return pd.read_csv(download_artifacts(f"{uri}/{name}"))
 
 
 def seed_tables(
@@ -254,158 +248,26 @@ def seed_tables(
     return spread, units, shares, info
 
 
-# --------------------------------------------------------------------------
-# Report
-# --------------------------------------------------------------------------
-
-
-def cell(d: float, lo: float, hi: float) -> str:
-    return f"{d:+.1f} [{lo:+.1f}, {hi:+.1f}]"
-
-
-def h_table(table: pd.DataFrame, cls: str, diffs: pd.DataFrame | None) -> str:
-    t = table[table["class"] == cls]
-    out = {"h": list(dict.fromkeys(t["h"]))}
-    for name in dict.fromkeys(t["group"]):
-        g = t[t["group"] == name].set_index("h").loc[out["h"]]
-        out[f"{name}: n"] = [f"{v:,}" for v in g["n"]]
-        out[f"{name}: Δ"] = [
-            cell(*v) for v in g[["delta_pp", "ci_lo", "ci_hi"]].to_numpy()
-        ]
-    if diffs is not None:
-        d = diffs.set_index("h").loc[out["h"]]
-        out["small − other"] = [
-            cell(*v) for v in d[["difference_pp", "ci_lo", "ci_hi"]].to_numpy()
-        ]
-    return w1.md(pd.DataFrame(out))
-
-
-def report(config: DictConfig, run_id: str, commit: str, r: dict) -> str:
-    ap = config.appendix_e
-    spread, units, shares = r["spread"], r["units"], r["shares"]
-    sp = spread.assign(
-        **{c: spread[c].map("{:.4f}".format) for c in ("seed0", "seed1", "seed2")},
-        **{c: spread[c].map("{:.5f}".format) for c in ("sd", "range", "seed_unit")},
-    )[["description", "seed0", "seed1", "seed2", "sd", "range", "seed_unit"]]
-    sp.columns = ["metric", "seed 0", "seed 1", "seed 2", "SD", "range", "√2 × SD"]
-    rows = []
-    for m, label in dict.fromkeys(zip(units["model"], units["label"], strict=True)):
-        u = units[units["model"] == m].set_index("metric")
-        row = {"intervention": label}
-        for k, title in ap.metrics.items():
-            x = u.loc[k]
-            row[title] = f"{x['difference']:+.3f} ({x['seed_units']:+.1f})"
-        rows.append(row)
-    sh = shares.assign(share=shares["share"].map("{:.3f}".format))[["label", "share"]]
-    parts = [
-        "# Appendix E additions (POST HOC, exploratory; PANDA Radboud test)",
-        f"MLflow run {run_id}; code commit {commit}. No training, no inference; aggregates only.",
-        "## Task 1. Homophily bins",
-        (
-            f"Extends run {ap.homophily_run}. Δ = k-NN − self-only (both without positions in the "
-            "attention) in percentage points, each at its own validation Youden threshold of the "
-            "seed-mean probability; 95% intervals from the shared slide resamples (seed 20261108, "
-            "B = 2,000). All pooled values equal the run's table."
-        ),
-        "### Carcinoma nuclei, Δ sensitivity",
-        (
-            "Other = every carcinoma nucleus outside the small foci, including "
-            f"{r['checks']['carcinoma_in_foci_below_5_nuclei_counted_as_other']:,} nuclei of foci "
-            "with fewer than 5 carcinoma nuclei. Small − other: paired within each resample."
-        ),
-        h_table(r["table"], "carcinoma", r["diffs"]),
-        "### Benign nuclei, Δ specificity",
-        "Neither = benign nuclei whose mask class is neither benign epithelium nor stroma.",
-        h_table(r["table"], "benign", None),
-        "## Task 2. Seed spread and seed units",
-        (
-            "Spread = sample SD (ddof = 1) of the metric over the three seeds of the proposed model, "
-            "on the same split as the differences (here test). Seed units = difference from control "
-            "/ (√2 × SD): √2 because the difference of two single-seed runs has √2 times the SD of "
-            "one. Code: `postprocessing/small_foci_radboud.py`, `seed_spread` (SD) and `wide_table` "
-            "(units)."
-        ),
-        w1.md(sp),
-        "Difference from control (seed units):",
-        w1.md(pd.DataFrame(rows)),
-        (
-            f"Sources: runs {ap.wave1_test_run} (A1, A2, A3, B1, spread) and {ap.wave2_test_run} "
-            "(focal loss, against the control re-predicted there). Run bd891ca0 logged no seed "
-            "units; those of the focal loss use the same test SDs as the other interventions. Each "
-            "intervention is one seed."
-        ),
-        "### Share of false positives on negative slides in the benign epithelium (Youden)",
-        w1.md(sh),
-    ]
-    return "\n\n".join(p.strip("\n") for p in parts) + "\n"
-
-
 @with_cli_args(["+postprocessing=appendix_e_additions"])
 @hydra.main(config_path="../configs", config_name="postprocessing", version_base=None)
-def main(config: DictConfig) -> None:
-    OmegaConf.resolve(config)
-    mlflow.set_tracking_uri(config.mlflow_tracking_uri)
-    ap = config.appendix_e
-    out = Path(ap.out_dir) / "results"
-    out.mkdir(parents=True, exist_ok=True)
+@autolog
+def main(config: DictConfig, logger: MLFlowLogger) -> None:
+    logger.experiment.set_tag(logger.run_id, "code_commit", code_commit(*CODE))
     spread, units, shares, info = seed_tables(config)
     table, diffs, checks = homophily_tables(config)
-    res = {
-        "spread": spread,
-        "units": units,
-        "shares": shares,
-        "table": table,
-        "diffs": diffs,
-        "checks": {**checks, **info},
-    }
-    for name, df in (
-        ("homophily_groups.csv", table),
-        ("homophily_small_minus_other.csv", diffs),
-        ("seed_spread.csv", spread),
-        ("seed_units.csv", units),
-        ("epithelium_share.csv", shares),
-    ):
-        df.to_csv(out / name, index=False)
-    (out / "checks.json").write_text(json.dumps(res["checks"], indent=1))
-    git = {"code_commit": code_commit(*CODE)}
-    allowed = {
-        str(ap[k]) for k in ("homophily_run", "wave1_test_run", "wave2_test_run")
-    }
-
-    def finish(run_id: str) -> None:
-        (out / "report.md").write_text(report(config, run_id, git["code_commit"], res))
-        # HEX32 does not match inside the 40-digit commit
-        preflight(out, allowed | {run_id})
-        print((out / "report.md").read_text())
-
-    finish("(not logged)")
-    if not bool(ap.log_mlflow):
-        return
-    assert "dirty" not in git["code_commit"], "commit the code first"
-    with mlflow.start_run(
-        experiment_id=str(config.metadata.experiment_id),
-        run_name=str(ap.run_name),
-        tags={
-            "study": "appendix_e_additions",
-            "post_hoc": "true",
-            "role": "post_hoc_exploratory",
-            **git,
-        },
-    ) as run:
-        finish(run.info.run_id)
-        mlflow.log_params(
-            {
-                "post_hoc": True,
-                "homophily_run": str(ap.homophily_run),
-                "wave1_test_run": str(ap.wave1_test_run),
-                "wave2_test_run": str(ap.wave2_test_run),
-                "bootstrap_seed": 20261108,
-            }
-        )
-        mlflow.log_artifacts(str(out), "results")
-        for f in CODE:
-            mlflow.log_artifact(str(REPO / f), "code")
-        print(f"MLflow run {run.info.run_id}")
+    with TemporaryDirectory() as tmp:
+        out = Path(tmp)
+        for name, df in (
+            ("homophily_groups.csv", table),
+            ("homophily_small_minus_other.csv", diffs),
+            ("seed_spread.csv", spread),
+            ("seed_units.csv", units),
+            ("epithelium_share.csv", shares),
+        ):
+            df.to_csv(out / name, index=False)
+        (out / "checks.json").write_text(json.dumps({**checks, **info}, indent=1))
+        preflight(out, set())
+        logger.log_artifacts(tmp)
 
 
 if __name__ == "__main__":

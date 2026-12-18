@@ -16,14 +16,16 @@ Definitions are in ``configs/postprocessing/logit_gap_robustness.yaml``. Aggrega
 
 import json
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import hydra
-import mlflow
 import numpy as np
 import pandas as pd
+from mlflow.artifacts import download_artifacts
 from numpy.typing import NDArray
-from omegaconf import DictConfig, OmegaConf
-from rationai.mlkit import with_cli_args
+from omegaconf import DictConfig
+from rationai.mlkit import autolog, with_cli_args
+from rationai.mlkit.lightning.loggers import MLFlowLogger
 
 import postprocessing.disagreement_groups as dg
 import postprocessing.logit_gap_concepts as lg
@@ -32,7 +34,6 @@ from postprocessing.foci_radboud import preflight
 from postprocessing.patient_score_quantiles_mmci import youden_threshold
 
 
-REPO = Path(__file__).parents[1]
 CODE = (
     "postprocessing/logit_gap_robustness.py",
     "configs/postprocessing/logit_gap_robustness.yaml",
@@ -57,7 +58,9 @@ def check_c1(config: DictConfig, gap: pd.DataFrame) -> dict:
     print("CHECK FIRST", json.dumps(rows, indent=1), flush=True)
     if bad:
         raise SystemExit(f"C1 is not reproduced for {bad}: stopped")
-    stored = pd.read_csv(str(r.c1_table)).query("stratum == 'all carcinoma'")
+    stored = pd.read_csv(download_artifacts(r.c1_table)).query(
+        "stratum == 'all carcinoma'"
+    )
     stored = stored.set_index("term")
     assert list(stored.index) == list(got.index)
     cols = ["mean_small", "mean_large", "diff_small_minus_large", "ci_lo", "ci_hi"]
@@ -240,309 +243,32 @@ def task2(
     }
 
 
-# --------------------------------------------------------------------------
-# report
-# --------------------------------------------------------------------------
-
-
-def summary(gap: pd.DataFrame, sizes: pd.DataFrame, t2: pd.DataFrame) -> list[str]:
-    """The main numbers in two lines, filled from the tables."""
-    g = gap[gap.stratum == "all carcinoma"].set_index(["slides", "version", "term"])
-    sz = sizes[(sizes.stratum == "all carcinoma") & (sizes.slides == SUBSET)].iloc[0]
-
-    def delta(slides: str, version: str) -> str:
-        q = g.loc[(slides, version, GAP)]
-        return lg.fi(q.diff_small_minus_large, q.ci_lo, q.ci_hi)
-
-    shares = ", ".join(
-        f"{t} {g.loc[(SUBSET, PAIRED, t)].share_of_gap_pct:.0f}% "
-        f"({g.loc[(ALL, POOLED, t)].share_of_gap_pct:.0f}%)"
-        for t in ("A", "B", "F", lg.UNSTABLE, lg.RESID)
-    )
-    e = t2.set_index(["group", "metric"]).value
-    s, l_ = "small foci", "large foci"
-    return [
-        (
-            f"- Task 1: on the {int(sz.n_slides)} slides with both, the gap is "
-            f"{delta(SUBSET, POOLED)} pooled and {delta(SUBSET, PAIRED)} slide-paired; over all slides "
-            f"(C1) it is {delta(ALL, POOLED)}. Shares of the gap, slide-paired (C1): {shares}."
-        ),
-        (
-            f"- Task 2: RMSE of ẑ {e[s, 'rmse']:.3f} on small foci, {e[l_, 'rmse']:.3f} on large foci, "
-            f"{e['all test nuclei', 'rmse']:.3f} on all test nuclei. z and ẑ lie on different sides of the "
-            f"threshold for {e[s, 'sides_differ_pct']:.1f}% of the small-focus and "
-            f"{e[l_, 'sides_differ_pct']:.1f}% of the large-focus nuclei; "
-            f"{e[s, 'z_near_threshold_pct']:.0f}% and {e[l_, 'z_near_threshold_pct']:.0f}% of them have a "
-            "logit z within 1 of the threshold."
-        ),
-    ]
-
-
-def report(config: DictConfig, run_id: str, commit: str, res: dict) -> str:
-    g, r = config.gap, config.robustness
-    gap, act, sizes, t2 = res["gap"], res["act"], res["sizes"], res["t2"]
-    c = res["checks"]
-    L = [
-        "# Two robustness checks of the small-foci logit-gap decomposition — POST HOC, EXPLORATORY",
-        "",
-        (
-            "Not pre-registered. No training, no forward pass, no new autoencoder; intervals are not "
-            "adjusted for multiplicity and no test is made. PANDA Radboud test set."
-        ),
-        "",
-        f"- MLflow run: {run_id}. Code commit: {commit}.",
-        (
-            f"- Follows C1 of run {g.logged_run} (refit_primary/; Table tab:app-foci-concepts), data, "
-            f"groups and terms unchanged: model {g.model_run}, SAE training {g.sae_training_run}, "
-            f"refitted magnitudes {g.refit_run}; φ_ij = κ̃_ij wᵀu_j, ẑ_i = b_0 + Σ_j φ_ij, r_i = z_i − ẑ_i."
-        ),
-        "- Small foci: closed area < 0.003 mm²; large foci: 1–3 mm²; both with at least 5 carcinoma nuclei.",
-        (
-            "- Intervals: 95% percentile, slide bootstrap (the shared stratified resamples, seed 20261108, "
-            "B = 2,000), the same resamples for every term and group."
-        ),
-        "",
-        "## Summary",
-        "",
-        *summary(gap, sizes, t2),
-        "",
-        "## Check first: C1 over all carcinoma nuclei",
-        "",
-        lg.md(
-            pd.DataFrame(
-                [
-                    {
-                        "term": k,
-                        "expected": f"{v['expected']:+.3f}",
-                        "reproduced": f"{v['value']:+.3f}",
-                    }
-                    for k, v in c["c1"]["numbers"].items()
-                ]
-            )
-        ),
-        "",
-        (
-            "All match. Every mean, difference and interval of the stored C1 table is reproduced to "
-            f"{c['c1']['max_abs_diff_vs_stored_c1_table_incl_intervals']:.0e}."
-        ),
-        "",
-        "## Task 1. Within-slide decomposition",
-        "",
-        (
-            "Slides with both: the test slides with at least one small focus and at least one 1–3 mm² "
-            "focus (within a Gleason pattern: with small-focus nuclei and large-focus nuclei of that "
-            "pattern; a focus counts in a pattern if at least one of its nuclei has it). Pooled: means over nuclei, as C1. Slide-paired: per slide, the mean over its "
-            "small-focus nuclei minus the mean over its large-focus nuclei; then the mean over slides, "
-            "each weighted equally. In the pooled version slides still contribute unequally to the two "
-            "sides; the slide-paired version compares each slide only with itself."
-        ),
-        "",
-    ]
-    for stratum in sizes.stratum.unique():
-        sz = sizes[sizes.stratum == stratum].set_index("slides")
-        L += [f"### {stratum}", ""]
-        sub = gap[gap.stratum == stratum]
-        both = sz.loc[SUBSET]
-        if not (sub.slides == SUBSET).any():
-            L += [
-                f"Only {int(both.n_slides)} slides hold both (fewer than {r.min_slides}): not analysed.",
-                "",
-            ]
-            continue
-        L += [
-            (
-                f"{int(both.n_slides)} slides with both. Small foci: {int(both.n_nuclei_small):,} nuclei / "
-                f"{int(both.n_foci_small):,} foci; large foci: {int(both.n_nuclei_large):,} nuclei / "
-                f"{int(both.n_foci_large):,} foci. Median nuclei per slide: "
-                f"{both.median_nuclei_per_slide_small:,.0f} / {both.median_nuclei_per_slide_large:,.0f}; "
-                f"{int(both.slides_with_fewer_than_20_small_nuclei)} slides have fewer than 20 small-focus nuclei. "
-                f"(All slides, C1: small {int(sz.loc[ALL].n_nuclei_small):,} nuclei / "
-                f"{int(sz.loc[ALL].n_foci_small):,} foci / {int(sz.loc[ALL].n_slides_small)} slides; large "
-                f"{int(sz.loc[ALL].n_nuclei_large):,} / {int(sz.loc[ALL].n_foci_large):,} / "
-                f"{int(sz.loc[ALL].n_slides_large)}.)"
-            ),
-            "",
-        ]
-        tab = {}
-        for key, (slides, version) in {
-            "all slides (C1)": (ALL, POOLED),
-            "slides with both, pooled": (SUBSET, POOLED),
-            "slides with both, slide-paired": (SUBSET, PAIRED),
-        }.items():
-            x = sub[(sub.slides == slides) & (sub.version == version)]
-            tab.setdefault("term", x.term.tolist())
-            tab[key + ": Δ"] = [
-                lg.fi(q.diff_small_minus_large, q.ci_lo, q.ci_hi)
-                for q in x.itertuples()
-            ]
-            tab[key + ": share of gap (%)"] = [
-                lg.fi(q.share_of_gap_pct, q.share_ci_lo, q.share_ci_hi, 1, sign=False)
-                for q in x.itertuples()
-            ]
-        paired = sub[(sub.slides == SUBSET) & (sub.version == PAIRED)].set_index("term")
-        L += [
-            lg.md(pd.DataFrame(tab)),
-            "",
-            (
-                f"The within-slide gap is negative in {paired.slides_negative_pct[GAP]:.1f}% of the "
-                f"{int(both.n_slides)} slides."
-            ),
-            "",
-        ]
-        a = act[act.stratum == stratum]
-        a_all, a_sub = (a[a.slides == s] for s in (ALL, SUBSET))
-        L += [
-            "Active shares (nuclei with κ̃ > 0), pooled over nuclei:",
-            "",
-            lg.md(
-                pd.DataFrame(
-                    {
-                        "concept": a_sub.concept.tolist(),
-                        "slides with both: small / large (%)": [
-                            f"{q.active_small_pct:.1f} [{q.active_small_pct_lo:.1f}, {q.active_small_pct_hi:.1f}] / "
-                            f"{q.active_large_pct:.1f} [{q.active_large_pct_lo:.1f}, {q.active_large_pct_hi:.1f}]"
-                            for q in a_sub.itertuples()
-                        ],
-                        "small − large (pp)": [
-                            lg.fi(
-                                q.active_diff_pp,
-                                q.active_diff_pp_lo,
-                                q.active_diff_pp_hi,
-                                1,
-                            )
-                            for q in a_sub.itertuples()
-                        ],
-                        "all slides (C1): small / large (%)": [
-                            f"{q.active_small_pct:.1f} / {q.active_large_pct:.1f}"
-                            for q in a_all.itertuples()
-                        ],
-                    }
-                )
-            ),
-            "",
-        ]
-    k = c["task2"]
-    t = k["threshold_z_hat_validation_youden"]
-    piv = t2.set_index(["group", "metric"])
-
-    def cell(group: str, metric: str, digits: int, sign: bool) -> str:
-        q = piv.loc[(group, metric)]
-        return lg.fi(q.value, q.ci_lo, q.ci_hi, digits, sign=sign)
-
-    metrics = (
-        ("rmse", "RMSE of ẑ", 3),
-        ("mean_abs_error", "mean \\|z − ẑ\\|", 3),
-        ("mean_error", "mean z − ẑ", 3),
-        ("sides_differ_pct", "z and ẑ on different sides (%)", 1),
-        ("z_above_zhat_below_pct", "z ≥ t, ẑ < t (%)", 1),
-        ("z_below_zhat_above_pct", "z < t, ẑ ≥ t (%)", 1),
-        ("z_near_threshold_pct", f"\\|z − t\\| < {r.near_threshold:g} (%)", 1),
-    )
-    groups = ("small foci", "large foci", "small − large", "all test nuclei")
-    L += [
-        "## Task 2. Per-nucleus faithfulness on the foci",
-        "",
-        "n: "
-        + "; ".join(
-            f"{x} {int(piv.loc[(x, 'rmse')].n_nuclei):,} nuclei / {int(piv.loc[(x, 'rmse')].n_slides)} slides"
-            for x in groups
-            if x != "small − large"
-        )
-        + f". Threshold t = {t:.4f} (validation Youden threshold of ẑ, as tab:app-foci-ablation), applied "
-        "to both z and ẑ; positive if ≥ t.",
-        "",
-        lg.md(
-            pd.DataFrame(
-                [
-                    {"metric": label}
-                    | {x: cell(x, m, dig, x.startswith("small −")) for x in groups}
-                    for m, label, dig in metrics
-                ]
-            )
-        ),
-        "",
-        "The last three rows (the two directions and the nuclei near the threshold) and the mean error "
-        "are descriptive additions. Mean (SD) of z: "
-        + "; ".join(
-            f"{x} {k['mean_z'][x]:+.3f} ({k['sd_z'][x]:.3f})" for x in k["sd_z"]
-        )
-        + ". The RMSE over all test nuclei equals the refit run's (its FE) to "
-        f"{k['rmse_all_vs_refit_run_FE_abs_diff']:.0e}.",
-        "",
-    ]
-    return "\n".join(L)
-
-
 @with_cli_args(["+postprocessing=logit_gap_robustness"])
 @hydra.main(config_path="../configs", config_name="postprocessing", version_base=None)
-def main(config: DictConfig) -> None:
-    OmegaConf.resolve(config)
-    mlflow.set_tracking_uri(config.mlflow_tracking_uri)
-    g, r = config.gap, config.robustness
-    assert str(g.version) == "refit"
+@autolog
+def main(config: DictConfig, logger: MLFlowLogger) -> None:
+    logger.experiment.set_tag(logger.run_id, "code_commit", code_commit(*CODE))
+    g = config.gap
+    assert g.version == "refit"
     lg.NEG, lg.POS = list(g.negative), list(g.positive)
-    out = Path(r.out_dir) / "results"
-    out.mkdir(parents=True, exist_ok=True)
-
     d = lg.load_data(config, "refit")
     boot = dg.Bootstrap(config, d["slide"], d["n_slides"])
     sums = lg.Sums(boot, d["slide"], d["n_slides"])
     gap, act, sizes, c1 = task1(config, d, sums, boot)
     t2, info2 = task2(config, d, sums, boot)
     checks = {"c1": c1, "task2": info2, "data": d["checks"]}
-    res = {"gap": gap, "act": act, "sizes": sizes, "t2": t2, "checks": checks}
-    for name, df in (
-        ("task1_decomposition.csv", gap),
-        ("task1_active_shares.csv", act),
-        ("task1_groups.csv", sizes),
-        ("task2_faithfulness.csv", t2),
-    ):
-        df.to_csv(out / name, index=False)
-    (out / "checks.json").write_text(json.dumps(checks, indent=1, default=float))
-    git = {"code_commit": code_commit(*CODE)}
-    allowed = {
-        str(v) for v in (g.model_run, g.sae_training_run, g.refit_run, g.logged_run)
-    } | {str(config.gleason.run)}
-
-    def finish(run_id: str) -> None:
-        (out / "report.md").write_text(report(config, run_id, git["code_commit"], res))
-        preflight(out, allowed | {run_id})  # no slide ids (32-hex) in any output
-
-    finish("(not logged)")
-    if not bool(r.log_mlflow):
-        print((out / "report.md").read_text())
-        return
-    assert "dirty" not in git["code_commit"], "commit the code first"
-    with mlflow.start_run(
-        experiment_id=config.mlflow_public_experiment_id,
-        run_name=str(r.run_name),
-        tags={
-            "study": "logit_gap_robustness",
-            "post_hoc": "true",
-            "role": "post_hoc_exploratory",
-            "c1_run": str(g.logged_run),
-            "model_run": str(g.model_run),
-            "sae_training_run": str(g.sae_training_run),
-            "refit_run": str(g.refit_run),
-            **git,
-        },
-    ) as run:
-        finish(run.info.run_id)
-        mlflow.log_params(
-            {
-                "post_hoc": True,
-                "contribution_version": "refit",
-                "small_max_mm2": float(g.small_max_mm2),
-                "large_bin_mm2": str(g.large_bin),
-                "min_slides": int(r.min_slides),
-                "bootstrap_seed": 20261108,
-                "threshold_z_hat": info2["threshold_z_hat_validation_youden"],
-            }
-        )
-        mlflow.log_artifacts(str(out), "results")
-        for f in CODE:
-            mlflow.log_artifact(str(REPO / f), "code")
-        print(f"MLflow run {run.info.run_id}")
+    with TemporaryDirectory() as tmp:
+        out = Path(tmp)
+        for name, df in (
+            ("task1_decomposition.csv", gap),
+            ("task1_active_shares.csv", act),
+            ("task1_groups.csv", sizes),
+            ("task2_faithfulness.csv", t2),
+        ):
+            df.to_csv(out / name, index=False)
+        (out / "checks.json").write_text(json.dumps(checks, indent=1, default=float))
+        preflight(out, {config.gleason.run})
+        logger.log_artifacts(tmp)
 
 
 if __name__ == "__main__":

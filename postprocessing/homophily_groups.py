@@ -11,11 +11,13 @@ Stages:
     test_h       homophily of every test nucleus
     train_crops  crops of the training pipeline and homophily of the training nuclei, at the
                  training commit (`homophily_train_crops_at_commit`)
-    analyze      tables and report, logged to one MLflow run
+    analyze      tables, logged to MLflow; the other stages write per-nucleus data to `hom.out_dir`
 
     python -m postprocessing.homophily_groups stages=[export,test_h]
 """
 
+import ast
+import hashlib
 import json
 import multiprocessing as mp
 import os
@@ -23,25 +25,26 @@ import subprocess
 import sys
 from itertools import pairwise
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import hydra
-import mlflow
 import numpy as np
 import pandas as pd
 import torch
-from mlflow.tracking import MlflowClient
+from mlflow.artifacts import download_artifacts
 from numpy.typing import NDArray
 from omegaconf import DictConfig, OmegaConf
-from rationai.mlkit import with_cli_args
+from rationai.mlkit import autolog, with_cli_args
+from rationai.mlkit.lightning.loggers import MLFlowLogger
 from scipy.spatial import cKDTree
 from scipy.stats import spearmanr
 from tqdm import tqdm
 
 import postprocessing.disagreement_groups as dg
 from nuclei_graph.meta_archs import nuclei as losses
-from postprocessing.common import REPO, code_commit, markdown_table
+from postprocessing.common import REPO, code_commit
 from postprocessing.disagreement_analysis import configurations
-from postprocessing.foci_radboud import HEX32, weighted_median
+from postprocessing.foci_radboud import HEX32, preflight, weighted_median
 
 
 CODE = (
@@ -51,6 +54,7 @@ CODE = (
     "configs/postprocessing/homophily_groups.yaml",
     *dg.SOURCES,
 )
+RUN_CONFIG = "configs/config-resolved.yaml"
 TRAIN_SCRIPT = "postprocessing/homophily_train_crops_at_commit.py"
 LOSS_FUNCTIONS = (
     "focus_weighted_bce",
@@ -115,6 +119,11 @@ def _slide_h(args: tuple) -> tuple:
 # --------------------------------------------------------------------------
 # stages: export, test_h, train_crops
 # --------------------------------------------------------------------------
+
+
+def groups_table(config: DictConfig, name: str) -> Path:
+    """An artifact of the groups run."""
+    return Path(download_artifacts(f"{config.hom.groups_uri}/{name}"))
 
 
 def export_path(config: DictConfig) -> Path:
@@ -240,12 +249,7 @@ def h_bins(config: DictConfig, lab: NDArray, same: NDArray) -> tuple[NDArray, ND
 
 def thresholds(config: DictConfig) -> tuple[pd.DataFrame, dict]:
     """The groups run's logged thresholds; the thesis model's recomputed from validation (check)."""
-    tmp = out_dir(config, "cache", "groups_run")
-    client = MlflowClient()
-    for name in ("thresholds.csv", "checks.json", "deltas.csv"):
-        if not (tmp / name).exists():
-            client.download_artifacts(config.hom.groups_run, name, str(tmp))
-    th = pd.read_csv(tmp / "thresholds.csv")
+    th = pd.read_csv(groups_table(config, "thresholds.csv"))
     th = th[th["configuration"].isin(list(config.hom.configurations))].reset_index(
         drop=True
     )
@@ -253,24 +257,27 @@ def thresholds(config: DictConfig) -> tuple[pd.DataFrame, dict]:
     # recompute shape_knn with the groups code from validation predictions made on this pod
     # (reported: re-predictions here differ slightly from the groups run's, as its test check notes)
     t_logged = float(th.set_index("configuration").loc["shape_knn", "threshold"])
-    empty = tmp / "no_reference_thresholds.json"
-    empty.write_text("{}")
-    check_cfg = OmegaConf.merge(
-        config,
-        {
-            "validation": {
-                "source": {"shape_knn": str(config.hom.validation_check_source)},
-                "inference_dir": str(config.hom.validation_check_inference_dir),
-                "reference_names": {"shape_knn": "none"},
-                "reference_thresholds": str(empty),
-            }
-        },
-    )
     runs = configurations(config)
-    recomputed, val_info = dg.thresholds(check_cfg, {"shape_knn": runs["shape_knn"]})
+    with TemporaryDirectory() as tmp:
+        empty = Path(tmp, "no_reference_thresholds.json")
+        empty.write_text("{}")
+        check_cfg = OmegaConf.merge(
+            config,
+            {
+                "validation": {
+                    "source": {"shape_knn": str(config.hom.validation_check_source)},
+                    "inference_dir": str(config.hom.validation_check_inference_dir),
+                    "reference_names": {"shape_knn": "none"},
+                    "reference_thresholds": str(empty),
+                }
+            },
+        )
+        recomputed, val_info = dg.thresholds(
+            check_cfg, {"shape_knn": runs["shape_knn"]}
+        )
     t_new = float(recomputed["threshold"].iloc[0])
     info = {
-        "source": f"thresholds.csv of run {config.hom.groups_run}",
+        "source": f"{config.hom.groups_uri}/thresholds.csv",
         "shape_knn_logged": t_logged,
         "shape_knn_recomputed_here": t_new,
         "shape_knn_difference": t_new - t_logged,
@@ -328,9 +335,7 @@ def build_groups(
         }
     )
 
-    ref = json.loads(
-        (Path(config.hom.out_dir) / "cache" / "groups_run" / "checks.json").read_text()
-    )
+    ref = json.loads(groups_table(config, "checks.json").read_text())
     by_class = {
         str(int(k)): int(v)
         for k, v in zip(*np.unique(cls[ben], return_counts=True), strict=True)
@@ -358,7 +363,7 @@ def build_groups(
 
 def check_overall(config: DictConfig, deltas: pd.DataFrame) -> dict:
     """The overall Δ of the primary pair equals the groups run's self_vs_knn (sign flipped)."""
-    ref = pd.read_csv(Path(config.hom.out_dir) / "cache" / "groups_run" / "deltas.csv")
+    ref = pd.read_csv(groups_table(config, "deltas.csv"))
     ref = ref[(ref["pair"] == "self_vs_knn") & (ref["section"] == "overall")].set_index(
         "group"
     )
@@ -477,8 +482,6 @@ def within_slide(
 
 def check_losses(config: DictConfig) -> dict:
     """The loss functions here are those of the arms' commits; the arms' configs use the losses."""
-    import ast
-    import hashlib
 
     def sources(rev: str) -> dict[str, str]:
         src = subprocess.run(
@@ -499,10 +502,9 @@ def check_losses(config: DictConfig) -> dict:
     for rev in ("8aabc982", "856c63be"):
         for name, h in sources(rev).items():
             assert head[name] == h, f"{name} differs at {rev}"
-    arms = config.hom.train.arms
-    for arm, path in config.hom.train.arm_configs.items():
-        m = OmegaConf.load(path).model
-        a = arms[arm]
+    for arm, a in config.hom.train.arms.items():
+        uri = f"{config.mlflow_project_pc}/{a.run}/artifacts/{RUN_CONFIG}"
+        m = OmegaConf.load(download_artifacts(uri)).model
         assert m.train_loss == a.loss, (arm, m.train_loss)
         if a.loss == "focus_weighted":
             assert float(m.focus_weight_power) == float(a.power)
@@ -513,9 +515,6 @@ def check_losses(config: DictConfig) -> dict:
                 float(m.focus_weight_cap),
             ) == (float(a.n0), float(a.exponent), float(a.cap))
             assert float(m.benign_epithelium_weight) == 1.0
-    for name in ("control", "a1_focus_seeding"):
-        m = OmegaConf.load(config.hom.train.drawings[name].config).model
-        assert m.train_loss == "bce"
     return {k: v[:16] for k, v in head.items()}
 
 
@@ -613,23 +612,10 @@ def weighted_summary(
 
 def recall_table(config: DictConfig) -> pd.DataFrame:
     """Δ small-focus recall at matched FPR vs control (test): Wave 1 (A1-A3) and Wave 2 (A4)."""
-    client = MlflowClient()
-    tmp = out_dir(config, "cache", "recall")
-    runs = client.search_runs(
-        [str(config.metadata.experiment_id)],
-        filter_string="tags.study = 'small_foci'",
-        max_results=1000,
-    )
-    (w1_run,) = [
-        r.info.run_id
-        for r in runs
-        if r.info.run_id.startswith(config.hom.recall_runs.wave1_test)
-    ]
-    f = tmp / "results" / "bootstrap_vs_control.csv"
-    if not f.exists():
-        client.download_artifacts(w1_run, "results/bootstrap_vs_control.csv", str(tmp))
-    w1t = pd.read_csv(f)
-    w2t = pd.read_csv(config.hom.wave2_test_table)
+    tables = {
+        wave: pd.read_csv(download_artifacts(uri))
+        for wave, uri in config.hom.recall_tables.items()
+    }
     rows = [
         {
             "arm": "control",
@@ -639,12 +625,13 @@ def recall_table(config: DictConfig) -> pd.DataFrame:
             "source": "reference",
         }
     ]
-    for arm, table, run in (
-        ("a1_focus_seeding", w1t, w1_run),
-        ("a2_focus_weight", w1t, w1_run),
-        ("a3_crop_balanced", w1t, w1_run),
-        ("a4_floored_focus_weight", w2t, str(config.hom.recall_runs.wave2_test)),
+    for arm, wave in (
+        ("a1_focus_seeding", "wave1"),
+        ("a2_focus_weight", "wave1"),
+        ("a3_crop_balanced", "wave1"),
+        ("a4_floored_focus_weight", "wave2"),
     ):
+        table = tables[wave]
         r = table[(table["metric"] == "recall_small_mFPR") & (table["model"] == arm)]
         assert len(r) == 1, (arm, len(r))
         r = r.iloc[0]
@@ -654,7 +641,7 @@ def recall_table(config: DictConfig) -> pd.DataFrame:
                 "delta_recall_small_mFPR": float(r["difference"]),
                 "ci_lo": float(r["ci_lo"]),
                 "ci_hi": float(r["ci_hi"]),
-                "source": f"run {run[:8]}",
+                "source": wave,
             }
         )
     return pd.DataFrame(rows)
@@ -665,169 +652,7 @@ def recall_table(config: DictConfig) -> pd.DataFrame:
 # --------------------------------------------------------------------------
 
 
-def fmt(v: float, lo: float, hi: float, d: int = 1, sign: bool = True) -> str:
-    s = "+" if sign else ""
-    return f"{v:{s}.{d}f} [{lo:{s}.{d}f}, {hi:{s}.{d}f}]"
-
-
-def report(
-    config: DictConfig,
-    deltas: pd.DataFrame,
-    sizes: pd.DataFrame,
-    medians: pd.DataFrame,
-    rho: pd.DataFrame,
-    b_dist: pd.DataFrame,
-    recall: pd.DataFrame,
-    checks: dict,
-) -> str:
-    lines = [
-        "# Local homophily and small foci (POST HOC, EXPLORATORY)",
-        "",
-        str(config.hom.run_description),
-        "",
-        "## Checks",
-        "",
-        "```",
-        json.dumps(checks, indent=1, default=str),
-        "```",
-    ]
-
-    def delta_table(section: str, pairs: list[str]) -> str:
-        d = deltas[deltas["section"] == section]
-        out = sizes[sizes["section"] == section][["group", "n", "n_slides"]].set_index(
-            "group"
-        )
-        for p in pairs:
-            dp = d[d["pair"] == p].set_index("group")
-            out[p] = [
-                fmt(r.delta_pp, r.ci_lo, r.ci_hi)
-                for r in dp.loc[out.index].itertuples()
-            ]
-        return markdown_table(out.reset_index())
-
-    pairs = [p.name for p in config.pairs]
-    sections = [
-        ("A1. Recall Δ (pp) by h, carcinoma", "h: carcinoma"),
-        ("A2. Specificity Δ (pp) by h, benign", "h: benign"),
-        *[
-            (f"A2. Specificity Δ (pp) by h, benign nuclei, {c}", f"h: benign, {c}")
-            for c in config.hom.compartments
-        ],
-        (
-            "A5. Recall Δ (pp) by h, carcinoma of small foci (< 0.003 mm²)",
-            "h: carcinoma, small focus",
-        ),
-        (
-            "A5. Recall Δ (pp) by h, carcinoma of other foci (≥ 0.003 mm², ≥ 5 nuclei)",
-            "h: carcinoma, other focus",
-        ),
-        ("Overall (reproduces the groups run)", "overall"),
-    ]
-    for title, section in sections:
-        lines += ["", f"## {title}", "", delta_table(section, pairs)]
-    lines += ["", "## A3. Median logit by h and class (seed-mean probability)", ""]
-    m = medians[medians["section"].isin(["h: carcinoma", "h: benign"])]
-    tab = m.pivot_table(
-        index=["section", "group"], columns="model", values="median_logit", sort=False
-    )
-    diff = (
-        m[m["model"] != "self"]
-        .assign(
-            d=lambda x: [
-                fmt(a, b, c, 2)
-                for a, b, c in zip(
-                    x.diff_vs_self, x.diff_ci_lo, x.diff_ci_hi, strict=True
-                )
-            ]
-        )
-        .pivot_table(
-            index=["section", "group"],
-            columns="model",
-            values="d",
-            aggfunc="first",
-            sort=False,
-        )
-    )
-    diff.columns = [f"Δ {c} − self" for c in diff.columns]
-    lines.append(markdown_table(pd.concat([tab.round(2), diff], axis=1).reset_index()))
-    lines += [
-        "",
-        "## A4. Within-slide Spearman(h, logit), carcinoma nuclei, slides with ≥ 50",
-        "",
-    ]
-    lines.append(markdown_table(rho.round(3)))
-    lines += ["", "## A7. Two-hop homophily h^(2) (compact)", ""]
-    rows = []
-    for section in (
-        "h2: carcinoma",
-        "h2: benign",
-        *[f"h2: benign, {c}" for c in config.hom.compartments],
-    ):
-        d = deltas[deltas["section"] == section]
-        for g in d["group"].unique():
-            r = {"section": section, "group": g}
-            for p in pairs:
-                x = d[(d["group"] == g) & (d["pair"] == p)].iloc[0]
-                r["n"] = int(x.n)
-                r[p] = fmt(x.delta_pp, x.ci_lo, x.ci_hi)
-            mm = medians[
-                (medians["section"] == section) & (medians["group"] == g)
-            ].set_index("model")
-            if len(mm):
-                r["median logit self / k-NN"] = (
-                    f"{mm.loc['self', 'median_logit']:.2f} / {mm.loc['knn', 'median_logit']:.2f}"
-                )
-                k = mm.loc["knn"]
-                r["Δ median logit k-NN − self"] = fmt(
-                    k.diff_vs_self, k.diff_ci_lo, k.diff_ci_hi, 2
-                )
-            rows.append(r)
-    lines.append(markdown_table(pd.DataFrame(rows)))
-    lines += [
-        "",
-        "## B. Homophily of the training nuclei, weighted by each arm's loss",
-        "",
-        (
-            "Shares and means of h with each nucleus weighted by the arm's effective loss weight"
-            " (weights of the class summing to 1); test rows unweighted. Δ small-focus recall at"
-            " matched FPR vs control (Appendix E.4, test, pp, 95% interval) from the runs named."
-            " A table only: no regression, no causal claim."
-        ),
-        "",
-        "### Carcinoma nuclei",
-        "",
-    ]
-    share_cols = [c for c in b_dist.columns if c.startswith(("share", "mean"))]
-    carc = b_dist[b_dist["class"] == "carcinoma"].set_index("distribution")[share_cols]
-    carc = carc.round(3)
-    rec = recall.set_index("arm")
-    carc["Δ small-focus recall, mFPR (pp)"] = [
-        fmt(
-            100 * rec.loc[n, "delta_recall_small_mFPR"],
-            100 * rec.loc[n, "ci_lo"],
-            100 * rec.loc[n, "ci_hi"],
-        )
-        if n in rec.index and n != "control"
-        else ("reference" if n == "control" else "")
-        for n in carc.index
-    ]
-    carc["source"] = [
-        rec.loc[n, "source"] if n in rec.index else "" for n in carc.index
-    ]
-    lines.append(markdown_table(carc.reset_index()))
-    ben = b_dist[b_dist["class"] == "benign"].set_index("distribution")
-    ben = ben[[c for c in share_cols if "test small foci" not in c]].round(3)
-    lines += [
-        "",
-        "### Benign nuclei (control only)",
-        "",
-        markdown_table(ben.reset_index()),
-    ]
-    return "\n".join(lines) + "\n"
-
-
-def stage_analyze(config: DictConfig) -> None:
-    out = out_dir(config, "results")
+def analyze(config: DictConfig, out: Path) -> None:
     th, th_info = thresholds(config)
     th.to_csv(out / "thresholds.csv", index=False)
     data, ex = test_data(config)
@@ -929,73 +754,32 @@ def stage_analyze(config: DictConfig) -> None:
         "test_small_focus_mean_h": ref_small,
     }
     (out / "checks.json").write_text(json.dumps(checks, indent=1, default=str))
-    (out / "report.md").write_text(
-        report(config, deltas, sizes, medians, rho, b_dist, recall, checks)
+    preflight(
+        out,
+        set(HEX32.findall(config.hom.groups_uri))
+        | {r for runs in configurations(config).values() for r in runs},
     )
 
-    allowed = {
-        config.hom.groups_run,
-        str(config.hom.recall_runs.wave2_test),
-        config.hom.groups_commit[:40],
-    }
-    for f in out.rglob("*"):
-        if f.suffix in {".csv", ".json", ".md"}:
-            bad = (
-                set(HEX32.findall(f.read_text()))
-                - allowed
-                - {r for v in configurations(config).values() for r in v}
-            )
-            assert not bad, f"{f}: unexpected 32-hex tokens"
-    print((out / "report.md").read_text())
-    if not bool(config.hom.get("log_mlflow", True)):
-        return
-    with mlflow.start_run(
-        experiment_id=str(config.metadata.experiment_id),
-        run_name=str(config.hom.run_name),
-        tags={
-            "study": "homophily_groups",
-            "post_hoc": "true",
-            "role": "post_hoc_exploratory",
-            "groups_run": str(config.hom.groups_run),
-            "mlflow.note.content": str(config.hom.run_description),
-            "code_commit": code_commit(*CODE),
-        },
-    ) as run:
-        mlflow.log_params(
-            {
-                "post_hoc": True,
-                "k": int(config.hom.k),
-                "min_labelled": int(config.hom.min_labelled),
-                "pairs": ",".join(p.name for p in config.pairs),
-                "bootstrap_seed": 20261108,
-                "train_seed": int(config.hom.train.seed),
-                "train_epochs": int(config.hom.train.epochs),
-                "groups_run": str(config.hom.groups_run),
-                "groups_commit": str(config.hom.groups_commit)[:8],
-            }
-        )
-        mlflow.log_artifacts(str(out), "results")
-        for f in CODE:
-            mlflow.log_artifact(str(REPO / f), "code")
-        print(f"MLflow run {run.info.run_id}")
 
-
-STAGES = {
+DISK_STAGES = {
     "export": stage_export,
     "test_h": stage_test_h,
     "train_crops": stage_train_crops,
-    "analyze": stage_analyze,
 }
 
 
 @with_cli_args(["+postprocessing=homophily_groups"])
 @hydra.main(config_path="../configs", config_name="postprocessing", version_base=None)
-def main(config: DictConfig) -> None:
-    OmegaConf.resolve(config)
-    mlflow.set_tracking_uri(config.mlflow_tracking_uri)
-    for stage in config.stages:
-        print(f"== {stage}")
-        STAGES[stage](config)
+@autolog
+def main(config: DictConfig, logger: MLFlowLogger) -> None:
+    logger.experiment.set_tag(logger.run_id, "code_commit", code_commit(*CODE))
+    for name, stage in DISK_STAGES.items():
+        if name in config.stages:
+            stage(config)
+    if "analyze" in config.stages:
+        with TemporaryDirectory() as tmp:
+            analyze(config, Path(tmp))
+            logger.log_artifacts(tmp)
 
 
 if __name__ == "__main__":
