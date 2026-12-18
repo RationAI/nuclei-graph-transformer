@@ -25,7 +25,7 @@ exploration ──> preprocessing ──> nuclei_graph ──> postprocessing
 | [`postprocessing/`](postprocessing) | Evaluation of stored predictions: metrics, statistical tests, error analyses |
 | [`xai/`](xai) | Concept-based explanations with sparse autoencoders |
 | [`visualization/`](visualization) | Rasterization of nuclei and predictions into slide-level masks |
-| [`reports/`](reports) | HTML pages of slides with their masks, for review in a viewer |
+| [`reports/`](reports) | Helpers for HTML pages of slides with their masks, for review in a viewer |
 | [`configs/`](configs) | Hydra configuration of everything above |
 | [`scripts/`](scripts) | Kubernetes jobs |
 | [`tests/`](tests) | Unit tests |
@@ -163,9 +163,9 @@ Creates pyramidal TIFF masks that can be opened over the slide in a viewer.
 
 Pages built with [report_fast](https://github.com/RationAI/reporting); each card opens a slide with its masks in xOpat. They are written to the project folder and uploaded to MLflow with `publish=true`.
 
-- `icaird_predictions/` – predictions of two models on the iCAIRD test slides
-- `icaird_zone_heatmaps/` – predictions against the pathologist's regions on example slides
-- `nucleus_review/` – blinded review of single nuclei
+- `page.py` – shared parts of a page: viewer sessions, assembly, provenance and upload
+
+The pages themselves are not kept in the repository.
 
 ## Configuration
 
@@ -177,7 +177,7 @@ The files directly in [`configs/`](configs) are the entry points, one per part o
 | `model/` | Network and training logic |
 | `callbacks/` | Optional outputs of a run |
 | `experiment/` | Complete settings of individual runs, by pipeline part, level and dataset |
-| `exploration/`, `preprocessing/`, `postprocessing/`, `visualization/`, `xai/`, `reports/` | Settings of the individual modules |
+| `exploration/`, `preprocessing/`, `postprocessing/`, `visualization/`, `xai/` | Settings of the individual modules |
 | `logger/`, `hydra/` | Logging |
 
 ## Scripts
