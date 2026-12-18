@@ -2,11 +2,10 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-import matplotlib.pyplot as plt
 import mlflow
+import pandas as pd
 import torch
 from lightning import Callback, LightningModule, Trainer
-from matplotlib.ticker import FormatStrFormatter, MaxNLocator
 from mlflow.tracking import MlflowClient
 from torchmetrics import MetricCollection
 from torchmetrics.classification import (
@@ -20,10 +19,13 @@ from torchmetrics.classification import (
 )
 from tqdm import tqdm
 
+from nuclei_graph.callbacks.curves import curve_table
 from nuclei_graph.nuclei_graph_typing import Batch
 
 
 class PositionImportanceCallback(Callback):
+    """Logs the drop of the test metrics when the positions of the nuclei are shuffled."""
+
     def __init__(self, mlflow_run_id: str | None = None) -> None:
         super().__init__()
         self.mlflow_run_id = mlflow_run_id
@@ -114,61 +116,33 @@ class PositionImportanceCallback(Callback):
         perm_scores = perm_metrics.compute()
         perm_logits_t, perm_targets_t = torch.cat(perm_logits), torch.cat(perm_targets)
 
-        base_prec, base_rec, _ = pr_curve(base_logits_t, base_targets_t)
-        perm_prec, perm_rec, _ = pr_curve(perm_logits_t, perm_targets_t)
-
-        metric_drops = {
-            k: base_scores[k].item() - perm_scores[k].item() for k in base_scores
-        }
-
-        self._plot_and_log_results(
-            metric_drops,
-            base_prec.cpu(),
-            base_rec.cpu(),
-            perm_prec.cpu(),
-            perm_rec.cpu(),
+        metrics = pd.DataFrame(
+            {
+                "metric": list(base_scores),
+                "baseline": [v.item() for v in base_scores.values()],
+                "permuted": [perm_scores[k].item() for k in base_scores],
+            }
         )
+        metrics["drop"] = metrics["baseline"] - metrics["permuted"]
 
+        curves = []
+        for positions, logits, targets in (
+            ("original", base_logits_t, base_targets_t),
+            ("permuted", perm_logits_t, perm_targets_t),
+        ):
+            precision, recall, _ = pr_curve(logits, targets)
+            curve = curve_table(
+                recall=recall.cpu().numpy(), precision=precision.cpu().numpy()
+            )
+            curves.append(curve.assign(positions=positions))
+
+        self._log_results(metrics, pd.concat(curves, ignore_index=True))
         self.cached_batches.clear()
 
-    def _plot_and_log_results(
-        self,
-        metric_drops: dict[str, float],
-        b_p: torch.Tensor,
-        b_r: torch.Tensor,
-        p_p: torch.Tensor,
-        p_r: torch.Tensor,
-    ) -> None:
+    def _log_results(self, metrics: pd.DataFrame, pr_curves: pd.DataFrame) -> None:
         with tempfile.TemporaryDirectory() as output_dir:
-            out_path = Path(output_dir) / "position_permutation_importance"
-            out_path.mkdir(parents=True, exist_ok=True)
-
-            fig1, ax1 = plt.subplots(figsize=(6, 6))
-            ax1.bar(
-                list(metric_drops.keys()),
-                list(metric_drops.values()),
-                color="royalblue",
-                edgecolor="black",
-            )
-            ax1.axhline(0, color="black", linewidth=0.8, linestyle="--")
-            ax1.set_title("Position Permutation Importance")
-            ax1.set_ylabel("Metric Decrease")
-            ax1.yaxis.set_major_locator(MaxNLocator(nbins=15))
-            ax1.yaxis.set_major_formatter(FormatStrFormatter("%.3f"))
-            plt.xticks(rotation=45, ha="right")
-            plt.tight_layout()
-            fig1.savefig(out_path / "metrics.png", dpi=1200)
-
-            fig2, ax2 = plt.subplots(figsize=(6, 6))
-            ax2.plot(b_r, b_p, label="Baseline (w/ RoPE)", color="blue")
-            ax2.plot(p_r, p_p, label="Permuted (No RoPE)", color="red", linestyle="--")
-            ax2.set_xlabel("Recall")
-            ax2.set_ylabel("Precision")
-            ax2.set_title("Precision-Recall Curve Comparison")
-            ax2.legend()
-            ax2.grid(True, linestyle="--", alpha=0.6)
-            plt.tight_layout()
-            fig2.savefig(out_path / "pr_curve.png", dpi=1200)
+            metrics.to_csv(Path(output_dir, "metrics.csv"), index=False)
+            pr_curves.to_csv(Path(output_dir, "pr_curve.csv"), index=False)
 
             mlflow_run_id = self.mlflow_run_id
 
@@ -181,8 +155,6 @@ class PositionImportanceCallback(Callback):
                 client = MlflowClient()
                 client.log_artifacts(
                     run_id=mlflow_run_id,
-                    local_dir=str(out_path),
+                    local_dir=output_dir,
                     artifact_path="position_permutation_importance",
                 )
-
-        plt.close("all")

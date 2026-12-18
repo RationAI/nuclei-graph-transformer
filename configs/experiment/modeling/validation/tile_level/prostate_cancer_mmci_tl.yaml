@@ -7,7 +7,7 @@ defaults:
   - /model/models@model.net: self_attn_transformer
   - /data/datasets/tile@data.dataset: classification
   - /data/supervision@data.supervision.eval_strategy: agreement
-  - /callbacks/plot_curves@trainer.callbacks.thresholds: crop
+  - /callbacks/curves@trainer.callbacks.thresholds: crop
   - _self_
 
 checkpoint: ??? # mlflow-artifacts:/<experiment>/<training run>/artifacts/checkpoints/<epoch-step>/checkpoint.ckpt

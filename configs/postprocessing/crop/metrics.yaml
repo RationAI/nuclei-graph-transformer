@@ -7,7 +7,7 @@ label_column: ???
 nuclei_threshold: null
 graph_threshold: null
 
-mlflow_artifact_path: slide_nuclei_metrics.json
+mlflow_artifact_path: slide_nuclei_metrics.csv
 mlflow_run_id: null
 mlflow_parent_run_id: null
 

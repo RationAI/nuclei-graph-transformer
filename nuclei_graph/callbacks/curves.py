@@ -2,122 +2,71 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-import matplotlib.figure
-import matplotlib.pyplot as plt
 import mlflow
 import numpy as np
+import pandas as pd
 import torch
 from lightning import Callback, LightningModule, Trainer
 from mlflow.tracking import MlflowClient
-from sklearn.metrics import auc, precision_recall_curve, roc_curve
+from sklearn.metrics import precision_recall_curve, roc_curve
 
 from nuclei_graph.nuclei_graph_typing import Batch
-
-
-def plot_curve(
-    xs: np.ndarray,
-    ys: np.ndarray,
-    plot_label: str | None,
-    to_pinpoint: list[tuple[float, float]],
-    point_labels: list[str],
-    point_colors: list[str],
-    xlabel: str,
-    ylabel: str,
-    title: str,
-    loc: str,
-) -> matplotlib.figure.Figure:
-    fig, ax = plt.subplots(figsize=(7, 6))
-    ax.plot(xs, ys, label=plot_label)
-
-    for i in range(len(to_pinpoint)):
-        x, y = to_pinpoint[i]
-        ax.scatter(x, y, color=point_colors[i], label=point_labels[i], zorder=5)
-
-    ax.set_xlabel(xlabel)
-    ax.set_ylabel(ylabel)
-    ax.set_title(title)
-    ax.legend(loc=loc)
-    ax.grid(True)
-    fig.tight_layout()
-    return fig
 
 
 MAX_CURVE_POINTS = 2000
 
 
-def _downsample_curve(*arrays: np.ndarray) -> list[np.ndarray]:
-    """Downsamples curve arrays (via uniform index subsampling) for fast, light plotting."""
-    n = len(arrays[0])
-    if n <= MAX_CURVE_POINTS:
-        return list(arrays)
-    idx = np.unique(
-        np.linspace(0, n - 1, MAX_CURVE_POINTS, dtype=np.int64, endpoint=True)
-    )
-    return [a[idx] for a in arrays]
-
-
-def perform_roc(
-    y_true: np.ndarray, y_pred: np.ndarray, title: str
-) -> tuple[matplotlib.figure.Figure, float, float]:
-    fpr, tpr, thresholds = roc_curve(y_true, y_pred)
-    roc_auc = auc(fpr, tpr)
-
+def select_roc_thresholds(
+    fpr: np.ndarray, tpr: np.ndarray, thresholds: np.ndarray
+) -> tuple[float, float]:
+    """Picks the TPR = 1.0 (lowest FPR) and Youden-J thresholds off an ROC curve."""
     idx = np.where(np.isclose(tpr, 1.0))[0]
-    if len(idx) > 0:
-        tpr_idx = idx[np.argmin(fpr[idx])]
-        tpr_threshold = float(thresholds[tpr_idx])
-        tpr_label = f"TPR Thresh = {tpr_threshold:.3f}"
-    else:
-        tpr_idx = 0
-        tpr_threshold = np.nan
-        tpr_label = "TPR Thresh = N/A"
-
-    j_scores = tpr - fpr
-    j_idx = np.argmax(j_scores)
-    j_threshold = thresholds[j_idx]
-
-    fpr_plot, tpr_plot = _downsample_curve(fpr, tpr)
-    fig = plot_curve(
-        fpr_plot,
-        tpr_plot,
-        f"AUC = {roc_auc:.3f}",
-        [(fpr[tpr_idx], tpr[tpr_idx]), (fpr[j_idx], tpr[j_idx])],
-        [tpr_label, f"J Thresh = {j_threshold:.3f}"],
-        ["red", "green"],
-        "False Positive Rate",
-        "True Positive Rate",
-        title,
-        "lower right",
+    tpr_threshold = (
+        float(thresholds[idx[np.argmin(fpr[idx])]]) if len(idx) > 0 else float("nan")
     )
-    return fig, tpr_threshold, j_threshold
+    return tpr_threshold, float(thresholds[np.argmax(tpr - fpr)])
 
 
-def perform_pr(
-    y_true: np.ndarray, y_pred: np.ndarray, title: str
-) -> tuple[matplotlib.figure.Figure, float]:
-    precision, recall, thresholds = precision_recall_curve(y_true, y_pred)
-
-    p = precision[:-1]
-    r = recall[:-1]
+def select_f1_threshold(
+    precision: np.ndarray, recall: np.ndarray, thresholds: np.ndarray
+) -> tuple[float, float]:
+    """Picks the F1-maximizing threshold off a PR curve; returns it with its F1."""
+    p, r = precision[:-1], recall[:-1]
+    if len(p) == 0:
+        return float("nan"), float("nan")
 
     f1 = 2 * (p * r) / (p + r + 1e-8)
-    best_idx = np.argmax(f1)
-    best_threshold = thresholds[best_idx]
+    best_idx = int(np.argmax(f1))
+    return float(thresholds[best_idx]), float(f1[best_idx])
 
-    recall_plot, precision_plot = _downsample_curve(recall, precision)
-    fig = plot_curve(
-        recall_plot,
-        precision_plot,
-        None,
-        [(recall[best_idx], precision[best_idx])],
-        [f"F1 Thresh = {best_threshold:.3f}"],
-        ["red"],
-        "Recall",
-        "Precision",
-        title,
-        "lower left",
+
+def curve_table(**columns: np.ndarray) -> pd.DataFrame:
+    """Tabulates a curve, uniformly subsampled to at most `MAX_CURVE_POINTS` points."""
+    df = pd.DataFrame(columns)
+    if len(df) <= MAX_CURVE_POINTS:
+        return df
+    idx = np.unique(np.linspace(0, len(df) - 1, MAX_CURVE_POINTS, dtype=np.int64))
+    return df.iloc[idx]
+
+
+def compute_roc(
+    y_true: np.ndarray, y_pred: np.ndarray
+) -> tuple[pd.DataFrame, float, float]:
+    """Computes the ROC curve and its TPR = 1.0 and Youden-J thresholds."""
+    fpr, tpr, thresholds = roc_curve(y_true, y_pred)
+    return (
+        curve_table(fpr=fpr, tpr=tpr, threshold=thresholds),
+        *select_roc_thresholds(fpr, tpr, thresholds),
     )
-    return fig, best_threshold
+
+
+def compute_pr(y_true: np.ndarray, y_pred: np.ndarray) -> tuple[pd.DataFrame, float]:
+    """Computes the PR curve and its F1 threshold; the last point has no threshold."""
+    precision, recall, thresholds = precision_recall_curve(y_true, y_pred)
+    curve = curve_table(
+        recall=recall, precision=precision, threshold=np.append(thresholds, np.nan)
+    )
+    return curve, select_f1_threshold(precision, recall, thresholds)[0]
 
 
 class BaseCurvesCallback(Callback):
@@ -131,17 +80,15 @@ class BaseCurvesCallback(Callback):
         targets_list: list[torch.Tensor],
         level_name: str,
     ) -> None:
-        """Computes, plots, and logs ROC and PR curves."""
+        """Computes and logs ROC and PR curves."""
         if not preds_list:
             return
 
         y_pred = torch.cat(preds_list).numpy()
         y_true = torch.cat(targets_list).numpy()
 
-        title_prefix = "Graph-Level" if level_name == "graph" else "Nuclei-Level"
-
-        fig_roc, roc_t, j_t = perform_roc(y_true, y_pred, f"{title_prefix} ROC")
-        fig_pr, pr_t = perform_pr(y_true, y_pred, f"{title_prefix} PR Curve")
+        roc, roc_t, j_t = compute_roc(y_true, y_pred)
+        pr, pr_t = compute_pr(y_true, y_pred)
 
         mlflow_run_id = self.mlflow_run_id
 
@@ -154,32 +101,23 @@ class BaseCurvesCallback(Callback):
             client = MlflowClient()
 
             with tempfile.TemporaryDirectory() as tmp_dir:
-                tmp_path = Path(tmp_dir)
-
-                roc_path = tmp_path / f"{level_name}_roc.png"
-                pr_path = tmp_path / f"{level_name}_precision_recall.png"
-
-                fig_roc.savefig(roc_path, dpi=200)
-                fig_pr.savefig(pr_path, dpi=200)
-
+                roc_path = Path(tmp_dir, f"{level_name}_roc.csv")
+                pr_path = Path(tmp_dir, f"{level_name}_precision_recall.csv")
+                roc.to_csv(roc_path, index=False)
+                pr.to_csv(pr_path, index=False)
                 client.log_artifact(mlflow_run_id, str(roc_path), "curves")
                 client.log_artifact(mlflow_run_id, str(pr_path), "curves")
 
-            client.log_metric(
-                mlflow_run_id, f"thresholds/{level_name}_tpr", float(roc_t)
-            )
-            client.log_metric(mlflow_run_id, f"thresholds/{level_name}_j", float(j_t))
-            client.log_metric(mlflow_run_id, f"thresholds/{level_name}_f1", float(pr_t))
-
-        plt.close(fig_roc)
-        plt.close(fig_pr)
+            client.log_metric(mlflow_run_id, f"thresholds/{level_name}_tpr", roc_t)
+            client.log_metric(mlflow_run_id, f"thresholds/{level_name}_j", j_t)
+            client.log_metric(mlflow_run_id, f"thresholds/{level_name}_f1", pr_t)
 
         preds_list.clear()
         targets_list.clear()
 
 
 class CropCurvesCallback(BaseCurvesCallback):
-    """Generates ROC and Precision-Recall curves for graph and nuclei-level validation set."""
+    """Logs ROC and Precision-Recall curves for graph and nuclei-level validation set."""
 
     def __init__(self, mlflow_run_id: str | None = None) -> None:
         super().__init__(mlflow_run_id=mlflow_run_id)
@@ -227,7 +165,7 @@ class CropCurvesCallback(BaseCurvesCallback):
 
 
 class NucleiCurvesCallback(BaseCurvesCallback):
-    """Generates ROC and Precision-Recall curves for nuclei-level validation set."""
+    """Logs ROC and Precision-Recall curves for nuclei-level validation set."""
 
     def __init__(self, mlflow_run_id: str | None = None) -> None:
         super().__init__(mlflow_run_id=mlflow_run_id)

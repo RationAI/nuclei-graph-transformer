@@ -4,11 +4,11 @@ Loads per-slide crop prediction parquets, merges them with nuclei-level
 supervision and slide metadata, and logs:
 
 - Per-slide nuclei-level metrics (accuracy, precision, recall, specificity,
-  negative predictive value), logged as a table.
+  negative predictive value), logged as a CSV.
 - Global nuclei-level metrics (the above plus AUPRC/AUROC), logged as scalar
   metrics along with 95% confidence intervals computed via slide-level bootstrapping.
 - Slide-level graph metrics derived from a single `graph_prediction` per
-  slide, including a confusion matrix plot and a CSV of misclassified slides;
+  slide, including CSVs of the confusion matrix and the misclassified slides;
   skipped if no `graph_prediction` column is present.
 """
 
@@ -16,7 +16,6 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import hydra
-import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import torch
@@ -26,7 +25,6 @@ from omegaconf import DictConfig
 from rationai.mlkit import autolog, with_cli_args
 from rationai.mlkit.lightning.loggers import MLFlowLogger
 from sklearn.metrics import (
-    ConfusionMatrixDisplay,
     average_precision_score,
     roc_auc_score,
 )
@@ -89,6 +87,7 @@ def log_per_slide_nuclei_metrics(
     config: DictConfig,
     client: MlflowClient,
     run_id: str | None,
+    tmp_path: Path,
 ) -> None:
     """Calculates and logs nuclei-level metrics grouped by individual slides.
 
@@ -123,13 +122,9 @@ def log_per_slide_nuclei_metrics(
         slide_metrics.reset()
 
     if run_id is not None:
-        slide_results_df = pd.DataFrame(slide_results)
-        table_data = {
-            str(k): v for k, v in slide_results_df.to_dict(orient="list").items()
-        }
-        client.log_table(
-            run_id=run_id, data=table_data, artifact_file=config.mlflow_artifact_path
-        )
+        slides_path = tmp_path / config.mlflow_artifact_path
+        pd.DataFrame(slide_results).to_csv(slides_path, index=False)
+        client.log_artifact(run_id, str(slides_path))
 
 
 def compute_bootstrapped_cis(
@@ -224,7 +219,7 @@ def log_slide_level_graph_metrics(
     run_id: str | None,
     tmp_path: Path,
 ) -> None:
-    """Calculates slide-level predictions, logs misclassifications, and plots the confusion matrix.
+    """Calculates slide-level predictions, logs misclassifications and the confusion matrix.
 
     Skipped entirely if the predictions have no `graph_prediction` column
     (nuclei-level models). AUPRC/AUROC don't need a threshold and are always
@@ -284,21 +279,14 @@ def log_slide_level_graph_metrics(
     numerical_metrics = {}
     for key, value in computed_graph.items():
         if "confusion_matrix" in key:
-            disp_cf = ConfusionMatrixDisplay(
-                confusion_matrix=value.cpu().numpy(),
-                display_labels=["Negative", "Positive"],
-            )
-            fig, ax = plt.subplots(figsize=(6, 5))
-            disp_cf.plot(ax=ax, cmap="Blues", colorbar=False)
-            plt.title("Slide-Level Confusion Matrix")
-            plt.tight_layout()
-
-            fig_path = tmp_path / "confusion_matrix.png"
-            fig.savefig(fig_path, dpi=1200)
-
+            matrix_path = tmp_path / "confusion_matrix.csv"
+            pd.DataFrame(
+                value.cpu().numpy(),
+                index=pd.Index(["negative", "positive"], name="target"),
+                columns=["predicted_negative", "predicted_positive"],
+            ).to_csv(matrix_path)
             if run_id is not None:
-                client.log_artifact(run_id, str(fig_path))
-            plt.close(fig)
+                client.log_artifact(run_id, str(matrix_path))
         else:
             numerical_metrics[key] = float(value)
 
@@ -324,7 +312,7 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
     with TemporaryDirectory() as tmp_dir:
         tmp_path = Path(tmp_dir)
 
-        log_per_slide_nuclei_metrics(merged_df, config, client, mlflow_run_id)
+        log_per_slide_nuclei_metrics(merged_df, config, client, mlflow_run_id, tmp_path)
         log_global_nuclei_metrics(merged_df, config, client, mlflow_run_id)
         log_slide_level_graph_metrics(
             merged_df, config, client, mlflow_run_id, tmp_path

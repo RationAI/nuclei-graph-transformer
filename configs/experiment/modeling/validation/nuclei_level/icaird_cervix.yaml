@@ -7,7 +7,7 @@ defaults:
   - /model/models@model.net: self_attn_transformer
   - /data/datasets/crop@data.dataset: nuclei_classification
   - /data/supervision@data.supervision.eval_strategy: annotation_sparse
-  - /callbacks/plot_curves@trainer.callbacks.thresholds: nuclei
+  - /callbacks/curves@trainer.callbacks.thresholds: nuclei
   - _self_
 
 checkpoint: ??? # mlflow-artifacts:/<experiment>/<training run>/artifacts/checkpoints/<epoch-step>/checkpoint.ckpt

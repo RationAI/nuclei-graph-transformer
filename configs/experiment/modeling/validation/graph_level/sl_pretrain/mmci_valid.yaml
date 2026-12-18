@@ -11,7 +11,7 @@ defaults:
   - /model/models@model.net: self_attn_transformer
   - /data/datasets/crop@data.dataset: graph_classification
   - /data/supervision@data.supervision.eval_strategy: annotation_sparse
-  - /callbacks/plot_curves@trainer.callbacks.thresholds: crop
+  - /callbacks/curves@trainer.callbacks.thresholds: crop
   - /experiment/modeling/validation/graph_level/sl_pretrain/_arch@_here_
   - _self_
 

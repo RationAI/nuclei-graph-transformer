@@ -8,15 +8,14 @@ For the best-performing combination, it derives three candidate thresholds:
 - J threshold: threshold maximizing the Youden J statistic (TPR - FPR).
 - F1 threshold: threshold maximizing the F1 score on the PR curve.
 
-The curve plots and final thresholds are logged as metrics/artifacts; the full sweep is logged
-as a single `pooling_mode_statistics.csv` table artifact.
+The final thresholds are logged as metrics; the curves and the full sweep
+(`pooling_mode_statistics.csv`) as CSVs.
 """
 
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import hydra
-import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import torch
@@ -29,6 +28,12 @@ from rationai.mlkit.lightning.loggers import MLFlowLogger
 from sklearn.metrics import auc, precision_recall_curve, roc_curve
 from torch.utils.data import DataLoader
 
+from nuclei_graph.callbacks.curves import (
+    compute_pr,
+    compute_roc,
+    select_f1_threshold,
+    select_roc_thresholds,
+)
 from nuclei_graph.data.datamodules.collator import GraphCollator
 from nuclei_graph.data.datasets.crop.prediction import PredictionDataset
 from nuclei_graph.data.datasets.tile.base import BaseTileDataset
@@ -40,86 +45,6 @@ from postprocessing.tile.pooling_utils import pool_slide_tiles
 
 OmegaConf.register_new_resolver("mul", lambda a, b: a * b)
 OmegaConf.register_new_resolver("add", lambda a, b: a + b)
-
-
-def select_roc_thresholds(
-    fpr: np.ndarray, tpr: np.ndarray, thresholds: np.ndarray
-) -> tuple[int, float, int, float]:
-    """Picks the TPR=1.0 and Youden-J operating points off an ROC curve."""
-    idx = np.where(np.isclose(tpr, 1.0))[0]
-    if len(idx) > 0:
-        tpr_idx = int(idx[np.argmin(fpr[idx])])
-        tpr_threshold = float(thresholds[tpr_idx])
-    else:
-        tpr_idx = 0
-        tpr_threshold = float("nan")
-
-    j_idx = int(np.argmax(tpr - fpr))
-    j_threshold = float(thresholds[j_idx])
-    return tpr_idx, tpr_threshold, j_idx, j_threshold
-
-
-def select_f1_threshold(
-    precision: np.ndarray, recall: np.ndarray, thresholds: np.ndarray
-) -> tuple[int, float, float]:
-    """Picks the F1-maximizing operating point off a precision-recall curve."""
-    p, r = precision[:-1], recall[:-1]
-    if len(p) == 0:
-        return 0, float("nan"), float("nan")
-
-    f1 = 2 * (p * r) / (p + r + 1e-8)
-    best_idx = int(np.argmax(f1))
-    return best_idx, float(thresholds[best_idx]), float(f1[best_idx])
-
-
-def plot_roc(y_true: np.ndarray, y_pred: np.ndarray) -> tuple[plt.Figure, float, float]:
-    fpr, tpr, thresholds = roc_curve(y_true, y_pred)
-    roc_auc = auc(fpr, tpr)
-    tpr_idx, tpr_threshold, j_idx, j_threshold = select_roc_thresholds(
-        fpr, tpr, thresholds
-    )
-
-    fig, ax = plt.subplots(figsize=(7, 6))
-    ax.plot(fpr, tpr, label=f"AUC = {roc_auc:.3f}")
-    ax.scatter(
-        fpr[tpr_idx],
-        tpr[tpr_idx],
-        color="red",
-        label=f"TPR Thresh = {tpr_threshold:.3f}",
-    )
-    ax.scatter(
-        fpr[j_idx], tpr[j_idx], color="green", label=f"J Thresh = {j_threshold:.3f}"
-    )
-    ax.set_xlabel("False Positive Rate")
-    ax.set_ylabel("True Positive Rate")
-    ax.set_title("Tile-Level ROC")
-    ax.legend(loc="lower right")
-    ax.grid(True)
-    fig.tight_layout()
-
-    return fig, tpr_threshold, j_threshold
-
-
-def plot_pr(y_true: np.ndarray, y_pred: np.ndarray) -> tuple[plt.Figure, float]:
-    precision, recall, thresholds = precision_recall_curve(y_true, y_pred)
-    best_idx, best_threshold, _ = select_f1_threshold(precision, recall, thresholds)
-
-    fig, ax = plt.subplots(figsize=(7, 6))
-    ax.plot(recall, precision)
-    ax.scatter(
-        recall[best_idx],
-        precision[best_idx],
-        color="red",
-        label=f"F1 Thresh = {best_threshold:.3f}",
-    )
-    ax.set_xlabel("Recall")
-    ax.set_ylabel("Precision")
-    ax.set_title("Tile-Level PR Curve")
-    ax.legend(loc="lower left")
-    ax.grid(True)
-    fig.tight_layout()
-
-    return fig, best_threshold
 
 
 class NucleiPredictionsCollector(Callback):
@@ -204,13 +129,13 @@ def pool_tiles(
 
 
 def evaluate_pooling(y_true: np.ndarray, y_pred: np.ndarray) -> dict[str, float]:
-    """Computes cheap, plot-free summary statistics for a single pooling configuration."""
+    """Computes summary statistics for a single pooling configuration."""
     fpr, tpr, roc_thresholds = roc_curve(y_true, y_pred)
     roc_auc = float(auc(fpr, tpr))
-    _, tpr_threshold, _, j_threshold = select_roc_thresholds(fpr, tpr, roc_thresholds)
+    tpr_threshold, j_threshold = select_roc_thresholds(fpr, tpr, roc_thresholds)
 
     precision, recall, pr_thresholds = precision_recall_curve(y_true, y_pred)
-    _, f1_threshold, f1_max = select_f1_threshold(precision, recall, pr_thresholds)
+    f1_threshold, f1_max = select_f1_threshold(precision, recall, pr_thresholds)
 
     return {
         "roc_auc": roc_auc,
@@ -283,17 +208,17 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
     y_true = merged_df["carcinoma"].to_numpy()
     y_pred = merged_df["tile_prediction"].to_numpy()
 
-    fig_roc, tpr_t, j_t = plot_roc(y_true, y_pred)
-    fig_pr, f1_t = plot_pr(y_true, y_pred)
+    roc, tpr_t, j_t = compute_roc(y_true, y_pred)
+    pr, f1_t = compute_pr(y_true, y_pred)
 
     with TemporaryDirectory() as tmp_dir:
         tmp_path = Path(tmp_dir)
-        roc_path = tmp_path / "tile_roc.png"
-        pr_path = tmp_path / "tile_precision_recall.png"
+        roc_path = tmp_path / "tile_roc.csv"
+        pr_path = tmp_path / "tile_precision_recall.csv"
         stats_path = tmp_path / "pooling_mode_statistics.csv"
 
-        fig_roc.savefig(roc_path, dpi=1200)
-        fig_pr.savefig(pr_path, dpi=1200)
+        roc.to_csv(roc_path, index=False)
+        pr.to_csv(pr_path, index=False)
         stats_df.to_csv(stats_path, index=False)
 
         client.log_artifact(mlflow_run_id, str(roc_path), "curves")
@@ -303,9 +228,6 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
     client.log_metric(mlflow_run_id, "thresholds/tile_tpr", tpr_t)
     client.log_metric(mlflow_run_id, "thresholds/tile_j", j_t)
     client.log_metric(mlflow_run_id, "thresholds/tile_f1", f1_t)
-
-    plt.close(fig_roc)
-    plt.close(fig_pr)
 
 
 if __name__ == "__main__":

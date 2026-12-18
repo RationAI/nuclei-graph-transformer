@@ -2,8 +2,8 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-import matplotlib.pyplot as plt
 import mlflow
+import pandas as pd
 import torch
 from lightning import Callback, LightningModule, Trainer
 from mlflow.tracking import MlflowClient
@@ -147,23 +147,17 @@ class ShapePermutationImportanceCallback(Callback):
             drop = base_score - perm_auroc.compute().item()
             importances[name] = drop
 
-        self._plot_and_log_importances(importances)
+        self._log_importances(importances)
         self.cached_batches.clear()
 
-    def _plot_and_log_importances(self, importances: dict[str, float]) -> None:
-        names = list(importances.keys())
-        drops = list(importances.values())
-
-        fig, ax = plt.subplots(figsize=(10, 5))
-        ax.bar(names, drops, color="coral", edgecolor="black")
-        ax.set_title("Shape Features Permutation Importance (Drop in AUROC)")
-        ax.set_ylabel("AUROC Decrease")
-        plt.xticks(rotation=45, ha="right")
-        plt.tight_layout()
+    def _log_importances(self, importances: dict[str, float]) -> None:
+        table = pd.DataFrame(
+            {"feature_group": importances.keys(), "auroc_drop": importances.values()}
+        )
 
         with tempfile.TemporaryDirectory() as output_dir:
-            output_path = Path(output_dir) / "shape_feature_importances.png"
-            fig.savefig(output_path, dpi=1200)
+            output_path = Path(output_dir) / "shape_feature_importances.csv"
+            table.to_csv(output_path, index=False)
 
             target_run_id = self.mlflow_run_id
 
@@ -175,5 +169,3 @@ class ShapePermutationImportanceCallback(Callback):
             if target_run_id is not None:
                 client = MlflowClient()
                 client.log_artifact(run_id=target_run_id, local_path=str(output_path))
-
-        plt.close(fig)

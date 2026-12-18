@@ -9,7 +9,7 @@ Most callbacks accept an optional `mlflow_run_id` constructor argument: when set
 2. **Masks** (`masks.py`, [output structure](#masks-output))  
    Renders prediction or attention scores as polygon or tile-grid heatmaps on whole-slide masks.
 
-3. **ROC/PR Curves** (`plot_curves.py`, [output structure](#curves-output))  
+3. **ROC/PR Curves** (`curves.py`, [output structure](#curves-output))  
    Computes and logs ROC and Precision-Recall curves, plus optimal-threshold metrics, for graph- and/or nuclei-level validation predictions.
 
 4. **Permutation Feature Importance** (`shape_features_permutation_importances.py`, [output structure](#feature-importances-output))  
@@ -19,7 +19,7 @@ Most callbacks accept an optional `mlflow_run_id` constructor argument: when set
    Tags the active MLflow run with `mlflow.parentRunId`, nesting it under an existing run (e.g. the training run a checkpoint came from) in the MLflow UI.
 
 6. **Position Importance** (`position_importance.py`)  
-   Measures how much the test metrics depend on the positions of the nuclei.
+   Measures how much the test metrics depend on the positions of the nuclei (`position_permutation_importance/{metrics,pr_curve}.csv`).
 
 7. **Activations** (`activations.py`)  
    Stores the nucleus representations used by the concept analysis (see [`xai/README.md`](../../xai/README.md)).
@@ -76,15 +76,15 @@ Most callbacks accept an optional `mlflow_run_id` constructor argument: when set
 ---
 
 <a id="curves-output"></a>
-### ROC/PR Curves: `plot_curves.py`
+### ROC/PR Curves: `curves.py`
 
 **Location**: MLflow artifacts and metrics
 
 **Output layout**:
 ```text
 curves/
-  <level_name>_roc.png
-  <level_name>_precision_recall.png
+  <level_name>_roc.csv
+  <level_name>_precision_recall.csv
 ```
 where `<level_name>` is `val_graph` and/or `val_nuclei` (`CropCurvesCallback` logs both; `NucleiCurvesCallback` logs nuclei only).
 
@@ -104,9 +104,9 @@ where `<level_name>` is `val_graph` and/or `val_nuclei` (`CropCurvesCallback` lo
 
 **Output layout**:
 ```text
-shape_feature_importances.png
+shape_feature_importances.csv
 ```
-Bar chart of AUROC decrease per shuffled EFD feature group (EFD orders, scale, rotation).
+AUROC decrease per shuffled EFD feature group (EFD orders, scale, rotation).
 
 <p align="right"><a href="#callbacks-overview">↑ back</a></p>
 

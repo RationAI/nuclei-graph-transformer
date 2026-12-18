@@ -5,7 +5,7 @@ predictions_uri: ???
 label_column: ???
 threshold: ???
 
-mlflow_artifact_path: slide_tile_metrics.json
+mlflow_artifact_path: slide_tile_metrics.csv
 mlflow_run_id: null
 mlflow_parent_run_id: null
 

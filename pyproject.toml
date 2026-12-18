@@ -32,7 +32,6 @@ dependencies = [
     "opencv-python-headless>=5.0.0.93",
     "mlflow==2.22.0",
     "pyisyntax>=0.1.6",
-    "report-fast[all]",
     "cellpose>=4.2.1",
 ]
 
@@ -42,7 +41,6 @@ rationai-mlkit = { git = "https://github.com/RationAI/mlkit.git", rev = "549f5be
 rationai-masks = { git = "https://gitlab.ics.muni.cz/rationai/digital-pathology/libraries/masks.git" }
 rationai-sdk = { git = "https://github.com/RationAI/rationai-sdk-python.git" }
 rationai-tiling = { git = "https://gitlab.ics.muni.cz/rationai/digital-pathology/libraries/tiling.git" }
-report-fast = { git = "https://github.com/RationAI/reporting.git" }
 
 [dependency-groups]
 dev = ["mypy", "ruff"]

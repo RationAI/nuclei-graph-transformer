@@ -4,7 +4,7 @@ Code of the master's thesis *Nuclei-based Point Cloud Transformers for Carcinoma
 
 A whole-slide image is represented by its segmented cell nuclei instead of pixels. Each nucleus is a point with a position and a descriptor, and a transformer classifies the nuclei (and, optionally, whole slides or tiles) as carcinoma or benign. The learned representation is then explained by concepts found with sparse autoencoders.
 
-**Contents:** [Overview](#overview) · [Datasets](#datasets) · [Setup](#setup) · [How to run](#how-to-run) · [Exploration](#exploration) · [Preprocessing](#preprocessing) · [Model and training](#model-and-training) · [Postprocessing](#postprocessing) · [Concept-based explanations](#concept-based-explanations) · [Visualization](#visualization) · [Reports](#reports) · [Configuration](#configuration) · [Scripts](#scripts) · [Tests](#tests)
+**Contents:** [Overview](#overview) · [Datasets](#datasets) · [Setup](#setup) · [How to run](#how-to-run) · [Exploration](#exploration) · [Preprocessing](#preprocessing) · [Model and training](#model-and-training) · [Postprocessing](#postprocessing) · [Concept-based explanations](#concept-based-explanations) · [Visualization](#visualization) · [Configuration](#configuration) · [Scripts](#scripts) · [Tests](#tests)
 
 ## Overview
 
@@ -14,7 +14,7 @@ exploration ──> preprocessing ──> nuclei_graph ──> postprocessing
                  masks, splits      inference        error analyses
                                         │
                                         ├────────> xai            concepts of the trained model
-                                        └────────> visualization  masks for the slide viewer ──> reports
+                                        └────────> visualization  masks for the slide viewer
 ```
 
 | Folder | Contents |
@@ -25,7 +25,6 @@ exploration ──> preprocessing ──> nuclei_graph ──> postprocessing
 | [`postprocessing/`](postprocessing) | Evaluation of stored predictions: metrics, statistical tests, error analyses |
 | [`xai/`](xai) | Concept-based explanations with sparse autoencoders |
 | [`visualization/`](visualization) | Rasterization of nuclei and predictions into slide-level masks |
-| [`reports/`](reports) | Helpers for HTML pages of slides with their masks, for review in a viewer |
 | [`configs/`](configs) | Hydra configuration of everything above |
 | [`scripts/`](scripts) | Kubernetes jobs |
 | [`tests/`](tests) | Unit tests |
@@ -158,14 +157,6 @@ Creates pyramidal TIFF masks that can be opened over the slide in a viewer.
 - `polygons2raster.py` – nuclei outlines, labels or predictions
 - `prediction_mask.py` – predictions of one model
 - `prediction_diff_mask.py`, `prediction_diff_stats.py` – disagreement between two models
-
-## Reports
-
-Pages built with [report_fast](https://github.com/RationAI/reporting); each card opens a slide with its masks in xOpat. They are written to the project folder and uploaded to MLflow with `publish=true`.
-
-- `page.py` – shared parts of a page: viewer sessions, assembly, provenance and upload
-
-The pages themselves are not kept in the repository.
 
 ## Configuration
 

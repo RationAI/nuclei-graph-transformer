@@ -2,8 +2,8 @@
 
 Loads pooled tile predictions merged with their ground-truth labels and computes:
 - Per-slide metrics (accuracy, precision, recall, specificity, negative
-  predictive value), logged as a table.
-- Global tile-level metrics, logged as scalar metrics plus the confusion matrix
+  predictive value), logged as a CSV.
+- Global tile-level metrics, logged as scalar metrics plus the confusion matrix as a CSV.
 
 Intended to be run after `thresholds.py` has selected a threshold and
 `nuclei_to_tile_pooling.py` has produced the pooled tile predictions.
@@ -13,13 +13,11 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import hydra
-import matplotlib.pyplot as plt
 import pandas as pd
 import torch
 from omegaconf import DictConfig
 from rationai.mlkit import autolog, with_cli_args
 from rationai.mlkit.lightning.loggers import MLFlowLogger
-from sklearn.metrics import ConfusionMatrixDisplay
 from torchmetrics import MetricCollection
 from torchmetrics.classification import (
     BinaryAccuracy,
@@ -73,14 +71,9 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
             slide_results.append(res)
             slide_metrics.reset()
 
-        slide_results_df = pd.DataFrame(slide_results)
-
-        logger.log_table(
-            data={
-                str(k): v for k, v in slide_results_df.to_dict(orient="list").items()
-            },
-            artifact_file=config.mlflow_artifact_path,
-        )
+        slides_path = tmp_path / config.mlflow_artifact_path
+        pd.DataFrame(slide_results).to_csv(slides_path, index=False)
+        logger.log_artifact(str(slides_path))
 
         global_tile_metrics = MetricCollection(
             {
@@ -105,19 +98,13 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
         numerical_metrics = {}
         for key, value in computed_global_tiles.items():
             if "confusion_matrix" in key:
-                disp_cf = ConfusionMatrixDisplay(
-                    confusion_matrix=value.cpu().numpy(),
-                    display_labels=["Negative", "Positive"],
-                )
-                fig, ax = plt.subplots(figsize=(6, 5))
-                disp_cf.plot(ax=ax, cmap="Blues", colorbar=False)
-                plt.title("Global Tile-Level Confusion Matrix")
-                plt.tight_layout()
-
-                fig_path = tmp_path / "tile_confusion_matrix.png"
-                fig.savefig(fig_path, dpi=600)
-                logger.log_artifact(local_path=str(fig_path), artifact_path="plots")
-                plt.close(fig)
+                matrix_path = tmp_path / "tile_confusion_matrix.csv"
+                pd.DataFrame(
+                    value.cpu().numpy(),
+                    index=pd.Index(["negative", "positive"], name="target"),
+                    columns=["predicted_negative", "predicted_positive"],
+                ).to_csv(matrix_path)
+                logger.log_artifact(str(matrix_path))
             else:
                 numerical_metrics[key] = float(value)
 

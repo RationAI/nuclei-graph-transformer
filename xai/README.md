@@ -7,8 +7,9 @@ g(z) = wᵀz + β is `class_head`. A concept autoencoder with an affine decoder
 D(c) = Uᵀc + b_D gives exact concept contributions φ_j = (wᵀu_j) c_j, with
 b + Σ_j φ_j = g(D(E(z))) and b = wᵀb_D + β.
 
-All outputs go to `out_dir` (default `${project_path}/xai/<parent_run_id>`, with its own
-`README.md`); every step is logged to MLflow as a child run of `parent_run_id`. All
+Every step logs its tables and checks to MLflow as a child run of `parent_run_id`. The large
+arrays (activations, codes, model files) stay in `out_dir` (default
+`${project_path}/xai/<parent_run_id>`). All
 steps use the repo's TF32 matmul precision (`matmul_precision: high`).
 
 | Step | Command | Output |
@@ -19,9 +20,9 @@ steps use the repo's TF32 matmul precision (`matmul_precision: high`).
 | 3. Autoencoders (GPU) | `python -m xai.sae.train_sae +experiment=xai/radboud` | `sae/*.pt`, `sae/lambda_grid.csv`, `sae/models.csv`, `sae/holdout_slides.csv` |
 | 4. Completeness (GPU) | `python -m xai.sae.evaluate_sae +experiment=xai/radboud` | `completeness.csv`, `completeness_summary.csv`, `stability.csv`, `pca_spectrum.csv` |
 | 4b. Decision flips (CPU) | `python -m xai.sae.faithfulness_flips +experiment=xai/radboud` | `<project_path>/evaluation/radboud_test/faithfulness/flips/` (needs the refit of `xai.sae.refit_magnitudes`) |
-| 5. Concept material | `python -m xai.review.concept_material +experiment=xai/radboud num_concepts=16` | `concepts/k<k>_seed<s>/…` (own `README.md`) |
+| 5. Concept material | `python -m xai.review.concept_material +experiment=xai/radboud num_concepts=16` | `concepts/k<k>_seed<s>/…` |
 | 6. Session material | `python -m xai.review.session_material +experiment=xai/radboud` | `session/`: blinded deck, response sheets, key, whole-slide concept overlays |
-| 7. Other training seeds | see [below](#other-training-seeds-step-7) | per new model `<project_path>/xai/<run_id>/` (steps 2–4), and `cross_model/` of the analysed model (own `README.md`) |
+| 7. Other training seeds | see [below](#other-training-seeds-step-7) | per new model `<project_path>/xai/<run_id>/` (steps 2–4), and `cross_model/` of the analysed model |
 | 7b. SAE seed 1, all latents | `python -m xai.seeds.cross_model_seed1 +experiment=xai/radboud_seeds` | `cross_model_seed1/` of the analysed model |
 | 8. Input perturbations (GPU) | `python -m xai.prediction.concept_perturbation +experiment=xai/radboud` | `<project_path>/evaluation/radboud_test/concepts/perturbation/` |
 

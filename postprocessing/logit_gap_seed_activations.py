@@ -18,6 +18,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import hydra
 import numpy as np
@@ -68,7 +69,7 @@ def extract(c: DictConfig, model: DictConfig) -> None:
     subprocess.run(cmd, cwd=REPO, check=True)
 
 
-def verify(c: DictConfig, m: DictConfig) -> dict:
+def verify(c: DictConfig, m: DictConfig) -> pd.DataFrame:
     s = c.seeds
     out = Path(s.other_root) / m.run
     match = pd.read_csv(download_artifacts(s.matching_uri))
@@ -97,22 +98,25 @@ def verify(c: DictConfig, m: DictConfig) -> dict:
                 x, y = k_ref[:, jr].astype(np.float64), k_new[:, jn].astype(np.float64)
                 acc[L] += [len(x), x.sum(), y.sum(), (x * x).sum(), (y * y).sum()]
                 sxy[L] += float((x * y).sum())
-    result = {}
+    rows = []
     for L in pairs:
         n, sx, sy, sxx, syy = acc[L]
         r = (sxy[L] - sx * sy / n) / np.sqrt((sxx - sx * sx / n) * (syy - sy * sy / n))
         logged = float(match.loc[L, "r"])
-        result[L] = {
-            "partner": pairs[L][1],
-            "r_reextracted": float(r),
-            "r_logged": logged,
-            "abs_diff": abs(float(r) - logged),
-        }
-    summary = json.loads((out / "activations" / "activations_summary.json").read_text())
-    assert all(v["abs_diff"] < s.max_r_difference for v in result.values()), (
+        rows.append(
+            {
+                "concept": L,
+                "partner": pairs[L][1],
+                "r_reextracted": float(r),
+                "r_logged": logged,
+                "abs_diff": abs(float(r) - logged),
+            }
+        )
+    result = pd.DataFrame(rows)
+    assert (result["abs_diff"] < s.max_r_difference).all(), (
         f"re-extracted h do not reproduce the logged r: {result}"
     )
-    return {"model": m.name, "correlations": result, "activations_summary": summary}
+    return result
 
 
 @with_cli_args(["+postprocessing=logit_gap_seed_activations"])
@@ -128,7 +132,10 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
         if "extract" in config.stages:
             extract(config, model)
         if "verify" in config.stages:
-            logger.log_table(verify(config, model), f"verify_{model.name}.json")
+            with TemporaryDirectory() as tmp:
+                path = Path(tmp, f"verify_{model.name}.csv")
+                verify(config, model).to_csv(path, index=False)
+                logger.log_artifact(str(path))
 
 
 if __name__ == "__main__":
