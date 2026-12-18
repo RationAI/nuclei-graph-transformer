@@ -151,9 +151,6 @@ class Transformer(nn.Module):
                 nn.Tanh(),
                 nn.Linear(config.dim // 2, 1),
             )
-        elif self.pooling == "topk":
-            self.topk_frac = config.get("topk_frac", 0.01)
-            self.topk_min = config.get("topk_min", 50)
         elif self.pooling == "lse":
             # r = softplus(rho) > 0, initialized at r = 1
             self.lse_rho = nn.Parameter(torch.tensor(math.log(math.expm1(1.0))))
@@ -233,27 +230,6 @@ class Transformer(nn.Module):
 
         return torch.stack(pooled_list), torch.cat(attn_weights_list)
 
-    def pool_topk(
-        self, logits: Tensor, seq_lens_list: list[int]
-    ) -> tuple[Tensor, Tensor]:
-        """Pools nuclei logits into the graph logit as the mean of the top-k logits.
-
-        k = max(`topk_min`, ceil(`topk_frac` * n)), capped at n. The returned weights
-        are 1/k for the selected nuclei and 0 elsewhere.
-        """
-        pooled_list = []
-        weights_list = []
-
-        for _x in torch.split(logits, seq_lens_list):
-            n = _x.shape[0]
-            k = min(n, max(self.topk_min, math.ceil(self.topk_frac * n)))
-            top_idx = torch.topk(_x, k, dim=0).indices
-            weights = torch.zeros_like(_x).scatter_(0, top_idx, 1.0 / k)
-            pooled_list.append(torch.sum(weights * _x, dim=0))
-            weights_list.append(weights)
-
-        return torch.stack(pooled_list), torch.cat(weights_list)
-
     @property
     def lse_r(self) -> Tensor:
         return F.softplus(self.lse_rho)
@@ -322,8 +298,6 @@ class Transformer(nn.Module):
             graph_logits, attn_weights = self.pool(
                 nuclei_logits, attn_scores, seq_lens_list
             )
-        elif self.pooling == "topk":
-            graph_logits, attn_weights = self.pool_topk(nuclei_logits, seq_lens_list)
         else:
             graph_logits, attn_weights = self.pool_lse(nuclei_logits, seq_lens_list)
 

@@ -73,7 +73,7 @@ model:
   selection_metric: AUROC
   net:
     config:
-      pooling: attention # attention, topk, lse
+      pooling: attention # attention, lse
       dim: 128
       hidden_dim: 512
       num_heads: 4
