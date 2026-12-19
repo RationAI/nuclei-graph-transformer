@@ -7,7 +7,7 @@ Most callbacks accept an optional `mlflow_run_id` constructor argument: when set
    Saves per-nucleus model predictions (and, for crops, attention scores and graph-level predictions) as Parquet files.
 
 2. **Masks** (`masks.py`, [output structure](#masks-output))  
-   Renders prediction or attention scores as polygon or tile-grid heatmaps on whole-slide masks.
+   Renders prediction or attention scores of the nuclei as polygons on whole-slide masks.
 
 3. **ROC/PR Curves** (`curves.py`, [output structure](#curves-output))  
    Computes and logs ROC and Precision-Recall curves, plus optimal-threshold metrics, for graph- and/or nuclei-level validation predictions.
@@ -41,6 +41,7 @@ Most callbacks accept an optional `mlflow_run_id` constructor argument: when set
 - `CropPredictionCallback` (one row = one nucleus):
   - `id` (`str`)
   - `nuclei_prediction` (`float`)
+  - `nuclei_logit` (`float`): the score before the sigmoid, which saturates at 1.
   - `attention_score` (`float`)
   - `graph_prediction` (`float`): repeated for every row of the slide.
 

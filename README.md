@@ -10,7 +10,7 @@ A whole-slide image is represented by its segmented cell nuclei instead of pixel
 
 ```text
 exploration ──> preprocessing ──> nuclei_graph ──> postprocessing
- slide tables    nuclei, labels,    training and     metrics, thesis tables,
+ slide tables    nuclei, labels,    training and     metrics, statistical tests,
                  masks, splits      inference        error analyses
                                         │
                                         ├────────> xai            concepts of the trained model
@@ -131,7 +131,9 @@ Evaluates predictions stored by the prediction runs. Most modules do not run the
 | Training on small foci | `small_foci_*.py` |
 | Slide-level supervision | `attention_localization_mmci.py` |
 | Concepts and predictions | `gleason_concepts.py`, `context_probes*.py`, `context_concepts.py`, `sources_concepts.py`, `logit_gap_*.py`, `share_discrepancy.py` |
+| Post hoc additions | `appendix_e_additions.py` (homophily by focus size and compartment, seed spread of the small-foci results) |
 | Checks of single thesis numbers | `checks/` (MMCI slides missed by the slide-label model, MMCI slide AUROC by carcinoma share, small foci without a threshold) |
+| Helpers | `results.py` (tables of runs to CSV), `foci_export.py` (foci of the test nuclei, used by other analyses), `nucleus_inference_lowmem.py` (inference on very large slides), `log_artifact.py` (logs a local file to MLflow) |
 
 The config of each analysis in [`configs/postprocessing/`](configs/postprocessing) lists the runs it evaluates, and the docstring of each module describes its method and outputs.
 

@@ -9,7 +9,7 @@ The steps of each dataset, in order. The job scripts are in `scripts/preprocessi
    Segments nuclei in whole-slide images and stores the outputs as partitioned Parquet tables.
 
 2. **Annotation Masks** (`annotation_masks/prostate_cancer_mmci_tl.py`, [output structure](#annotation-masks-output))  
-   Generates binary masks for annotated carcinoma regions using XML annotation files by expert pathologists.
+   Generates binary masks of the annotated carcinoma regions, and of *Another pathology* regions, from the XML annotation files of expert pathologists.
 
 3. **CAM Masks Preparation** (`merge_cam_masks.py`, [output structure](#cam-masks-output))  
    Aggregates generated CAM masks from multiple MLflow runs into a single location for convenience.
@@ -65,10 +65,13 @@ The steps of each dataset, in order. The job scripts are in `scripts/preprocessi
 6. **Unipolar Heatmap-based Nuclei Labeling** (`unipolar_heatmap_labels.py`, [output structure](#unipolar-labels-output))  
    Labels the training and validation nuclei with the carcinoma masks.
 
-7. **Re-annotation Labels** (`reannotation_labels_icaird_cervix.py`)  
+7. **Regions for Re-annotation** (`roi_sampling/icaird_cervix.py`)  
+   Draws random regions inside the positive annotations, in which a pathologist re-annotates the positive test slides precisely.
+
+8. **Re-annotation Labels** (`reannotation_labels_icaird_cervix.py`)  
    Labels the test nuclei that lie inside the regions drawn by the pathologist.
 
-8. **Map Slides to Nuclei** (`metadata_mapping/icaird_cervix.py`)  
+9. **Map Slides to Nuclei** (`metadata_mapping/icaird_cervix.py`, [output structure](#metadata-mapping-icaird-output))  
    Creates one slide table per split and leaves out the excluded slides. `metadata_mapping/check_icaird_cervix.py` checks the tables against the labels and slides.
 
 ## Output Structure Overview
@@ -103,6 +106,8 @@ The steps of each dataset, in order. The job scripts are in `scripts/preprocessi
 ```text
 annotation_masks/
   <SLIDE_NAME>.tiff (single-channel binary mask for carcinoma regions)
+another_pathology_masks/
+  <SLIDE_NAME>.tiff (the same for *Another pathology* regions; only slides that have them)
 missing_annotations.csv (slide paths of positive slides without annotation files)
 ```
 <p align="right"><a href="#mmci-workflow">↑ back</a></p>
@@ -118,7 +123,7 @@ missing_annotations.csv (slide paths of positive slides without annotation files
 ```text
 cam_masks/
   <SLIDE_NAME>.tiff (bipolar heatmap of CAM intensities in [0, 255])
-missing_cam_masks.csv (slide paths of positive slides without a CAM mask)
+missing_cam_masks.csv (all slides without a CAM mask, with `is_carcinoma` and `has_annotation`)
 ```
 <p align="right"><a href="#mmci-workflow">↑ back</a></p>
 
@@ -220,12 +225,13 @@ Slides without an annotation file are skipped.
 ```text
 <DATASET_NAME>/
    slide_id=<SLIDE_NAME>/ (renamed folder, matches the original slide name)
-      *.parquet (segmented nuclei)
+      nuclei.parquet (segmented nuclei)
 ```
 
-**Parquet row schema**:
-- columns of the input dataset 
+**Parquet row schema (one row = one nucleus)**:
 - `id` (`str`): Newly generated unique nucleus hash ID.
+- `polygon` (`np.ndarray[float]`): Flattened polygon coordinates, converted from the radial distances of the input.
+- `centroid` (`np.ndarray[float]`): Mean of the polygon vertices `(x, y)`.
 <p align="right"><a href="#panda-workflow">↑ back</a></p>
 
 ---
@@ -237,7 +243,7 @@ Slides without an annotation file are skipped.
 
 **Output layout**:
 ```text
-<DATASET_NAME>_split/
+<mlflow_artifact_path>/   (default: "<DATASET_NAME>_split"; "radboud_split" in the Radboud experiment)
   split.csv
   summary.csv (table with aggregate statistics)
   total_counts.csv (table with slide counts for each set)
@@ -264,6 +270,7 @@ panda/
 
 **Parquet row schema (one row = one slide)**:
 - `slide_id` (`str`)
+- `gleason_score` (`str`)
 - `slide_path` (`str`)
 - `slide_nuclei_path` (`str`): Path to partitioned nuclei parquet slide folder.
 - `nuclei_count` (`int`)
@@ -271,3 +278,30 @@ panda/
 - `mpp_x` (`float`)
 - `mpp_y` (`float`)
 <p align="right"><a href="#panda-workflow">↑ back</a></p>
+
+---
+
+<a id="metadata-mapping-icaird-output"></a>
+### Metadata Mapping: `metadata_mapping/icaird_cervix.py`
+
+**Location**: MLflow artifacts
+
+**Output layout**:
+```text
+icaird_cervix/
+  slides_mapping_train.parquet
+  slides_mapping_valid.parquet
+  slides_mapping_test.parquet
+  excluded_slides.csv (slides left out, with the reason)
+```
+
+**Parquet row schema (one row = one slide)**:
+- `slide_id` (`str`)
+- `slide_path` (`str`)
+- `slide_nuclei_path` (`str`): Path to partitioned nuclei parquet slide folder.
+- `nuclei_count` (`int`)
+- `is_carcinoma` (`bool`): True for high grade and malignant slides.
+- `category`, `subcategory` (`str`): diagnosis given by the dataset.
+- `mpp_x` (`float`)
+- `mpp_y` (`float`)
+<p align="right"><a href="#icaird-cervix-workflow">↑ back</a></p>

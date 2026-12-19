@@ -10,21 +10,22 @@ b + Σ_j φ_j = g(D(E(z))) and b = wᵀb_D + β.
 Every step logs its tables and checks to MLflow as a child run of `parent_run_id`. The large
 arrays (activations, codes, model files) stay in `out_dir` (default
 `${project_path}/xai/<parent_run_id>`). All
-steps use the repo's TF32 matmul precision (`matmul_precision: high`).
+steps use the repo's TF32 matmul precision (`matmul_precision: high`). In the table, outputs marked
+(MLflow) are only logged; the others are written to `out_dir`.
 
 | Step | Command | Output |
 |---|---|---|
 | 1. Nuclei index (CPU) | `python -m xai.sae.prepare_nuclei +experiment=xai/radboud` | `slides.parquet`, `activations/<split>/index.parquet`, `concept_sample.parquet` (probe analysis only) |
 | 2. Activations (GPU) | `python -m nuclei_graph '~experiment/modeling/training' '+experiment/modeling/prediction=nuclei_level/radboud_activations'` | `activations/head.npz`, `activations/<split>/{h,logits}.npy`, per-slide `done/` markers (resumable) |
-| 2b. Checks | `python -m xai.sae.check_activations +experiment=xai/radboud` | `activations/check.json` |
+| 2b. Checks | `python -m xai.sae.check_activations +experiment=xai/radboud` | `activations/check.json` (MLflow) |
 | 3. Autoencoders (GPU) | `python -m xai.sae.train_sae +experiment=xai/radboud` | `sae/*.pt`, `sae/lambda_grid.csv`, `sae/models.csv`, `sae/holdout_slides.csv` |
-| 4. Completeness (GPU) | `python -m xai.sae.evaluate_sae +experiment=xai/radboud` | `completeness.csv`, `completeness_summary.csv`, `stability.csv`, `pca_spectrum.csv` |
-| 4b. Decision flips (CPU) | `python -m xai.sae.faithfulness_flips +experiment=xai/radboud` | `<project_path>/evaluation/radboud_test/faithfulness/flips/` (needs the refit of `xai.sae.refit_magnitudes`) |
-| 5. Concept material | `python -m xai.review.concept_material +experiment=xai/radboud num_concepts=16` | `concepts/k<k>_seed<s>/…` |
+| 4. Completeness (GPU) | `python -m xai.sae.evaluate_sae +experiment=xai/radboud` | `completeness/`: `completeness.csv`, `completeness_summary.csv`, `stability.csv`, `pca_spectrum.csv` (MLflow) |
+| 4b. Decision flips (GPU) | `python -m xai.sae.faithfulness_flips +experiment=xai/radboud` | `faithfulness_flips/` (MLflow; needs the refit of `xai.sae.refit_magnitudes`) |
+| 5. Concept material | `python -m xai.review.concept_material +experiment=xai/radboud num_concepts=16` | `concepts/k<k>_seed<s>/*_test.npy`; summary, regions, concept maps and galleries (MLflow) |
 | 6. Concept letters | `python -m xai.review.concept_letters +experiment=xai/radboud` | `session/key.csv` |
-| 7. Other training seeds | see [below](#other-training-seeds-step-7) | per new model `<project_path>/xai/<run_id>/` (steps 2–4), and `cross_model/` of the analysed model |
-| 7b. SAE seed 1, all latents | `python -m xai.seeds.cross_model_seed1 +experiment=xai/radboud_seeds` | `cross_model_seed1/` of the analysed model |
-| 8. Input perturbations (GPU) | `python -m xai.prediction.concept_perturbation +experiment=xai/radboud` | `<project_path>/evaluation/radboud_test/concepts/perturbation/` |
+| 7. Other training seeds | see [below](#other-training-seeds-step-7) | per new model `<project_path>/xai/<run_id>/` (steps 2–3); concept codes in `cross_model/` of the analysed model, tables in `cross_model/` (MLflow) |
+| 7b. SAE seed 1, all latents | `python -m xai.seeds.cross_model_seed1 +experiment=xai/radboud_seeds` | concept codes in `cross_model_seed1/` of the analysed model, tables in `cross_model_seed1/` (MLflow) |
+| 8. Input perturbations (GPU) | `python -m xai.prediction.concept_perturbation +experiment=xai/radboud` | per-slide model outputs in `<project_path>/evaluation/radboud_test/concepts/perturbation/`, tables in `concept_perturbation/` (MLflow) |
 
 - **Steps 1–2.** Every nucleus of the validation slides (the training run's own split)
   and the test slides is indexed. `h` is stored as float16 and `logits` as float32
@@ -59,6 +60,7 @@ Further analyses of the trained autoencoder, each with its method and outputs in
 
 | Question | Modules |
 |---|---|
+| Where are the concepts on the slides? (`review/`) | `concept_masks` (whole-slide masks and shares per slide), `concept_display_layers` (the masks prepared for the xOpat viewer) |
 | What do the concepts look like? (`morphometry/`) | `morphometry_features`, `morphometry_context`, then `concept_morphometry`, `concept_groups`, `concept_shape_matched` |
 | How far does the prediction depend on them? (`prediction/`) | `concept_subsets`, `concept_bottleneck`, `bottleneck_removal`, `epithelium_separation` (all after `sae/refit_magnitudes`) |
 | Does a larger TopK autoencoder find others? (`topk/`) | `train_topk_sae`, `evaluate_topk_sae`, `compare_topk_concepts`, `topk_latent_material`, `topk_merging` |
@@ -82,8 +84,10 @@ python -m xai.sae.train_sae +experiment=xai/radboud parent_run_id=<run_id> 'num_
 python -m xai.sae.evaluate_sae +experiment=xai/radboud parent_run_id=<run_id>
 ```
 
-`source.json` is written by the first command to `${project_path}/xai/<run_id>/`. The concepts
-are then matched to those of the analysed model:
+`source.json` is written by the first command to `${project_path}/xai/<run_id>/`. The last command
+only logs `completeness.csv` to MLflow, so for a new model set its `completeness` in
+`radboud_seeds.yaml` to that artifact (`mlflow-artifacts:/…/completeness/completeness.csv`). The
+concepts are then matched to those of the analysed model:
 
 ```bash
 python -m xai.seeds.cross_model_concepts +experiment=xai/radboud_seeds
