@@ -1,22 +1,9 @@
-from typing import Any
-
 import torch
 import torch.nn.functional as F
-from lightning import LightningModule
-from lightning.pytorch.utilities.types import OptimizerLRScheduler
 from torch import Tensor, nn
-from torch.optim import AdamW
-from torch.optim.lr_scheduler import CosineAnnealingLR, LinearLR, SequentialLR
-from torchmetrics import Metric, MetricCollection
-from torchmetrics.classification import (
-    BinaryAUROC,
-    BinaryAveragePrecision,
-    BinaryPrecision,
-    BinaryRecall,
-)
 from torchvision.ops import sigmoid_focal_loss
 
-from nuclei_graph.data.datamodules.collator import ensure_block_mask
+from nuclei_graph.meta_archs.base import BaseMetaArch, binary_metrics
 from nuclei_graph.nuclei_graph_typing import Batch, Outputs
 
 
@@ -112,7 +99,7 @@ def crop_balanced_bce(
     return per_crop[has_nuclei].mean()
 
 
-class NucleiModelMetaArch(LightningModule):
+class NucleiModelMetaArch(BaseMetaArch):
     """Nucleus-level classification.
 
     Args:
@@ -144,14 +131,11 @@ class NucleiModelMetaArch(LightningModule):
         focus_weight_cap: float = 4.0,
         benign_epithelium_weight: float = 1.0,
     ) -> None:
-        super().__init__()
+        super().__init__(lr, warmup_epochs, net)
         assert train_loss in TRAIN_LOSSES, f"Invalid train_loss: {train_loss}"
         assert (
             benign_epithelium_weight == 1.0 or train_loss == "floored_focus_weighted"
         ), "benign_epithelium_weight needs train_loss='floored_focus_weighted'"
-        self.lr = lr
-        self.warmup_epochs = warmup_epochs
-        self.net = net
         self.train_loss = train_loss
         self.focus_weight_power = focus_weight_power
         self.focal_gamma = focal_gamma
@@ -159,32 +143,14 @@ class NucleiModelMetaArch(LightningModule):
         self.focus_weight_exponent = focus_weight_exponent
         self.focus_weight_cap = focus_weight_cap
         self.benign_epithelium_weight = benign_epithelium_weight
-        self.bce = nn.BCEWithLogitsLoss()
 
-        metrics: dict[str, Metric | MetricCollection] = {
-            "precision": BinaryPrecision(),
-            "recall": BinaryRecall(),
-            "AUROC": BinaryAUROC(),
-            "AUPRC": BinaryAveragePrecision(),
-        }
-        self.val_metrics = MetricCollection(metrics, prefix="validation/")
-        self.test_metrics = MetricCollection(metrics, prefix="test/")
+        self.val_metrics = binary_metrics("validation/")
+        self.test_metrics = binary_metrics("test/")
 
         self.best_val_loss = float("inf")
         self.best_val_metrics: dict[str, Tensor] = {}
         self.val_step_losses: list[Tensor] = []
         self.val_step_sizes: list[int] = []
-
-    def forward(self, inputs: Batch) -> Outputs:
-        ensure_block_mask(inputs)
-        return self.net(
-            x=inputs["features"],
-            pos=inputs["pos"],
-            block_mask=inputs["block_mask"],
-            seq_lens=inputs["seq_lens"],
-            neighbor_idx=inputs["global_neighbor_idx"],
-            bboxes=inputs.get("bboxes"),
-        )
 
     def training_step(self, batch: Batch) -> Tensor:
         seq_len = int(batch["seq_lens"].sum().item())
@@ -311,6 +277,10 @@ class NucleiModelMetaArch(LightningModule):
         self.val_step_losses.clear()
         self.val_step_sizes.clear()
 
+        # the sanity check sees only a few slides
+        if self.trainer.sanity_checking:
+            return
+
         if val_loss < self.best_val_loss:
             self.best_val_loss = val_loss
             best_metrics: dict[str, Tensor] = {
@@ -352,55 +322,3 @@ class NucleiModelMetaArch(LightningModule):
         metrics = self.test_metrics.compute()
         self.log_dict(metrics, on_epoch=True, prog_bar=True)
         self.test_metrics.reset()
-
-    def predict_step(self, batch: Batch) -> Outputs:
-        return self(batch)
-
-    def _get_optimizer_params(self) -> list[dict[str, Any]]:
-        decay_params = []
-        no_decay_params = []
-
-        for n, w in self.net.named_parameters():
-            if not w.requires_grad:
-                continue
-            if w.ndim <= 1 or ".rope." in n:
-                no_decay_params.append(w)
-            else:
-                decay_params.append(w)
-
-        return [
-            {"params": decay_params, "weight_decay": 1e-3},
-            {"params": no_decay_params, "weight_decay": 0.0},
-        ]
-
-    def configure_optimizers(self) -> OptimizerLRScheduler:
-        optimizer = AdamW(self._get_optimizer_params(), lr=self.lr)
-
-        total_steps = self.trainer.estimated_stepping_batches
-        assert self.trainer.max_epochs is not None  # set in config
-        steps_per_epoch = total_steps // self.trainer.max_epochs
-        warmup_steps = max(1, self.warmup_epochs * steps_per_epoch)
-
-        scheduler = SequentialLR(
-            optimizer,
-            schedulers=[
-                LinearLR(
-                    optimizer,
-                    start_factor=1e-2,
-                    end_factor=1.0,
-                    total_iters=int(warmup_steps),
-                ),
-                CosineAnnealingLR(
-                    optimizer, T_max=int(total_steps - warmup_steps), eta_min=1e-6
-                ),
-            ],
-            milestones=[int(warmup_steps)],
-        )
-
-        return {
-            "optimizer": optimizer,
-            "lr_scheduler": {
-                "scheduler": scheduler,
-                "interval": "step",
-            },
-        }

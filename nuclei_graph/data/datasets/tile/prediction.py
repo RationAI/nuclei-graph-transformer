@@ -1,14 +1,14 @@
 from collections.abc import Iterable
 
 import numpy as np
+import pandas as pd
 import torch
+from numpy.typing import NDArray
 from pandas import DataFrame
+from torch import Tensor
 
-from nuclei_graph.data.datasets.tile.base import (
-    BaseTileDataset,
-    get_slide_data,
-)
-from nuclei_graph.nuclei_graph_typing import Sample, Targets
+from nuclei_graph.data.datasets.tile.base import BaseTileDataset
+from nuclei_graph.nuclei_graph_typing import Metadata, Targets
 
 
 class TilePredictionDataset(BaseTileDataset):
@@ -35,61 +35,22 @@ class TilePredictionDataset(BaseTileDataset):
             patch_size=patch_size,
         )
 
-    def __getitem__(self, idx: int) -> Sample:
-        tile = self.tiles.iloc[idx]
-        props = self.slide_props[tile["stem"]]
-        scaled_props = self.get_scaled_props(tile)
-
-        # Nuclei Data
-        nuclei_path = self.slide_props[tile["stem"]]["slide_nuclei_path"]
-        polygons, centroids, centroid_tree, nuclei_ids = get_slide_data(nuclei_path)
-        tile_indices = self.get_tile_indices(scaled_props, centroids, centroid_tree)
-
-        # Supervision
+    def get_labels(
+        self, tile: pd.Series, indices: NDArray[np.int64], ids: NDArray[np.str_]
+    ) -> tuple[Targets, Tensor, Metadata]:
         graph_label = float(tile.get("is_carcinoma", tile.get("carcinoma", 0.0)))
-        tile_labels: Targets = {
-            "nuclei": None,
-            "graph": torch.tensor([graph_label], dtype=torch.float32),
-        }
-
-        # Embeddings
-        tile_polygons = polygons[tile_indices] if len(tile_indices) > 0 else None
-        tile_centroids = centroids[tile_indices]
-
-        tile_features, tile_bboxes = self.generate_embeddings(
-            tile_polygons, tile_centroids, props
-        )
-
-        # Positions
-        if len(tile_indices) == 0:  # empty tile, no nuclei
-            tile_pos_centered = np.zeros((1, 2), dtype=np.float32)
-            tile_sup_mask = torch.tensor([False], dtype=torch.bool)
-            tile_nuclei_ids = np.full(1, -1, dtype=nuclei_ids.dtype)
-            seq_len = 1
-        else:
-            scaled_centroids = tile_centroids * np.array(
-                [props["mpp_x"], props["mpp_y"]], dtype=np.float32
-            )
-            tile_pos_centered = scaled_centroids - scaled_centroids.mean(axis=0)
-            tile_sup_mask = torch.ones(len(tile_indices), dtype=torch.bool)
-            tile_nuclei_ids = nuclei_ids[tile_indices]
-            seq_len = len(tile_indices)
-
-        return Sample(
+        empty = len(indices) == 0
+        return (
+            {"nuclei": None, "graph": torch.tensor([graph_label])},
+            torch.tensor([False])
+            if empty
+            else torch.ones(len(indices), dtype=torch.bool),
             {
-                "features": torch.as_tensor(tile_features, dtype=torch.float32)
-                if tile_features is not None
-                else None,
-                "bboxes": tile_bboxes,
-                "labels": tile_labels,
-                "pos": torch.as_tensor(tile_pos_centered, dtype=torch.float32),
-                "sup_mask": tile_sup_mask,
-                "seq_len": torch.tensor(seq_len, dtype=torch.int32),
-                "metadata": {
-                    "slide_id": str(tile["stem"]),
-                    "x": int(tile["x"]),
-                    "y": int(tile["y"]),
-                    "nuclei_ids": tile_nuclei_ids,
-                },
-            }
+                "slide_id": str(tile["stem"]),
+                "x": int(tile["x"]),
+                "y": int(tile["y"]),
+                "nuclei_ids": np.full(1, -1, dtype=ids.dtype)
+                if empty
+                else ids[indices],
+            },
         )

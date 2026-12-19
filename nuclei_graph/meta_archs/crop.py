@@ -1,35 +1,11 @@
-from typing import Any
-
 import torch
-from lightning import LightningModule
-from lightning.pytorch.utilities.types import OptimizerLRScheduler
 from torch import Tensor, nn
-from torch.optim import AdamW
-from torch.optim.lr_scheduler import CosineAnnealingLR, LinearLR, SequentialLR
-from torchmetrics import MetricCollection
-from torchmetrics.classification import (
-    BinaryAUROC,
-    BinaryAveragePrecision,
-    BinaryPrecision,
-    BinaryRecall,
-)
 
-from nuclei_graph.data.datamodules.collator import ensure_block_mask
+from nuclei_graph.meta_archs.base import BaseMetaArch, binary_metrics
 from nuclei_graph.nuclei_graph_typing import Batch, Outputs
 
 
-class CropModelMetaArch(LightningModule):
-    def _create_metrics(self, prefix: str) -> MetricCollection:
-        return MetricCollection(
-            {
-                "precision": BinaryPrecision(),
-                "recall": BinaryRecall(),
-                "AUROC": BinaryAUROC(),
-                "AUPRC": BinaryAveragePrecision(),
-            },
-            prefix=prefix,
-        )
-
+class CropModelMetaArch(BaseMetaArch):
     def __init__(
         self,
         lr: float,
@@ -37,36 +13,21 @@ class CropModelMetaArch(LightningModule):
         net: nn.Module,
         selection_metric: str = "loss",
     ) -> None:
-        super().__init__()
+        super().__init__(lr, warmup_epochs, net)
         assert selection_metric in {"loss", "AUROC"}, selection_metric
-        self.lr = lr
-        self.warmup_epochs = warmup_epochs
-        self.net = net
         self.selection_metric = selection_metric
-        self.bce = nn.BCEWithLogitsLoss()
 
-        self.val_graph_metrics = self._create_metrics("validation/graph/")
-        self.test_graph_metrics = self._create_metrics("test/graph/")
+        self.val_graph_metrics = binary_metrics("validation/graph/")
+        self.test_graph_metrics = binary_metrics("test/graph/")
 
-        self.val_nuclei_metrics = self._create_metrics("validation/nuclei/")
-        self.test_nuclei_metrics = self._create_metrics("test/nuclei/")
+        self.val_nuclei_metrics = binary_metrics("validation/nuclei/")
+        self.test_nuclei_metrics = binary_metrics("test/nuclei/")
 
         self.best_val_graph_loss = float("inf")
         self.best_val_graph_auroc = float("-inf")
         self.best_val_graph_metrics: dict[str, Tensor] = {}
         self.val_step_graph_losses: list[Tensor] = []
         self.val_step_graph_sizes: list[int] = []
-
-    def forward(self, inputs: Batch) -> Outputs:
-        ensure_block_mask(inputs)
-        return self.net(
-            x=inputs["features"],
-            pos=inputs["pos"],
-            block_mask=inputs["block_mask"],
-            seq_lens=inputs["seq_lens"],
-            neighbor_idx=inputs["global_neighbor_idx"],
-            bboxes=inputs.get("bboxes"),
-        )
 
     def training_step(self, batch: Batch) -> Tensor:
         targets_graph = batch["labels"]["graph"]
@@ -247,55 +208,3 @@ class CropModelMetaArch(LightningModule):
         nuclei_metrics = self.test_nuclei_metrics.compute()
         self.log_dict(nuclei_metrics, on_epoch=True, prog_bar=True)
         self.test_nuclei_metrics.reset()
-
-    def predict_step(self, batch: Batch) -> Outputs:
-        return self(batch)
-
-    def _get_optimizer_params(self) -> list[dict[str, Any]]:
-        decay_params = []
-        no_decay_params = []
-
-        for n, w in self.net.named_parameters():
-            if not w.requires_grad:
-                continue
-            if w.ndim <= 1 or ".rope." in n:
-                no_decay_params.append(w)
-            else:
-                decay_params.append(w)
-
-        return [
-            {"params": decay_params, "weight_decay": 1e-3},
-            {"params": no_decay_params, "weight_decay": 0.0},
-        ]
-
-    def configure_optimizers(self) -> OptimizerLRScheduler:
-        optimizer = AdamW(self._get_optimizer_params(), lr=self.lr)
-
-        total_steps = self.trainer.estimated_stepping_batches
-        assert self.trainer.max_epochs is not None  # set in config
-        steps_per_epoch = total_steps // self.trainer.max_epochs
-        warmup_steps = max(1, self.warmup_epochs * steps_per_epoch)
-
-        scheduler = SequentialLR(
-            optimizer,
-            schedulers=[
-                LinearLR(
-                    optimizer,
-                    start_factor=1e-2,
-                    end_factor=1.0,
-                    total_iters=int(warmup_steps),
-                ),
-                CosineAnnealingLR(
-                    optimizer, T_max=int(total_steps - warmup_steps), eta_min=1e-6
-                ),
-            ],
-            milestones=[int(warmup_steps)],
-        )
-
-        return {
-            "optimizer": optimizer,
-            "lr_scheduler": {
-                "scheduler": scheduler,
-                "interval": "step",
-            },
-        }

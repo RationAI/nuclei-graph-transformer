@@ -115,13 +115,6 @@ class BaseDataModule(LightningDataModule):
             instantiate(supervision.eval_strategy) if supervision is not None else None
         )
 
-    def filter_df(
-        self, df: pd.DataFrame | None, slide_ids: set[str]
-    ) -> pd.DataFrame | None:
-        if df is None:
-            return None
-        return df[df["slide_id"].isin(slide_ids)].reset_index(drop=True)
-
     def load_df(self, uri: str, cols: list[str] | None = None) -> pd.DataFrame:
         return pd.read_parquet(download_artifacts(uri), columns=cols)
 

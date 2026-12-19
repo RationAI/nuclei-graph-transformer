@@ -12,10 +12,11 @@ from pandas import DataFrame
 from rationai.mlkit.data.datasets import MetaTiledSlides
 from ratiopath.openslide import OpenSlide
 from scipy.spatial import KDTree
+from torch import Tensor
 from torch.utils.data import Dataset
 
 from nuclei_graph.data.datasets.nuclei_features import NucleiFeatureExtractor
-from nuclei_graph.nuclei_graph_typing import Sample
+from nuclei_graph.nuclei_graph_typing import Metadata, Sample, Targets
 
 
 PERCENTAGES = [
@@ -242,5 +243,46 @@ class BaseTileDataset(NucleiFeatureExtractor, MetaTiledSlides[T]):
         return geom_features, bboxes
 
     @abstractmethod
-    def __getitem__(self, idx: int) -> Sample:
+    def get_labels(
+        self, tile: pd.Series, indices: NDArray[np.int64], ids: NDArray[np.str_]
+    ) -> tuple[Targets, Tensor, Metadata]:
+        """Labels, supervision mask and metadata of `tile`.
+
+        `indices` are the tile's nuclei among the slide's nuclei `ids`. A tile without nuclei
+        stands for one unsupervised nucleus.
+        """
         raise NotImplementedError
+
+    def __getitem__(self, idx: int) -> Sample:
+        tile = self.tiles.iloc[idx]
+        props = self.slide_props[tile["stem"]]
+        polygons, centroids, tree, ids = get_slide_data(props["slide_nuclei_path"])
+        indices = self.get_tile_indices(self.get_scaled_props(tile), centroids, tree)
+        labels, sup_mask, metadata = self.get_labels(tile, indices, ids)
+
+        tile_centroids = centroids[indices]
+        features, bboxes = self.generate_embeddings(
+            polygons[indices] if len(indices) > 0 else None, tile_centroids, props
+        )
+
+        if len(indices) == 0:
+            pos = np.zeros((1, 2), dtype=np.float32)
+        else:
+            scaled_centroids = tile_centroids * np.array(
+                [props["mpp_x"], props["mpp_y"]], dtype=np.float32
+            )
+            pos = scaled_centroids - scaled_centroids.mean(axis=0)
+
+        return Sample(
+            {
+                "features": torch.as_tensor(features, dtype=torch.float32)
+                if features is not None
+                else None,
+                "bboxes": bboxes,
+                "labels": labels,
+                "pos": torch.as_tensor(pos, dtype=torch.float32),
+                "sup_mask": sup_mask,
+                "seq_len": torch.tensor(len(pos), dtype=torch.int32),
+                "metadata": metadata,
+            }
+        )
