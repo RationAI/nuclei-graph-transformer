@@ -102,7 +102,7 @@ The package [`nuclei_graph/`](nuclei_graph) is started with `uv run -m nuclei_gr
 | `data/` | Datasets and data modules for crops, whole slides and tiles; shape descriptors, augmentations, samplers, nucleus supervision and the attention mask |
 | `modeling/` | The transformer and its layers |
 | `meta_archs/` | Training logic: `nuclei.py` for nucleus-level models, `crop.py` for slide- and tile-level models |
-| `callbacks/` | Saving of predictions, masks, curves, activations and feature importances ([README](nuclei_graph/callbacks/README.md)) |
+| `callbacks/` | Saving of predictions, masks, curves and activations ([README](nuclei_graph/callbacks/README.md)) |
 | `xai/` | Building blocks of the concept analysis: autoencoders, metrics, sampling |
 
 The main options of a model:
