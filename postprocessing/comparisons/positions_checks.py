@@ -27,16 +27,13 @@ from omegaconf import DictConfig
 from rationai.mlkit import autolog, with_cli_args
 from rationai.mlkit.lightning.loggers import MLFlowLogger
 
-from postprocessing.comparisons.bootstrap_sources import (
-    label_predictions,
-    load_labels,
-    load_run,
-)
 from postprocessing.comparisons.results_sources import (
     checkpoint_check,
     training_schedule_check,
 )
-from postprocessing.concepts.context_probes_extract import compare, remap, run_job
+from postprocessing.concepts.context_probes_extract import compare
+from postprocessing.old_code import run_worker
+from postprocessing.predictions import label_predictions, load_labels, load_run, remap
 
 
 CONFIG_FILE = "configs/config-resolved.yaml"
@@ -185,7 +182,7 @@ def repredict(run: pd.Series, commit: str, config: DictConfig) -> pd.DataFrame:
         cfg = run_config(run.eval_run, config)
         if "model" not in cfg:
             cfg = run_config(run.training_run, config)
-        cfg = remap(cfg, config.remote_project_path, config.local_project_path)
+        cfg = remap(cfg, config)
         cfg["data"].setdefault("context", DEFAULTS["context"])
         cfg_path = work_dir / run.eval_run / "config-remapped.yaml"
         cfg_path.write_text(yaml.safe_dump(cfg))
@@ -196,7 +193,8 @@ def repredict(run: pd.Series, commit: str, config: DictConfig) -> pd.DataFrame:
             "outputs": [str(out)],
             "device": config.device,
         }
-        run_job(work_dir, commit, job, f"testsample_{run.training_run[:8]}")
+        name = f"testsample_{run.training_run[:8]}"
+        run_worker("nucleus_inference_at_commit", commit, job, work_dir / "jobs", name)
     return pd.read_parquet(out)
 
 

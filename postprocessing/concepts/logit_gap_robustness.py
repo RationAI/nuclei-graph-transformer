@@ -30,16 +30,10 @@ from rationai.mlkit.lightning.loggers import MLFlowLogger
 import postprocessing.comparisons.disagreement_groups as dg
 import postprocessing.concepts.logit_gap_concepts as lg
 from postprocessing.common import code_commit
-from postprocessing.error_analysis.patient_score_quantiles_mmci import youden_threshold
-from postprocessing.foci.foci_radboud import preflight
+from postprocessing.privacy import check_private
+from postprocessing.stats import youden_threshold
 
 
-CODE = (
-    "postprocessing/concepts/logit_gap_robustness.py",
-    "configs/postprocessing/concepts/logit_gap_robustness.yaml",
-    "postprocessing/concepts/logit_gap_concepts.py",
-    "configs/postprocessing/concepts/logit_gap_concepts.yaml",
-)
 GAP = "logit z (gap)"
 ALL, SUBSET = "all slides (C1)", "slides with both"
 POOLED, PAIRED = "pooled over nuclei", "slide-paired"
@@ -81,9 +75,9 @@ def rows_of(
     """Δ and share of the gap per term, each with its interval (same resamples)."""
     out = []
     for j, name in enumerate(names):
-        lo, hi = lg.ci(boot, reps[:, j])
+        lo, hi = boot.ci(reps[:, j])
         share = reps[:, j] / reps[:, 0] * 100
-        slo, shi = lg.ci(boot, share)
+        slo, shi = boot.ci(share)
         out.append(
             key
             | {
@@ -224,7 +218,7 @@ def task2(
     out = []
     for name, size, pt, reps in rows:
         for j, metric in enumerate(cols):
-            lo, hi = lg.ci(boot, reps[:, j])
+            lo, hi = boot.ci(reps[:, j])
             out.append(
                 {"group": name, **size, "metric": metric}
                 | {"value": float(pt[j]), "ci_lo": lo, "ci_hi": hi}
@@ -249,7 +243,7 @@ def task2(
 )
 @autolog
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
-    logger.experiment.set_tag(logger.run_id, "code_commit", code_commit(*CODE))
+    logger.experiment.set_tag(logger.run_id, "code_commit", code_commit())
     g = config.gap
     assert g.version == "refit"
     lg.NEG, lg.POS = list(g.negative), list(g.positive)
@@ -269,7 +263,7 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
         ):
             df.to_csv(out / name, index=False)
         (out / "checks.json").write_text(json.dumps(checks, indent=1, default=float))
-        preflight(out, {config.gleason.run})
+        check_private(out, run_ids={config.gleason.run})
         logger.log_artifacts(tmp)
 
 

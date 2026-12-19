@@ -5,25 +5,21 @@ mask after a 50 µm closing (`postprocessing.foci.focus_geometry_radboud`), thei
 closed component. Settings: `configs/postprocessing/foci/foci_radboud.yaml`.
 """
 
-import re
 from itertools import pairwise
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from mlflow.artifacts import download_artifacts
 from numpy.typing import NDArray
 from omegaconf import DictConfig
 from tqdm import tqdm
 
-from postprocessing.comparisons.bootstrap_sources import (
+from postprocessing.predictions import (
     label_predictions,
     load_labels,
     load_run,
+    read_slides,
 )
-
-
-HEX32 = re.compile(r"(?<![0-9a-f])[0-9a-f]{32}(?![0-9a-f])")
 
 
 # --------------------------------------------------------------------------
@@ -31,22 +27,9 @@ HEX32 = re.compile(r"(?<![0-9a-f])[0-9a-f]{32}(?![0-9a-f])")
 # --------------------------------------------------------------------------
 
 
-def test_slides(config: DictConfig) -> pd.DataFrame:
-    """The test slide table, sorted by slide id; nuclei paths as mounted here."""
-    meta = pd.read_parquet(download_artifacts(config.test_metadata_uri)).sort_values(
-        "slide_id", ignore_index=True
-    )
-    remote, local = str(config.remote_project_path), str(config.local_project_path)
-    meta["slide_nuclei_path"] = [
-        local + p[len(remote) :] if p.startswith(remote) else p
-        for p in meta["slide_nuclei_path"]
-    ]
-    return meta
-
-
 def load_test(config: DictConfig) -> dict:
     """Nuclei of the test slides (sorted by slide row, then key) with labels and foci."""
-    slides = test_slides(config)
+    slides = read_slides(config.test_metadata_uri, config)
     gdir = Path(config.geometry.test_dir)
     d = int(config.geometry.closing_um)
     nuc, foci = [], []
@@ -160,33 +143,3 @@ def stored_scores(
 # --------------------------------------------------------------------------
 # Statistics and output checks
 # --------------------------------------------------------------------------
-
-
-def weighted_median(values: NDArray, weights: NDArray) -> NDArray:
-    """Median of the multiset with integer `weights` (resamples, n); `values` (n,)."""
-    order = np.argsort(values, kind="stable")
-    v, w = values[order], weights[:, order]
-    cum = np.cumsum(w, axis=1)
-    total = cum[:, -1]
-    lo = np.array(
-        [
-            np.searchsorted(c, (t - 1) // 2, side="right")
-            for c, t in zip(cum, total, strict=True)
-        ]
-    )
-    hi = np.array(
-        [
-            np.searchsorted(c, t // 2, side="right")
-            for c, t in zip(cum, total, strict=True)
-        ]
-    )
-    return (v[lo] + v[hi]) / 2
-
-
-def preflight(out: Path, allowed: set[str]) -> None:
-    """Fails if a text file in `out` holds a 32-hex token (slide id) not in `allowed` (run ids)."""
-    for path in out.rglob("*"):
-        if path.suffix in {".csv", ".json"}:
-            text = path.read_text()
-            bad = set(HEX32.findall(text)) - allowed
-            assert not bad, f"{path}: unexpected 32-hex tokens"

@@ -15,7 +15,7 @@ resamples_artifact: bootstrap_resamples.npz # real patient ids: read, never logg
 replicates_artifact: replicates.npz # pooled AUPRC / AUROC replicates, must be reproduced
 resamples_seed: 20261114
 
-# Real ids -> thesis P1-P10 (ranked by carcinoma nucleus share); used for labels and the preflight.
+# Real ids -> thesis P1-P10 (ranked by carcinoma nucleus share); used for labels and the privacy check.
 patient_label_mapping: ${project_path}/results/mmci_tl_per_patient/patient_label_mapping.csv
 
 pi0: 0.5 # calibrated AUPRC reference prevalence

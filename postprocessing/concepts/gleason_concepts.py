@@ -19,7 +19,6 @@ import hydra
 import numpy as np
 import pandas as pd
 import torch
-from mlflow.artifacts import download_artifacts
 from numpy.typing import NDArray
 from omegaconf import DictConfig
 from openslide import OpenSlide
@@ -32,23 +31,12 @@ from tqdm import tqdm
 from nuclei_graph.mlflow_utils import tag_parent_run
 from nuclei_graph.xai.sae import encode, load_autoencoder
 from postprocessing.common import code_commit
-from postprocessing.comparisons.bootstrap_sources import bootstrap_p, hist_metrics
-from postprocessing.comparisons.results_context import epithelium_classes
-from postprocessing.foci.focus_geometry_radboud import (
-    nucleus_keys,
-    read_mask,
-    vertex_classes,
-)
+from postprocessing.foci.focus_geometry_radboud import read_mask, vertex_classes
+from postprocessing.predictions import epithelium_classes, load_resamples, nucleus_keys
+from postprocessing.stats import bootstrap_p, hist_metrics, percentile_interval
 from xai.common import concept_letters
 
 
-SOURCES = (
-    "postprocessing/concepts/gleason_concepts.py",
-    "postprocessing/foci/focus_geometry_radboud.py",
-    "postprocessing/comparisons/results_context.py",
-    "postprocessing/comparisons/bootstrap_sources.py",
-    "configs/postprocessing/concepts/gleason_concepts.yaml",
-)
 ROWS = {"validation": "sample_validation.parquet", "test": "test_rows.parquet"}
 H_TAG = {
     "validation": "validation",
@@ -273,20 +261,18 @@ class Resamples:
     def __init__(
         self, config: DictConfig, slides: pd.DataFrame, slide: NDArray, y: NDArray
     ) -> None:
-        saved = np.load(download_artifacts(config.resamples))
-        assert saved["slide_ids"].tolist() == slides["slide_id"].tolist(), (
-            "resamples: slides"
-        )
         positive = np.bincount(slide, weights=(y == 1), minlength=len(slides)) > 0
-        assert np.array_equal(saved["positive"], positive), "resamples: strata"
-        self.weights = saved["multiplicities"].astype(np.float64)
-        self.seed = int(saved["seed"])
+        self.weights = load_resamples(
+            config.resamples,
+            slides["slide_id"].tolist(),
+            positive,
+            int(config.resamples_seed),
+        )
         self.n_slides = len(slides)
-        self.pct = (1 - float(config.bootstrap.ci_level)) / 2 * 100
+        self.level = float(config.bootstrap.ci_level)
 
     def ci(self, reps: NDArray) -> tuple[float, float]:
-        lo, hi = np.nanpercentile(reps, [self.pct, 100 - self.pct])
-        return float(lo), float(hi)
+        return percentile_interval(reps, self.level)
 
     def per_slide(self, slide: NDArray, values: NDArray | None = None) -> NDArray:
         return np.bincount(slide, weights=values, minlength=self.n_slides)
@@ -647,11 +633,6 @@ def probes(
 
 
 # --------------------------------------------------------------------------
-# Report
-# --------------------------------------------------------------------------
-
-
-# --------------------------------------------------------------------------
 # Main
 # --------------------------------------------------------------------------
 
@@ -698,7 +679,7 @@ def compute(config: DictConfig, out: Path) -> None:
         "resamples": {
             "file": str(config.resamples),
             "n": len(boot.weights),
-            "seed": boot.seed,
+            "seed": int(config.resamples_seed),
         },
         "concept_auroc_histogram": part1["histogram"],
         "probe": probe_checks,
@@ -721,7 +702,7 @@ def compute(config: DictConfig, out: Path) -> None:
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
     tag_parent_run(logger.run_id, config.parent_run_id)
     client = logger.experiment
-    client.set_tag(logger.run_id, "code_commit", code_commit(*SOURCES))
+    client.set_tag(logger.run_id, "code_commit", code_commit())
     for key, value in config.links.items():
         client.set_tag(logger.run_id, key, value)
     with TemporaryDirectory() as tmp:

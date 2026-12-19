@@ -25,7 +25,16 @@ from rationai.mlkit.lightning.loggers import MLFlowLogger
 from tqdm import tqdm
 
 from postprocessing.common import REPO, code_commit
-from postprocessing.comparisons.bootstrap_sources import (
+from postprocessing.comparisons.results_sources import COMMIT_TAGS, pr_curve
+from postprocessing.predictions import (
+    epithelium_classes,
+    label_predictions,
+    load_labels,
+    load_resamples,
+    load_run,
+    load_slides,
+)
+from postprocessing.stats import (
     METRICS,
     bin_logits,
     bootstrap_p,
@@ -33,21 +42,9 @@ from postprocessing.comparisons.bootstrap_sources import (
     fmt_p,
     hist_metrics,
     holm,
-    label_predictions,
-    load_labels,
-    load_run,
     replicate_metrics,
     slide_histograms,
     to_logits,
-)
-from postprocessing.comparisons.results_sources import COMMIT_TAGS, pr_curve
-
-
-SOURCES = (
-    "postprocessing/comparisons/results_context.py",
-    "postprocessing/comparisons/results_sources.py",
-    "postprocessing/comparisons/bootstrap_sources.py",
-    "configs/postprocessing/comparisons/results_context.yaml",
 )
 
 
@@ -58,47 +55,6 @@ PRIMARY_METRIC = "AUPRC"
 # --------------------------------------------------------------------------
 # Inputs
 # --------------------------------------------------------------------------
-
-
-def load_slides(uri: str) -> pd.DataFrame:
-    slides = pd.read_parquet(download_artifacts(uri))
-    if "split" in slides.columns:  # a table of several splits (dry runs without MLflow)
-        slides = slides[slides["split"] == "test"]
-    return slides[["slide_id", "is_carcinoma"]].sort_values(
-        "slide_id", ignore_index=True
-    )
-
-
-def epithelium_classes(
-    config: DictConfig, slides: pd.DataFrame, slide: NDArray, y: NDArray
-) -> tuple[NDArray[np.int8], dict]:
-    """Vertex-rule class of every nucleus, in the (slide, key) order of the predictions.
-
-    The cache stores each slide's classes in nucleus-id order. Keys are the first 64 bits of the
-    hex ids, unique within a slide, so key order is id order.
-    """
-    e = config.epithelium
-    xai_slides = pd.read_parquet(e.slides)
-    xai_slides = xai_slides[xai_slides["split"] == "test"].set_index("slide_id")
-    assert set(xai_slides.index) == set(slides["slide_id"]), "class cache: other slides"
-    assert (
-        xai_slides.loc[slides["slide_id"], "is_carcinoma"].to_numpy(bool)
-        == slides["is_carcinoma"].to_numpy(bool)
-    ).all(), "class cache: is_carcinoma differs"
-    per_slide = np.bincount(slide, minlength=len(slides))
-    assert (
-        xai_slides.loc[slides["slide_id"], "n_nuclei"].to_numpy() == per_slide
-    ).all(), "class cache: nuclei per slide differ from the predictions"
-    cls = np.concatenate(
-        [np.load(Path(e.classes_dir) / f"{s}.npy") for s in slides["slide_id"]]
-    ).astype(np.int8)
-    assert len(cls) == len(y)
-    label_vs_class = {
-        "label1_but_class_below_3": int(((y == 1) & (cls < 3)).sum()),
-        "label0_but_class_3_to_5": int(((y == 0) & (cls >= 3)).sum()),
-    }
-    assert not any(label_vs_class.values()), label_vs_class
-    return cls, label_vs_class
 
 
 def validated_bins(
@@ -214,10 +170,9 @@ def compute(config: DictConfig, client: MlflowClient, out: Path) -> dict:
     masks = {"all": np.ones(len(y), bool), "epithelium": epi}
 
     # 3. resamples ----------------------------------------------------------------
-    saved = np.load(download_artifacts(config.resamples))
-    assert saved["slide_ids"].tolist() == slide_ids, "resamples: different slides"
-    assert np.array_equal(saved["positive"], positive), "resamples: different strata"
-    weights = saved["multiplicities"].astype(np.float64)
+    weights = load_resamples(
+        config.resamples, slide_ids, positive, int(config.resamples_seed)
+    )
     n_resamples = len(weights)
 
     # 4. per subset: histograms, replicates, curves -------------------------------
@@ -440,7 +395,7 @@ def compute(config: DictConfig, client: MlflowClient, out: Path) -> dict:
         "resamples": {
             "file": str(config.resamples),
             "n_resamples": n_resamples,
-            "seed": int(saved["seed"]),
+            "seed": int(config.resamples_seed),
             "slides_identical": True,
             "strata_identical": True,
         },
@@ -511,7 +466,7 @@ def compute(config: DictConfig, client: MlflowClient, out: Path) -> dict:
 @autolog
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
     client = logger.experiment
-    client.set_tag(logger.run_id, "code_commit", code_commit(*SOURCES))
+    client.set_tag(logger.run_id, "code_commit", code_commit())
     client.set_tag(logger.run_id, "reference_run", config.reference_run)
     for name, c in config.configurations.items():
         client.set_tag(logger.run_id, f"eval_runs.{name}", ",".join(c.eval_runs))

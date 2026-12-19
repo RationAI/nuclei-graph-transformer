@@ -13,7 +13,6 @@ The outputs hold no slide, patient or case ids.
 """
 
 import json
-import re
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -28,29 +27,27 @@ from rationai.mlkit.lightning.loggers import MLFlowLogger
 from sklearn.metrics import average_precision_score, roc_auc_score
 
 from postprocessing.common import code_commit
-from postprocessing.comparisons.bootstrap_sources import (
+from postprocessing.main_results.icaird_test_results import sparse_labels
+from postprocessing.predictions import (
+    epithelium_classes,
+    label_predictions,
+    load_ignore,
+    load_labels,
+    load_resamples,
+    load_run,
+    load_slides,
+)
+from postprocessing.privacy import check_private
+from postprocessing.stats import (
     bin_logits,
     bootstrap_p,
+    hist_all,
     holm,
-    label_predictions,
-    load_labels,
-    load_run,
     slide_histograms,
     to_logits,
 )
-from postprocessing.comparisons.results_context import epithelium_classes, load_slides
-from postprocessing.main_results.icaird_test_results import (
-    SLIDE_ID,
-    hist_all,
-    sparse_labels,
-)
-from postprocessing.main_results.nucleus_results_mmci import load_ignore
 
 
-CODE = (
-    "postprocessing/main_results/case_balanced.py",
-    "configs/postprocessing/main_results/case_balanced.yaml",
-)
 METRICS = ("AUPRC", "AUROC", "AUPRC_cal")
 WEIGHTINGS = ("pooled", "balanced")
 VARIANTS = ("pooled", "pos_balanced", "neg_balanced", "balanced")
@@ -604,10 +601,8 @@ def load_icaird(c: DictConfig) -> dict:
     y_all, _ = sparse_labels(slides, ref, Path(c.supervision_dir), c.label_column)
     keep = y_all >= 0
     case = ref["slide"].to_numpy()[keep].astype(np.int64)
-    z = np.load(download_artifacts(c.resamples))
     positive = slides["is_carcinoma"].to_numpy(bool)
-    assert np.array_equal(z["positive"], positive), "iCAIRD resamples: other strata"
-    assert int(z["seed"]) == 20261108
+    weights = load_resamples(c.resamples, positive=positive, seed=20261108)
     ref_checks = json.loads(
         Path(download_artifacts(f"{c.reference_uri}/checks.json")).read_text()
     )["histogram"]
@@ -623,7 +618,7 @@ def load_icaird(c: DictConfig) -> dict:
         "y": y_all[keep],
         "case": case,
         "n_cases": len(slides),
-        "mult": z["multiplicities"],
+        "mult": weights,
         "grid": (lo, hi, n_bins),
         "private_ids": slide_ids,
         "other_class": None,
@@ -656,11 +651,8 @@ def load_radboud(c: DictConfig, names: list[str]) -> dict:
     cls, _ = epithelium_classes(c, slides, slide, y)
     epi = (y == 1) | (cls == 2)
     del cls
-    z = np.load(download_artifacts(c.resamples))
-    assert z["slide_ids"].tolist() == slide_ids, "Radboud resamples: other slides"
     positive = np.bincount(slide, weights=(y == 1), minlength=len(slides)) > 0
-    assert np.array_equal(z["positive"], positive), "Radboud resamples: other strata"
-    assert int(z["seed"]) == 20261108
+    weights = load_resamples(c.resamples, slide_ids, positive, seed=20261108)
     ref_hist = json.loads(
         Path(download_artifacts(f"{c.reference_all_uri}/checks.json")).read_text()
     )["histogram"]
@@ -672,7 +664,7 @@ def load_radboud(c: DictConfig, names: list[str]) -> dict:
         "case": slide,
         "epithelium": epi,
         "n_cases": len(slides),
-        "mult": z["multiplicities"],
+        "mult": weights,
         "grid": (lo, hi, int(ref_hist["n_bins"])),
         "private_ids": slide_ids,
         "other_class": positive,
@@ -1105,53 +1097,16 @@ def compute(config: DictConfig, out: Path) -> list[str]:
     return private
 
 
-# --------------------------------------------------------------------------
-# Report
-# --------------------------------------------------------------------------
-
-
-# --------------------------------------------------------------------------
-# Logging
-# --------------------------------------------------------------------------
-
-
-def preflight(out: Path, private_ids: list[str]) -> None:
-    """Fails if an output holds a slide, patient or case id."""
-    ids = re.compile(
-        r"(?<![\w.,])("
-        + "|".join(map(re.escape, sorted(set(private_ids))))
-        + r")(?![\w.,])|TP-\d{4}_"
-    )
-    for path in out.iterdir():
-        if path.suffix in {".csv", ".json"}:
-            text = path.read_text()
-        elif path.suffix == ".npz":
-            z = np.load(path)
-            text = (
-                " ".join(z.files)
-                + " "
-                + " ".join(
-                    " ".join(map(str, z[k].ravel()))
-                    for k in z.files
-                    if z[k].dtype.kind in "US"
-                )
-            )
-        else:
-            continue
-        assert not SLIDE_ID.search(text), f"iCAIRD slide id in {path.name}"
-        assert ids.search(text) is None, f"private id in {path.name}"
-
-
 @with_cli_args(["+postprocessing=main_results/case_balanced"])
 @hydra.main(
     config_path="../../configs", config_name="postprocessing", version_base=None
 )
 @autolog
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
-    logger.experiment.set_tag(logger.run_id, "code_commit", code_commit(*CODE))
+    logger.experiment.set_tag(logger.run_id, "code_commit", code_commit())
     with TemporaryDirectory() as tmp:
         out = Path(tmp)
-        preflight(out, compute(config, out))
+        check_private(out, compute(config, out))
         logger.log_artifacts(tmp)
         table = pd.read_csv(out / "metrics.csv")
         move = pd.read_csv(out / "movement.csv")

@@ -5,8 +5,7 @@ nucleus predictions, with intervals and paired comparisons (Holm-corrected). Rep
 from per-slide histograms of the logits, refined until they reproduce the exact metrics.
 
 The slide resamples are drawn here once and saved (`resamples_file`); later analyses reuse
-them, as well as the labels, per-run cache and metric helpers of this module. Everything is
-logged to one MLflow run.
+them. Everything is logged to one MLflow run.
 """
 
 import json
@@ -22,228 +21,31 @@ from numpy.typing import NDArray
 from omegaconf import DictConfig
 from rationai.mlkit import autolog, with_cli_args
 from rationai.mlkit.lightning.loggers import MLFlowLogger
-from sklearn.metrics import average_precision_score, roc_auc_score
 from tqdm import tqdm
 
-from nuclei_graph.data.supervision import SPARSE_ONLY_MARKER
 from postprocessing.common import code_commit
-
-
-SOURCES = (
-    "postprocessing/comparisons/bootstrap_sources.py",
-    "configs/postprocessing/comparisons/bootstrap_sources.yaml",
+from postprocessing.predictions import (
+    label_predictions,
+    load_labels,
+    load_run,
+    nucleus_keys,
+)
+from postprocessing.stats import (
+    METRICS,
+    bin_logits,
+    bootstrap_p,
+    exact_metrics,
+    fmt_p,
+    hist_metrics,
+    holm,
+    replicate_metrics,
+    slide_histograms,
+    stratified_resamples,
+    to_logits,
 )
 
 
-METRICS = ("AUPRC", "AUROC")
 LOGGED_KEYS = {m: f"test_thresholded/nuclei_{m}" for m in METRICS}
-
-
-# --------------------------------------------------------------------------
-# Data
-# --------------------------------------------------------------------------
-
-
-def nucleus_keys(ids: pd.Series) -> NDArray[np.uint64]:
-    """The first 16 hex digits (64 bits) of each 64-hex-digit nucleus id."""
-    assert (ids.str.len() == 64).all(), "unexpected nucleus id format"
-    prefix = "".join(ids.str.slice(0, 16))
-    return np.frombuffer(bytes.fromhex(prefix), dtype=">u8").astype(np.uint64)
-
-
-def load_run(
-    run_id: str, slide_ids: list[str], cache_dir: Path, artifact: str
-) -> tuple[pd.DataFrame, dict]:
-    """(slide, key, p) of the run's test predictions, sorted; cached per run."""
-    path, info_path = cache_dir / f"{run_id}.parquet", cache_dir / f"{run_id}.json"
-    if path.exists() and info_path.exists():
-        return pd.read_parquet(path), json.loads(info_path.read_text())
-
-    cache_dir.mkdir(parents=True, exist_ok=True)
-    with TemporaryDirectory(dir=cache_dir) as tmp:
-        local = Path(
-            download_artifacts(run_id=run_id, artifact_path=artifact, dst_path=tmp)
-        )
-        files = {f.stem for f in local.glob("*.parquet")}
-        frames = []
-        for s, slide_id in enumerate(tqdm(slide_ids, desc=f"reading {run_id[:8]}")):
-            if slide_id not in files:
-                continue
-            d = pd.read_parquet(
-                local / f"{slide_id}.parquet", columns=["id", "nuclei_prediction"]
-            )
-            keys = nucleus_keys(d["id"])
-            assert d["id"].is_unique, f"{run_id}: duplicate nucleus ids in {slide_id}"
-            assert len(np.unique(keys)) == len(keys), (
-                f"64-bit key collision in {slide_id}"
-            )
-            frames.append(
-                pd.DataFrame(
-                    {
-                        "slide": np.full(len(d), s, np.int16),
-                        "key": keys,
-                        "p": d["nuclei_prediction"].to_numpy(np.float32),
-                    }
-                )
-            )
-    df = pd.concat(frames, ignore_index=True).sort_values(
-        ["slide", "key"], ignore_index=True
-    )
-    info = {
-        "prediction_files": len(files),
-        "files_outside_test_metadata": len(files - set(slide_ids)),
-        "test_slides_without_predictions": len(set(slide_ids) - files),
-        "nuclei": len(df),
-    }
-    df.to_parquet(path, index=False)
-    info_path.write_text(json.dumps(info, indent=1))
-    return df, info
-
-
-def load_labels(
-    slides: pd.DataFrame, supervision_dir: Path, label_column: str
-) -> pd.DataFrame:
-    """(slide, key, label) of the annotation supervision of the carcinoma test slides."""
-    assert not (supervision_dir / SPARSE_ONLY_MARKER).exists(), (
-        f"{supervision_dir} holds sparse labels (0 = unlabelled): missing -> 0 does not apply"
-    )
-    frames = []
-    for s, row in enumerate(slides.itertuples()):
-        if not row.is_carcinoma:  # every nucleus is 0, whatever the supervision says
-            continue
-        d = pd.read_parquet(
-            supervision_dir / f"{row.slide_id}.parquet", columns=["id", label_column]
-        )
-        assert set(d[label_column].unique()) <= {0, 1}
-        frames.append(
-            pd.DataFrame(
-                {
-                    "slide": np.full(len(d), s, np.int16),
-                    "key": nucleus_keys(d["id"]),
-                    "label_sup": d[label_column].to_numpy(np.int8),
-                }
-            )
-        )
-    return pd.concat(frames, ignore_index=True)
-
-
-def label_predictions(
-    df: pd.DataFrame, labels: pd.DataFrame, carcinoma: NDArray[np.bool_]
-) -> tuple[NDArray[np.int8], int]:
-    """Labels of `df`'s nuclei as in the existing evaluation, and a count.
-
-    The count is of nuclei of carcinoma slides without a supervision row (0 by the rule).
-    """
-    merged = df[["slide", "key"]].merge(
-        labels, on=["slide", "key"], how="left", validate="1:1"
-    )
-    missing = (
-        merged["label_sup"].isna().to_numpy() & carcinoma[merged["slide"].to_numpy()]
-    )
-    return merged["label_sup"].fillna(0).to_numpy(np.int8), int(missing.sum())
-
-
-# --------------------------------------------------------------------------
-# Metrics
-# --------------------------------------------------------------------------
-
-
-def exact_metrics(y: NDArray, p: NDArray) -> dict[str, float]:
-    return {
-        "AUPRC": float(average_precision_score(y, p)),
-        "AUROC": float(roc_auc_score(y, p)),
-    }
-
-
-def to_logits(p: NDArray[np.float32]) -> NDArray[np.float64]:
-    p64 = p.astype(np.float64)
-    with np.errstate(divide="ignore"):
-        return np.log(p64) - np.log1p(-p64)
-
-
-def bin_logits(logit: NDArray, lo: float, hi: float, n_bins: int) -> NDArray[np.int64]:
-    scaled = (np.clip(logit, lo, hi) - lo) / (hi - lo) * n_bins
-    return np.minimum(scaled.astype(np.int64), n_bins - 1)
-
-
-def slide_histograms(
-    slide: NDArray, bins: NDArray, y: NDArray, n_slides: int, n_bins: int
-) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
-    """Per-slide counts of positive and negative nuclei per logit bin, (slides, bins) each."""
-    flat = slide.astype(np.int64) * n_bins + bins
-    size = n_slides * n_bins
-    pos = np.bincount(flat[y == 1], minlength=size).reshape(n_slides, n_bins)
-    neg = np.bincount(flat[y == 0], minlength=size).reshape(n_slides, n_bins)
-    return pos.astype(np.float64), neg.astype(np.float64)
-
-
-def hist_metrics(pos: NDArray, neg: NDArray) -> dict[str, NDArray]:
-    """AUROC and AUPRC from (..., bins) weighted counts in ascending score order.
-
-    Nuclei in one bin are tied, as in sklearn's ties (AUROC counts half, average precision
-    steps once per distinct score).
-    """
-    n_pos, n_neg = pos.sum(-1), neg.sum(-1)
-    neg_below = np.cumsum(neg, axis=-1) - neg
-    auroc = (pos * (neg_below + 0.5 * neg)).sum(-1) / (n_pos * n_neg)
-    pos_d, neg_d = pos[..., ::-1], neg[..., ::-1]
-    tp, fp = np.cumsum(pos_d, axis=-1), np.cumsum(neg_d, axis=-1)
-    with np.errstate(invalid="ignore", divide="ignore"):
-        precision = np.where(tp + fp > 0, tp / (tp + fp), 0.0)
-    auprc = (pos_d * precision).sum(-1) / n_pos
-    return {"AUPRC": auprc, "AUROC": auroc}
-
-
-def replicate_metrics(
-    pos: NDArray, neg: NDArray, weights: NDArray, chunk: int = 250
-) -> dict[str, NDArray]:
-    """Each replicate's metrics, nuclei weighted by their slide's multiplicity."""
-    out: dict[str, list[NDArray]] = {m: [] for m in METRICS}
-    for start in range(0, len(weights), chunk):
-        w = weights[start : start + chunk]
-        for metric, values in hist_metrics(w @ pos, w @ neg).items():
-            out[metric].append(values)
-    return {m: np.concatenate(v) for m, v in out.items()}
-
-
-def stratified_resamples(
-    positive: NDArray[np.bool_], n_resamples: int, seed: int
-) -> NDArray[np.int16]:
-    """(resamples, slides) multiplicities; positives then negatives are drawn per resample."""
-    rng = np.random.default_rng(seed)
-    multiplicities = np.zeros((n_resamples, len(positive)), np.int16)
-    for stratum in (np.flatnonzero(positive), np.flatnonzero(~positive)):
-        draws = rng.integers(0, len(stratum), size=(n_resamples, len(stratum)))
-        for b in range(n_resamples):
-            multiplicities[b, stratum] = np.bincount(draws[b], minlength=len(stratum))
-    assert (multiplicities[:, positive].sum(1) == positive.sum()).all()
-    assert (multiplicities[:, ~positive].sum(1) == (~positive).sum()).all()
-    return multiplicities
-
-
-def bootstrap_p(diff: NDArray) -> float:
-    return float(min(1.0, 2 * min(np.mean(diff <= 0), np.mean(diff >= 0))))
-
-
-def holm(p: NDArray) -> NDArray:
-    order = np.argsort(p)
-    m = len(p)
-    adjusted = np.empty(m)
-    running = 0.0
-    for rank, i in enumerate(order):
-        running = max(running, min(1.0, (m - rank) * p[i]))
-        adjusted[i] = running
-    return adjusted
-
-
-# --------------------------------------------------------------------------
-# Outputs
-# --------------------------------------------------------------------------
-
-
-def fmt_p(p: float, n_resamples: int) -> str:
-    """P = 0 is shown below the smallest non-zero two-sided p, 2 / n_resamples."""
-    return f"<{2 / n_resamples:.3f}" if p == 0 else f"{p:.4f}"
 
 
 # --------------------------------------------------------------------------
@@ -609,7 +411,7 @@ def compute(config: DictConfig, client: MlflowClient, out: Path) -> dict:
 @autolog
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
     client = logger.experiment
-    client.set_tag(logger.run_id, "code_commit", code_commit(*SOURCES))
+    client.set_tag(logger.run_id, "code_commit", code_commit())
     for name in config.configurations:
         client.set_tag(
             logger.run_id,

@@ -33,7 +33,7 @@ from nuclei_graph.data.datasets.tile.base import (
     get_slide_data,
 )
 from postprocessing.common import code_commit
-from postprocessing.comparisons.bootstrap_sources import bootstrap_p
+from postprocessing.stats import bootstrap_p, holm
 
 
 METRICS = ("AUPRC", "AUROC")
@@ -82,15 +82,6 @@ class WeightedRanking:
             "AUPRC": float(np.sum(np.diff(np.r_[0.0, recall]) * precision)),
             "AUROC": float(np.trapezoid(tpr, fpr)),
         }
-
-
-def holm(p: NDArray) -> NDArray:
-    p = np.asarray(p, dtype=float)
-    order = np.argsort(p)
-    adj = np.minimum(1.0, (len(p) - np.arange(len(p))) * p[order])
-    out = np.empty_like(adj)
-    out[order] = np.maximum.accumulate(adj)
-    return out
 
 
 # ----------------------------------------------------------------------------- loading
@@ -683,10 +674,7 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
     logger.experiment.set_tag(
         logger.run_id,
         "code_commit",
-        code_commit(
-            "postprocessing/tile/bootstrap_pixel_vs_nuclei.py",
-            "configs/postprocessing/tile/bootstrap_pixel_vs_nuclei.yaml",
-        ),
+        code_commit(),
     )
     with TemporaryDirectory() as tmp:
         out = Path(tmp)

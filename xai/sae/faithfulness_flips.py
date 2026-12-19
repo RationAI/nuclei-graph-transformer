@@ -25,7 +25,7 @@ from nuclei_graph.xai.activations import Activations, load_activations
 from nuclei_graph.xai.metrics import LinearHead
 from nuclei_graph.xai.runtime import setup_precision
 from nuclei_graph.xai.sae import encode, load_autoencoder
-from postprocessing.error_analysis.patient_score_quantiles_mmci import youden_threshold
+from postprocessing.stats import youden_threshold
 from xai.common import tag_run
 
 

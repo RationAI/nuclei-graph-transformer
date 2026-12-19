@@ -20,9 +20,6 @@ The first four stages write per-nucleus data to disk (`ct.out_dir`), the others 
 """
 
 import json
-import os
-import subprocess
-import sys
 import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -41,24 +38,12 @@ from scipy.spatial import cKDTree
 from tqdm import tqdm
 
 import postprocessing.foci.receptive_field_radboud as rf
-from postprocessing.common import REPO, code_commit
+from postprocessing.common import code_commit
 from postprocessing.concepts.context_probes_extract import with_context
-from postprocessing.foci.foci_radboud import preflight
+from postprocessing.old_code import run_worker
+from postprocessing.privacy import check_private
 
 
-WORKER = "postprocessing/workers/context_transplant_at_commit.py"
-CODE = (
-    "postprocessing/transplants/context_transplant.py",
-    WORKER,
-    "postprocessing/transplants/context_transplant_analysis.py",
-    "configs/postprocessing/transplants/context_transplant.yaml",
-    "postprocessing/workers/receptive_field_inference_at_commit.py",
-    "postprocessing/foci/receptive_field_radboud.py",
-    "configs/postprocessing/foci/receptive_field_radboud.yaml",
-    "postprocessing/foci/foci_radboud.py",
-    "configs/postprocessing/foci/foci_radboud.yaml",
-    "postprocessing/concepts/context_probes_extract.py",
-)
 CONDITIONS = {"F": ("T1", "S1"), "P": ("T2", "S2")}
 DONOR_KIND = {"T1": "carcinoma", "S1": "benign", "T2": "benign", "S2": "carcinoma"}
 
@@ -88,75 +73,26 @@ def load_array(config: DictConfig, name: str, mmap: bool = True) -> NDArray:
     return np.load(arrays_dir(config) / f"{name}.npy", mmap_mode="r" if mmap else None)
 
 
-def run_worker(
-    config: DictConfig, commit: str, job: dict, name: str, n_shards: int
+def run_shards(
+    config: DictConfig,
+    commit: str,
+    job: dict,
+    name: str,
+    shards: int,
+    worker: str = "context_transplant_at_commit",
 ) -> float:
-    """The worker in n_shards processes with the commit's code (a temporary git worktree)."""
-    logs = base_dir(config, "logs")
-    path = logs / f"{name}_job.json"
-    path.write_text(json.dumps(job))
-    worktree = base_dir(config, "_code") / f"code_{commit}_{name}"
-    if worktree.exists():
-        subprocess.run(
-            ["git", "worktree", "remove", "--force", str(worktree)],
-            cwd=REPO,
-            check=False,
-        )
-    subprocess.run(
-        ["git", "worktree", "add", "--detach", str(worktree), commit],
-        cwd=REPO,
-        check=True,
-        capture_output=True,
+    """Runs the worker with the commit's code in `shards` processes; returns its run time (s)."""
+    start = time.time()
+    run_worker(
+        worker,
+        commit,
+        job,
+        base_dir(config, "logs"),
+        name,
+        shards=shards,
+        threads=int(config.ct.threads_per_shard),
     )
-    threads = str(int(config.ct.threads_per_shard))
-    env = {
-        **os.environ,
-        "PYTHONPATH": str(worktree),
-        **dict.fromkeys(
-            (
-                "OMP_NUM_THREADS",
-                "MKL_NUM_THREADS",
-                "OPENBLAS_NUM_THREADS",
-                "NUMEXPR_NUM_THREADS",
-            ),
-            threads,
-        ),
-        "TORCHINDUCTOR_COMPILE_THREADS": "1",
-    }
-    t0 = time.time()
-    try:
-        procs = []
-        for shard in range(n_shards):
-            log = open(logs / f"{name}_{shard}.log", "w")  # noqa: SIM115
-            procs.append(
-                subprocess.Popen(
-                    [
-                        sys.executable,
-                        str(REPO / WORKER),
-                        "--job",
-                        str(path),
-                        "--code-root",
-                        str(worktree),
-                        "--shard",
-                        str(shard),
-                        "--n-shards",
-                        str(n_shards),
-                    ],
-                    cwd=worktree,
-                    env=env,
-                    stdout=log,
-                    stderr=subprocess.STDOUT,
-                )
-            )
-        codes = [p.wait() for p in procs]
-        assert codes == [0] * n_shards, f"{name}: exit codes {codes} (logs in {logs})"
-    finally:
-        subprocess.run(
-            ["git", "worktree", "remove", "--force", str(worktree)],
-            cwd=REPO,
-            check=False,
-        )
-    return time.time() - t0
+    return time.time() - start
 
 
 def slides_table(config: DictConfig, data: dict, rows: NDArray | None = None) -> str:
@@ -397,7 +333,7 @@ def stage_prepare(config: DictConfig) -> None:
                 "out_dir": str(feat_dir),
                 **dataset_params(config),
             }
-            secs = run_worker(
+            secs = run_shards(
                 config,
                 str(config.ct.commit),
                 job,
@@ -603,7 +539,7 @@ def stage_units(config: DictConfig) -> None:
         "out_dir": str(pieces_dir),
         **dataset_params(config),
     }
-    run_worker(config, str(ct.commit), job, "pieces", int(ct.shards_cpu))
+    run_shards(config, str(ct.commit), job, "pieces", int(ct.shards_cpu))
     pm = pd.concat(
         [pd.read_parquet(f) for f in sorted(pieces_dir.glob("pieces_meta_*.parquet"))]
     ).set_index("unit")
@@ -752,7 +688,7 @@ def stage_build(config: DictConfig) -> None:
         "out_dir": str(out),
         **dataset_params(config),
     }
-    secs = run_worker(config, str(ct.commit), job, "build", int(ct.shards_cpu))
+    secs = run_shards(config, str(ct.commit), job, "build", int(ct.shards_cpu))
     timing = run_dir(config) / "timing.json"
     t = json.loads(timing.read_text()) if timing.exists() else {}
     t["build_s"] = secs
@@ -798,7 +734,7 @@ def stage_predict(config: DictConfig) -> None:
             "out_dir": str(out),
             **params,
         }
-        secs = run_worker(config, commit, job, f"predict_{commit}", int(ct.shards_gpu))
+        secs = run_shards(config, commit, job, f"predict_{commit}", int(ct.shards_gpu))
         t[f"predict_{commit}_s"] = secs
         timing.write_text(json.dumps(t, indent=1))
         print(f"predict {commit}: {secs:.0f} s")
@@ -855,7 +791,7 @@ RESULT_STAGES = {
 )
 @autolog
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
-    logger.experiment.set_tag(logger.run_id, "code_commit", code_commit(*CODE))
+    logger.experiment.set_tag(logger.run_id, "code_commit", code_commit())
     with TemporaryDirectory() as tmp:
         for stage in config.stages:
             print(f"== {stage}", flush=True)
@@ -863,7 +799,7 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
                 DISK_STAGES[stage](config)
             else:
                 RESULT_STAGES[stage](config, Path(tmp))
-        preflight(Path(tmp), run_ids(config))
+        check_private(Path(tmp), run_ids=run_ids(config))
         logger.log_artifacts(tmp)
 
 

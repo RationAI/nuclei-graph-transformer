@@ -20,6 +20,7 @@ from tqdm import tqdm
 
 import postprocessing.transplants.context_transplant as ct_mod
 import postprocessing.transplants.context_transplant_analysis as an
+from postprocessing.stats import percentile_interval
 
 
 TISSUE_UM = 20.0
@@ -239,7 +240,7 @@ def contrast_table(
                 )
                 for k, v, reps in vals:
                     r[k] = v
-                    r[f"{k}_lo"], r[f"{k}_hi"] = an.ci(reps, level)
+                    r[f"{k}_lo"], r[f"{k}_hi"] = percentile_interval(reps, level)
                 rows.append(r)
     return pd.DataFrame(rows)
 

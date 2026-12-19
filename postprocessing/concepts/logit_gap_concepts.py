@@ -35,17 +35,12 @@ from nuclei_graph.xai.activations import load_activations
 from nuclei_graph.xai.metrics import LinearHead, baseline, concept_logit_weights
 from nuclei_graph.xai.sae import encode, load_autoencoder
 from postprocessing.common import REPO, code_commit
-from postprocessing.comparisons.bootstrap_sources import nucleus_keys
-from postprocessing.error_analysis.patient_score_quantiles_mmci import youden_threshold
-from postprocessing.foci.foci_radboud import preflight
+from postprocessing.predictions import nucleus_keys
+from postprocessing.privacy import check_private
+from postprocessing.stats import youden_threshold
 from xai.common import concept_letters
 
 
-CODE = (
-    "postprocessing/concepts/logit_gap_concepts.py",
-    "postprocessing/foci/foci_export.py",
-    "configs/postprocessing/concepts/logit_gap_concepts.yaml",
-)
 UNSTABLE, RESID = "unstable (8)", "residual"
 
 
@@ -378,10 +373,6 @@ def point(num: NDArray, den: NDArray) -> NDArray:
     return num.sum(0) / den.sum(0)
 
 
-def ci(boot: dg.Bootstrap, reps: NDArray) -> tuple[float, float]:
-    return boot.ci(reps)
-
-
 # --------------------------------------------------------------------------
 # C1
 # --------------------------------------------------------------------------
@@ -430,7 +421,7 @@ def gap_rows(
     rows = []
 
     def add(term: str, ms: float, ml: float, diff: float, reps: NDArray) -> None:
-        lo, hi = ci(boot, reps)
+        lo, hi = boot.ci(reps)
         rows.append(
             {
                 "stratum": stratum,
@@ -505,7 +496,7 @@ def gap_rows(
             ("frequency_part", freq, freq_r),
             ("strength_part", stren, stren_r),
         ):
-            lo, hi = ci(boot, r)
+            lo, hi = boot.ci(r)
             row[key] = float(v)
             row[f"{key}_lo"], row[f"{key}_hi"] = lo, hi
         act_rows.append(row)
@@ -662,11 +653,11 @@ def c3(
             pt, rep = metrics(d["z_hat"] - d["terms"][:, j - 1])
         row = {"ablated": name}
         for k in sets:
-            lo, hi = ci(boot, rep[k])
+            lo, hi = boot.ci(rep[k])
             row[k] = pt[k]
             row[f"{k}_lo"], row[f"{k}_hi"] = lo, hi
             if j:
-                dlo, dhi = ci(boot, rep[k] - ref_rep[k])
+                dlo, dhi = boot.ci(rep[k] - ref_rep[k])
                 row[f"{k}_delta"] = pt[k] - ref_pt[k]
                 row[f"{k}_delta_lo"], row[f"{k}_delta_hi"] = dlo, dhi
         rows.append(row)
@@ -817,7 +808,7 @@ RESULT_STAGES = {"analyze": stage_analyze, "c1_refit": stage_c1_refit}
 )
 @autolog
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
-    logger.experiment.set_tag(logger.run_id, "code_commit", code_commit(*CODE))
+    logger.experiment.set_tag(logger.run_id, "code_commit", code_commit())
     g = config.gap
     for name, stage in DISK_STAGES.items():
         if name in config.stages:
@@ -827,8 +818,9 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
         for name, stage in RESULT_STAGES.items():
             if name in config.stages:
                 stage(config, out)
-        preflight(
-            out, {g.model_run, g.sae_training_run, g.refit_run, config.gleason.run}
+        check_private(
+            out,
+            run_ids={g.model_run, g.sae_training_run, g.refit_run, config.gleason.run},
         )
         logger.log_artifacts(tmp)
 

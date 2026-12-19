@@ -1,4 +1,3 @@
-# ruff: noqa: RUF002  (Greek letters / minus signs in report text are intended)
 """Per-patient score quantiles and operating points on the MMCI test set.
 
 Uses the stored test predictions and the validation predictions cached by the per-patient error
@@ -16,39 +15,20 @@ import numpy as np
 import pandas as pd
 from mlflow.artifacts import download_artifacts
 from mlflow.tracking import MlflowClient
-from numpy.typing import NDArray
 from omegaconf import DictConfig
 from rationai.mlkit import autolog, with_cli_args
 from rationai.mlkit.lightning.loggers import MLFlowLogger
 
 from nuclei_graph.data.datamodules.base import split_train_val
 from nuclei_graph.mlflow_utils import tag_parent_run
-from postprocessing.common import code_commit, preflight
-from postprocessing.comparisons.bootstrap_sources import load_run
+from postprocessing.common import code_commit
 from postprocessing.error_analysis.patient_error_analysis_mmci import (
     labelled,
-    operating_point,
-    recall_threshold,
     reference,
 )
-from postprocessing.main_results.nucleus_results_mmci import run_config
-
-
-CODE = (
-    "postprocessing/error_analysis/patient_score_quantiles_mmci.py",
-    "configs/postprocessing/error_analysis/patient_score_quantiles_mmci.yaml",
-)
-
-
-def youden_threshold(y: NDArray, s: NDArray) -> tuple[float, float]:
-    """(t, J): the score t maximising J = TPR − FPR of s ≥ t over the distinct scores (highest t on ties)."""
-    order = np.argsort(-s, kind="stable")
-    ss, ys = s[order], y[order].astype(np.int64)
-    last = np.r_[np.flatnonzero(ss[1:] != ss[:-1]), len(ss) - 1]
-    tp, fp = np.cumsum(ys)[last], np.cumsum(1 - ys)[last]
-    j = tp / tp[-1] - fp / fp[-1]
-    i = int(np.argmax(j))
-    return float(ss[last[i]]), float(j[i])
+from postprocessing.predictions import load_run, run_config
+from postprocessing.privacy import check_private
+from postprocessing.stats import operating_point, recall_threshold, youden_threshold
 
 
 def compute(
@@ -205,11 +185,11 @@ def compute(
 @autolog
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
     tag_parent_run(logger.run_id, config.parent_run)
-    logger.experiment.set_tag(logger.run_id, "code_commit", code_commit(*CODE))
+    logger.experiment.set_tag(logger.run_id, "code_commit", code_commit())
     with TemporaryDirectory() as tmp, TemporaryDirectory() as downloads:
         out = Path(tmp)
         checks, private = compute(config, logger.experiment, out, Path(downloads))
-        preflight(out, private)
+        check_private(out, private)
         logger.log_artifacts(tmp)
         ops = pd.read_csv(out / "patient_operating_points_mmci.csv").set_index(
             "patient"

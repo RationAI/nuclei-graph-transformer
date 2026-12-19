@@ -12,7 +12,7 @@ import numpy as np
 import pandas as pd
 from numpy.typing import NDArray
 
-import postprocessing.transplants.context_transplant_analysis as an
+from postprocessing.stats import percentile_interval
 
 
 def unit_table(st: pd.DataFrame, meta: pd.DataFrame) -> pd.DataFrame:
@@ -92,8 +92,8 @@ def regression_table(
             slope, icpt = np.polyfit(x, y, 1)
             ib, sb = wls_reps(x, y, g["row"].to_numpy(), W)
             r = r0 | {"outcome": out, "intercept": float(icpt), "slope": float(slope)}
-            r["intercept_lo"], r["intercept_hi"] = an.ci(ib, level)
-            r["slope_lo"], r["slope_hi"] = an.ci(sb, level)
+            r["intercept_lo"], r["intercept_hi"] = percentile_interval(ib, level)
+            r["slope_lo"], r["slope_hi"] = percentile_interval(sb, level)
             rows.append(r)
     return pd.DataFrame(rows)
 

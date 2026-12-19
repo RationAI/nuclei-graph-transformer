@@ -27,7 +27,7 @@ from rationai.mlkit.lightning.loggers import MLFlowLogger
 from nuclei_graph.mlflow_utils import tag_parent_run
 from nuclei_graph.xai.sae import encode, load_autoencoder
 from postprocessing.common import code_commit
-from postprocessing.comparisons.bootstrap_sources import nucleus_keys
+from postprocessing.predictions import nucleus_keys
 from xai.common import concept_letters
 
 
@@ -35,12 +35,6 @@ PARTS = {  # split -> (rows file, output tag) of postprocessing/concepts/context
     "validation": ("sample_validation.parquet", "validation"),
     "test": ("test_rows.parquet", "test_all"),
 }
-SOURCES = (
-    "postprocessing/concepts/context_probes.py",
-    "postprocessing/workers/nucleus_inference_at_commit.py",
-    "postprocessing/concepts/context_probes_extract.py",
-    "configs/postprocessing/concepts/context_probes.yaml",
-)
 
 
 def ols_fit(x: NDArray, y: NDArray) -> NDArray:
@@ -189,7 +183,7 @@ def compute(config: DictConfig, out: Path) -> None:
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
     tag_parent_run(logger.run_id, config.parent_run_id)
     client = logger.experiment
-    client.set_tag(logger.run_id, "code_commit", code_commit(*SOURCES))
+    client.set_tag(logger.run_id, "code_commit", code_commit())
     for key, value in config.links.items():
         client.set_tag(logger.run_id, key, value)
     with TemporaryDirectory() as tmp:

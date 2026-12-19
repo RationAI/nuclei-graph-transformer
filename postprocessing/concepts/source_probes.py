@@ -36,7 +36,6 @@ from sklearn.metrics import roc_auc_score
 from nuclei_graph.mlflow_utils import tag_parent_run
 from nuclei_graph.xai.sae import encode, load_autoencoder
 from postprocessing.common import code_commit
-from postprocessing.comparisons.bootstrap_sources import bootstrap_p
 from postprocessing.concepts.context_probes import ols_fit, r2
 from postprocessing.concepts.gleason_concepts import (
     H_TAG,
@@ -47,17 +46,10 @@ from postprocessing.concepts.gleason_concepts import (
     read_rows,
     stable_order,
 )
+from postprocessing.stats import bootstrap_p, percentile_interval
 from xai.prediction.epithelium_separation import split_classes
 
 
-SOURCES = (
-    "postprocessing/concepts/source_probes.py",
-    "postprocessing/concepts/context_probes.py",
-    "postprocessing/concepts/gleason_concepts.py",
-    "postprocessing/workers/nucleus_inference_at_commit.py",
-    "postprocessing/concepts/context_probes_extract.py",
-    "configs/postprocessing/concepts/source_probes.yaml",
-)
 BINARY = ("epithelium", "gleason")
 TARGETS = ("epithelium", "gleason", "area", "od", "concepts_mean")
 REFERENCE = "shape_analysed"
@@ -292,13 +284,6 @@ def targets(config: DictConfig) -> tuple[dict, dict, dict]:
     )
 
 
-def percentile_ci(config: DictConfig, reps: NDArray) -> tuple[float, float]:
-    """As gleason_concepts.Resamples.ci."""
-    pct = (1 - float(config.bootstrap.ci_level)) / 2 * 100
-    lo, hi = np.nanpercentile(reps, [pct, 100 - pct])
-    return float(lo), float(hi)
-
-
 def concept_means(concepts: pd.DataFrame) -> pd.DataFrame:
     return (
         concepts.groupby(["group", "concept"])["r2_test"]
@@ -344,7 +329,9 @@ def summarise(
                     ],
                     axis=0,
                 )
-                r["ci_lo"], r["ci_hi"] = percentile_ci(config, mean_reps[(g, t)])
+                r["ci_lo"], r["ci_hi"] = percentile_interval(
+                    mean_reps[(g, t)], config.bootstrap.ci_level
+                )
             summ.append(r)
     sources = pd.DataFrame(summ)
     con, diffs = [], {}
@@ -352,7 +339,7 @@ def summarise(
         for t in BINARY:
             diff = mean_reps[(x, t)] - mean_reps[(y, t)]
             diffs[f"difference/{t}/{x}-{y}"] = diff
-            lo, hi = percentile_ci(config, diff)
+            lo, hi = percentile_interval(diff, config.bootstrap.ci_level)
             point = float(
                 sources.query("group == @x and target == @t")["mean"].iloc[0]
                 - sources.query("group == @y and target == @t")["mean"].iloc[0]
@@ -444,7 +431,7 @@ def compute(config: DictConfig, out: Path) -> None:
     checks["resamples"] = {
         "file": str(config.resamples),
         "n": len(boot.weights),
-        "seed": boot.seed,
+        "seed": int(config.resamples_seed),
     }
 
     work = Path(config.probe_inputs_dir)
@@ -584,7 +571,7 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
     client = logger.experiment
     parent = client.get_run(config.analysed.eval_run).data.tags["mlflow.parentRunId"]
     assert parent == config.analysed.model_run, parent
-    commit = code_commit(*SOURCES)
+    commit = code_commit()
     client.set_tag(logger.run_id, "code_commit", commit)
     client.log_param(logger.run_id, "code_commit", commit)
     for key, value in config.links.items():

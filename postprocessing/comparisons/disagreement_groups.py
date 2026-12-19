@@ -28,25 +28,23 @@ from tqdm import tqdm
 
 from nuclei_graph.mlflow_utils import tag_parent_run
 from postprocessing.common import REPO, code_commit
-from postprocessing.comparisons.bootstrap_sources import (
-    bootstrap_p,
-    holm,
+from postprocessing.predictions import (
+    epithelium_classes,
     label_predictions,
     load_labels,
+    load_resamples,
     load_run,
     nucleus_keys,
+    remap,
 )
-from postprocessing.comparisons.results_context import epithelium_classes
-from postprocessing.error_analysis.patient_score_quantiles_mmci import youden_threshold
+from postprocessing.stats import (
+    bootstrap_p,
+    holm,
+    percentile_interval,
+    youden_threshold,
+)
 
 
-SOURCES = (
-    "postprocessing/comparisons/disagreement_groups.py",
-    "configs/postprocessing/comparisons/disagreement_groups.yaml",
-    "postprocessing/comparisons/bootstrap_sources.py",
-    "postprocessing/comparisons/results_context.py",
-    "configs/postprocessing/comparisons/results_context.yaml",
-)
 STROMA, BENIGN_EPI = 1, 2
 METRIC = {"carcinoma": "recall", "benign": "specificity"}
 
@@ -77,8 +75,7 @@ def test_slides(config: DictConfig) -> pd.DataFrame:
     slides = pd.read_parquet(config.epithelium.slides)
     slides = slides[slides["split"] == "test"][["slide_id", "is_carcinoma"]]
     slides = slides.sort_values("slide_id", ignore_index=True)
-    saved = np.load(download_artifacts(config.resamples))
-    assert saved["slide_ids"].tolist() == slides["slide_id"].tolist(), "slides differ"
+    load_resamples(config.resamples, slides["slide_id"].tolist())
     return slides
 
 
@@ -176,11 +173,6 @@ def thresholds(
 # --------------------------------------------------------------------------
 # Test inputs and groups
 # --------------------------------------------------------------------------
-
-
-def remap(path: str, config: DictConfig) -> str:
-    remote, local = str(config.remote_project_path), str(config.inputs_path)
-    return local + path[len(remote) :] if path.startswith(remote) else path
 
 
 def slide_nearest(job: dict) -> NDArray[np.float32]:
@@ -409,12 +401,13 @@ def build_groups(config: DictConfig, data: dict) -> tuple[list[dict], dict]:
 
 
 class Bootstrap:
+    """Ratios of per-slide sums under the saved slide resamples."""
+
     def __init__(self, config: DictConfig, slide: NDArray, n_slides: int) -> None:
-        saved = np.load(download_artifacts(config.resamples))
-        self.w = saved["multiplicities"].astype(np.float64)
+        self.w = load_resamples(config.resamples)
         assert self.w.shape[1] == n_slides
         self.slide, self.n_slides = slide, n_slides
-        self.pct = (1 - config.bootstrap.ci_level) / 2 * 100
+        self.level = float(config.bootstrap.ci_level)
 
     def counts(self, mask: NDArray) -> NDArray:
         return np.bincount(self.slide[mask], minlength=self.n_slides).astype(np.float64)
@@ -424,9 +417,7 @@ class Bootstrap:
             return (self.w @ num) / (self.w @ den)
 
     def ci(self, reps: NDArray) -> tuple[float, float]:
-        ok = np.isfinite(reps)
-        lo, hi = np.percentile(reps[ok], [self.pct, 100 - self.pct])
-        return float(lo), float(hi)
+        return percentile_interval(reps, self.level)
 
 
 def tables(
@@ -689,7 +680,7 @@ def contrasts(config: DictConfig) -> pd.DataFrame:
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
     tag_parent_run(logger.run_id, config.parent_run_id)
     client = logger.experiment
-    client.set_tag(logger.run_id, "code_commit", code_commit(*SOURCES))
+    client.set_tag(logger.run_id, "code_commit", code_commit())
     for key, value in config.links.items():
         client.set_tag(logger.run_id, key, value)
     with TemporaryDirectory() as tmp:

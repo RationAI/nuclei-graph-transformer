@@ -30,8 +30,9 @@ from rationai.mlkit.lightning.loggers import MLFlowLogger
 from tqdm import tqdm
 
 from postprocessing.common import code_commit
-from postprocessing.comparisons.bootstrap_sources import (
-    LOGGED_KEYS,
+from postprocessing.comparisons.bootstrap_sources import LOGGED_KEYS
+from postprocessing.predictions import label_predictions, load_labels, load_run
+from postprocessing.stats import (
     METRICS,
     bin_logits,
     bootstrap_p,
@@ -39,19 +40,9 @@ from postprocessing.comparisons.bootstrap_sources import (
     fmt_p,
     hist_metrics,
     holm,
-    label_predictions,
-    load_labels,
-    load_run,
     replicate_metrics,
     slide_histograms,
     to_logits,
-)
-
-
-SOURCES = (
-    "postprocessing/comparisons/results_sources.py",
-    "postprocessing/comparisons/bootstrap_sources.py",
-    "configs/postprocessing/comparisons/results_sources.yaml",
 )
 
 
@@ -605,7 +596,7 @@ def compute(config: DictConfig, client: MlflowClient, out: Path) -> dict:
 @autolog
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
     client = logger.experiment
-    client.set_tag(logger.run_id, "code_commit", code_commit(*SOURCES))
+    client.set_tag(logger.run_id, "code_commit", code_commit())
     for name in config.configurations:
         client.set_tag(
             logger.run_id,

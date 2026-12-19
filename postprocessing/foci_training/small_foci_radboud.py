@@ -42,72 +42,45 @@ from nuclei_graph.data.datamodules.base import split_train_val
 from nuclei_graph.data.foci import FOCI_COLUMNS, slide_key
 from nuclei_graph.mlflow_utils import tag_parent_run
 from postprocessing.common import code_commit
-from postprocessing.comparisons.bootstrap_sources import (
-    bin_logits,
-    bootstrap_p,
-    hist_metrics,
-    holm,
+from postprocessing.foci.foci_radboud import to_logit
+from postprocessing.foci.focus_geometry_radboud import slide_geometry
+from postprocessing.old_code import run_worker
+from postprocessing.predictions import (
     label_predictions,
     load_labels,
+    load_resamples,
     load_run,
-    stratified_resamples,
+    read_slides,
+    remap,
 )
-from postprocessing.concepts.context_probes_extract import run_job
-from postprocessing.error_analysis.patient_error_analysis_mmci import (
+from postprocessing.privacy import check_private
+from postprocessing.stats import (
+    bin_logits,
+    bootstrap_p,
     calibrated_ap,
     calibration,
-)
-from postprocessing.error_analysis.patient_score_quantiles_mmci import youden_threshold
-from postprocessing.foci.foci_radboud import (
-    preflight,
-    to_logit,
+    hist_metrics,
+    holm,
+    stratified_resamples,
     weighted_median,
+    youden_threshold,
 )
-from postprocessing.foci.focus_geometry_radboud import slide_geometry
 
 
 CKPT_EPOCH = re.compile(r"epoch=(\d+)")
-CODE = (
-    "postprocessing/foci_training/small_foci_radboud.py",
-    "postprocessing/foci/foci_radboud.py",
-    "postprocessing/workers/nucleus_inference_at_commit.py",
-    "configs/postprocessing/foci_training/small_foci_radboud.yaml",
-)
-
-
 # --------------------------------------------------------------------------
 # Slides
 # --------------------------------------------------------------------------
 
 
-def remap(value, config: DictConfig):
-    """Paths of the public cluster's project folder, as mounted here (recursively)."""
-    remote, local = str(config.remote_project_path), str(config.local_project_path)
-    if isinstance(value, str):
-        return local + value[len(remote) :] if value.startswith(remote) else value
-    if isinstance(value, dict):
-        return {k: remap(v, config) for k, v in value.items()}
-    if isinstance(value, list):
-        return [remap(v, config) for v in value]
-    return value
-
-
-def read_slides(config: DictConfig, uri: str) -> pd.DataFrame:
-    meta = pd.read_parquet(download_artifacts(uri)).sort_values(
-        "slide_id", ignore_index=True
-    )
-    meta["slide_nuclei_path"] = [remap(p, config) for p in meta["slide_nuclei_path"]]
-    return meta
-
-
 def train_table(config: DictConfig) -> pd.DataFrame:
-    return read_slides(config, config.train_metadata_uri)
+    return read_slides(config.train_metadata_uri, config)
 
 
 def validation_slides(config: DictConfig) -> pd.DataFrame:
     s = config.validation_split
     _, val = split_train_val(
-        read_slides(config, config.train_metadata_uri),
+        read_slides(config.train_metadata_uri, config),
         float(s.size),
         s.stratify_col,
         s.group_col,
@@ -116,7 +89,7 @@ def validation_slides(config: DictConfig) -> pd.DataFrame:
 
 
 def test_slides(config: DictConfig) -> pd.DataFrame:
-    return read_slides(config, config.test_metadata_uri)
+    return read_slides(config.test_metadata_uri, config)
 
 
 # --------------------------------------------------------------------------
@@ -972,7 +945,7 @@ def predict_at_commit(
         "device": str(config.inference.device),
         "logits": True,
     }
-    run_job(work_dir, commit, job, name)
+    run_worker("nucleus_inference_at_commit", commit, job, work_dir, name)
 
 
 # --------------------------------------------------------------------------
@@ -1217,15 +1190,10 @@ def study_run_ids(config: DictConfig) -> set[str]:
 def test_resamples(config: DictConfig, data: dict, ix: dict) -> NDArray:
     """The canonical slide resamples, checked against the test slides."""
     b = config.bootstrap
-    r = np.load(download_artifacts(b.resamples))
-    assert int(r["seed"]) == int(b.resamples_seed)
-    assert list(r["slide_ids"]) == data["slides"]["slide_id"].tolist(), (
-        "resamples are for other slides"
+    slide_ids = data["slides"]["slide_id"].tolist()
+    return load_resamples(
+        b.resamples, slide_ids, ix["positive_slides"], int(b.resamples_seed)
     )
-    assert np.array_equal(r["positive"], ix["positive_slides"]), (
-        "resample strata differ"
-    )
-    return r["multiplicities"].astype(np.float64)
 
 
 def stage_test(config: DictConfig, out: Path) -> None:
@@ -1378,7 +1346,7 @@ RESULT_STAGES = {
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
     if "test" in config.stages:
         tag_parent_run(logger.run_id, config.validation_run)
-    logger.experiment.set_tag(logger.run_id, "code_commit", code_commit(*CODE))
+    logger.experiment.set_tag(logger.run_id, "code_commit", code_commit())
     with TemporaryDirectory() as tmp:
         for name in config.stages:
             if name in DISK_STAGES:
@@ -1387,7 +1355,7 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
             out = Path(tmp, name)
             out.mkdir()
             RESULT_STAGES[name](config, out)
-        preflight(Path(tmp), study_run_ids(config))
+        check_private(Path(tmp), run_ids=study_run_ids(config))
         logger.log_artifacts(tmp)
 
 

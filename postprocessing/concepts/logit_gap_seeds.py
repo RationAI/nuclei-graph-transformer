@@ -33,14 +33,9 @@ from nuclei_graph.mlflow_utils import tag_parent_run
 from nuclei_graph.xai.metrics import LinearHead, baseline, concept_logit_weights
 from nuclei_graph.xai.sae import encode, load_autoencoder
 from postprocessing.common import code_commit
-from postprocessing.foci.foci_radboud import preflight
+from postprocessing.privacy import check_private
 
 
-CODE = (
-    "postprocessing/concepts/logit_gap_seeds.py",
-    "configs/postprocessing/concepts/logit_gap_seeds.yaml",
-    *lg.CODE,
-)
 UNMATCHED = "unmatched"
 
 
@@ -187,7 +182,7 @@ def compute(config: DictConfig, out: Path) -> None:
     pd.concat(gaps).to_csv(out / "c1_seeds_gap_decomposition.csv", index=False)
     pd.concat(acts).to_csv(out / "c1_seeds_concept_activity.csv", index=False)
     (out / "checks_seeds.json").write_text(json.dumps(infos, indent=2, default=float))
-    preflight(out, {m.sae_run for m in s.models if m.get("sae_run")})
+    check_private(out, run_ids={m.sae_run for m in s.models if m.get("sae_run")})
 
 
 @with_cli_args(["+postprocessing=concepts/logit_gap_seeds"])
@@ -197,7 +192,7 @@ def compute(config: DictConfig, out: Path) -> None:
 @autolog
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
     tag_parent_run(logger.run_id, config.gap.logged_run)
-    logger.experiment.set_tag(logger.run_id, "code_commit", code_commit(*CODE))
+    logger.experiment.set_tag(logger.run_id, "code_commit", code_commit())
     with TemporaryDirectory() as tmp:
         compute(config, Path(tmp))
         logger.log_artifacts(tmp)

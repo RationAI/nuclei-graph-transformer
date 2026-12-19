@@ -23,8 +23,8 @@ import shapely
 from omegaconf import DictConfig
 from rationai.mlkit import with_cli_args
 
-from postprocessing.comparisons.bootstrap_sources import nucleus_keys
 from postprocessing.comparisons.disagreement_analysis import load_inputs
+from postprocessing.predictions import nucleus_keys
 
 
 SETS = ("T>S", "S>T", "C")

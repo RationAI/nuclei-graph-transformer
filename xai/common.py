@@ -16,7 +16,7 @@ from postprocessing.common import code_commit
 def tag_run(config: DictConfig, logger: MLFlowLogger, prefix: str = "") -> None:
     """Tags the run with its parent (the explained model), the code and the linked runs."""
     tag_parent_run(logger.run_id, config.parent_run_id)
-    tags = {f"{prefix}code_commit": code_commit("xai", "nuclei_graph", "configs")}
+    tags = {f"{prefix}code_commit": code_commit()}
     tags |= {key: value for key, value in config.get("links", {}).items() if value}
     for key, value in tags.items():
         logger.experiment.set_tag(logger.run_id, f"xai.{key}", value)

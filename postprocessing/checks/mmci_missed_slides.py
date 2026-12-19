@@ -28,7 +28,8 @@ from rationai.mlkit.lightning.loggers import MLFlowLogger
 from scipy.stats import spearmanr
 from sklearn.metrics import roc_auc_score
 
-from postprocessing.common import code_commit, preflight
+from postprocessing.common import code_commit
+from postprocessing.privacy import check_private
 
 
 SEEDS = (1, 2, 3)
@@ -224,7 +225,7 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
         out = Path(tmp)
         (out / "checks.json").write_text(json.dumps(res, indent=1))
         pos[cols].to_csv(out / "mmci_missed_slides.csv", index=False)
-        preflight(out, private)
+        check_private(out, private)
         logger.log_artifacts(tmp)
 
 

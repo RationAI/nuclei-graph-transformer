@@ -18,22 +18,17 @@ from tempfile import TemporaryDirectory
 import hydra
 import numpy as np
 import pandas as pd
-from mlflow.artifacts import download_artifacts
 from omegaconf import DictConfig
 from rationai.mlkit import autolog, with_cli_args
 from rationai.mlkit.lightning.loggers import MLFlowLogger
 
 from postprocessing.common import code_commit
-from postprocessing.comparisons.bootstrap_sources import bootstrap_p
 from postprocessing.comparisons.disagreement_analysis import load_inputs
+from postprocessing.predictions import load_resamples
+from postprocessing.stats import bootstrap_p, percentile_interval
 
 
 CLASSES = (("carcinoma", 1), ("benign", 0))
-SOURCES = (
-    "postprocessing/comparisons/disagreement_net.py",
-    "postprocessing/comparisons/disagreement_analysis.py",
-    "configs/postprocessing/comparisons/disagreement_analysis.yaml",
-)
 
 
 def cells(data: dict) -> list[tuple[str, str, np.ndarray]]:
@@ -54,10 +49,7 @@ def net_table(config: DictConfig, data: dict) -> pd.DataFrame:
     t = float(config.threshold)
     y, slide = data["y"], data["slide"]
     n_slides = len(data["slide_ids"])
-    w = np.load(download_artifacts(config.resamples))["multiplicities"].astype(
-        np.float64
-    )
-    pct = (1 - config.bootstrap.ci_level) / 2 * 100
+    w = load_resamples(config.resamples)
     cell_list = cells(data)
     rows = []
     for pair in config.pairs:
@@ -77,7 +69,7 @@ def net_table(config: DictConfig, data: dict) -> pd.DataFrame:
             with np.errstate(invalid="ignore", divide="ignore"):
                 reps = 100 * (rep[:, 0] - rep[:, 1]) / rep[:, 2]
             ok = np.isfinite(reps)
-            lo, hi = np.percentile(reps[ok], [pct, 100 - pct])
+            lo, hi = percentile_interval(reps, config.bootstrap.ci_level)
             rows.append(
                 {
                     "pair": pair.name,
@@ -106,7 +98,7 @@ def net_table(config: DictConfig, data: dict) -> pd.DataFrame:
 )
 @autolog
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
-    logger.experiment.set_tag(logger.run_id, "net_commit", code_commit(*SOURCES))
+    logger.experiment.set_tag(logger.run_id, "net_commit", code_commit())
     with TemporaryDirectory() as tmp:
         table = net_table(config, load_inputs(config))
         table.to_csv(Path(tmp, "net.csv"), index=False)

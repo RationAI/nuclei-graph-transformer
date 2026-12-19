@@ -9,10 +9,7 @@ Slide ids are public PANDA image ids.
 """
 
 import json
-import os
 import re
-import subprocess
-import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -20,40 +17,35 @@ import hydra
 import numpy as np
 import pandas as pd
 import yaml
-from mlflow.artifacts import download_artifacts
 from mlflow.tracking import MlflowClient
 from numpy.typing import NDArray
 from omegaconf import DictConfig, OmegaConf
 from rationai.mlkit import autolog, with_cli_args
 from rationai.mlkit.lightning.loggers import MLFlowLogger
-from scipy.stats import rankdata
 from tqdm import tqdm
 
-from nuclei_graph.data.datamodules.base import split_train_val
-from postprocessing.common import REPO, code_commit
-from postprocessing.comparisons.bootstrap_sources import (
+from postprocessing.common import code_commit
+from postprocessing.old_code import run_worker
+from postprocessing.predictions import (
     label_predictions,
     load_labels,
     load_run,
+    read_slides,
+    run_config,
+    validation_slides,
 )
-from postprocessing.error_analysis.patient_error_analysis_mmci import (
+from postprocessing.privacy import HEX32, check_private
+from postprocessing.stats import (
     calibrated_ap,
     calibration,
     operating_point,
     recall_threshold,
+    spearman,
+    torch_metrics,
+    youden_threshold,
 )
-from postprocessing.error_analysis.patient_score_quantiles_mmci import youden_threshold
-from postprocessing.foci.foci_radboud import HEX32, preflight
-from postprocessing.main_results.nucleus_results import run_config
-from postprocessing.main_results.nucleus_results_mmci import exact_metrics
 
 
-CODE = (
-    "postprocessing/error_analysis/slide_error_analysis_radboud.py",
-    "postprocessing/workers/nucleus_inference_at_commit.py",
-    "configs/postprocessing/error_analysis/slide_error_analysis_radboud.yaml",
-)
-INFERENCE = "postprocessing/workers/nucleus_inference_at_commit.py"
 CKPT_EPOCH = re.compile(r"epoch=(\d+)")
 COMMIT_TAGS = ("mlflow.source.git.commit", "code_commit", "git.commit", "git_commit")
 GROUPS = ("all", "ISUP 1", "ISUP >= 2")
@@ -62,12 +54,6 @@ GROUPS = ("all", "ISUP 1", "ISUP >= 2")
 # --------------------------------------------------------------------------
 # Runs and data
 # --------------------------------------------------------------------------
-
-
-def remap(path: str, config: DictConfig) -> str:
-    """A path of the public cluster's project folder, as mounted here."""
-    remote, local = str(config.remote_project_path), str(config.local_project_path)
-    return local + path[len(remote) :] if path.startswith(remote) else path
 
 
 def reference(config: DictConfig, client: MlflowClient, tmp: Path) -> dict:
@@ -117,22 +103,6 @@ def labelled_frames(
     return y, ref["slide"].to_numpy(), probs, unmatched
 
 
-def validation_slides(config: DictConfig, cfgs: list[dict]) -> pd.DataFrame:
-    keys = ("metadata", "split_size", "split_stratify_col", "split_group_col")
-    assert all(
-        {k: c["data"][k] for k in keys} == {k: cfgs[0]["data"][k] for k in keys}
-        for c in cfgs
-    )
-    d0 = cfgs[0]["data"]
-    train_meta = pd.read_parquet(download_artifacts(d0["metadata"]["train"]))
-    _, val = split_train_val(
-        train_meta, d0["split_size"], d0["split_stratify_col"], d0["split_group_col"]
-    )
-    val = val.sort_values("slide_id", ignore_index=True)
-    val["slide_nuclei_path"] = [remap(p, config) for p in val["slide_nuclei_path"]]
-    return val
-
-
 def stored_validation(
     client: MlflowClient, config: DictConfig, slide_ids: list[str], tmp: Path
 ) -> list[pd.DataFrame] | None:
@@ -178,8 +148,8 @@ def predict_at_commit(
     """Predicts `slides` with each training run's checkpoint and the model code of `commit`."""
     if all(p.exists() for p in outputs):
         return [pd.read_parquet(p) for p in outputs]
-    ckpts = []
-    for t, epoch in zip(config.training_runs, epochs, strict=True):
+    runs = []
+    for t, epoch, cfg in zip(config.training_runs, epochs, cfgs, strict=True):
         files = [f.path for f in client.list_artifacts(t, "checkpoints")]
         assert len(files) == 1, f"{t}: {len(files)} checkpoints"
         assert int(CKPT_EPOCH.search(files[0]).group(1)) == epoch, (
@@ -188,57 +158,19 @@ def predict_at_commit(
         local = Path(client.download_artifacts(t, files[0], str(tmp / t)))
         if local.is_dir():
             (local,) = list(local.rglob("*.ckpt"))
-        ckpts.append(local)
-    cfg_paths = []
-    for t, c in zip(config.training_runs, cfgs, strict=True):
-        p = tmp / t / "config-resolved.yaml"
-        p.write_text(yaml.safe_dump(c))
-        cfg_paths.append(p)
-    slides_path = tmp / f"{outputs[0].stem.split('_')[-1]}_slides.parquet"
+        cfg_path = tmp / t / "config-resolved.yaml"
+        cfg_path.write_text(yaml.safe_dump(cfg))
+        runs.append({"checkpoint": str(local), "config": str(cfg_path)})
+    name = outputs[0].stem.split("_")[-1]
+    slides_path = tmp / f"{name}_slides.parquet"
     slides.to_parquet(slides_path, index=False)
-    job = tmp / f"{slides_path.stem}_job.json"
-    job.write_text(
-        json.dumps(
-            {
-                "slides": str(slides_path),
-                "runs": [
-                    {"checkpoint": str(c), "config": str(p)}
-                    for c, p in zip(ckpts, cfg_paths, strict=True)
-                ],
-                "outputs": [str(o) for o in outputs],
-                "device": str(config.inference.device),
-            }
-        )
-    )
-    worktree = tmp / f"code_{commit[:8]}"
-    if not worktree.exists():
-        subprocess.run(
-            ["git", "worktree", "add", "--detach", str(worktree), commit],
-            cwd=REPO,
-            check=True,
-            capture_output=True,
-        )
-    try:
-        env = {**os.environ, "PYTHONPATH": str(worktree)}
-        subprocess.run(
-            [
-                sys.executable,
-                str(REPO / INFERENCE),
-                "--job",
-                str(job),
-                "--code-root",
-                str(worktree),
-            ],
-            cwd=worktree,
-            env=env,
-            check=True,
-        )
-    finally:
-        subprocess.run(
-            ["git", "worktree", "remove", "--force", str(worktree)],
-            cwd=REPO,
-            check=False,
-        )
+    job = {
+        "slides": str(slides_path),
+        "runs": runs,
+        "outputs": [str(o) for o in outputs],
+        "device": str(config.inference.device),
+    }
+    run_worker("nucleus_inference_at_commit", commit, job, tmp, name)
     return [pd.read_parquet(p) for p in outputs]
 
 
@@ -291,7 +223,7 @@ def per_slide(
             seed = []
             for p in probs[:, sel]:
                 m = (
-                    exact_metrics(ys, p)
+                    torch_metrics(ys, p)
                     if n_pos < n
                     else {"AUPRC": 1.0, "AUROC": np.nan}
                 )
@@ -387,10 +319,6 @@ def bin_summary(config: DictConfig, pos: pd.DataFrame) -> pd.DataFrame:
                 }
             rows.append(row)
     return pd.DataFrame(rows)
-
-
-def spearman(x: NDArray, y: NDArray) -> float:
-    return float(np.corrcoef(rankdata(x), rankdata(y))[0, 1])
 
 
 def correlations(config: DictConfig, pos: pd.DataFrame) -> pd.DataFrame:
@@ -495,10 +423,7 @@ def compute(
     cfgs = [run_config(client, t, tmp) for t in config.training_runs]
 
     # test: stored predictions of the evaluation runs, labels as 6aa01c04
-    meta = pd.read_parquet(download_artifacts(config.metadata_uri)).sort_values(
-        "slide_id", ignore_index=True
-    )
-    meta["slide_nuclei_path"] = [remap(p, config) for p in meta["slide_nuclei_path"]]
+    meta = read_slides(config.metadata_uri, config)
     stored = [
         load_run(
             e,
@@ -509,7 +434,7 @@ def compute(
         for e in config.eval_runs
     ]
     y, slide, probs, unmatched = labelled_frames(meta, stored, config)
-    exact = [exact_metrics(y, p) for p in probs]
+    exact = [torch_metrics(y, p) for p in probs]
     seeds_ref = [float(v) for v in ref["runs"]["AUPRC_exact"]]
     assert (
         max(abs(e["AUPRC"] - r) for e, r in zip(exact, seeds_ref, strict=True)) < 1e-6
@@ -566,7 +491,7 @@ def compute(
                 }
                 for d in diff
             ],
-            "pooled_AUPRC_rerun": [exact_metrics(y, p)["AUPRC"] for p in rprobs],
+            "pooled_AUPRC_rerun": [torch_metrics(y, p)["AUPRC"] for p in rprobs],
             "pooled_AUPRC_stored": [e["AUPRC"] for e in exact],
         }
         del rprobs, diff
@@ -711,22 +636,17 @@ def compute(
     return checks, allowed
 
 
-# --------------------------------------------------------------------------
-# Report
-# --------------------------------------------------------------------------
-
-
 @with_cli_args(["+postprocessing=error_analysis/slide_error_analysis_radboud"])
 @hydra.main(
     config_path="../../configs", config_name="postprocessing", version_base=None
 )
 @autolog
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
-    logger.experiment.set_tag(logger.run_id, "code_commit", code_commit(*CODE))
+    logger.experiment.set_tag(logger.run_id, "code_commit", code_commit())
     with TemporaryDirectory() as tmp, TemporaryDirectory() as downloads:
         out = Path(tmp)
         checks, allowed = compute(config, logger.experiment, out, Path(downloads))
-        preflight(out, allowed)
+        check_private(out, run_ids=allowed)
         logger.log_artifacts(tmp)
     key = "positive_slides_unreliable_AUPRC"
     metrics = {f"test/{key}": checks["test"][key]}

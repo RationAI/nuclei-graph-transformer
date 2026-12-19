@@ -12,9 +12,6 @@ probabilities against the stored ones).
 """
 
 import json
-import os
-import subprocess
-import sys
 from pathlib import Path
 
 import hydra
@@ -27,14 +24,15 @@ from mlflow.tracking import MlflowClient
 from omegaconf import DictConfig, OmegaConf
 from rationai.mlkit import with_cli_args
 
-from postprocessing.common import REPO
-from postprocessing.comparisons.bootstrap_sources import (
-    exact_metrics,
+from postprocessing.old_code import run_worker
+from postprocessing.predictions import (
     label_predictions,
     load_labels,
     load_run,
     nucleus_keys,
+    remap,
 )
+from postprocessing.stats import exact_metrics
 
 
 def table_path(config: DictConfig, name: str) -> Path:
@@ -50,17 +48,6 @@ def models(config: DictConfig) -> DictConfig:
 # --------------------------------------------------------------------------
 # prepare
 # --------------------------------------------------------------------------
-
-
-def remap(obj, old: str, new: str):
-    """`obj` with the prefix `old` of every string in it replaced by `new`."""
-    if isinstance(obj, dict):
-        return {k: remap(v, old, new) for k, v in obj.items()}
-    if isinstance(obj, list):
-        return [remap(v, old, new) for v in obj]
-    if isinstance(obj, str) and obj.startswith(old):
-        return new + obj[len(old) :]
-    return obj
 
 
 def with_context(cfg: dict, context: str) -> dict:
@@ -103,11 +90,7 @@ def prepare(config: DictConfig) -> None:
                 dst_path=str(out / "_download"),
             )
             Path(path).rename(ckpt)
-        (out / "config.yaml").write_text(
-            yaml.safe_dump(
-                remap(cfg, config.remote_project_path, config.local_project_path)
-            )
-        )
+        (out / "config.yaml").write_text(yaml.safe_dump(remap(cfg, config)))
         rows.append(
             {
                 "configuration": model.configuration,
@@ -236,47 +219,6 @@ def test_rows(config: DictConfig) -> None:
 # --------------------------------------------------------------------------
 
 
-def run_job(work_dir: Path, commit: str, job: dict, name: str) -> None:
-    """Runs nucleus_inference_at_commit on `job` in a git worktree of `commit`."""
-    job_path = work_dir / "jobs" / f"{name}.json"
-    job_path.parent.mkdir(parents=True, exist_ok=True)
-    job_path.write_text(json.dumps(job))
-    worktree = work_dir / "code" / f"code_{commit}_{name}"
-    if worktree.exists():
-        subprocess.run(
-            ["git", "worktree", "remove", "--force", str(worktree)],
-            cwd=REPO,
-            check=False,
-        )
-    worktree.parent.mkdir(parents=True, exist_ok=True)
-    subprocess.run(
-        ["git", "worktree", "add", "--detach", str(worktree), commit],
-        cwd=REPO,
-        check=True,
-        capture_output=True,
-    )
-    try:
-        subprocess.run(
-            [
-                sys.executable,
-                str(REPO / "postprocessing/workers/nucleus_inference_at_commit.py"),
-                "--job",
-                str(job_path),
-                "--code-root",
-                str(worktree),
-            ],
-            cwd=worktree,
-            env={**os.environ, "PYTHONPATH": str(worktree)},
-            check=True,
-        )
-    finally:
-        subprocess.run(
-            ["git", "worktree", "remove", "--force", str(worktree)],
-            cwd=REPO,
-            check=False,
-        )
-
-
 def compare(stored: pd.DataFrame, new: pd.DataFrame, y: np.ndarray) -> dict:
     m = stored.merge(
         new, on=["slide", "key"], suffixes=("_stored", "_new"), validate="1:1"
@@ -340,8 +282,8 @@ def extract(config: DictConfig) -> None:
             if out.exists() and h_out.exists() and h_out.with_suffix(".json").exists():
                 print(f"{name}: done, skipped", flush=True)
                 continue
-            run_job(
-                work_dir,
+            run_worker(
+                "nucleus_inference_at_commit",
                 model.commit,
                 {
                     "slides": str(work_dir / f"slides_{split}.parquet"),
@@ -356,6 +298,7 @@ def extract(config: DictConfig) -> None:
                     "h_outputs": [str(h_out)],
                     "device": config.device,
                 },
+                work_dir / "jobs",
                 name,
             )
 

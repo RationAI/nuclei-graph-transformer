@@ -42,7 +42,7 @@ import postprocessing.foci.receptive_field_radboud as rf
 import postprocessing.transplants.context_transplant as ct_mod
 import postprocessing.transplants.context_transplant_analysis as an
 from postprocessing.common import code_commit
-from postprocessing.foci.foci_radboud import preflight
+from postprocessing.privacy import check_private
 from postprocessing.transplants.context_transplant_seams_coverage import stage_coverage
 from postprocessing.transplants.context_transplant_seams_extra import (
     stage_gleason,
@@ -52,17 +52,7 @@ from postprocessing.transplants.context_transplant_seams_extra import (
 )
 
 
-WORKER = "postprocessing/workers/context_transplant_seams_at_commit.py"
-CODE = (
-    "postprocessing/transplants/context_transplant_seams.py",
-    WORKER,
-    "configs/postprocessing/transplants/context_transplant_seams.yaml",
-    "postprocessing/transplants/context_transplant_seams_analysis.py",
-    "postprocessing/transplants/context_transplant_seams_sham.py",
-    "postprocessing/transplants/context_transplant_seams_extra.py",
-    "postprocessing/transplants/context_transplant_seams_coverage.py",
-    *ct_mod.CODE,
-)
+WORKER = "context_transplant_seams_at_commit"
 
 
 def seams_dir(config: DictConfig, *parts: str) -> Path:
@@ -283,9 +273,6 @@ def run_variant(
     preds = seams_dir(config, "variants", name, "predictions")
     data, _ = rf.test_data(config)
     params = ct_mod.dataset_params(config)
-    ct_mod.WORKER = (
-        WORKER  # the addendum's worker (imports the transplant worker unchanged)
-    )
     if not any(build.glob("crops_*.parquet")):
         job = {
             "mode": "build_variant",
@@ -301,8 +288,13 @@ def run_variant(
             **params,
             **extra,
         }
-        ct_mod.run_worker(
-            config, str(ct.commit), job, f"seams_build_{name}", int(ct.shards_cpu)
+        ct_mod.run_shards(
+            config,
+            str(ct.commit),
+            job,
+            f"seams_build_{name}",
+            int(ct.shards_cpu),
+            WORKER,
         )
     if not any(preds.glob("logits_*.parquet")):
         models = ct_mod.model_table(config)
@@ -333,8 +325,13 @@ def run_variant(
             "out_dir": str(preds),
             **params,
         }
-        ct_mod.run_worker(
-            config, str(ct.commit), job, f"seams_predict_{name}", int(ct.shards_gpu)
+        ct_mod.run_shards(
+            config,
+            str(ct.commit),
+            job,
+            f"seams_predict_{name}",
+            int(ct.shards_gpu),
+            WORKER,
         )
 
 
@@ -526,7 +523,7 @@ RESULT_STAGES = {
 )
 @autolog
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
-    logger.experiment.set_tag(logger.run_id, "code_commit", code_commit(*CODE))
+    logger.experiment.set_tag(logger.run_id, "code_commit", code_commit())
     with TemporaryDirectory() as tmp:
         for stage in config.stages:
             print(f"== {stage}", flush=True)
@@ -534,7 +531,7 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
                 DISK_STAGES[stage](config)
             else:
                 RESULT_STAGES[stage](config, Path(tmp))
-        preflight(Path(tmp), ct_mod.run_ids(config))
+        check_private(Path(tmp), run_ids=ct_mod.run_ids(config))
         logger.log_artifacts(tmp)
 
 

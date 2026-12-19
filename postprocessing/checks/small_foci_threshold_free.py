@@ -31,16 +31,9 @@ from tqdm import tqdm
 
 from nuclei_graph.mlflow_utils import tag_parent_run
 from postprocessing.common import code_commit
-from postprocessing.comparisons.bootstrap_sources import bootstrap_p, holm
 from postprocessing.comparisons.disagreement_groups import load_test, metric_slug
-
-
-SOURCES = (
-    "postprocessing/checks/small_foci_threshold_free.py",
-    "configs/postprocessing/checks/small_foci_threshold_free.yaml",
-    "postprocessing/comparisons/disagreement_groups.py",
-    "configs/postprocessing/comparisons/disagreement_groups.yaml",
-)
+from postprocessing.predictions import load_resamples
+from postprocessing.stats import bootstrap_p, holm, percentile_interval
 
 
 # --------------------------------------------------------------------------
@@ -98,12 +91,6 @@ def auroc_reps(
     return float(point), num / den
 
 
-def ci(reps: NDArray, level: float) -> tuple[float, float]:
-    a = (1 - level) / 2 * 100
-    lo, hi = np.percentile(reps[np.isfinite(reps)], [a, 100 - a])
-    return float(lo), float(hi)
-
-
 # --------------------------------------------------------------------------
 # Computation
 # --------------------------------------------------------------------------
@@ -142,13 +129,15 @@ def compute(config: DictConfig, out: Path) -> dict:
     n_slides = len(data["slides"])
     carc, ben = y == 1, y == 0
 
-    saved = np.load(download_artifacts(config.resamples))
-    w = saved["multiplicities"].astype(np.float64)
-    assert w.shape[1] == n_slides and int(saved["seed"]) == config.resamples_seed
     per_c = np.bincount(slide, weights=carc, minlength=n_slides)
     per_b = np.bincount(slide, weights=ben, minlength=n_slides)
     # strata of the saved resamples: slides with >= 1 carcinoma nucleus vs the rest
-    assert np.array_equal(saved["positive"], per_c > 0)
+    w = load_resamples(
+        config.resamples,
+        data["slides"]["slide_id"].tolist(),
+        per_c > 0,
+        config.resamples_seed,
+    )
     bins = share_bins(config, slide, carc, n_slides)
     all_cols = np.flatnonzero(per_b > 0)
 
@@ -194,7 +183,7 @@ def compute(config: DictConfig, out: Path) -> dict:
                 checks["sklearn_max_abs_diff"] = max(
                     checks["sklearn_max_abs_diff"], diff
                 )
-                lo, hi = ci(r, level)
+                lo, hi = percentile_interval(r, level)
                 row |= {
                     f"auroc_{v}": point,
                     f"auroc_{v}_lo": lo,
@@ -207,7 +196,7 @@ def compute(config: DictConfig, out: Path) -> dict:
             k = np.bincount(slide[hit], minlength=n_slides).astype(np.float64)
             r = 100 * (w[:, rows] @ k[rows]) / (w[:, rows] @ per_c[rows])
             point = 100 * k[rows].sum() / per_c[rows].sum()
-            lo, hi = ci(r, level)
+            lo, hi = percentile_interval(r, level)
             ref = stored_metrics[
                 (stored_metrics["group"] == bn["label"])
                 & (stored_metrics["configuration"] == m)
@@ -229,7 +218,7 @@ def compute(config: DictConfig, out: Path) -> dict:
     res.to_csv(out / "results.csv", index=False)
     dif.to_csv(out / "differences.csv", index=False)
     checks["recall_matches_group_run"] = True
-    checks["code_commit"] = code_commit(*SOURCES)
+    checks["code_commit"] = code_commit()
     (out / "checks.json").write_text(json.dumps(checks, indent=1, default=str))
     return checks
 
@@ -246,7 +235,7 @@ def differences(
             col = "recall_pct" if v == "recall" else f"auroc_{v}"
             a = res[(res["model"] == "knn") & (res["bin"] == bn["label"])].iloc[0]
             s = res[(res["model"] == "self") & (res["bin"] == bn["label"])].iloc[0]
-            lo, hi = ci(d, level)
+            lo, hi = percentile_interval(d, level)
             rows.append(
                 {
                     "bin": bn["label"],
@@ -272,11 +261,6 @@ def differences(
     floored = np.maximum(dif.loc[auc, "p"].to_numpy(), 1 / dif["resamples_used"].min())
     dif.loc[auc, "p_holm_auroc"] = holm(floored)
     return dif
-
-
-# --------------------------------------------------------------------------
-# Logging
-# --------------------------------------------------------------------------
 
 
 @with_cli_args(["+postprocessing=checks/small_foci_threshold_free"])

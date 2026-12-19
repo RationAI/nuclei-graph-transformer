@@ -21,7 +21,7 @@ DATA_KEYS = ("block_size", "k", "context")
 DATASET_KEYS = ("embedding_mode", "alpha", "efd_order", "patch_size")
 
 
-def nucleus_keys(ids):  # as postprocessing.comparisons.bootstrap_sources.nucleus_keys
+def nucleus_keys(ids):  # as postprocessing.predictions.nucleus_keys
     import numpy as np
 
     assert (ids.str.len() == 64).all(), "unexpected nucleus id format"

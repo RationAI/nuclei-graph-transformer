@@ -39,34 +39,25 @@ from tqdm import tqdm
 
 from nuclei_graph.mlflow_utils import tag_parent_run
 from postprocessing.common import code_commit
-from postprocessing.comparisons.bootstrap_sources import (
-    bootstrap_p,
+from postprocessing.comparisons.disagreement_groups import (
+    Bootstrap,
+    configurations,
+    test_slides,
+)
+from postprocessing.concepts.context_concepts import xai_order
+from postprocessing.predictions import (
+    epithelium_classes,
     label_predictions,
     load_labels,
     load_run,
     nucleus_keys,
 )
-from postprocessing.comparisons.disagreement_groups import configurations, test_slides
-from postprocessing.comparisons.results_context import epithelium_classes
-from postprocessing.concepts.context_concepts import xai_order
+from postprocessing.stats import bootstrap_p
 
 
 CLASSES = (("carcinoma", 1), ("benign", 0))
 SUBSETS = ("all", "strong")
 STROMA, BENIGN_EPI = 1, 2
-SOURCES = (
-    "postprocessing/comparisons/disagreement_analysis.py",
-    "postprocessing/comparisons/bootstrap_sources.py",
-    "postprocessing/concepts/context_concepts.py",
-    "postprocessing/comparisons/results_context.py",
-    "postprocessing/comparisons/disagreement_groups.py",
-    "postprocessing/foci/focus_geometry_radboud.py",
-    "configs/postprocessing/comparisons/disagreement_analysis.yaml",
-    "configs/postprocessing/comparisons/results_context.yaml",
-    "configs/postprocessing/comparisons/results_sources.yaml",
-)
-
-
 THREAD_VARS = (
     "OPENBLAS_NUM_THREADS",
     "OMP_NUM_THREADS",
@@ -528,15 +519,8 @@ def check_groups(
 # --------------------------------------------------------------------------
 
 
-class HistBootstrap:
+class HistBootstrap(Bootstrap):
     """Weighted quantiles of per-slide histograms under the saved slide resamples."""
-
-    def __init__(self, config: DictConfig, slide: NDArray, n_slides: int) -> None:
-        saved = np.load(download_artifacts(config.resamples))
-        self.w = saved["multiplicities"].astype(np.float64)
-        assert self.w.shape[1] == n_slides
-        self.slide, self.n_slides = slide, n_slides
-        self.pct = (1 - config.bootstrap.ci_level) / 2 * 100
 
     def hist(self, mask: NDArray, bins: NDArray, nb: int) -> NDArray:
         """Slides x bins counts of the nuclei in `mask` (bins: bin index per nucleus, −1 = none)."""
@@ -565,13 +549,6 @@ class HistBootstrap:
             i = np.argmax(cum >= q * total, axis=1)
             out[ok, j] = rep[i][ok]
         return out
-
-    def ci(self, reps: NDArray) -> tuple[float, float, int]:
-        ok = np.isfinite(reps)
-        if not ok.any():
-            return np.nan, np.nan, int((~ok).sum())
-        lo, hi = np.percentile(reps[ok], [self.pct, 100 - self.pct])
-        return float(lo), float(hi), int((~ok).sum())
 
 
 SET_NAMES = ("x_gt_y", "y_gt_x", "both_correct", "both_wrong")
@@ -701,8 +678,9 @@ def contrast_tables(
                         rep_dw = (
                             rep_med["both_wrong"] - rep_med["both_correct"]
                         ) / rep_rsd
-                    lo, hi, und = boot.ci(rep_d)
-                    wlo, whi, _ = boot.ci(rep_dw)
+                    lo, hi = boot.ci(rep_d)
+                    und = int((~np.isfinite(rep_d)).sum())
+                    wlo, whi = boot.ci(rep_dw)
                     row = key | {
                         "feature": f,
                         "label": config.morphometry.features[f],
@@ -726,7 +704,7 @@ def contrast_tables(
                     for s in SET_NAMES:
                         with np.errstate(invalid="ignore", divide="ignore"):
                             rep = (rep_med[s] - rep_med_g) / rep_rsd
-                        slo, shi, _ = boot.ci(rep)
+                        slo, shi = boot.ci(rep)
                         row |= {
                             f"{s}_vs_group": (med[s] - q50) / rsd,
                             f"{s}_vs_group_ci_lo": slo,
@@ -934,15 +912,8 @@ def disagreement_sets(
     return out
 
 
-class Bootstrap:
-    """Ratios of per-slide sums under the saved slide resamples."""
-
-    def __init__(self, config: DictConfig, slide: NDArray, n_slides: int) -> None:
-        saved = np.load(download_artifacts(config.resamples))
-        self.w = saved["multiplicities"].astype(np.float64)
-        self.slide = slide
-        self.n_slides = n_slides
-        self.pct = (1 - config.bootstrap.ci_level) / 2 * 100
+class CellBootstrap(Bootstrap):
+    """Ratios of per-slide and per-cell sums under the saved slide resamples."""
 
     def per_slide(
         self, mask: NDArray, cell: NDArray | None = None, n_cells: int = 1
@@ -958,10 +929,6 @@ class Bootstrap:
     def reps(self, counts: NDArray) -> NDArray:
         return self.w @ counts
 
-    def ci(self, reps: NDArray) -> tuple[float, float]:
-        lo, hi = np.nanpercentile(reps, [self.pct, 100 - self.pct])
-        return float(lo), float(hi)
-
 
 def profile(
     config: DictConfig, data: dict, thresholds: dict[str, float]
@@ -969,7 +936,7 @@ def profile(
     y, group, epi = data["y"], data["group"], data["epithelial"]
     names = data["group_names"]
     n_groups = len(names)
-    boot = Bootstrap(config, data["slide"], len(data["slide_ids"]))
+    boot = CellBootstrap(config, data["slide"], len(data["slide_ids"]))
     sets = disagreement_sets(config, data, thresholds)
 
     set_rows, concept_rows, epi_rows, morph_rows = [], [], [], []
@@ -1225,7 +1192,7 @@ def metric_slug(text: str) -> str:
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
     tag_parent_run(logger.run_id, config.parent_run_id)
     client = logger.experiment
-    client.set_tag(logger.run_id, "code_commit", code_commit(*SOURCES))
+    client.set_tag(logger.run_id, "code_commit", code_commit())
     for key, value in config.links.items():
         client.set_tag(logger.run_id, key, value)
     with TemporaryDirectory() as tmp:

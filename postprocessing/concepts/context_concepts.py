@@ -18,7 +18,6 @@ from tempfile import TemporaryDirectory
 import hydra
 import numpy as np
 import pandas as pd
-from mlflow.artifacts import download_artifacts
 from numpy.typing import NDArray
 from omegaconf import DictConfig
 from rationai.mlkit import autolog, with_cli_args
@@ -28,28 +27,20 @@ from nuclei_graph.mlflow_utils import tag_parent_run
 from nuclei_graph.xai.metrics import LinearHead, concept_logit_weights
 from nuclei_graph.xai.sae import load_autoencoder
 from postprocessing.common import code_commit
-from postprocessing.comparisons.bootstrap_sources import (
-    bootstrap_p,
+from postprocessing.predictions import (
     label_predictions,
     load_labels,
+    load_resamples,
     load_run,
+    load_slides,
     nucleus_keys,
 )
-from postprocessing.comparisons.results_context import load_slides
+from postprocessing.stats import bootstrap_p, percentile_interval
 from xai.common import concept_letters
 
 
 OTHER = "other"
 CHUNK = 1_000_000
-SOURCES = (
-    "postprocessing/concepts/context_concepts.py",
-    "postprocessing/comparisons/results_context.py",
-    "postprocessing/comparisons/bootstrap_sources.py",
-    "configs/postprocessing/concepts/context_concepts.yaml",
-    "configs/postprocessing/comparisons/results_context.yaml",
-)
-
-
 # --------------------------------------------------------------------------
 # Inputs
 # --------------------------------------------------------------------------
@@ -207,11 +198,10 @@ def group_table(
     }
     carcinoma_n = np.bincount(group, weights=(y == 1), minlength=n_groups)
 
-    saved = np.load(download_artifacts(config.resamples))
-    assert saved["slide_ids"].tolist() == slide_ids, "resamples: different slides"
     positive = np.bincount(slide, weights=(y == 1), minlength=n_slides) > 0
-    assert np.array_equal(saved["positive"], positive), "resamples: different strata"
-    weights = saved["multiplicities"].astype(np.float64)
+    weights = load_resamples(
+        config.resamples, slide_ids, positive, int(config.resamples_seed)
+    )
 
     # columns: the groups, then all nuclei
     def with_all(a: NDArray) -> NDArray:
@@ -223,7 +213,6 @@ def group_table(
         rep = {n: with_all(weights @ s) / rep_counts for n, s in sums.items()}
     empty = int((rep_counts == 0).sum())
 
-    pct = (1 - config.bootstrap.ci_level) / 2 * 100
     names = [*group_names, "all"]
     total = with_all(counts.sum(0))
     rows = []
@@ -240,11 +229,11 @@ def group_table(
         for d in config.differences:
             reps = rep[d.plus][:, g] - rep[d.minus][:, g]
             diff_reps[f"{d.name}/{name}"] = reps
-            lo, hi = np.nanpercentile(reps, [pct, 100 - pct])
+            lo, hi = percentile_interval(reps, config.bootstrap.ci_level)
             row |= {
                 f"{d.name}": float(point[d.plus][g] - point[d.minus][g]),
-                f"{d.name}_ci_lo": float(lo),
-                f"{d.name}_ci_hi": float(hi),
+                f"{d.name}_ci_lo": lo,
+                f"{d.name}_ci_hi": hi,
                 f"{d.name}_p": bootstrap_p(reps[~np.isnan(reps)]),
             }
         rows.append(row)
@@ -261,7 +250,7 @@ def group_table(
         "resamples": {
             "file": str(config.resamples),
             "n_resamples": len(weights),
-            "seed": int(saved["seed"]),
+            "seed": int(config.resamples_seed),
             "replicate_group_cells_without_nuclei": empty,
         },
     }
@@ -285,7 +274,7 @@ def compute(config: DictConfig, out: Path) -> None:
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
     tag_parent_run(logger.run_id, config.parent_run_id)
     client = logger.experiment
-    client.set_tag(logger.run_id, "code_commit", code_commit(*SOURCES))
+    client.set_tag(logger.run_id, "code_commit", code_commit())
     for key, value in config.links.items():
         client.set_tag(logger.run_id, key, value)
     with TemporaryDirectory() as tmp:

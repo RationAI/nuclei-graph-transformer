@@ -13,9 +13,6 @@ The first four stages write per-nucleus data to disk (`rf_path`). Foci and size 
 """
 
 import json
-import os
-import subprocess
-import sys
 from itertools import pairwise
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -35,18 +32,13 @@ from scipy.stats import rankdata
 from tqdm import tqdm
 
 import postprocessing.foci.foci_radboud as fr
-from postprocessing.common import REPO, code_commit
-from postprocessing.comparisons.bootstrap_sources import nucleus_keys
+from postprocessing.common import code_commit
+from postprocessing.old_code import run_worker
+from postprocessing.predictions import load_resamples, nucleus_keys
+from postprocessing.privacy import check_private
+from postprocessing.stats import percentile_interval, weighted_median
 
 
-INFERENCE = "postprocessing/workers/receptive_field_inference_at_commit.py"
-CODE = (
-    "postprocessing/foci/receptive_field_radboud.py",
-    INFERENCE,
-    "configs/postprocessing/foci/receptive_field_radboud.yaml",
-    "postprocessing/foci/foci_radboud.py",
-    "configs/postprocessing/foci/foci_radboud.yaml",
-)
 GROUPS = ("small_focus", "large_focus", "benign_control")
 
 
@@ -271,60 +263,15 @@ def model_runs(config: DictConfig) -> list[dict]:
 
 
 def run_job(config: DictConfig, job: dict, name: str) -> None:
-    tmp = rf_dir(config, "tmp_dir")
-    path = tmp / f"{name}_job.json"
-    path.write_text(json.dumps(job))
-    commit = str(config.rf.commit)
-    worktree = tmp / f"code_{commit}"
-    if not worktree.exists():
-        subprocess.run(
-            ["git", "worktree", "add", "--detach", str(worktree), commit],
-            cwd=REPO,
-            check=True,
-            capture_output=True,
-        )
-    n = int(config.rf.shards)
-    threads = str(int(config.rf.threads_per_shard))
-    env = {
-        **os.environ,
-        "PYTHONPATH": str(worktree),
-        **dict.fromkeys(
-            ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"), threads
-        ),
-        "TORCHINDUCTOR_COMPILE_THREADS": "1",
-    }
-    try:
-        procs = []
-        for shard in range(n):
-            log = open(tmp / f"{name}_{shard}.log", "w")  # noqa: SIM115
-            procs.append(
-                subprocess.Popen(
-                    [
-                        sys.executable,
-                        str(REPO / INFERENCE),
-                        "--job",
-                        str(path),
-                        "--code-root",
-                        str(worktree),
-                        "--shard",
-                        str(shard),
-                        "--n-shards",
-                        str(n),
-                    ],
-                    cwd=worktree,
-                    env=env,
-                    stdout=log,
-                    stderr=subprocess.STDOUT,
-                )
-            )
-        codes = [p.wait() for p in procs]
-        assert codes == [0] * n, f"{name}: exit codes {codes}"
-    finally:
-        subprocess.run(
-            ["git", "worktree", "remove", "--force", str(worktree)],
-            cwd=REPO,
-            check=False,
-        )
+    run_worker(
+        "receptive_field_inference_at_commit",
+        str(config.rf.commit),
+        job,
+        rf_dir(config, "tmp_dir"),
+        name,
+        shards=int(config.rf.shards),
+        threads=int(config.rf.threads_per_shard),
+    )
 
 
 def job_slides(config: DictConfig, data: dict, rows: NDArray) -> str:
@@ -455,19 +402,10 @@ def stage_radius(config: DictConfig) -> None:
 
 
 def resample_weights(config: DictConfig, data: dict, ix: dict) -> NDArray[np.float64]:
-    r = np.load(download_artifacts(config.bootstrap.resamples))
-    assert int(r["seed"]) == int(config.bootstrap.resamples_seed) == 20261108
-    assert list(r["slide_ids"]) == data["slides"]["slide_id"].tolist(), (
-        "resample slides"
+    b, slide_ids = config.bootstrap, data["slides"]["slide_id"].tolist()
+    return load_resamples(
+        b.resamples, slide_ids, ix["positive_slides"], int(b.resamples_seed)
     )
-    assert np.array_equal(r["positive"], ix["positive_slides"]), "resample strata"
-    return r["multiplicities"].astype(np.float64)
-
-
-def ci(reps: NDArray, level: float) -> tuple[float, float]:
-    a = (1 - level) / 2
-    lo, hi = np.nanquantile(reps, [a, 1 - a])
-    return float(lo), float(hi)
 
 
 def thresholds(config: DictConfig) -> list[float]:
@@ -595,7 +533,7 @@ def crop_table(
                     for m in range(3):
                         v = st[f"med_{what}_{m}"].to_numpy()
                         point.append(float(np.median(v)))
-                        reps.append(fr.weighted_median(v, w))
+                        reps.append(weighted_median(v, w))
                         seed_rows.append(
                             {
                                 "group": group,
@@ -606,8 +544,8 @@ def crop_table(
                             }
                         )
                     row[f"{tag}_median_{what}"] = float(np.mean(point))
-                    row[f"{tag}_median_{what}_lo"], row[f"{tag}_median_{what}_hi"] = ci(
-                        np.mean(reps, 0), level
+                    row[f"{tag}_median_{what}_lo"], row[f"{tag}_median_{what}_hi"] = (
+                        percentile_interval(np.mean(reps, 0), level)
                     )
                 if group == "small_focus" and role == 0:
                     for what in ("crop", "ws"):
@@ -629,15 +567,17 @@ def crop_table(
                                 }
                             )
                         row[f"recall_{what}"] = float(np.mean(point))
-                        row[f"recall_{what}_lo"], row[f"recall_{what}_hi"] = ci(
-                            np.mean(reps, 0), level
+                        row[f"recall_{what}_lo"], row[f"recall_{what}_hi"] = (
+                            percentile_interval(np.mean(reps, 0), level)
                         )
                         if what == "crop":
                             rec_crop = (point, reps)
                     d_point = np.mean(rec_crop[0]) - row["recall_ws"]
                     d_reps = np.mean(rec_crop[1], 0) - np.mean(reps, 0)
                     row["recall_diff"] = float(d_point)
-                    row["recall_diff_lo"], row["recall_diff_hi"] = ci(d_reps, level)
+                    row["recall_diff_lo"], row["recall_diff_hi"] = percentile_interval(
+                        d_reps, level
+                    )
             rows.append(row)
     return pd.DataFrame(rows), pd.DataFrame(seed_rows)
 
@@ -736,8 +676,12 @@ def radius_table(
                 "spearman": float(np.mean(point)),
                 "partial_spearman_log_area": float(np.mean(part)),
             }
-            row["spearman_lo"], row["spearman_hi"] = ci(np.mean(reps_r, 0), level)
-            row["partial_lo"], row["partial_hi"] = ci(np.mean(reps_p, 0), level)
+            row["spearman_lo"], row["spearman_hi"] = percentile_interval(
+                np.mean(reps_r, 0), level
+            )
+            row["partial_lo"], row["partial_hi"] = percentile_interval(
+                np.mean(reps_p, 0), level
+            )
             rows.append(row)
     return pd.DataFrame(rows), pd.DataFrame(seed_rows)
 
@@ -773,7 +717,9 @@ def probe_tables(
                 pts.append(p0)
                 reps.append(rb)
             row[what] = float(np.mean(pts))
-            row[f"{what}_lo"], row[f"{what}_hi"] = ci(np.mean(reps, 0), level)
+            row[f"{what}_lo"], row[f"{what}_hi"] = percentile_interval(
+                np.mean(reps, 0), level
+            )
         row["median_mean_um"] = float(part["mean_um"].median())
         rows.append(row)
     att_tab = pd.DataFrame(rows)
@@ -801,7 +747,9 @@ def probe_tables(
                     pts.append(p0)
                     reps.append(rb)
                 row[what] = float(np.mean(pts))
-                row[f"{what}_lo"], row[f"{what}_hi"] = ci(np.mean(reps, 0), level)
+                row[f"{what}_lo"], row[f"{what}_hi"] = percentile_interval(
+                    np.mean(reps, 0), level
+                )
             row["nuclei_with_keys_in_bin"] = int((part[f"n_{j}"] > 0).sum() / 3)
             rows.append(row)
     return att_tab, pd.DataFrame(rows), check
@@ -844,7 +792,7 @@ def stage_analyze(config: DictConfig, out: Path) -> None:
     (out / "counts.json").write_text(json.dumps(counts, indent=1))
     print(crop_tab.round(3).to_string(), radius_tab.round(3).to_string(), sep="\n\n")
     m = config.proposed_model
-    fr.preflight(out, set(m.training_runs) | set(m.eval_runs))
+    check_private(out, run_ids={*m.training_runs, *m.eval_runs})
 
 
 DISK_STAGES = {
@@ -861,7 +809,7 @@ DISK_STAGES = {
 )
 @autolog
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
-    logger.experiment.set_tag(logger.run_id, "code_commit", code_commit(*CODE))
+    logger.experiment.set_tag(logger.run_id, "code_commit", code_commit())
     for stage in config.stages:
         print(f"== {stage}", flush=True)
         if stage in DISK_STAGES:

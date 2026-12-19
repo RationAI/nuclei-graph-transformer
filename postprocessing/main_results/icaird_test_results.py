@@ -20,55 +20,40 @@ from tempfile import TemporaryDirectory
 import hydra
 import numpy as np
 import pandas as pd
-import yaml
 from mlflow.artifacts import download_artifacts
 from mlflow.tracking import MlflowClient
 from numpy.typing import NDArray
 from omegaconf import DictConfig
 from rationai.mlkit import autolog, with_cli_args
 from rationai.mlkit.lightning.loggers import MLFlowLogger
-from scipy.stats import rankdata
 
 from postprocessing.common import code_commit, sha256
-from postprocessing.comparisons.bootstrap_sources import (
+from postprocessing.predictions import load_run, nucleus_keys, run_config
+from postprocessing.privacy import check_private
+from postprocessing.stats import (
     bin_logits,
     bootstrap_p,
-    hist_metrics,
-    load_run,
-    nucleus_keys,
+    calibrated_ap,
+    calibration,
+    hist_all,
     slide_histograms,
+    spearman,
     stratified_resamples,
     to_logits,
+    torch_metrics,
+    youden_threshold,
 )
-from postprocessing.error_analysis.patient_error_analysis_mmci import calibrated_ap
-from postprocessing.error_analysis.patient_score_quantiles_mmci import youden_threshold
-from postprocessing.main_results.nucleus_results_mmci import exact_metrics
 
 
-CODE = (
-    "postprocessing/main_results/icaird_test_results.py",
-    "configs/postprocessing/main_results/icaird_test_results.yaml",
-    "postprocessing/workers/nucleus_inference_at_commit.py",  # seed-2 test and validation predictions
-    "postprocessing/workers/nucleus_inference_lowmem.py",  # the largest validation slide
-)
 METRICS = ("AUPRC", "AUPRC_cal", "AUROC")
 CKPT = re.compile(
     r"mlflow-artifacts:/\d+/([0-9a-f]{32})/artifacts/checkpoints/epoch=(\d+)-step=\d+/"
 )
-SLIDE_ID = re.compile(r"IC-CX-\d+")
 
 
 # --------------------------------------------------------------------------
 # 0. Runs
 # --------------------------------------------------------------------------
-
-
-def resolved_config(client: MlflowClient, run_id: str, tmp: Path) -> dict:
-    (tmp / run_id).mkdir(parents=True, exist_ok=True)
-    path = client.download_artifacts(
-        run_id, "configs/config-resolved.yaml", str(tmp / run_id)
-    )
-    return yaml.safe_load(Path(path).read_text())
 
 
 def callbacks(cfg: dict) -> list:
@@ -84,10 +69,10 @@ def check_runs(
     for model, m in config.models.items():
         for seed, eval_id in enumerate(m.eval_runs, start=1):
             ev = client.get_run(eval_id)
-            ecfg = resolved_config(client, eval_id, tmp)
+            ecfg = run_config(client, eval_id, tmp)
             train_id = ev.data.tags["mlflow.parentRunId"]
             tr = client.get_run(train_id)
-            tcfg = resolved_config(client, train_id, tmp)
+            tcfg = run_config(client, train_id, tmp)
             d, sup = ecfg["data"], ecfg["data"]["supervision"]["eval_strategy"]
             net = ecfg["model"]["net"]["config"]
             ck_run, ck_epoch = CKPT.search(ecfg["checkpoint"]).groups()
@@ -218,28 +203,6 @@ def sparse_labels(
 # --------------------------------------------------------------------------
 
 
-def calibration(
-    n_pos: NDArray | float, n_neg: NDArray | float, pi0: float
-) -> NDArray | float:
-    pi = n_pos / (n_pos + n_neg)
-    return pi * (1 - pi0) / (pi0 * (1 - pi))
-
-
-def hist_calibrated(pos: NDArray, neg: NDArray, pi0: float) -> NDArray:
-    """Calibrated AP from (..., bins) counts in ascending score order (steps as hist_metrics)."""
-    c = np.asarray(calibration(pos.sum(-1), neg.sum(-1), pi0))
-    tp, fp = np.cumsum(pos[..., ::-1], axis=-1), np.cumsum(neg[..., ::-1], axis=-1)
-    with np.errstate(invalid="ignore", divide="ignore"):
-        prec = np.where(tp + fp > 0, tp / (tp + c[..., None] * fp), 0.0)
-    return (pos[..., ::-1] * prec).sum(-1) / pos.sum(-1)
-
-
-def hist_all(pos: NDArray, neg: NDArray, pi0: float) -> dict[str, NDArray]:
-    out = hist_metrics(pos, neg)
-    out["AUPRC_cal"] = hist_calibrated(pos, neg, pi0)
-    return out
-
-
 def replicates(
     pos: NDArray, neg: NDArray, weights: NDArray, pi0: float, chunk: int = 200
 ) -> dict:
@@ -252,9 +215,9 @@ def replicates(
 
 
 def exact_all(y: NDArray, p: NDArray, pi0: float) -> dict[str, float]:
-    e = exact_metrics(y, p)
-    n_pos = int((y == 1).sum())
-    e["AUPRC_cal"] = calibrated_ap(y, p, float(calibration(n_pos, len(y) - n_pos, pi0)))
+    e = torch_metrics(y, p)
+    pi = int((y == 1).sum()) / len(y)
+    e["AUPRC_cal"] = calibrated_ap(y, p, calibration(pi, pi0))
     return e
 
 
@@ -311,10 +274,6 @@ def bootstrap_model(
 # --------------------------------------------------------------------------
 
 
-def spearman(x: NDArray, v: NDArray) -> float:
-    return float(np.corrcoef(rankdata(x), rankdata(v))[0, 1])
-
-
 def per_slide(
     config: DictConfig,
     slides: pd.DataFrame,
@@ -344,11 +303,11 @@ def per_slide(
             for k in range(len(probs_all)):
                 p = np.concatenate([probs_all[k, sel][is1], neg_probs[k]])
                 yy = np.r_[np.ones(n1, np.int8), np.zeros(neg_probs.shape[1], np.int8)]
-                c = float(calibration(n1, neg_probs.shape[1], pi0_pooled))
+                c = calibration(n1 / len(yy), pi0_pooled)
                 seeds.append(
                     {
                         "AUPRC_cal_vs_negatives": calibrated_ap(yy, p, c),
-                        "AUROC_vs_negatives": exact_metrics(yy, p)["AUROC"],
+                        "AUROC_vs_negatives": torch_metrics(yy, p)["AUROC"],
                     }
                 )
             pos_rows.append(
@@ -462,11 +421,11 @@ SETTINGS_SKIP = re.compile(
 def settings(
     client: MlflowClient, runs: pd.DataFrame, radboud_run: str, tmp: Path
 ) -> pd.DataFrame:
-    ref = flat(resolved_config(client, radboud_run, tmp))
+    ref = flat(run_config(client, radboud_run, tmp))
     rows = []
     for model in runs["model"].unique():
         t = runs[runs["model"] == model]["training_run"].iloc[0]
-        cfg = flat(resolved_config(client, t, tmp))
+        cfg = flat(run_config(client, t, tmp))
         for k in sorted(set(ref) | set(cfg)):
             if SETTINGS_SKIP.search(k):
                 continue
@@ -822,40 +781,17 @@ def compute(
     return checks, slide_ids
 
 
-# --------------------------------------------------------------------------
-# Outputs
-# --------------------------------------------------------------------------
-
-
-def preflight(out: Path, slide_ids: list[str]) -> None:
-    """Fails if an output holds an iCAIRD slide id."""
-    ids = set(slide_ids)
-    for path in out.iterdir():
-        if path.suffix in {".csv", ".json"}:
-            text = path.read_text()
-        elif path.suffix == ".npz":
-            z = np.load(path)
-            text = " ".join(map(str, z.files)) + " ".join(
-                str(z[k]) for k in z.files if z[k].dtype.kind in "US"
-            )
-        else:
-            continue
-        assert not SLIDE_ID.search(text) and not any(i in text for i in ids), (
-            f"slide id in {path.name}"
-        )
-
-
 @with_cli_args(["+postprocessing=main_results/icaird_test_results"])
 @hydra.main(
     config_path="../../configs", config_name="postprocessing", version_base=None
 )
 @autolog
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
-    logger.experiment.set_tag(logger.run_id, "code_commit", code_commit(*CODE))
+    logger.experiment.set_tag(logger.run_id, "code_commit", code_commit())
     with TemporaryDirectory() as tmp, TemporaryDirectory() as downloads:
         out = Path(tmp)
         checks, slide_ids = compute(config, logger.experiment, out, Path(downloads))
-        preflight(out, slide_ids)
+        check_private(out, slide_ids)
         logger.log_artifacts(tmp)
         results = pd.read_csv(out / "nucleus_results_icaird.csv")
         ladder = pd.read_csv(out / "ladder_icaird.csv")

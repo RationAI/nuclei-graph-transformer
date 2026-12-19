@@ -144,7 +144,7 @@ mmci:
   resamples_run: e97db5a51cf4470e8febbf6805938894
   resamples: ${mmci.artifacts_url}/${mmci.resamples_run}/artifacts/bootstrap_resamples.npz
   resamples_seed: 20261114
-  patient_label_mapping: ${project_path}/results/mmci_tl_per_patient/patient_label_mapping.csv # ids for the preflight only
+  patient_label_mapping: ${project_path}/results/mmci_tl_per_patient/patient_label_mapping.csv # ids for the privacy check only
 
 metadata:
   run_name: "Case-balanced evaluation: iCAIRD, PANDA Radboud, MMCI (pooled vs per-case weights)"

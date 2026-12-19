@@ -22,7 +22,7 @@ from pathlib import Path
 DATA_KEYS = ("block_size", "k", "context")
 
 
-def nucleus_keys(ids):  # as postprocessing.comparisons.bootstrap_sources.nucleus_keys
+def nucleus_keys(ids):  # as postprocessing.predictions.nucleus_keys
     import numpy as np
 
     ids = np.asarray(ids).astype(str)

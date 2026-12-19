@@ -27,27 +27,25 @@ from rationai.mlkit.lightning.loggers import MLFlowLogger
 from scipy.stats import spearmanr
 from sklearn.metrics import average_precision_score, roc_auc_score
 
-from postprocessing.common import code_commit, preflight
-from postprocessing.comparisons.bootstrap_sources import (
-    bin_logits,
-    hist_metrics,
+from postprocessing.common import code_commit
+from postprocessing.predictions import (
     label_predictions,
+    load_ignore,
     load_labels,
     nucleus_keys,
+)
+from postprocessing.privacy import check_private
+from postprocessing.stats import (
+    bin_logits,
+    hist_metrics,
+    percentile_interval,
     replicate_metrics,
     slide_histograms,
     to_logits,
-)
-from postprocessing.main_results.nucleus_results_mmci import (
-    exact_metrics,
-    load_ignore,
+    torch_metrics,
 )
 
 
-CODE = (
-    "postprocessing/error_analysis/slide_error_analysis_mmci.py",
-    "configs/postprocessing/error_analysis/slide_error_analysis_mmci.yaml",
-)
 METRICS = ("AUROC", "AUPRC")
 NUCLEI = "nuclei model"
 
@@ -77,12 +75,6 @@ def value_of(df: pd.DataFrame, model: str, metric: str) -> float:
     row = df[(df["model"] == model) & (df["metric"] == metric)]
     assert len(row) == 1, (model, metric)
     return float(row["value"].iloc[0])
-
-
-def ci(values: NDArray, level: float) -> tuple[float, float]:
-    q = (1 - level) / 2 * 100
-    lo, hi = np.percentile(values, [q, 100 - q])
-    return float(lo), float(hi)
 
 
 def read_eval_run(
@@ -348,7 +340,7 @@ def compute(
                     slide_metrics(y, models[name]["scores"])[metric],
                     rep[name][metric],
                 )
-            lo, hi = ci(values, level)
+            lo, hi = percentile_interval(values, level)
             int_rows.append(
                 {
                     "model": name,
@@ -370,7 +362,7 @@ def compute(
             value_of(intervals, NUCLEI, f"slide {metric}")
             - value_of(intervals, "MIL Virchow2", f"slide {metric}")
         )
-        lo, hi = ci(d, level)
+        lo, hi = percentile_interval(d, level)
         pd_rows.append(
             {
                 "metric": f"slide {metric}",
@@ -402,7 +394,7 @@ def compute(
     nslide, ny = keys["slide"].to_numpy()[keepn], ny[keepn]
     probs = np.stack([f["p"].to_numpy()[keepn] for f in nuclei_frames])
     del nuclei_frames, merged, labels
-    nexact = [exact_metrics(ny, p) for p in probs]
+    nexact = [torch_metrics(ny, p) for p in probs]
     logits = [to_logits(p) for p in probs]
     finite = np.concatenate([lg[np.isfinite(lg)] for lg in logits])
     lo_l, hi_l = float(finite.min()), float(finite.max())
@@ -432,7 +424,7 @@ def compute(
     nuc_rows = []
     for m in METRICS:
         per = [e[m] for e in nexact]
-        lo, hi = ci(nrep[m].mean(0), level)
+        lo, hi = percentile_interval(nrep[m].mean(0), level)
         nuc_rows.append(
             {
                 "model": f"{NUCLEI} (slide-supervised)",
@@ -496,10 +488,10 @@ def compute(
 )
 @autolog
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
-    logger.experiment.set_tag(logger.run_id, "code_commit", code_commit(*CODE))
+    logger.experiment.set_tag(logger.run_id, "code_commit", code_commit())
     with TemporaryDirectory() as tmp, TemporaryDirectory() as downloads:
         out = Path(tmp)
-        preflight(out, compute(config, logger.experiment, out, Path(downloads)))
+        check_private(out, compute(config, logger.experiment, out, Path(downloads)))
         logger.log_artifacts(tmp)
         intervals = pd.read_csv(out / "intervals_mmci.csv")
     metrics = {}

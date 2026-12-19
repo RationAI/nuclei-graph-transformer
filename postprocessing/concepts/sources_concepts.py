@@ -27,17 +27,6 @@ from postprocessing.common import REPO, code_commit
 from postprocessing.concepts.context_concepts import group_table, load_grouped
 
 
-SOURCES = (
-    "postprocessing/concepts/sources_concepts.py",
-    "postprocessing/concepts/context_concepts.py",
-    "postprocessing/comparisons/bootstrap_sources.py",
-    "configs/postprocessing/concepts/sources_concepts.yaml",
-    "configs/postprocessing/concepts/context_concepts.yaml",
-    "configs/postprocessing/comparisons/results_context.yaml",
-    "configs/postprocessing/comparisons/results_sources.yaml",
-)
-
-
 def check_runs(config: DictConfig) -> None:
     """The evaluation runs are those of tab:res-sources."""
     reference = OmegaConf.load(REPO / config.sources_config).configurations
@@ -87,7 +76,7 @@ def compute(config: DictConfig, out: Path) -> None:
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
     tag_parent_run(logger.run_id, config.parent_run_id)
     client = logger.experiment
-    client.set_tag(logger.run_id, "code_commit", code_commit(*SOURCES))
+    client.set_tag(logger.run_id, "code_commit", code_commit())
     for key, value in config.links.items():
         client.set_tag(logger.run_id, key, value)
     with TemporaryDirectory() as tmp:

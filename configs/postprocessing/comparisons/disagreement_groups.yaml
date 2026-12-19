@@ -86,7 +86,8 @@ gleason:
   checks: ${mlflow_project_pc}/${gleason.run}/artifacts/checks.json
 
 # Nucleus centroids (level 0, x/y) of every test slide; slide table paths are those of the public cluster
-# (`remote_project_path`).
+# (`remote_project_path`), mounted here as:
+local_project_path: ${inputs_path}
 
 parent_run_id: c8f268536be8416f9fe395eea95c458e
 links:

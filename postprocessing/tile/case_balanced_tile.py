@@ -22,18 +22,13 @@ from rationai.mlkit import autolog, with_cli_args
 from rationai.mlkit.lightning.loggers import MLFlowLogger
 from sklearn.metrics import average_precision_score, roc_auc_score
 
-from postprocessing.common import code_commit, preflight
+from postprocessing.common import code_commit
 from postprocessing.main_results.case_balanced import metrics_from_steps
-from postprocessing.tile.bootstrap_pixel_vs_nuclei import (
-    bootstrap_p,
-    holm,
-)
+from postprocessing.privacy import check_private
+from postprocessing.stats import holm
+from postprocessing.tile.bootstrap_pixel_vs_nuclei import bootstrap_p
 
 
-CODE = (
-    "postprocessing/tile/case_balanced_tile.py",
-    "configs/postprocessing/tile/case_balanced_tile.yaml",
-)
 METRICS = ("AUPRC", "AUPRC_cal", "AUROC")
 WEIGHTINGS = ("pooled", "balanced")
 
@@ -292,10 +287,10 @@ def compute(config: DictConfig, out: Path) -> list[str]:
 )
 @autolog
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
-    logger.experiment.set_tag(logger.run_id, "code_commit", code_commit(*CODE))
+    logger.experiment.set_tag(logger.run_id, "code_commit", code_commit())
     with TemporaryDirectory() as tmp:
         out = Path(tmp)
-        preflight(out, compute(config, out))
+        check_private(out, compute(config, out))
         logger.log_artifacts(tmp)
         models = pd.read_csv(out / "models.csv")
         comps = pd.read_csv(out / "comparisons.csv")

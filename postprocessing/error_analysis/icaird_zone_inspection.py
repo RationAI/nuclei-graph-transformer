@@ -36,14 +36,11 @@ from tqdm import tqdm
 
 from nuclei_graph.mlflow_utils import tag_parent_run
 from postprocessing.common import code_commit, sha256
-from postprocessing.comparisons.bootstrap_sources import nucleus_keys
+from postprocessing.predictions import load_resamples, nucleus_keys
+from postprocessing.stats import percentile_interval, spearman, youden_threshold
 from preprocessing.labels.reannotation_icaird_cervix import load_regions
 
 
-SOURCES = (
-    "postprocessing/error_analysis/icaird_zone_inspection.py",
-    "configs/postprocessing/error_analysis/icaird_zone_inspection.yaml",
-)
 SUBTYPES = {  # subcategory -> display name, page order
     "cin2": "CIN 2",
     "cin3": "CIN 3",
@@ -347,9 +344,7 @@ def ratio_ci(
     """Pooled share sum(k) / sum(n) and its bootstrap percentile CI (weights: resamples × slides)."""
     with np.errstate(invalid="ignore"):
         rep = (weights @ k) / (weights @ n)
-    a = (1 - level) / 2 * 100
-    lo, hi = np.nanpercentile(rep, [a, 100 - a])
-    return float(k.sum() / n.sum()), float(lo), float(hi)
+    return float(k.sum() / n.sum()), *percentile_interval(rep, level)
 
 
 def binned_medians(
@@ -567,9 +562,7 @@ def analysis(
     pos_rows = np.flatnonzero(slides["is_carcinoma"].to_numpy())
     use = zone != EXCLUDED
     n, k = zone_counts(slide, zone, p >= t, n_slides)
-    weights = np.load(download_artifacts(config.resamples))["multiplicities"].astype(
-        np.float64
-    )
+    weights = load_resamples(config.resamples)
     assert weights.shape[1] == n_slides
 
     sub = slides["subcategory"].to_numpy()
@@ -779,9 +772,6 @@ def validation_thresholds(config: DictConfig) -> dict:
     the mean p of the three shape checkpoints. t2 = the `quantile` of the scores of all nuclei of
     the validation negative slides (pooled over nuclei).
     """
-    from postprocessing.error_analysis.patient_score_quantiles_mmci import (
-        youden_threshold,
-    )
     from postprocessing.main_results.icaird_test_results import (
         sparse_labels,
         valid_predictions,
@@ -829,22 +819,19 @@ def validation_thresholds(config: DictConfig) -> dict:
 
 def spearman_ci(x: NDArray, v: NDArray, weights: NDArray, level: float) -> dict:
     """Spearman rho of (x, v) and its slide-bootstrap percentile CI (weights: resamples × slides)."""
-    from postprocessing.main_results.icaird_test_results import spearman
 
     def rho(a: NDArray, b: NDArray) -> float:
         return np.nan if np.ptp(a) == 0 or np.ptp(b) == 0 else spearman(a, b)
 
     w = weights.astype(np.int64)
     reps = np.array([rho(np.repeat(x, r), np.repeat(v, r)) for r in w])
-    reps = reps[np.isfinite(reps)]
-    a = (1 - level) / 2 * 100
-    lo, hi = np.percentile(reps, [a, 100 - a]) if len(reps) else (np.nan, np.nan)
+    lo, hi = percentile_interval(reps, level)
     return {
         "slides": len(x),
         "rho": rho(x, v),
-        "ci_lo": float(lo),
-        "ci_hi": float(hi),
-        "valid_resamples": len(reps),
+        "ci_lo": lo,
+        "ci_hi": hi,
+        "valid_resamples": int(np.isfinite(reps).sum()),
     }
 
 
@@ -940,9 +927,7 @@ def followup(config: DictConfig, out: Path) -> dict[str, float]:
 
     test = load_test(config, slides)
     slide, p, zone = test["slide"], test["p"], test["zone"]
-    weights = np.load(download_artifacts(config.resamples))["multiplicities"].astype(
-        np.float64
-    )
+    weights = load_resamples(config.resamples)
     n, k = zone_counts(slide, zone, p >= t, n_slides)
     _, k2 = zone_counts(slide, zone, p >= t2, n_slides)
     sub = slides["subcategory"].to_numpy()
@@ -1042,7 +1027,7 @@ def followup(config: DictConfig, out: Path) -> dict[str, float]:
 @autolog
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
     tag_parent_run(logger.run_id, config.parent_run_id)
-    logger.experiment.set_tag(logger.run_id, "code_commit", code_commit(*SOURCES))
+    logger.experiment.set_tag(logger.run_id, "code_commit", code_commit())
     if "lowgrade_job" in config.stages:
         lowgrade_job(config)
     slides = test_slides(config)

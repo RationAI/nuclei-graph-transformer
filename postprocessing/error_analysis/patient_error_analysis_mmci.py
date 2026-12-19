@@ -12,7 +12,6 @@ The predictions are stored in `inference_cache_dir`.
 """
 
 import json
-import math
 import re
 import subprocess
 import types
@@ -36,23 +35,24 @@ from tqdm import tqdm
 import nuclei_graph.data.datamodules.collator as collator_module
 from nuclei_graph.data.datamodules.base import split_train_val
 from nuclei_graph.data.datasets.crop.prediction import PredictionDataset
-from postprocessing.common import REPO, code_commit, preflight
-from postprocessing.comparisons.bootstrap_sources import (
+from postprocessing.common import REPO, code_commit
+from postprocessing.predictions import (
     label_predictions,
     load_labels,
     load_run,
     nucleus_keys,
-)
-from postprocessing.main_results.nucleus_results_mmci import (
-    exact_metrics,
     run_config,
 )
-
-
-CODE = (
-    "postprocessing/error_analysis/patient_error_analysis_mmci.py",
-    "configs/postprocessing/error_analysis/patient_error_analysis_mmci.yaml",
+from postprocessing.privacy import check_private
+from postprocessing.stats import (
+    calibrated_ap,
+    calibration,
+    operating_point,
+    recall_threshold,
+    torch_metrics,
 )
+
+
 CKPT_EPOCH = re.compile(r"epoch=(\d+)")
 
 
@@ -270,45 +270,6 @@ def labelled(
 
 
 # --------------------------------------------------------------------------
-# Metrics
-# --------------------------------------------------------------------------
-
-
-def calibrated_ap(y: NDArray, p: NDArray, c: float) -> float:
-    """Average precision (Σ ΔR · P over distinct scores) with precision TP / (TP + c·FP)."""
-    order = np.argsort(-p, kind="stable")
-    ps, ys = p[order], y[order].astype(np.float64)
-    last = np.r_[np.flatnonzero(ps[1:] != ps[:-1]), len(ps) - 1]
-    tp, fp = np.cumsum(ys)[last], np.cumsum(1 - ys)[last]
-    precision = tp / (tp + c * fp)
-    recall = tp / tp[-1]
-    return float(np.sum(np.diff(recall, prepend=0.0) * precision))
-
-
-def calibration(pi: float, pi0: float) -> float:
-    return pi * (1 - pi0) / (pi0 * (1 - pi))
-
-
-def operating_point(y: NDArray, s: NDArray, t: float) -> dict:
-    pred = s >= t
-    tp, fp = int((pred & (y == 1)).sum()), int((pred & (y == 0)).sum())
-    fn, tn = int((~pred & (y == 1)).sum()), int((~pred & (y == 0)).sum())
-    return {
-        "recall": tp / (tp + fn),
-        "FPR": fp / (fp + tn),
-        "TP": tp,
-        "FP": fp,
-        "FN": fn,
-    }
-
-
-def recall_threshold(y: NDArray, s: NDArray, target: float) -> float:
-    """The highest score t with recall(s >= t) >= target."""
-    pos = np.sort(s[y == 1])[::-1]
-    return float(pos[math.ceil(target * len(pos)) - 1])
-
-
-# --------------------------------------------------------------------------
 # Analysis
 # --------------------------------------------------------------------------
 
@@ -401,7 +362,7 @@ def compute(
         seed_rows = []
         for s in seeds:
             ps = probs[s][sel]
-            auprc = exact_metrics(ys, ps)["AUPRC"]
+            auprc = torch_metrics(ys, ps)["AUPRC"]
             check = calibrated_ap(ys, ps, 1.0)
             max_check = max(max_check, abs(check - auprc))
             seed_rows.append(
@@ -483,7 +444,7 @@ def compute(
             for s in seeds
         ],
         "pooled_AUPRC_rerun_seed_mean": float(
-            np.mean([exact_metrics(y, cprobs[s])["AUPRC"] for s in seeds])
+            np.mean([torch_metrics(y, cprobs[s])["AUPRC"] for s in seeds])
         ),
         "pooled_AUPRC_stored_seed_mean": float(table.iloc[-1]["AUPRC"]),
         "operating_point_rerun": dict(
@@ -622,11 +583,11 @@ def verdict(r: object) -> str:
 )
 @autolog
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
-    logger.experiment.set_tag(logger.run_id, "code_commit", code_commit(*CODE))
+    logger.experiment.set_tag(logger.run_id, "code_commit", code_commit())
     with TemporaryDirectory() as tmp, TemporaryDirectory() as downloads:
         out = Path(tmp)
         checks, private = compute(config, logger.experiment, out, Path(downloads))
-        preflight(out, private)
+        check_private(out, private)
         logger.log_artifacts(tmp)
         table = pd.read_csv(out / "patient_error_analysis_mmci.csv").set_index(
             "patient"

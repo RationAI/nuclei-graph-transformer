@@ -30,6 +30,7 @@ context_run: 027eeaee99854b09955e608b11b23295
 context_uri: ${mlflow_project_pc}/${context_run}/artifacts
 # Saved by the Q2 run (205c2bea); seed 20261108, 2,000 resamples stratified by positive slide.
 resamples: ${mlflow_project_pc}/205c2bea1a104839b258ac89a93cef2d/artifacts/bootstrap_resamples_radboud_test.npz
+resamples_seed: 20261108
 
 # As configs/postprocessing/comparisons/results_sources.yaml (k = 24, three seeds each); names as there.
 configurations:

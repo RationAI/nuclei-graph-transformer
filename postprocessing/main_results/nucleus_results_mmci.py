@@ -34,48 +34,33 @@ from shapely import MultiPolygon
 from shapely.ops import unary_union
 
 from nuclei_graph.data.datasets.tile.base import BaseTileDataset, get_slide_data
-from postprocessing.common import code_commit, preflight, sha256
-from postprocessing.comparisons.bootstrap_sources import (
-    bin_logits,
-    hist_metrics,
+from postprocessing.common import code_commit, sha256
+from postprocessing.predictions import (
     label_predictions,
+    load_ignore,
     load_labels,
     load_run,
-    nucleus_keys,
+    model_config,
+    run_config,
+)
+from postprocessing.privacy import check_private
+from postprocessing.stats import (
+    METRICS,
+    bin_logits,
+    hist_metrics,
     replicate_metrics,
     slide_histograms,
     to_logits,
+    torch_metrics,
 )
-from postprocessing.main_results.nucleus_results import exact_metrics, run_config
 
 
-METRICS = ("AUPRC", "AUROC")
 CKPT = re.compile(
     r"mlflow-artifacts:/\d+/([0-9a-f]{32})/artifacts/checkpoints/epoch=(\d+)-step=\d+/"
 )
-CODE = (
-    "postprocessing/main_results/nucleus_results_mmci.py",
-    "configs/postprocessing/main_results/nucleus_results_mmci.yaml",
-    "configs/experiment/postprocessing/main_results/nucleus_results_mmci/ignore_another_pathology.yaml",
-    "configs/experiment/postprocessing/main_results/nucleus_results_mmci/another_negative.yaml",
-)
-
-
 # --------------------------------------------------------------------------
 # 0. Runs
 # --------------------------------------------------------------------------
-
-
-def model_config(cfg: dict) -> dict[str, str]:
-    """The model configuration from a resolved run config (as the reference)."""
-    net = cfg["model"]["net"]["config"]
-    return {
-        "embedding_mode": str(cfg["data"]["dataset"]["embedding_mode"]),
-        "context": str(cfg["data"]["context"]),
-        "k": str(cfg["data"]["k"]),
-        "use_rope": str(net.get("use_rope", True)),
-        "attention_variant": str(net.get("attention_variant", "standard")),
-    }
 
 
 def closest_epochs(
@@ -490,31 +475,6 @@ def ignore_directory(config: DictConfig) -> Path | None:
     }[ignore_rule(config)]
 
 
-def load_ignore(slides: pd.DataFrame, ignore_dir: Path) -> pd.DataFrame:
-    """(slide, key, ignore) of the nuclei with ignore_label = 1 in the pipeline's ignore files."""
-    frames = []
-    for s, row in enumerate(slides.itertuples()):
-        path = ignore_dir / f"{row.slide_id}.parquet"
-        if not path.exists():
-            continue
-        d = pd.read_parquet(path)
-        assert set(d["ignore_label"].unique()) <= {0, 1}
-        d = d[d["ignore_label"] == 1]
-        parts = [c for c in ("another_pathology", "exclude") if c in d]
-        frames.append(
-            pd.DataFrame(
-                {
-                    "slide": np.full(len(d), s, np.int16),
-                    "key": nucleus_keys(d["id"]),
-                    "ignore": True,
-                    **{c: d[c].to_numpy() for c in parts},
-                }
-            )
-        )
-    assert frames, "no ignore files for the test slides"
-    return pd.concat(frames, ignore_index=True)
-
-
 def compute(
     config: DictConfig, client: MlflowClient, out: Path, tmp: Path
 ) -> tuple[dict, list[str]]:
@@ -619,7 +579,7 @@ def compute(
         "a test slide has no nuclei"
     )
 
-    exact = [exact_metrics(y, p) for p in probs]
+    exact = [torch_metrics(y, p) for p in probs]
     for i, e in enumerate(exact):
         runs.loc[i, [f"{m}_exact" for m in METRICS]] = [e[m] for m in METRICS]
     for i, run in enumerate(
@@ -737,7 +697,7 @@ def compute(
     for p in sorted(patients, key=lambda p: int(plabel[p][1:])):
         sel = nucleus_patient == pidx[p]
         ys = y[sel]
-        per = [exact_metrics(ys, pr[sel]) for pr in probs]
+        per = [torch_metrics(ys, pr[sel]) for pr in probs]
         pp.append(
             {
                 "patient": plabel[p],
@@ -789,22 +749,17 @@ def compute(
     return checks, private_ids
 
 
-# --------------------------------------------------------------------------
-# Outputs
-# --------------------------------------------------------------------------
-
-
 @with_cli_args(["+postprocessing=main_results/nucleus_results_mmci"])
 @hydra.main(
     config_path="../../configs", config_name="postprocessing", version_base=None
 )
 @autolog
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
-    logger.experiment.set_tag(logger.run_id, "code_commit", code_commit(*CODE))
+    logger.experiment.set_tag(logger.run_id, "code_commit", code_commit())
     with TemporaryDirectory() as tmp, TemporaryDirectory() as downloads:
         out = Path(tmp)
         checks, private_ids = compute(config, logger.experiment, out, Path(downloads))
-        preflight(out, private_ids)
+        check_private(out, private_ids)
         logger.log_artifacts(tmp)
         runs = pd.read_csv(out / "runs.csv")
         res = pd.read_csv(out / "nucleus_results_mmci.csv").iloc[0]

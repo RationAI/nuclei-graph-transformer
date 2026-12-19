@@ -24,6 +24,7 @@ reference_run: 4081f97a7b3040a8a257599e1860d76c
 reference_uri: ${mlflow_project_pc}/${reference_run}/artifacts
 # Saved by the Q2 run (205c2bea); seed 20261108, 2,000 resamples stratified by positive slide.
 resamples: ${mlflow_project_pc}/205c2bea1a104839b258ac89a93cef2d/artifacts/bootstrap_resamples_radboud_test.npz
+resamples_seed: 20261108
 
 # Shape embedding (NB-A-51), no position encoding, k = 24 (NB-A-68); three seeds each.
 configurations:

@@ -44,8 +44,8 @@ from nuclei_graph.data.benign_epithelium import BENIGN_COLUMNS
 from nuclei_graph.data.foci import nucleus_keys, slide_key
 from nuclei_graph.mlflow_utils import tag_parent_run
 from postprocessing.common import REPO, code_commit
-from postprocessing.foci.foci_radboud import preflight
 from postprocessing.foci_training.small_foci_radboud import train_table
+from postprocessing.privacy import check_private
 
 
 BENIGN_CLASS = (
@@ -130,15 +130,6 @@ def stage_benign_table(config: DictConfig, out: Path) -> None:
 # Wave 2 validation: runs, predictions
 # --------------------------------------------------------------------------
 
-CODE_W2 = (
-    "postprocessing/foci_training/small_foci_w2_radboud.py",
-    "postprocessing/foci_training/small_foci_radboud.py",
-    "postprocessing/foci/foci_radboud.py",
-    "postprocessing/workers/nucleus_inference_at_commit.py",
-    "configs/postprocessing/foci_training/small_foci_w2_radboud.yaml",
-    "configs/postprocessing/foci_training/small_foci_radboud.yaml",
-    "configs/postprocessing/foci_training/small_foci_w2_selection.yaml",
-)
 # resolved training-config keys that must equal the committed arm config (paths differ by machine)
 CHECKED_KEYS = (
     "seed",
@@ -807,7 +798,7 @@ RESULT_STAGES = {
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
     if "test" in config.stages:
         tag_parent_run(logger.run_id, config.validation_run)
-    logger.experiment.set_tag(logger.run_id, "code_commit", code_commit(*CODE_W2))
+    logger.experiment.set_tag(logger.run_id, "code_commit", code_commit())
     with TemporaryDirectory() as tmp:
         for name in config.stages:
             if name in DISK_STAGES:
@@ -816,7 +807,9 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
             out = Path(tmp, name)
             out.mkdir()
             RESULT_STAGES[name](config, out)
-        preflight(Path(tmp), w1.study_run_ids(config) | set(arm_runs(config).values()))
+        check_private(
+            Path(tmp), run_ids=w1.study_run_ids(config) | set(arm_runs(config).values())
+        )
         logger.log_artifacts(tmp)
 
 

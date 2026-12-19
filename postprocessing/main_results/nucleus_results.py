@@ -16,66 +16,37 @@ from tempfile import TemporaryDirectory
 import hydra
 import numpy as np
 import pandas as pd
-import torch
-import yaml
 from mlflow.artifacts import download_artifacts
 from mlflow.tracking import MlflowClient
-from numpy.typing import NDArray
 from omegaconf import DictConfig
 from rationai.mlkit import autolog, with_cli_args
 from rationai.mlkit.lightning.loggers import MLFlowLogger
-from torchmetrics.functional.classification import (
-    binary_auroc,
-    binary_average_precision,
-)
 
 from postprocessing.common import code_commit, sha256
-from postprocessing.comparisons.bootstrap_sources import (
-    bin_logits,
-    hist_metrics,
+from postprocessing.predictions import (
     label_predictions,
     load_labels,
+    load_resamples,
     load_run,
+    model_config,
+    run_config,
+)
+from postprocessing.privacy import check_private
+from postprocessing.stats import (
+    METRICS,
+    bin_logits,
+    hist_metrics,
     replicate_metrics,
     slide_histograms,
     to_logits,
+    torch_metrics,
 )
 
 
-METRICS = ("AUPRC", "AUROC")
-CREDENTIAL_URL = re.compile(r"https?://[^/\s\"']*@")
 CKPT_EPOCH = re.compile(r"/checkpoints/epoch=(\d+)-step=\d+/")
-CODE = (
-    "postprocessing/main_results/nucleus_results.py",
-    "configs/postprocessing/main_results/nucleus_results.yaml",
-)
-
-
 # --------------------------------------------------------------------------
 # 0. Runs
 # --------------------------------------------------------------------------
-
-
-def run_config(client: MlflowClient, run_id: str, tmp: Path) -> dict:
-    (tmp / run_id).mkdir(parents=True, exist_ok=True)
-    path = client.download_artifacts(
-        run_id, "configs/config-resolved.yaml", str(tmp / run_id)
-    )
-    return yaml.safe_load(Path(path).read_text())
-
-
-def model_config(cfg: dict) -> dict[str, str]:
-    """The model configuration from a resolved run config (authoritative; MLflow params may be
-    missing, e.g. ``attention_variant`` was not logged as a param by some training runs).
-    """
-    net = cfg["model"]["net"]["config"]
-    return {
-        "embedding_mode": str(cfg["data"]["dataset"]["embedding_mode"]),
-        "context": str(cfg["data"]["context"]),
-        "k": str(cfg["data"]["k"]),
-        "use_rope": str(net.get("use_rope", True)),  # default of the transformer config
-        "attention_variant": str(net.get("attention_variant", "standard")),
-    }
 
 
 def check_runs(config: DictConfig, client: MlflowClient, tmp: Path) -> pd.DataFrame:
@@ -178,17 +149,6 @@ def check_runs(config: DictConfig, client: MlflowClient, tmp: Path) -> pd.DataFr
 # --------------------------------------------------------------------------
 
 
-def exact_metrics(y: NDArray, p: NDArray) -> dict[str, float]:
-    preds, target = (
-        torch.from_numpy(p.astype(np.float32)),
-        torch.from_numpy(y.astype(np.int64)),
-    )
-    return {
-        "AUPRC": float(binary_average_precision(preds, target, thresholds=None)),
-        "AUROC": float(binary_auroc(preds, target, thresholds=None)),
-    }
-
-
 def compute(config: DictConfig, client: MlflowClient, out: Path) -> dict:
     with TemporaryDirectory() as tmp:
         runs = check_runs(config, client, Path(tmp))
@@ -242,22 +202,16 @@ def compute(config: DictConfig, client: MlflowClient, out: Path) -> dict:
         "a test slide has no nuclei"
     )
 
-    exact = [exact_metrics(y, p) for p in probs]
+    exact = [torch_metrics(y, p) for p in probs]
     for i, e in enumerate(exact):
         runs.loc[i, [f"{m}_exact" for m in METRICS]] = [e[m] for m in METRICS]
     print("exact (torchmetrics):", exact)
 
     # canonical resamples -----------------------------------------------------
     resamples = Path(download_artifacts(config.resamples))
-    r = np.load(resamples)
-    assert int(r["seed"]) == int(config.resamples_seed)
-    assert list(r["slide_ids"]) == slide_ids, (
-        "resamples are for other slides or another order"
+    weights = load_resamples(
+        config.resamples, slide_ids, positive, int(config.resamples_seed)
     )
-    assert np.array_equal(r["positive"], positive), (
-        "resample strata differ from the labels"
-    )
-    weights = r["multiplicities"].astype(np.float64)
 
     # histograms, validated against the exact metrics --------------------------
     logits = [to_logits(p) for p in probs]
@@ -339,7 +293,7 @@ def compute(config: DictConfig, client: MlflowClient, out: Path) -> dict:
             "file": resamples.name,
             "source": str(config.resamples),
             "sha256": sha256(resamples),
-            "seed": int(r["seed"]),
+            "seed": int(config.resamples_seed),
             "n_resamples": len(weights),
             "stratified": "positive and negative slides resampled separately with replacement",
             "slides_and_strata_match": True,
@@ -353,24 +307,8 @@ def compute(config: DictConfig, client: MlflowClient, out: Path) -> dict:
         },
     }
     (out / "checks.json").write_text(json.dumps(checks, indent=1, default=str))
-    preflight(out, slide_ids)
+    check_private(out, slide_ids)
     return checks
-
-
-# --------------------------------------------------------------------------
-# Outputs
-# --------------------------------------------------------------------------
-
-
-def preflight(out: Path, slide_ids: list[str]) -> None:
-    """No credentials and no slide ids in any text output."""
-    ids = set(slide_ids)
-    for path in out.iterdir():
-        if path.suffix not in {".csv", ".json"}:
-            continue
-        text = path.read_text()
-        assert not CREDENTIAL_URL.search(text), f"credential URL in {path.name}"
-        assert not any(i in text for i in ids), f"slide id in {path.name}"
 
 
 @with_cli_args(["+postprocessing=main_results/nucleus_results"])
@@ -380,7 +318,7 @@ def preflight(out: Path, slide_ids: list[str]) -> None:
 @autolog
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
     client = logger.experiment
-    client.set_tag(logger.run_id, "code_commit", code_commit(*CODE, untracked=True))
+    client.set_tag(logger.run_id, "code_commit", code_commit())
     with TemporaryDirectory() as tmp:
         out = Path(tmp)
         checks = compute(config, client, out)

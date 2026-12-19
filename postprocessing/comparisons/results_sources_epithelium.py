@@ -24,36 +24,29 @@ from tqdm import tqdm
 
 from nuclei_graph.mlflow_utils import tag_parent_run
 from postprocessing.common import code_commit
-from postprocessing.comparisons.bootstrap_sources import (
+from postprocessing.comparisons.results_context import block_mask_rows, validated_bins
+from postprocessing.predictions import (
+    epithelium_classes,
+    label_predictions,
+    load_labels,
+    load_resamples,
+    load_run,
+    load_slides,
+)
+from postprocessing.stats import (
     METRICS,
     bin_logits,
     bootstrap_p,
     fmt_p,
     holm,
-    label_predictions,
-    load_labels,
-    load_run,
     replicate_metrics,
     slide_histograms,
     to_logits,
-)
-from postprocessing.comparisons.results_context import (
-    block_mask_rows,
-    epithelium_classes,
-    load_slides,
-    validated_bins,
 )
 
 
 SUBSETS = ("all", "epithelium")
 PRIMARY_METRIC = "AUPRC"
-SOURCES = (
-    "postprocessing/comparisons/results_sources_epithelium.py",
-    "postprocessing/comparisons/results_context.py",
-    "postprocessing/comparisons/results_sources.py",
-    "postprocessing/comparisons/bootstrap_sources.py",
-    "configs/postprocessing/comparisons/results_sources_epithelium.yaml",
-)
 PER_RUN_CHECKS = (
     "training_run",
     "eval_date",
@@ -129,10 +122,9 @@ def compute(config: DictConfig, client: MlflowClient, out: Path) -> dict:
     masks = {"all": np.ones(len(y), bool), "epithelium": epi}
 
     # 3. resamples ----------------------------------------------------------------
-    saved = np.load(download_artifacts(config.resamples))
-    assert saved["slide_ids"].tolist() == slide_ids, "resamples: different slides"
-    assert np.array_equal(saved["positive"], positive), "resamples: different strata"
-    weights = saved["multiplicities"].astype(np.float64)
+    weights = load_resamples(
+        config.resamples, slide_ids, positive, int(config.resamples_seed)
+    )
     n_resamples = len(weights)
 
     # 4. per subset: histograms, replicates -----------------------------------------
@@ -401,7 +393,7 @@ def compute(config: DictConfig, client: MlflowClient, out: Path) -> dict:
         "resamples": {
             "file": str(config.resamples),
             "n_resamples": n_resamples,
-            "seed": int(saved["seed"]),
+            "seed": int(config.resamples_seed),
             "slides_identical": True,
             "strata_identical": True,
         },
@@ -474,7 +466,7 @@ def compute(config: DictConfig, client: MlflowClient, out: Path) -> dict:
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
     tag_parent_run(logger.run_id, config.parent_run_id)
     client = logger.experiment
-    client.set_tag(logger.run_id, "code_commit", code_commit(*SOURCES))
+    client.set_tag(logger.run_id, "code_commit", code_commit())
     client.set_tag(logger.run_id, "reference_run", config.reference_run)
     client.set_tag(logger.run_id, "context_run", config.context_run)
     for name, c in config.configurations.items():

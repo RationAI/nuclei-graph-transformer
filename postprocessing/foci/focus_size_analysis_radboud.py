@@ -14,10 +14,7 @@ The outputs hold no slide ids. The predictions and the geometry are stored on di
 
 import json
 import multiprocessing as mp
-import os
 import re
-import subprocess
-import sys
 from collections import defaultdict
 from itertools import pairwise
 from pathlib import Path
@@ -36,26 +33,26 @@ from rationai.mlkit.lightning.loggers import MLFlowLogger
 from scipy.stats import rankdata
 from tqdm import tqdm
 
-from nuclei_graph.data.datamodules.base import split_train_val
-from postprocessing.common import REPO, code_commit
-from postprocessing.comparisons.bootstrap_sources import (
+from postprocessing.common import code_commit
+from postprocessing.foci.focus_geometry_radboud import slide_geometry
+from postprocessing.old_code import run_worker
+from postprocessing.predictions import (
     label_predictions,
     load_labels,
     load_run,
+    read_slides,
+    remap,
+    validation_slides,
 )
-from postprocessing.error_analysis.patient_error_analysis_mmci import operating_point
-from postprocessing.error_analysis.patient_score_quantiles_mmci import youden_threshold
-from postprocessing.foci.foci_radboud import preflight
-from postprocessing.foci.focus_geometry_radboud import slide_geometry
+from postprocessing.privacy import check_private
+from postprocessing.stats import (
+    operating_point,
+    percentile_interval,
+    spearman,
+    youden_threshold,
+)
 
 
-INFERENCE = "postprocessing/workers/nucleus_inference_at_commit.py"
-CODE = (
-    "postprocessing/foci/focus_size_analysis_radboud.py",
-    "postprocessing/foci/focus_geometry_radboud.py",
-    "postprocessing/workers/nucleus_inference_at_commit.py",
-    "configs/postprocessing/foci/focus_size_analysis_radboud.yaml",
-)
 CKPT_EPOCH = re.compile(r"epoch=(\d+)")
 COMMIT_TAGS = ("mlflow.source.git.commit", "code_commit", "git.commit", "git_commit")
 
@@ -63,18 +60,6 @@ COMMIT_TAGS = ("mlflow.source.git.commit", "code_commit", "git.commit", "git_com
 # --------------------------------------------------------------------------
 # Runs and data
 # --------------------------------------------------------------------------
-
-
-def remap(value, config: DictConfig):
-    """Paths of the public cluster's project folder, as mounted here (recursively in dicts / lists)."""
-    remote, local = str(config.remote_project_path), str(config.local_project_path)
-    if isinstance(value, str):
-        return local + value[len(remote) :] if value.startswith(remote) else value
-    if isinstance(value, dict):
-        return {k: remap(v, config) for k, v in value.items()}
-    if isinstance(value, list):
-        return [remap(v, config) for v in value]
-    return value
 
 
 def all_models(config: DictConfig) -> dict[str, DictConfig]:
@@ -122,30 +107,6 @@ def run_info(client: MlflowClient, eval_run: str, tmp: Path) -> dict:
         else "training run's only checkpoint",
         "train_cfg": train_cfg,
     }
-
-
-def test_slides(config: DictConfig) -> pd.DataFrame:
-    meta = pd.read_parquet(download_artifacts(config.metadata_uri)).sort_values(
-        "slide_id", ignore_index=True
-    )
-    meta["slide_nuclei_path"] = [remap(p, config) for p in meta["slide_nuclei_path"]]
-    return meta
-
-
-def validation_slides(config: DictConfig, cfgs: list[dict]) -> pd.DataFrame:
-    keys = ("metadata", "split_size", "split_stratify_col", "split_group_col")
-    for c in cfgs:
-        assert {k: c["data"][k] for k in keys} == {
-            k: cfgs[0]["data"][k] for k in keys
-        }, "training runs with different validation splits"
-    d0 = cfgs[0]["data"]
-    train_meta = pd.read_parquet(download_artifacts(d0["metadata"]["train"]))
-    _, val = split_train_val(
-        train_meta, d0["split_size"], d0["split_stratify_col"], d0["split_group_col"]
-    )
-    val = val.sort_values("slide_id", ignore_index=True)
-    val["slide_nuclei_path"] = [remap(p, config) for p in val["slide_nuclei_path"]]
-    return val
 
 
 def labelled(
@@ -203,49 +164,16 @@ def predict_at_commit(
         cfg_path = tmp / t / "config-remapped.yaml"
         cfg_path.write_text(yaml.safe_dump(remap(info["train_cfg"], config)))
         runs.append({"checkpoint": str(local), "config": str(cfg_path)})
-    stem = outputs[0].stem.split("_")[-1]
-    slides_path = tmp / f"{commit[:8]}_{stem}_slides.parquet"
+    name = f"{outputs[0].stem.split('_')[-1]}_{outputs[0].stem[:8]}"
+    slides_path = tmp / f"{name}_slides.parquet"
     slides.to_parquet(slides_path, index=False)
-    job = tmp / f"{commit[:8]}_{stem}_{outputs[0].stem[:8]}_job.json"
-    job.write_text(
-        json.dumps(
-            {
-                "slides": str(slides_path),
-                "runs": runs,
-                "outputs": [str(o) for o in outputs],
-                "device": str(config.inference.device),
-            }
-        )
-    )
-    worktree = tmp / f"code_{commit[:8]}"
-    if not worktree.exists():
-        subprocess.run(
-            ["git", "worktree", "add", "--detach", str(worktree), commit],
-            cwd=REPO,
-            check=True,
-            capture_output=True,
-        )
-    try:
-        env = {**os.environ, "PYTHONPATH": str(worktree)}
-        subprocess.run(
-            [
-                sys.executable,
-                str(REPO / INFERENCE),
-                "--job",
-                str(job),
-                "--code-root",
-                str(worktree),
-            ],
-            cwd=worktree,
-            env=env,
-            check=True,
-        )
-    finally:
-        subprocess.run(
-            ["git", "worktree", "remove", "--force", str(worktree)],
-            cwd=REPO,
-            check=False,
-        )
+    job = {
+        "slides": str(slides_path),
+        "runs": runs,
+        "outputs": [str(o) for o in outputs],
+        "device": str(config.inference.device),
+    }
+    run_worker("nucleus_inference_at_commit", commit, job, tmp, name)
     return [pd.read_parquet(p) for p in outputs]
 
 
@@ -334,7 +262,7 @@ def model_thresholds(
 
 
 def stage_validation(config: DictConfig, client: MlflowClient, tmp: Path) -> dict:
-    meta = test_slides(config)
+    meta = read_slides(config.metadata_uri, config)
     done = {}
     for name, m in all_models(config).items():
         infos = [run_info(client, e, tmp) for e in m.eval_runs]
@@ -360,7 +288,7 @@ def stage_validation(config: DictConfig, client: MlflowClient, tmp: Path) -> dic
 
 
 def stage_geometry(config: DictConfig) -> pd.DataFrame:
-    meta = test_slides(config)
+    meta = read_slides(config.metadata_uri, config)
     g = config.geometry
     jobs = []
     for s, row in enumerate(meta.itertuples()):
@@ -422,12 +350,6 @@ def load_geometry(
 # --------------------------------------------------------------------------
 
 
-def spearman(x: NDArray, y: NDArray) -> float:
-    if len(x) < 3:
-        return np.nan
-    return float(np.corrcoef(rankdata(x), rankdata(y))[0, 1])
-
-
 def partial_spearman(x: NDArray, y: NDArray, z: NDArray) -> float:
     """Spearman correlation of x and y given z (partial correlation of the ranks)."""
     r = np.corrcoef(np.stack([rankdata(x), rankdata(y), rankdata(z)]))
@@ -453,17 +375,10 @@ class SlideBootstrap:
         draws = slides[rng.integers(0, len(slides), (int(b.n_resamples), len(slides)))]
         self.draws = draws
         self.counts = np.stack([np.bincount(d, minlength=n_slides) for d in draws])
-        self.alpha = (1 - float(b.ci_level)) / 2 * 100
+        self.level = float(b.ci_level)
 
     def ci(self, reps: NDArray) -> tuple[float, float]:
-        reps = np.asarray(reps, float)
-        reps = reps[np.isfinite(reps)]
-        if len(reps) == 0:
-            return np.nan, np.nan
-        return (
-            float(np.percentile(reps, self.alpha)),
-            float(np.percentile(reps, 100 - self.alpha)),
-        )
+        return percentile_interval(reps, self.level)
 
     def ratio(self, num: NDArray, den: NDArray) -> tuple[float, float]:
         """CI of sum(num) / sum(den) for per-slide sums (slides on axis 0)."""
@@ -497,7 +412,7 @@ CLS_NAMES = {0: "other", 1: "stroma", 2: "benign epithelium", 3: "G3", 4: "G4", 
 
 def assemble(config: DictConfig, thresholds: dict) -> dict:
     """Nucleus table (geometry + labels + seed-mean score per model), foci and slides."""
-    meta = test_slides(config)
+    meta = read_slides(config.metadata_uri, config)
     nuclei, foci = load_geometry(config, meta)
     scores, seeds = {}, {}
     ref = None
@@ -1038,11 +953,6 @@ def d3(config: DictConfig, data: dict, boot: SlideBootstrap) -> dict[str, pd.Dat
 
 
 # --------------------------------------------------------------------------
-# Report
-# --------------------------------------------------------------------------
-
-
-# --------------------------------------------------------------------------
 # Analysis stage, logging
 # --------------------------------------------------------------------------
 
@@ -1118,7 +1028,7 @@ def stage_analysis(config: DictConfig, thresholds: dict, out: Path) -> None:
 )
 @autolog
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
-    logger.experiment.set_tag(logger.run_id, "code_commit", code_commit(*CODE))
+    logger.experiment.set_tag(logger.run_id, "code_commit", code_commit())
     with TemporaryDirectory() as tmp, TemporaryDirectory() as downloads:
         out = Path(tmp)
         if "validation" in config.stages:
@@ -1135,7 +1045,7 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
             stage_analysis(config, thresholds, out)
         allowed = {r for m in all_models(config).values() for r in m.eval_runs}
         allowed |= {r["training_run"] for t in thresholds.values() for r in t["runs"]}
-        preflight(out, allowed)
+        check_private(out, run_ids=allowed)
         logger.log_artifacts(tmp)
 
 

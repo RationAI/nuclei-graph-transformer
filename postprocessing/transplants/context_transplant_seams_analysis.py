@@ -22,7 +22,7 @@ import postprocessing.transplants.context_transplant as ct_mod
 import postprocessing.transplants.context_transplant_analysis as an
 import postprocessing.transplants.context_transplant_seams as cs
 import postprocessing.transplants.context_transplant_seams_sham as sh
-from postprocessing.foci.foci_radboud import weighted_median
+from postprocessing.stats import percentile_interval, weighted_median
 from postprocessing.transplants.context_transplant_seams_extra import variant_tables
 
 
@@ -215,7 +215,7 @@ def gap_table(gaps: pd.DataFrame, W: NDArray, level: float) -> pd.DataFrame:
             ).to_numpy()
             diff = v - ref
             r["paired_diff_median_um"] = float(np.median(diff))
-            r["paired_diff_lo"], r["paired_diff_hi"] = an.ci(
+            r["paired_diff_lo"], r["paired_diff_hi"] = percentile_interval(
                 weighted_median(diff, W[:, part["row"].to_numpy()]), level
             )
             r["natural_envelope_um"] = f"[{lo_env:.2f}, {hi_env:.2f}]"
@@ -285,11 +285,13 @@ def identity_table(
                 "median_dlogit": float(np.median(per["med"])),
                 "drecall": float((hit - hit0).mean()),
             }
-            r["median_dlogit_lo"], r["median_dlogit_hi"] = an.ci(
+            r["median_dlogit_lo"], r["median_dlogit_hi"] = percentile_interval(
                 weighted_median(per["med"].to_numpy(), W[:, per["row"].to_numpy()]),
                 level,
             )
-            r["drecall_lo"], r["drecall_hi"] = an.ci((W @ dh) / (W @ nn), level)
+            r["drecall_lo"], r["drecall_hi"] = percentile_interval(
+                (W @ dh) / (W @ nn), level
+            )
             mi = meta[(meta["condition"] == "I") & (meta["target"] == tgt)]
             r["removed_median"] = float(mi["n_removed"].median())
             r["reinserted_median"] = float(mi["n_inserted"].median())
@@ -358,12 +360,14 @@ def variant_summary(
         ):
             k = f"{a}-{b}_{key}"
             r[k] = pa - pb
-            r[f"{k}_lo"], r[f"{k}_hi"] = an.ci(ra - rb, level)
+            r[f"{k}_lo"], r[f"{k}_hi"] = percentile_interval(ra - rb, level)
     S2 = summ["S2"]
     r["S2_dmedian_logit"] = S2.dmed
-    r["S2_dmedian_logit_lo"], r["S2_dmedian_logit_hi"] = an.ci(S2.dmed_b, level)
+    r["S2_dmedian_logit_lo"], r["S2_dmedian_logit_hi"] = percentile_interval(
+        S2.dmed_b, level
+    )
     r["S2_drecall"] = S2.drec
-    r["S2_drecall_lo"], r["S2_drecall_hi"] = an.ci(S2.drec_b, level)
+    r["S2_drecall_lo"], r["S2_drecall_hi"] = percentile_interval(S2.drec_b, level)
     u = sh.unit_table(st, meta)
     reg = sh.regression_table(u, W, level, ["R_um"]).set_index("outcome")
     for out in ("dlogit", "drecall"):

@@ -24,36 +24,32 @@ from rationai.mlkit import autolog, with_cli_args
 from rationai.mlkit.lightning.loggers import MLFlowLogger
 
 from nuclei_graph.mlflow_utils import tag_parent_run
-from postprocessing.common import code_commit, preflight, sha256
-from postprocessing.comparisons.bootstrap_sources import (
-    bin_logits,
+from postprocessing.common import code_commit, sha256
+from postprocessing.error_analysis.patient_error_analysis_mmci import ignored
+from postprocessing.main_results.nucleus_results_mmci import (
+    IGNORE_RULES,
+    ignore_directory,
+    ignore_rule,
+)
+from postprocessing.predictions import (
     label_predictions,
+    load_ignore,
     load_labels,
     load_run,
+)
+from postprocessing.privacy import check_private
+from postprocessing.stats import (
+    bin_logits,
+    calibrated_ap,
+    calibration,
+    operating_point,
     replicate_metrics,
     slide_histograms,
     to_logits,
-)
-from postprocessing.error_analysis.patient_error_analysis_mmci import (
-    calibrated_ap,
-    calibration,
-    ignored,
-    operating_point,
-)
-from postprocessing.main_results.nucleus_results_mmci import (
-    IGNORE_RULES,
-    exact_metrics,
-    ignore_directory,
-    ignore_rule,
-    load_ignore,
+    torch_metrics,
 )
 
 
-CODE = (
-    "postprocessing/error_analysis/patient_analysis_mmci.py",
-    "configs/postprocessing/error_analysis/patient_analysis_mmci.yaml",
-    "configs/experiment/postprocessing/error_analysis/patient_analysis_mmci/another_negative.yaml",
-)
 METRICS = ("AUPRC", "AUROC")
 OPS = ("recall", "FPR", "TP", "FP", "FN")
 
@@ -294,7 +290,7 @@ def compute(
         seeds = []
         for p in probs:
             ps = p[sel]
-            e = exact_metrics(ys, ps)
+            e = torch_metrics(ys, ps)
             max_check = max(max_check, abs(calibrated_ap(ys, ps, 1.0) - e["AUPRC"]))
             seeds.append(
                 {
@@ -494,11 +490,11 @@ def compute(
 @autolog
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
     tag_parent_run(logger.run_id, config.results_run)
-    logger.experiment.set_tag(logger.run_id, "code_commit", code_commit(*CODE))
+    logger.experiment.set_tag(logger.run_id, "code_commit", code_commit())
     with TemporaryDirectory() as tmp, TemporaryDirectory() as downloads:
         out = Path(tmp)
         checks, private = compute(config, logger.experiment, out, Path(downloads))
-        preflight(out, private)
+        check_private(out, private)
         logger.log_artifacts(tmp)
         table = pd.read_csv(out / "patient_analysis_mmci.csv").set_index("patient")
     boot = checks["bootstrap"]

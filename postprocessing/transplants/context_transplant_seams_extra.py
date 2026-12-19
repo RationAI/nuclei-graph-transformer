@@ -21,6 +21,7 @@ from tqdm import tqdm
 
 import postprocessing.transplants.context_transplant as ct_mod
 import postprocessing.transplants.context_transplant_analysis as an
+from postprocessing.stats import percentile_interval
 
 
 MIN_UNITS = 50
@@ -83,7 +84,7 @@ def contrast_rows(
                 ("drecall", SA.drec, SB.drec, SA.drec_b, SB.drec_b),
             ):
                 r[key] = pa - pb
-                r[f"{key}_lo"], r[f"{key}_hi"] = an.ci(ra - rb, level)
+                r[f"{key}_lo"], r[f"{key}_hi"] = percentile_interval(ra - rb, level)
             rows.append(r)
     return rows
 
@@ -488,13 +489,13 @@ def stromal_table(
                 ("T2-S2_drecall", A.drec, B.drec, A.drec_b, B.drec_b),
             ):
                 r[key] = pa - pb
-                r[f"{key}_lo"], r[f"{key}_hi"] = an.ci(ra - rb, level)
+                r[f"{key}_lo"], r[f"{key}_hi"] = percentile_interval(ra - rb, level)
             for key, pa, ra in (
                 ("S1_dmedian_logit", C.dmed, C.dmed_b),
                 ("S1_drecall", C.drec, C.drec_b),
             ):
                 r[key] = pa
-                r[f"{key}_lo"], r[f"{key}_hi"] = an.ci(ra, level)
+                r[f"{key}_lo"], r[f"{key}_hi"] = percentile_interval(ra, level)
             rows.append(r)
     m = meta[meta["condition"] != "none"]
     deliv = []

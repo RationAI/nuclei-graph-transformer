@@ -11,7 +11,7 @@ defaults:
 dataset_label: PANDA Radboud
 metadata_uri: ${dataset.providers.radboud.metadata.test}
 supervision_dir: ${dataset.providers.radboud.supervision.annotation}
-label_column: annot_label # as postprocessing/comparisons/bootstrap_sources (dense labels, no ignore list)
+label_column: annot_label # as in postprocessing/comparisons/bootstrap_sources.yaml (dense labels, no ignore list)
 predictions_artifact: predictions
 
 # Evaluation runs (experiment 37); the training run of each is its mlflow.parentRunId.

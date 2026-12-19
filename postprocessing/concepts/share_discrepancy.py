@@ -25,14 +25,8 @@ from rationai.mlkit.lightning.loggers import MLFlowLogger
 from nuclei_graph.xai.metrics import LinearHead, concept_logit_weights
 from nuclei_graph.xai.sae import load_autoencoder
 from postprocessing.common import code_commit
-from postprocessing.foci.foci_radboud import preflight
+from postprocessing.privacy import check_private
 from xai.common import concept_letters
-
-
-CODE = (
-    "postprocessing/concepts/share_discrepancy.py",
-    "configs/postprocessing/concepts/share_discrepancy.yaml",
-)
 
 
 def nuclei_classes(config: DictConfig) -> tuple[np.ndarray, np.ndarray]:
@@ -140,14 +134,14 @@ def compute(config: DictConfig) -> tuple[pd.DataFrame, dict]:
 @autolog
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
     client = logger.experiment
-    client.set_tag(logger.run_id, "code_commit", code_commit(*CODE))
+    client.set_tag(logger.run_id, "code_commit", code_commit())
     for name, run in config.runs.items():
         client.set_tag(logger.run_id, f"{name}_run", run)
     table, checks = compute(config)
     with TemporaryDirectory() as tmp:
         table.to_csv(Path(tmp, "share_discrepancy.csv"), index=False)
         Path(tmp, "checks.json").write_text(json.dumps(checks, indent=2))
-        preflight(Path(tmp), set(config.runs.values()))
+        check_private(Path(tmp), run_ids=set(config.runs.values()))
         logger.log_artifacts(tmp)
 
 

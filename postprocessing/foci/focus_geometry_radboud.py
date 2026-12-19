@@ -21,16 +21,10 @@ from numpy.typing import NDArray
 from openslide import OpenSlide
 from scipy import ndimage
 
+from postprocessing.predictions import nucleus_keys
+
 
 CONNECTIVITY = np.ones((3, 3), bool)
-
-
-def nucleus_keys(
-    ids: pd.Series,
-) -> NDArray[np.uint64]:  # as bootstrap_sources.nucleus_keys
-    assert (ids.str.len() == 64).all(), "unexpected nucleus id format"
-    prefix = "".join(ids.str.slice(0, 16))
-    return np.frombuffer(bytes.fromhex(prefix), dtype=">u8").astype(np.uint64)
 
 
 def read_mask(path: Path) -> NDArray[np.uint8]:

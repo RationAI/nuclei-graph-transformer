@@ -13,7 +13,8 @@ from omegaconf import DictConfig
 
 import postprocessing.foci.receptive_field_radboud as rf
 import postprocessing.transplants.context_transplant as ct_mod
-from postprocessing.foci.foci_radboud import stored_scores, weighted_median
+from postprocessing.foci.foci_radboud import stored_scores
+from postprocessing.stats import percentile_interval, weighted_median
 
 
 MODELS = ("main", "knn", "self")
@@ -31,10 +32,6 @@ def safe_weighted_median(values: NDArray, weights: NDArray) -> NDArray:
     if ok.any():
         out[ok] = weighted_median(values, weights[ok])
     return out
-
-
-def ci(reps: NDArray, level: float) -> tuple[float, float]:
-    return rf.ci(np.asarray(reps, float), level)
 
 
 # --------------------------------------------------------------------------
@@ -292,20 +289,20 @@ def transplant_tables(
                 e = {"model": model, "contrast": f"{a} - {b}", "R_um": R}
                 v = sm[a].dmed - sm[b].dmed
                 e["dmedian_logit"] = v
-                e["dmedian_logit_lo"], e["dmedian_logit_hi"] = ci(
+                e["dmedian_logit_lo"], e["dmedian_logit_hi"] = percentile_interval(
                     sm[a].dmed_b - sm[b].dmed_b, level
                 )
                 v = sm[a].drec - sm[b].drec
                 e["drecall"] = v
-                e["drecall_lo"], e["drecall_hi"] = ci(
+                e["drecall_lo"], e["drecall_hi"] = percentile_interval(
                     sm[a].drec_b - sm[b].drec_b, level
                 )
                 e["median_logit_diff"] = sm[a].med - sm[b].med
-                lo, hi = ci(sm[a].med_b - sm[b].med_b, level)
+                lo, hi = percentile_interval(sm[a].med_b - sm[b].med_b, level)
                 e["median_logit_diff_lo"], e["median_logit_diff_hi"] = lo, hi
                 effects.append(e)
             c = {"model": model, "R_um": R, "gap": gap}
-            c["gap_lo"], c["gap_hi"] = ci(gap_b, level)
+            c["gap_lo"], c["gap_hi"] = percentile_interval(gap_b, level)
             for name, num, num_b in (
                 (
                     "T1_closed",
@@ -335,10 +332,12 @@ def transplant_tables(
             ):
                 if name.startswith("residual"):
                     c[name] = num
-                    c[f"{name}_lo"], c[f"{name}_hi"] = ci(num_b, level)
+                    c[f"{name}_lo"], c[f"{name}_hi"] = percentile_interval(num_b, level)
                     continue
                 c[name] = num / gap
-                c[f"{name}_lo"], c[f"{name}_hi"] = ci(num_b / gap_b, level)
+                c[f"{name}_lo"], c[f"{name}_hi"] = percentile_interval(
+                    num_b / gap_b, level
+                )
             closure.append(c)
     return pd.DataFrame(rows), pd.DataFrame(effects), pd.DataFrame(closure), summaries
 
@@ -357,11 +356,13 @@ def row_of(model: str, tgt: str, cond: str, R: float, s: Summ, level: float) -> 
         "dmedian_logit": s.dmed if cond != "none" else np.nan,
         "drecall": s.drec if cond != "none" else np.nan,
     }
-    r["median_logit_lo"], r["median_logit_hi"] = ci(s.med_b, level)
-    r["recall_lo"], r["recall_hi"] = ci(s.rec_b, level)
+    r["median_logit_lo"], r["median_logit_hi"] = percentile_interval(s.med_b, level)
+    r["recall_lo"], r["recall_hi"] = percentile_interval(s.rec_b, level)
     if cond != "none":
-        r["dmedian_logit_lo"], r["dmedian_logit_hi"] = ci(s.dmed_b, level)
-        r["drecall_lo"], r["drecall_hi"] = ci(s.drec_b, level)
+        r["dmedian_logit_lo"], r["dmedian_logit_hi"] = percentile_interval(
+            s.dmed_b, level
+        )
+        r["drecall_lo"], r["drecall_hi"] = percentile_interval(s.drec_b, level)
     return r
 
 
@@ -457,9 +458,11 @@ def spill_table(
                 "S1_slides": sb,
                 "T2_minus_S1": a - b,
             }
-            r["T2_lo"], r["T2_hi"] = ci(a_b, level)
-            r["S1_lo"], r["S1_hi"] = ci(b_b, level)
-            r["T2_minus_S1_lo"], r["T2_minus_S1_hi"] = ci(a_b - b_b, level)
+            r["T2_lo"], r["T2_hi"] = percentile_interval(a_b, level)
+            r["S1_lo"], r["S1_hi"] = percentile_interval(b_b, level)
+            r["T2_minus_S1_lo"], r["T2_minus_S1_hi"] = percentile_interval(
+                a_b - b_b, level
+            )
             rows.append(r)
         for tgt in (
             "F",
@@ -474,7 +477,7 @@ def spill_table(
                 f"host_{tgt}_nuclei": na,
                 f"host_{tgt}_slides": sa,
             }
-            r[f"host_{tgt}_lo"], r[f"host_{tgt}_hi"] = ci(a_b, level)
+            r[f"host_{tgt}_lo"], r[f"host_{tgt}_hi"] = percentile_interval(a_b, level)
             rows.append(r)
     return pd.DataFrame(rows)
 
@@ -586,10 +589,12 @@ def observe(config: DictConfig, out: Path) -> None:
                     with np.errstate(invalid="ignore", divide="ignore"):
                         r["recall_b"] = (w @ (zz >= t).astype(float)) / w.sum(1)
                     r["resamples_undefined"] = int((w.sum(1) == 0).sum())
-                    r["median_logit_lo"], r["median_logit_hi"] = ci(
+                    r["median_logit_lo"], r["median_logit_hi"] = percentile_interval(
                         r["median_b"], level
                     )
-                    r["recall_lo"], r["recall_hi"] = ci(r["recall_b"], level)
+                    r["recall_lo"], r["recall_hi"] = percentile_interval(
+                        r["recall_b"], level
+                    )
                 cell[gv] = r
                 rows.append(r)
             if cell[0]["nuclei"] and cell[1]["nuclei"]:
@@ -601,10 +606,10 @@ def observe(config: DictConfig, out: Path) -> None:
                     "median_logit": cell[1]["median_logit"] - cell[0]["median_logit"],
                     "recall": cell[1]["recall"] - cell[0]["recall"],
                 }
-                d["median_logit_lo"], d["median_logit_hi"] = ci(
+                d["median_logit_lo"], d["median_logit_hi"] = percentile_interval(
                     cell[1]["median_b"] - cell[0]["median_b"], level
                 )
-                d["recall_lo"], d["recall_hi"] = ci(
+                d["recall_lo"], d["recall_hi"] = percentile_interval(
                     cell[1]["recall_b"] - cell[0]["recall_b"], level
                 )
                 rows.append(d)
@@ -657,9 +662,9 @@ def observe(config: DictConfig, out: Path) -> None:
             bl = safe_weighted_median(side["large"][0], W[:, side["large"][1]])
             r["median_small"], r["median_large"] = float(ms), float(ml)
             r["gap_large_minus_small"] = float(ml - ms)
-            r["gap_lo"], r["gap_hi"] = ci(bl - bs, level)
-            r["median_small_lo"], r["median_small_hi"] = ci(bs, level)
-            r["median_large_lo"], r["median_large_hi"] = ci(bl, level)
+            r["gap_lo"], r["gap_hi"] = percentile_interval(bl - bs, level)
+            r["median_small_lo"], r["median_small_hi"] = percentile_interval(bs, level)
+            r["median_large_lo"], r["median_large_hi"] = percentile_interval(bl, level)
             rows.append(r)
     o2 = pd.DataFrame(rows)
     o2.to_csv(out / "o2_grade_gap.csv", index=False)
@@ -683,15 +688,15 @@ def observe(config: DictConfig, out: Path) -> None:
             for model in MODELS:
                 r0[f"median_{model}"] = float(np.median(z[model][m]))
                 reps[model] = hist_median_reps(z[model][m], slide[m], W, clip, nb)
-                r0[f"median_{model}_lo"], r0[f"median_{model}_hi"] = ci(
-                    reps[model], level
+                r0[f"median_{model}_lo"], r0[f"median_{model}_hi"] = (
+                    percentile_interval(reps[model], level)
                 )
             r0["knn_minus_self"] = r0["median_knn"] - r0["median_self"]
-            r0["knn_minus_self_lo"], r0["knn_minus_self_hi"] = ci(
+            r0["knn_minus_self_lo"], r0["knn_minus_self_hi"] = percentile_interval(
                 reps["knn"] - reps["self"], level
             )
             r0["main_minus_self"] = r0["median_main"] - r0["median_self"]
-            r0["main_minus_self_lo"], r0["main_minus_self_hi"] = ci(
+            r0["main_minus_self_lo"], r0["main_minus_self_hi"] = percentile_interval(
                 reps["main"] - reps["self"], level
             )
             rows.append(r0)
