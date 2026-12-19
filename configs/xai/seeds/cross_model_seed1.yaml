@@ -17,7 +17,7 @@ stable_concepts: [G, B, H, A, F, E, D, C] # tab:res-concepts order
 models: ??? # list of {name, run_id, dir, sae_training_run_id}
 
 # flip rate at the thesis Youden threshold (seed-mean validation probability, p ≈ 0.40)
-thresholds: ${project_path}/evaluation/radboud_test/slide_error_analysis/thresholds.json
+thresholds: ${mlflow_project_pc}/e7239802a918472a8c24dac5bd143b2c/artifacts/thresholds.json
 reference_flips: ${project_path}/evaluation/radboud_test/faithfulness/flips/faithfulness_flips_table.csv
 
 # the earlier analysis (run d2ad948d: the SAE seed with the lowest holdout RE, 2M test nuclei)

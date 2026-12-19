@@ -25,6 +25,7 @@ import hydra
 import numpy as np
 import pandas as pd
 import torch
+from mlflow.artifacts import download_artifacts
 from numpy.typing import NDArray
 from omegaconf import DictConfig
 from rationai.mlkit import autolog, with_cli_args
@@ -269,7 +270,7 @@ def load_data(
         # sensitivity: the NNLS-refitted magnitudes κ̃ (refit run 6532785d) on the encoder's
         # support, same rows as the stored codes; φ̃_ij = κ̃_ij wᵀu_j
         share_r = abs_ref / abs_ref.sum()
-        imp = pd.read_csv(str(g.importance)).query("split == 'test'")
+        imp = pd.read_csv(download_artifacts(g.importance)).query("split == 'test'")
         ref = imp.set_index("letter")["share_abs_phi_refit"]
         diff = max(abs(float(share_r[idx_of[c]]) - float(ref[c])) for c in g.concepts)
         assert diff < 1e-6, diff
@@ -594,7 +595,7 @@ def validation_z_hat_refit(config: DictConfig, n: int) -> tuple[NDArray, dict]:
         z_hat[i : i + 1_000_000] = b0 + phi.sum(1)
         abs_sum += np.abs(phi).sum(0)
     share = abs_sum / abs_sum.sum()
-    imp = pd.read_csv(str(g.importance)).query("split == 'validation'")
+    imp = pd.read_csv(download_artifacts(g.importance)).query("split == 'validation'")
     info = {}
     if len(imp):
         ref = imp.set_index("letter")["share_abs_phi_refit"]

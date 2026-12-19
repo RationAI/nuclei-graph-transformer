@@ -9,8 +9,8 @@ reference:
   sae: sae_k16_seed1_l13.pt
   codes: concepts/k16_seed1/codes_test.npy
   morphometry: concepts/k16_seed1/morphometry # per-nucleus measures of the test nuclei (model-independent)
-  signature: ${.dir}/concepts/k16_seed1/morphometry/concept_signature.csv # the stored signature (check)
-  completeness: ${.dir}/completeness.csv # xai.sae.evaluate_sae
+  signature: ${mlflow_project_pc}/55437ce413794dd6a762129be275aeef/artifacts/concept_signature.csv # the stored signature (check)
+  completeness: ${mlflow_project_pc}/81d01b3272aa4651916cf0af8b903f43/artifacts/completeness/completeness.csv # xai.sae.evaluate_sae
 models: ??? # list of {name, run_id, dir, completeness}
 codes_dir: ${project_path}/xai/${parent_run_id}/cross_model # test codes of the other models
 

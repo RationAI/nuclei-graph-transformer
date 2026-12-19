@@ -20,7 +20,7 @@ variants:
     codes: null
 
 # Youden threshold of the seed-mean validation probability (postprocessing.error_analysis.slide_error_analysis_radboud)
-youden_thresholds: ${project_path}/evaluation/radboud_test/slide_error_analysis/thresholds.json
+youden_thresholds: ${mlflow_project_pc}/e7239802a918472a8c24dac5bd143b2c/artifacts/thresholds.json
 
 flip_margin: 1.0 # as xai.sae.refit_magnitudes: flips also among |z - t| < flip_margin (logits)
 margins: ["${flip_margin}", 0.5] # flips are reported for all nuclei and within each margin

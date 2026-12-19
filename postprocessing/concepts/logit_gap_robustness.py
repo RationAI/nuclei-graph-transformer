@@ -224,7 +224,7 @@ def task2(
                 | {"value": float(pt[j]), "ci_lo": lo, "ci_hi": hi}
             )
     # the RMSE over all test nuclei as the refit run reported it (its FE = RMSE(z, ẑ))
-    ref = pd.read_csv(str(config.robustness.refit_metrics))
+    ref = pd.read_csv(download_artifacts(config.robustness.refit_metrics))
     ref = ref[(ref.variant == "sae_l1_nnls_refit") & (ref.split == "test")]
     fe = float(ref.FE.iloc[0])
     diff = abs(float(stats["all test nuclei"][0][0]) - fe)

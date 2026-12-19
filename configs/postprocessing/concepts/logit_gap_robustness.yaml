@@ -31,7 +31,7 @@ robustness:
   c1_table: ${mlflow_project_pc}/${gap.logged_run}/artifacts/refit_primary/c1_gap_decomposition.csv
   # validation Youden threshold of ẑ (tab:app-foci-ablation): recomputed, stop if it differs
   expected_threshold: -0.669
-  refit_metrics: ${gap.xai_dir}/concepts/k16_seed1/refit_nnls/metrics.csv # FE, test = RMSE(z, ẑ)
+  refit_metrics: ${mlflow_project_pc}/6532785defde40c7a9669fa4ff6c5774/artifacts/metrics.csv # FE, test = RMSE(z, ẑ)
   near_threshold: 1.0 # descriptive: share of nuclei with |z − threshold| < this
 
 metadata:

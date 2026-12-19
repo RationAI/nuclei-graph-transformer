@@ -9,7 +9,7 @@ reference_models: # the k = 16 SAE, all selected seeds (only read); seed 1 is th
   0: ${sae_dir}/sae_k16_seed0_l13.pt
   1: ${sae_dir}/sae_k16_seed1_l13.pt
   2: ${sae_dir}/sae_k16_seed2_l13.pt
-reference_completeness: ${out_dir}/completeness.csv # their rows from xai.sae.evaluate_sae (GPU, TF32)
+reference_completeness: ${mlflow_project_pc}/81d01b3272aa4651916cf0af8b903f43/artifacts/completeness/completeness.csv # their rows from xai.sae.evaluate_sae (GPU, TF32)
 # the model's attention head (slide pooling), as in the activation extraction
 checkpoint: ${mlflow_project_pc}/${parent_run_id}/artifacts/checkpoints/epoch=179-step=39240/checkpoint.ckpt
 main: # codes_test are stored for this configuration (all seeds)

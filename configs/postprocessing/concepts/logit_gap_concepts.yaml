@@ -40,7 +40,7 @@ gap:
   codes: ${gap.xai_dir}/concepts/k16_seed1/codes_test.npy # κ (encoder codes, L1)
   contributions: ${gap.xai_dir}/concepts/k16_seed1/contrib_test.npy # φ_ij = κ_ij wᵀu_j
   # tab:res-concepts shares (share_abs_phi_l1, test) that the contribution version must reproduce
-  importance: ${gap.xai_dir}/concepts/k16_seed1/refit_nnls/importance.csv
+  importance: ${mlflow_project_pc}/6532785defde40c7a9669fa4ff6c5774/artifacts/importance.csv
   table_shares_pct: {G: 41.4, B: 20.1, H: 7.9, A: 6.7, F: 4.1, E: 2.0, D: 1.3, C: 0.1}
   table_unstable_pct: 16.3
   deck_key: ${gap.xai_dir}/session/key.csv

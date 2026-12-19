@@ -14,7 +14,7 @@ logger:
 stages: [runs, commits]
 
 test_dir: ${project_path}/evaluation/radboud_test
-runs_table: ${test_dir}/positions_ablation/preflight_runs.csv # of an earlier stage `runs`, for `commits` alone
+runs_table: ${mlflow_project_pc}/4081f97a7b3040a8a257599e1860d76c/artifacts/run_checks/preflight_runs.csv # of an earlier stage `runs`, for `commits` alone
 work_dir: ${test_dir}/_tmp_commit_check # configs, checkpoints and the test sample
 predictions_cache_dir: ${test_dir}/predictions # stored test predictions, downloaded if missing
 predictions_artifact: predictions

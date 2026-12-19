@@ -26,7 +26,7 @@ paths:
   codes:
     l1: ${concepts_dir}/codes_test.npy
     refit: ${concepts_dir}/refit_nnls/codes_refit_test.npy
-  importance: ${concepts_dir}/refit_nnls/importance.csv
+  importance: ${mlflow_project_pc}/${runs.refit}/artifacts/importance.csv
   letters: ${xai_dir}/session/key.csv
   foci: ${test_dir}/logit_gap_concepts/cache/foci_test.npz # postprocessing.foci.foci_export
   xai_order: ${test_dir}/logit_gap_concepts/cache/xai_order.npy # its rows in the XAI index

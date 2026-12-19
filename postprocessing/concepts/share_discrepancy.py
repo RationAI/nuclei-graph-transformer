@@ -18,6 +18,7 @@ import hydra
 import numpy as np
 import pandas as pd
 import pyarrow.parquet as pq
+from mlflow.artifacts import download_artifacts
 from omegaconf import DictConfig
 from rationai.mlkit import autolog, with_cli_args
 from rationai.mlkit.lightning.loggers import MLFlowLogger
@@ -108,7 +109,7 @@ def compute(config: DictConfig) -> tuple[pd.DataFrame, dict]:
 
     zeroed = zeroed_entries(codes, config.chunk_size)
     assert zeroed == config.refit_zeroed_entries, zeroed
-    logged = pd.read_csv(config.paths.importance)
+    logged = pd.read_csv(download_artifacts(config.paths.importance))
     logged = logged[logged["split"] == "test"].set_index("letter")
     over_all = table[table["nuclei"] == "all"].set_index("version")
     checks = {

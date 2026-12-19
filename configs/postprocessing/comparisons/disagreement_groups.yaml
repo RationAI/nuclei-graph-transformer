@@ -65,7 +65,7 @@ validation:
       - [da733377, 96860cec, 4a283f494d8441d6a329971e3565a28d]
       - [d0311fe0, 96860cec, 11c588c4fbb547cd890154c4856c13b3]
   # Youden thresholds of the same seed means from focus_size_analysis_radboud (checked, 1e-4)
-  reference_thresholds: ${project_path}/evaluation/radboud_test/focus_size_analysis/thresholds.json
+  reference_thresholds: ${mlflow_project_pc}/79bfa6dda2f141f08cd663aec912534f/artifacts/thresholds.json
   reference_names: {shape_knn: shape_knn, self: shape_self, dense: shape_dense, position_knn: blank_knn, texture_knn: texture_knn}
 
 groups:
