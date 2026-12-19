@@ -56,7 +56,7 @@ class BaseCropDataset(NucleiFeatureExtractor, Dataset[Sample], ABC):
             f"Invalid embedding_mode: {self.embedding_mode}"
         )
 
-        # precomputed patches (preprocessing/nuclei_patches.py), only used by `bbox`
+        # precomputed patches (preprocessing/nuclei/patches.py), only used by `bbox`
         self.patches_path = patches_path if embedding_mode == "bbox" else None
         if self.patches_path is not None:
             self.check_patches_params()

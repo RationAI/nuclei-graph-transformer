@@ -5,9 +5,9 @@ Visualization Modes:
 2) Predictions: Creates nuclei masks according to model predictions (`nuclei_graph/callbacks/predictions.py`) —
     nuclei with `nuclei_prediction` ≥ `pred_thr` are filled; `predictions_uri` and `pred_thr` must be provided.
 3) Heatmap-based Labeling: Creates nuclei masks for positive slides according to heatmap labels
-    (`preprocessing/unipolar_heatmap_labels.py`) — nuclei inside heatmaps are filled; `heatmap_labels_uri` must be provided.
+    (`preprocessing/labels/unipolar_heatmap.py`) — nuclei inside heatmaps are filled; `heatmap_labels_uri` must be provided.
 4) CAM-based Pseudo Labeling: Creates nuclei masks for positive slides according to CAM pseudo-labels
-    (`preprocessing/cam_labels.py`) — nuclei inside specified high-confidence CAM regions (positive or negative)
+    (`preprocessing/labels/cam.py`) — nuclei inside specified high-confidence CAM regions (positive or negative)
     are filled; `cam_labels_uri` must be provided.
 """
 

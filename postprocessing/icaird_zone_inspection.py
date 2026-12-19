@@ -37,7 +37,7 @@ from tqdm import tqdm
 from nuclei_graph.mlflow_utils import tag_parent_run
 from postprocessing.bootstrap_sources import nucleus_keys
 from postprocessing.common import code_commit, sha256
-from preprocessing.reannotation_labels_icaird_cervix import load_regions
+from preprocessing.labels.reannotation_icaird_cervix import load_regions
 
 
 SOURCES = (

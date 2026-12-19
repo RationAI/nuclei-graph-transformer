@@ -18,7 +18,7 @@ another_pathology_dir: ${dataset.paths.supervision.another_pathology} # ignore_l
 label_column: annot_label # as postprocessing/crop/metrics (configs/experiment/postprocessing/crop/metrics/prostate_cancer_mmci_tl.yaml)
 predictions_artifact: predictions
 # Final MMCI rule: Another pathology and Exclude nuclei are ignored at test, matching the tile level
-# (the filtered tiles drop every tile touching either). Ignore files: preprocessing/ignore_labels_mmci.py
+# (the filtered tiles drop every tile touching either). Ignore files: preprocessing/labels/ignore_mmci.py
 # (all splits; for the test slides identical to the test_ignore files of run e8682243).
 # Variants (explicit experiment configs nucleus_results_mmci/...): ignore_another_pathology (Another
 # pathology ignored, Exclude 0; run dc419c48) and another_negative (both 0; run 19c2ef40).

@@ -23,9 +23,9 @@ dataset:
 
     nuclei:
       raw: /mnt/projects/nuclei_foundation_model/nuclei/PANDA/dataset=PANDA
-      # preprocessing/nuclei_standardization.py
+      # preprocessing/nuclei/standardization.py
       standardized: ${project_path}/nuclei_segmentation/PANDA
-      # preprocessing/nuclei_patches.py (texture patches of embedding_mode=bbox)
+      # preprocessing/nuclei/patches.py (texture patches of embedding_mode=bbox)
       # (geometry in its params.json; nuclei_patches/PANDA holds the older 0°, 20 µm, 48 px)
       patches: ${project_path}/nuclei_patches/PANDA_45deg_18um_40px
 
@@ -43,17 +43,17 @@ dataset:
 
   providers:
     radboud:
-      # preprocessing/data_split.py
+      # preprocessing/metadata/data_split.py
       split: ${mlflow_project_pc}/c39479757cd24b969f5fc8a250ed0a56/artifacts/radboud_split/split.csv
 
-      # preprocessing/metadata_mapping/panda.py
+      # preprocessing/metadata/mapping/panda.py
       metadata:
         train: ${mlflow_project_pc}/5b9c6f096026425fa2b04c4e74b7a6f3/artifacts/panda/slides_mapping_train.parquet
         test: ${mlflow_project_pc}/5b9c6f096026425fa2b04c4e74b7a6f3/artifacts/panda/slides_mapping_test.parquet
         predict: null
 
       supervision:
-        # preprocessing/unipolar_heatmap_labels.py
+        # preprocessing/labels/unipolar_heatmap.py
         annotation: ${project_path}/nuclei_supervision/PANDA/Radboud/annotation
 
       tiles: # filtered
@@ -71,15 +71,15 @@ dataset:
             - mlflow-artifacts:/38/0525b745d0954fb6ace98ead20042faf/artifacts/PANDA - Radboud test_224
 
     karolinska:
-      # preprocessing/data_split.py
+      # preprocessing/metadata/data_split.py
       split: ${mlflow_project_pc}/3ad1d1e08f9e498bb9c63477d4e673ea/artifacts/karolinska_split/split.csv
 
-      # preprocessing/metadata_mapping/panda.py
+      # preprocessing/metadata/mapping/panda.py
       metadata:
         train: ${mlflow_project_pc}/53cf24a94202486ca063607d5a588b34/artifacts/panda/slides_mapping_train.parquet
         test: ${mlflow_project_pc}/53cf24a94202486ca063607d5a588b34/artifacts/panda/slides_mapping_test.parquet
         predict: null
 
       supervision:
-        # preprocessing/unipolar_heatmap_labels.py
+        # preprocessing/labels/unipolar_heatmap.py
         annotation: ${project_path}/nuclei_supervision/PANDA/Karolinska/annotation

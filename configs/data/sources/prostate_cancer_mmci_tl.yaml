@@ -12,22 +12,22 @@ dataset:
       train: ${data_path}/MOU/prostate/tile_level_annotations
       test: ${data_path}/MOU/prostate/tile_level_annotations_test
 
-    # preprocessing/nuclei_segmentation.py
+    # preprocessing/nuclei/segmentation.py
     nuclei_seg: ${project_path}/nuclei_segmentation
 
     supervision:
-      # preprocessing/unipolar_heatmap_labels.py
+      # preprocessing/labels/unipolar_heatmap.py
       annotation: ${project_path}/nuclei_supervision/MMCI-TL-Data/annotation
-      # preprocessing/unipolar_heatmap_labels.py (nuclei to exclude from supervision)
+      # preprocessing/labels/unipolar_heatmap.py (nuclei to exclude from supervision)
       another_pathology: ${project_path}/nuclei_supervision/MMCI-TL-Data/another_pathology
-      # preprocessing/ignore_labels_mmci.py (all splits): nuclei ignored in training, validation and
+      # preprocessing/labels/ignore_mmci.py (all splits): nuclei ignored in training, validation and
       # test = Another pathology (the files above) or Exclude (centroid in the XML polygons)
       another_exclude: ${project_path}/nuclei_supervision/MMCI-TL-Data/another_exclude
-      # preprocessing/cam_labels.py
+      # preprocessing/labels/cam.py
       cam:
         annot_restricted_thr: ${project_path}/nuclei_supervision/MMCI-TL-Data/cam/annot_restricted_thr
         default_thr: ${project_path}/nuclei_supervision/MMCI-TL-Data/cam/default_thr
-      # preprocessing/unipolar_heatmap_labels.py
+      # preprocessing/labels/unipolar_heatmap.py
       model_prediction:
         virchow2: ${project_path}/nuclei_supervision/MMCI-TL-Data/model_prediction/virchow2
 
@@ -39,11 +39,11 @@ dataset:
 
     masks:
       tissue: mlflow-artifacts:/65/4ea7cee809a2443389855facba548959/artifacts/tissue_masks
-      # preprocessing/annotation_masks/prostate_cancer_mmci_tl.py
+      # preprocessing/masks/annotation_masks/prostate_cancer_mmci_tl.py
       annotation: ${mlflow_project_sc}/95ed709bc906454583d5602e5ada5c0e/artifacts/annotation_masks
-      # preprocessing/annotation_masks/prostate_cancer_mmci_tl.py
+      # preprocessing/masks/annotation_masks/prostate_cancer_mmci_tl.py
       another_pathology: ${mlflow_project_sc}/95ed709bc906454583d5602e5ada5c0e/artifacts/another_pathology_masks
-      # preprocessing/merge_cam_masks.py
+      # preprocessing/masks/merge_cam_masks.py
       cam: ${mlflow_project_sc}/23749f39b3f8451485a5c4bc75fd37bd/artifacts/cam_masks
       prediction:
         virchow2: mlflow-artifacts:/65/a40c5a17026840bea1828b78af46752d/artifacts/heatmaps
@@ -65,7 +65,7 @@ dataset:
         test:
           - mlflow-artifacts:/65/f541928fe7e3484fa40321a05745f66d/artifacts/MMCI TL Test_224
 
-    # preprocessing/metadata_mapping/prostate_cancer_mmci_tl.py
+    # preprocessing/metadata/mapping/prostate_cancer_mmci_tl.py
     metadata:
       train: ${mlflow_project_sc}/28a05b3cbc2a434eae6221f103d56020/artifacts/tile_level_annotations/slides_mapping.parquet
       test: ${mlflow_project_sc}/28a05b3cbc2a434eae6221f103d56020/artifacts/tile_level_annotations_test/slides_mapping.parquet

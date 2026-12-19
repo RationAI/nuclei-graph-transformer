@@ -24,13 +24,13 @@ dataset:
 
     annotations: ${data_path}/Public/Public/cervix/iCAIRD/annotations
 
-    # preprocessing/nuclei_segmentation.py; one subfolder per segmentation batch
+    # preprocessing/nuclei/segmentation.py; one subfolder per segmentation batch
     nuclei_seg: ${project_path}/nuclei_segmentation/iCAIRD
 
     supervision:
-      # preprocessing/unipolar_heatmap_labels.py (train / valid; coarse dataset annotations)
+      # preprocessing/labels/unipolar_heatmap.py (train / valid; coarse dataset annotations)
       annotation: ${project_path}/nuclei_supervision/iCAIRD/annotation
-      # preprocessing/reannotation_labels_icaird_cervix.py (the re-annotated positive test slides:
+      # preprocessing/labels/reannotation_icaird_cervix.py (the re-annotated positive test slides:
       # 1 = inside the pathologist's regions, 0 = unlabelled); annotation_sparse only
       reannotation: ${project_path}/nuclei_supervision/iCAIRD/reannotation
 
@@ -38,7 +38,7 @@ dataset:
     # exploration/icaird_cervix/save_metadataset.py
     exploration: ${mlflow_project_pc}/93f193ea5d9a4e3fb5e94c8b5df4bbd0/artifacts/icaird_cervix/slides_metadata.csv
 
-    # preprocessing/blur_exclusion_icaird_cervix.py: slides with
+    # preprocessing/slides/blur_exclusion_icaird_cervix.py: slides with
     # median blur coverage >= 0.2 (rule of PANDA - Radboud); 23 slides, none re-annotated
     qc_exclusion: ${mlflow_project_pc}/59ed1027e0f14a139d54dac6715d20e1/artifacts/qc_exclusion/to_exclude_based_on_qc.csv
 
@@ -46,7 +46,7 @@ dataset:
     # (annotation report run; columns slide_id, category, subcategory, positive_tissue_area_mm2).
     reannotated_test_slides: ${mlflow_project_pc}/0fc2b02cf7864c508d2868b25ce7b5e6/artifacts/selected_slides.csv
 
-    # preprocessing/metadata_mapping/icaird_cervix.py (cleaned Cellpose batch; blur-excluded slides and
+    # preprocessing/metadata/mapping/icaird_cervix.py (cleaned Cellpose batch; blur-excluded slides and
     # slides with no nuclei left out; no low grade in train, valid or test; test = the 60 re-annotated
     # slides + normal / inflammation): train 792, valid 392, test 245 slides.
     metadata:
@@ -56,17 +56,17 @@ dataset:
 
     masks:
       annotation:
-        # preprocessing/annotation_masks/icaird_cervix_per_class.py
+        # preprocessing/masks/annotation_masks/icaird_cervix_per_class.py
         per_class:
           high_grade: ${mlflow_project_pc}/93f7b7810011443eba78350bd1eb19a0/artifacts/high_grade
           malignant: ${mlflow_project_pc}/93f7b7810011443eba78350bd1eb19a0/artifacts/malignant
           low_grade: ${mlflow_project_pc}/93f7b7810011443eba78350bd1eb19a0/artifacts/low_grade
           normal_inflammation: ${mlflow_project_pc}/93f7b7810011443eba78350bd1eb19a0/artifacts/normal_inflammation
 
-        # preprocessing/annotation_masks/icaird_cervix_carcinoma.py
+        # preprocessing/masks/annotation_masks/icaird_cervix_carcinoma.py
         merged:
           carcinoma: ${mlflow_project_pc}/7b33b3027aa142719eb792890ff95d82/artifacts/carcinoma
 
-      # preprocessing/tissue_masks/icaird_cervix.py
+      # preprocessing/slides/tissue_masks_icaird_cervix.py
       tissue: ${mlflow_project_pc}/fef378b6af1049949495e84c985b0fc4/artifacts/tissue_masks
 

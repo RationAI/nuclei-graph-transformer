@@ -24,7 +24,7 @@ from nuclei_graph.nuclei_graph_typing import (
 )
 
 
-# layout of the patches precomputed by `preprocessing/nuclei_patches.py`
+# layout of the patches precomputed by `preprocessing/nuclei/patches.py`
 PATCHES_FILE = "patches.npy"
 ROWS_FILE = "rows.npy"
 IDS_FILE = "ids.npy"
@@ -70,7 +70,7 @@ class NucleiFeatureExtractor:
         expected = patches_params(self.patch_size)
         assert stored == expected, (
             f"Patches in {self.patches_path} were extracted with {stored}, "
-            f"not {expected}; rerun `preprocessing/nuclei_patches.py`."
+            f"not {expected}; rerun `preprocessing/nuclei/patches.py`."
         )
 
     def read_nuclei_bboxes(

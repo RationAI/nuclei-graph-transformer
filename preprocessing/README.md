@@ -1,83 +1,91 @@
 ## Preprocessing Workflow
 
-The steps of each dataset, in order. The job scripts are in `scripts/preprocessing/`.
+| Folder | Contents |
+|---|---|
+| `slides/` | Conversion, quality control and tissue masks of the slides |
+| `nuclei/` | Segmentation of the nuclei, its clean-up or conversion, and their image patches |
+| `masks/` | Masks of the annotations and class activation maps, and regions for re-annotation |
+| `labels/` | Nucleus labels |
+| `metadata/` | Data split and slide tables |
+
+The steps of each dataset, in order. The configs (`configs/preprocessing/`) and job scripts (`scripts/preprocessing/`) have the same folders.
 
 <a id="mmci-workflow"></a>
 ### MMCI Tile Level Annotations Data
 
-1. **Nuclei Segmentation** (`nuclei_segmentation.py`, [output structure](#nuclei-segmentation-output))  
+1. **Nuclei Segmentation** (`nuclei/segmentation.py`, [output structure](#nuclei-segmentation-output))  
    Segments nuclei in whole-slide images and stores the outputs as partitioned Parquet tables.
 
-2. **Annotation Masks** (`annotation_masks/prostate_cancer_mmci_tl.py`, [output structure](#annotation-masks-output))  
+2. **Annotation Masks** (`masks/annotation_masks/prostate_cancer_mmci_tl.py`, [output structure](#annotation-masks-output))  
    Generates binary masks of the annotated carcinoma regions, and of *Another pathology* regions, from the XML annotation files of expert pathologists.
 
-3. **CAM Masks Preparation** (`merge_cam_masks.py`, [output structure](#cam-masks-output))  
+3. **CAM Masks Preparation** (`masks/merge_cam_masks.py`, [output structure](#cam-masks-output))  
    Aggregates generated CAM masks from multiple MLflow runs into a single location for convenience.
 
-4. **Map Slides to Nuclei** (`metadata_mapping/prostate_cancer_mmci_tl.py`, [output structure](#metadata-mapping-mmci-output))  
+4. **Map Slides to Nuclei** (`metadata/mapping/prostate_cancer_mmci_tl.py`, [output structure](#metadata-mapping-mmci-output))  
    Creates a mapping of slides' metadata necessary for downstream modeling.
 
-5. **Unipolar Heatmap-based Nuclei Labeling** (`unipolar_heatmap_labels.py`, [output structure](#unipolar-labels-output))  
+5. **Unipolar Heatmap-based Nuclei Labeling** (`labels/unipolar_heatmap.py`, [output structure](#unipolar-labels-output))  
    Assigns labels to segmented nuclei by checking polygon overlap with the provided (thresholded) unipolar heatmap.
 
-6. **CAM-based Nuclei Labeling** (`cam_labels.py`, [output structure](#cam-labels-output))  
+6. **CAM-based Nuclei Labeling** (`labels/cam.py`, [output structure](#cam-labels-output))  
    Computes CAM pseudo labels by thresholding positive/negative regions and storing the average CAM intensity for each nucleus.
 
-7. **Ignored Nuclei** (`ignore_labels_mmci.py`)  
+7. **Ignored Nuclei** (`labels/ignore_mmci.py`)  
    Marks the nuclei of *Another pathology* and *Exclude* regions, which are left out of the supervision and the metrics.
 
 <a id="panda-workflow"></a>
 ### PANDA Challenge Dataset (Radboud)
 
-1. **Nuclei Data Standardization** (`nuclei_standardization.py`, [output structure](#nuclei-standardization-output))  
+1. **Nuclei Data Standardization** (`nuclei/standardization.py`, [output structure](#nuclei-standardization-output))  
    Standardizes nuclei segmentation files provided by a different project to match the expected structure.
 
-2. **Train-Test Split** (`data_split.py`, [output structure](#data-split-output))  
+2. **Train-Test Split** (`metadata/data_split.py`, [output structure](#data-split-output))  
    Performs train-test split stratified by Gleason scores.
 
-3. **Map Slides to Nuclei** (`metadata_mapping/panda.py`, [output structure](#metadata-mapping-panda-output))  
+3. **Map Slides to Nuclei** (`metadata/mapping/panda.py`, [output structure](#metadata-mapping-panda-output))  
    Creates a mapping of slides' metadata necessary for downstream modeling.
 
-4. **Unipolar Heatmap-based Nuclei Labeling** (`unipolar_heatmap_labels.py`, [output structure](#unipolar-labels-output))  
+4. **Unipolar Heatmap-based Nuclei Labeling** (`labels/unipolar_heatmap.py`, [output structure](#unipolar-labels-output))  
    Labels the nuclei with the carcinoma (Gleason 3-5) masks.
 
-5. **Nuclei Patches** (`nuclei_patches.py`)  
+5. **Nuclei Patches** (`nuclei/patches.py`)  
    Extracts an image patch of each nucleus, used by the texture descriptor (`embedding_mode: bbox`).
 
 <a id="icaird-cervix-workflow"></a>
 ### iCAIRD Cervix
 
-1. **iSyntax to TIFF Conversion** (`isyntax2tif.py`)  
+1. **iSyntax to TIFF Conversion** (`slides/isyntax2tif.py`)  
    Converts iSyntax slides to pyramidal OpenSlide-compatible TIFF.
 
-2. **Quality Control** (`qc_analysis.py`)  
-   Computes masks and statistics of artifacts such as blur and folds. Blurred slides are then selected for exclusion by `blur_exclusion_icaird_cervix.py`, after step 4, since its rule also uses the nuclei.
+2. **Quality Control** (`slides/quality_control.py`)  
+   Computes masks and statistics of artifacts such as blur and folds. Blurred slides are then selected for exclusion by `slides/blur_exclusion_icaird_cervix.py`, after step 4, since its rule also uses the nuclei.
 
-3. **Tissue Masks** (`tissue_masks/icaird_cervix.py`)  
+3. **Tissue Masks** (`slides/tissue_masks_icaird_cervix.py`)  
    Generates tissue masks with a fixed saturation threshold suited to the lightly stained slides.
 
-4. **Nuclei Segmentation** (`nuclei_segmentation.py`, [output structure](#nuclei-segmentation-output))  
-   Segments nuclei. The Cellpose output (`cervix_cellpose_original`) is then cleaned of red blood cells by `icaird_cervix_cellpose/` (the modules and their order are listed in `configs/preprocessing/icaird_cervix_cellpose.yaml`).
+4. **Nuclei Segmentation** (`nuclei/segmentation.py`, [output structure](#nuclei-segmentation-output))  
+   Segments nuclei. The Cellpose output (`cervix_cellpose_original`) is then cleaned of red blood cells by `nuclei/icaird_cervix_cellpose/` (the modules and their order are listed in `configs/preprocessing/nuclei/icaird_cervix_cellpose.yaml`).
 
-5. **Annotation Masks** (`annotation_masks/icaird_cervix_carcinoma.py`, `annotation_masks/icaird_cervix_per_class.py`, [output structure](#icaird-annotation-masks-output))  
+5. **Annotation Masks** (`masks/annotation_masks/icaird_cervix_carcinoma.py`, `masks/annotation_masks/icaird_cervix_per_class.py`, [output structure](#icaird-annotation-masks-output))  
    Generates binary masks from the QuPath GeoJSON annotations: one carcinoma mask (high grade and malignant merged), and one mask per annotation class.
 
-6. **Unipolar Heatmap-based Nuclei Labeling** (`unipolar_heatmap_labels.py`, [output structure](#unipolar-labels-output))  
+6. **Unipolar Heatmap-based Nuclei Labeling** (`labels/unipolar_heatmap.py`, [output structure](#unipolar-labels-output))  
    Labels the training and validation nuclei with the carcinoma masks.
 
-7. **Regions for Re-annotation** (`roi_sampling/icaird_cervix.py`)  
+7. **Regions for Re-annotation** (`masks/roi_sampling_icaird_cervix.py`)  
    Draws random regions inside the positive annotations, in which a pathologist re-annotates the positive test slides precisely.
 
-8. **Re-annotation Labels** (`reannotation_labels_icaird_cervix.py`)  
+8. **Re-annotation Labels** (`labels/reannotation_icaird_cervix.py`)  
    Labels the test nuclei that lie inside the regions drawn by the pathologist.
 
-9. **Map Slides to Nuclei** (`metadata_mapping/icaird_cervix.py`, [output structure](#metadata-mapping-icaird-output))  
-   Creates one slide table per split and leaves out the excluded slides. `metadata_mapping/check_icaird_cervix.py` checks the tables against the labels and slides.
+9. **Map Slides to Nuclei** (`metadata/mapping/icaird_cervix.py`, [output structure](#metadata-mapping-icaird-output))  
+   Creates one slide table per split and leaves out the excluded slides. `metadata/mapping/check_icaird_cervix.py` checks the tables against the labels and slides.
 
 ## Output Structure Overview
 
 <a id="nuclei-segmentation-output"></a>
-### Nuclei Segmentation: `nuclei_segmentation.py`
+### Nuclei Segmentation: `nuclei/segmentation.py`
 
 **Location**: Disk
 
@@ -98,7 +106,7 @@ The steps of each dataset, in order. The job scripts are in `scripts/preprocessi
 ---
 
 <a id="annotation-masks-output"></a>
-### Annotation Masks: `annotation_masks/prostate_cancer_mmci_tl.py`
+### Annotation Masks: `masks/annotation_masks/prostate_cancer_mmci_tl.py`
 
 **Location**: MLflow artifacts
 
@@ -115,7 +123,7 @@ missing_annotations.csv (slide paths of positive slides without annotation files
 ---
 
 <a id="cam-masks-output"></a>
-### CAM Masks Preparation: `merge_cam_masks.py`
+### CAM Masks Preparation: `masks/merge_cam_masks.py`
 
 **Location**: MLflow artifacts
 
@@ -130,7 +138,7 @@ missing_cam_masks.csv (all slides without a CAM mask, with `is_carcinoma` and `h
 ---
 
 <a id="icaird-annotation-masks-output"></a>
-### Annotation Masks: `annotation_masks/icaird_cervix_carcinoma.py`, `annotation_masks/icaird_cervix_per_class.py`
+### Annotation Masks: `masks/annotation_masks/icaird_cervix_carcinoma.py`, `masks/annotation_masks/icaird_cervix_per_class.py`
 
 **Location**: MLflow artifacts
 
@@ -150,7 +158,7 @@ Slides without an annotation file are skipped.
 ---
 
 <a id="metadata-mapping-mmci-output"></a>
-### Metadata Mapping: `metadata_mapping/prostate_cancer_mmci_tl.py`
+### Metadata Mapping: `metadata/mapping/prostate_cancer_mmci_tl.py`
 
 **Location**: MLflow artifacts
 
@@ -174,7 +182,7 @@ Slides without an annotation file are skipped.
 ---
 
 <a id="unipolar-labels-output"></a>
-### Unipolar Heatmap-based Nuclei Labels: `unipolar_heatmap_labels.py`
+### Unipolar Heatmap-based Nuclei Labels: `labels/unipolar_heatmap.py`
 
 **Location**: Disk
 
@@ -193,7 +201,7 @@ Slides without an annotation file are skipped.
 ---
 
 <a id="cam-labels-output"></a>
-### CAM-based Nuclei Labels: `cam_labels.py`
+### CAM-based Nuclei Labels: `labels/cam.py`
 
 **Location**: Disk
 
@@ -217,7 +225,7 @@ Slides without an annotation file are skipped.
 ---
 
 <a id="nuclei-standardization-output"></a>
-### Nuclei Standardization: `nuclei_standardization.py`
+### Nuclei Standardization: `nuclei/standardization.py`
 
 **Location**: Disk
 
@@ -237,7 +245,7 @@ Slides without an annotation file are skipped.
 ---
 
 <a id="data-split-output"></a>
-### Train-Test Split: `data_split.py`
+### Train-Test Split: `metadata/data_split.py`
 
 **Location**: MLflow artifacts
 
@@ -257,7 +265,7 @@ Slides without an annotation file are skipped.
 ---
 
 <a id="metadata-mapping-panda-output"></a>
-### Metadata Mapping: `metadata_mapping/panda.py`
+### Metadata Mapping: `metadata/mapping/panda.py`
 
 **Location**: MLflow artifacts
 
@@ -282,7 +290,7 @@ panda/
 ---
 
 <a id="metadata-mapping-icaird-output"></a>
-### Metadata Mapping: `metadata_mapping/icaird_cervix.py`
+### Metadata Mapping: `metadata/mapping/icaird_cervix.py`
 
 **Location**: MLflow artifacts
 

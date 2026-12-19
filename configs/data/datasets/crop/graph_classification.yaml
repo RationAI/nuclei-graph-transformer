@@ -5,4 +5,4 @@ efd_order: ???
 embedding_mode: ???
 patch_size: null
 full_slide: false # true: whole slides; false: crops (positive crops are sampled with nucleus labels)
-patches_path: null # preprocessing/nuclei_patches.py output, read instead of the WSI when embedding_mode=bbox
+patches_path: null # preprocessing/nuclei/patches.py output, read instead of the WSI when embedding_mode=bbox

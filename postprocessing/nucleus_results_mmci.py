@@ -461,7 +461,7 @@ IGNORE_RULES = {
         True,
         True,
     ): "Another pathology and Exclude nuclei ignored (removed from the test labels; "
-    "ignore files of preprocessing/ignore_labels_mmci.py: the pipeline's Another pathology ignore "
+    "ignore files of preprocessing/labels/ignore_mmci.py: the pipeline's Another pathology ignore "
     "files and centroids in the Exclude "
     "polygons), matching the tile level, which drops every tile touching either (final rule)",
     (

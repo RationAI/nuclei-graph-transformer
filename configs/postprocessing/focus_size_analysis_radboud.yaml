@@ -73,7 +73,7 @@ inference:
 
 # Radboud label masks (0 background, 1 stroma, 2 benign epithelium, 3-5 Gleason pattern), level 0
 label_masks_dir: ${dataset.paths.masks.annotation}
-overlap_threshold: 0.5 # majority-vertex rule of the thesis labels (unipolar_heatmap_labels, radboud.yaml)
+overlap_threshold: 0.5 # majority-vertex rule of the thesis labels (preprocessing/labels/unipolar_heatmap.py, radboud.yaml)
 geometry:
   stride: 4 # carcinoma mask (pattern >= 3) subsampled from level 0 for the distance / component geometry
   closings_um: [0, 50, 100] # closing diameter (disk); 50 = primary

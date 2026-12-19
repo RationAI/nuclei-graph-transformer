@@ -1,0 +1,17 @@
+# @package _global_
+
+# Checks of the iCAIRD tables and labels as the training and testing configs read them
+# (preprocessing/metadata/mapping/check_icaird_cervix.py).
+
+defaults:
+  - /data/sources/icaird_cervix
+  - _self_
+
+tables: # of preprocessing/metadata/mapping/icaird_cervix.py
+  train: ${dataset.mlflow_uris.metadata.train}
+  valid: ${dataset.mlflow_uris.metadata.valid}
+  test: ${dataset.mlflow_uris.metadata.test}
+testing_experiment: nuclei_level/icaird_cervix
+
+metadata:
+  run_name: "Check: ${dataset.name} tables" # not logged

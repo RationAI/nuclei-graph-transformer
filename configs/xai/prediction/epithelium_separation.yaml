@@ -23,7 +23,7 @@ classes_dir: ${concept_dir}/epithelium_separation # nucleus classes, per split a
 # nucleus classes from the Radboud label masks (0 background, 1 stroma, 2 benign epithelium,
 # 3-5 Gleason pattern), level 0, by the thesis vertex rule
 label_masks_dir: ${dataset.paths.masks.annotation}
-overlap_threshold: 0.5 # majority-vertex rule of the thesis labels (unipolar_heatmap_labels)
+overlap_threshold: 0.5 # majority-vertex rule of the thesis labels (preprocessing/labels/unipolar_heatmap.py)
 path_remap: null # {from: <prefix>, to: <prefix>} for slide_nuclei_path when the project is mounted elsewhere
 test_geometry_dir: null # optional: per-slide classes of postprocessing.focus_geometry_radboud (exact check)
 n_jobs: 12

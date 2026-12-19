@@ -58,7 +58,7 @@ Every step is a Python module configured by [Hydra](https://hydra.cc); values ar
 
 ```bash
 # a preprocessing step
-uv run -m preprocessing.nuclei_standardization +data=sources/panda
+uv run -m preprocessing.nuclei.standardization +data=sources/panda
 
 # training
 uv run -m nuclei_graph experiment/modeling/training=nuclei_level/radboud
@@ -85,11 +85,11 @@ Output formats: [`exploration/README.md`](exploration/README.md).
 
 | Purpose | Modules |
 |---|---|
-| Slide conversion and quality control | `isyntax2tif.py`, `qc_analysis.py`, `blur_exclusion_icaird_cervix.py`, `tissue_masks/` |
-| Nuclei | `nuclei_segmentation.py` (segmentation), `icaird_cervix_cellpose/` (clean-up of the iCAIRD segmentation), `nuclei_standardization.py` (conversion of existing segmentations), `nuclei_patches.py` (image patches of nuclei) |
-| Masks | `annotation_masks/` (pathologists' annotations), `merge_cam_masks.py` (class activation maps), `roi_sampling/` (regions for re-annotation) |
-| Nucleus labels | `unipolar_heatmap_labels.py` (from any mask), `cam_labels.py`, `ignore_labels_mmci.py`, `reannotation_labels_icaird_cervix.py` |
-| Splits and slide tables | `data_split.py`, `metadata_mapping/` (links each slide to its nuclei; the input of training) |
+| Slide conversion and quality control | `slides/isyntax2tif.py`, `slides/quality_control.py`, `slides/blur_exclusion_icaird_cervix.py`, `slides/tissue_masks_icaird_cervix.py` |
+| Nuclei | `nuclei/segmentation.py` (segmentation), `nuclei/icaird_cervix_cellpose/` (clean-up of the iCAIRD segmentation), `nuclei/standardization.py` (conversion of existing segmentations), `nuclei/patches.py` (image patches of nuclei) |
+| Masks | `masks/annotation_masks/` (pathologists' annotations), `masks/merge_cam_masks.py` (class activation maps), `masks/roi_sampling_icaird_cervix.py` (regions for re-annotation) |
+| Nucleus labels | `labels/unipolar_heatmap.py` (from any mask), `labels/cam.py`, `labels/ignore_mmci.py`, `labels/reannotation_icaird_cervix.py` |
+| Splits and slide tables | `metadata/data_split.py`, `metadata/mapping/` (links each slide to its nuclei; the input of training) |
 
 The order of the steps for each dataset and the output formats: [`preprocessing/README.md`](preprocessing/README.md).
 

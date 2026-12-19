@@ -56,7 +56,7 @@ def closing(mask: NDArray[np.bool_], radius: float) -> NDArray[np.bool_]:
 def vertex_classes(
     polygons: list, mask: NDArray[np.uint8], scale: tuple[float, float], thr: float
 ) -> tuple[NDArray[np.int8], NDArray[np.int8]]:
-    """Vertex rule (as unipolar_heatmap_labels.label_slide) and the class of every nucleus.
+    """Vertex rule (as `label_slide` of preprocessing/labels/unipolar_heatmap.py) and the class of every nucleus.
 
     `polygons` are flat (x0, y0, x1, y1, …) level-0 vertices, `scale` = mask / slide extent.
     Returns y_rule (≥ `thr` of the vertices with value ≥ 3) and cls: the Gleason pattern with
