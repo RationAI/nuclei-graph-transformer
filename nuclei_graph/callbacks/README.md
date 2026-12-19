@@ -4,7 +4,7 @@
 Most callbacks accept an optional `mlflow_run_id` constructor argument: when set, results are logged to that specific run; when left unset, they fall back to whatever run is currently active.
 
 1. **Predictions** (`predictions.py`, [output structure](#predictions-output))  
-   Saves per-nucleus or per-tile model predictions (and, for crops, attention scores and graph-level predictions) as Parquet files.
+   Saves per-nucleus model predictions (and, for crops, attention scores and graph-level predictions) as Parquet files.
 
 2. **Masks** (`masks.py`, [output structure](#masks-output))  
    Renders prediction or attention scores as polygon or tile-grid heatmaps on whole-slide masks.
@@ -43,9 +43,6 @@ Most callbacks accept an optional `mlflow_run_id` constructor argument: when set
   - `nuclei_prediction` (`float`)
   - `attention_score` (`float`)
   - `graph_prediction` (`float`): repeated for every row of the slide.
-- `TilePredictionCallback` (one row = one tile):
-  - `x` (`int`), `y` (`int`)
-  - `tile_prediction` (`float`): graph-level logit (`TilePredictionCallback`).
 
 <p align="right"><a href="#callbacks-overview">↑ back</a></p>
 

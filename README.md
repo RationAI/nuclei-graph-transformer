@@ -99,9 +99,9 @@ The package [`nuclei_graph/`](nuclei_graph) is started with `uv run -m nuclei_gr
 
 | Part | Contents |
 |---|---|
-| `data/` | Datasets and data modules for crops, whole slides and tiles; shape descriptors, augmentations, samplers, nucleus supervision and the attention mask |
+| `data/` | Datasets and data modules for crops and whole slides, and the tiles of the tile-level evaluation; shape descriptors, augmentations, samplers, nucleus supervision and the attention mask |
 | `modeling/` | The transformer and its layers |
-| `meta_archs/` | Training logic: `nuclei.py` for nucleus-level models, `crop.py` for slide- and tile-level models |
+| `meta_archs/` | Training logic: `nuclei.py` for nucleus-level models, `crop.py` for slide-level models |
 | `callbacks/` | Saving of predictions, masks, curves and activations ([README](nuclei_graph/callbacks/README.md)) |
 | `xai/` | Building blocks of the concept analysis: autoencoders, metrics, sampling |
 
@@ -114,7 +114,7 @@ The main options of a model:
 | Positions (`use_rope`, `attention_variant`) | rotary encoding on or off; `standard`, `vrope` (values rotated as well) or `rel_value` |
 | Training labels (`data/supervision`) | `annotation`, `annotation_sparse` (non-exhaustive annotations), `cam`, `agreement` (annotation and CAM agree), `prediction` (another model) |
 
-Experiments are grouped by level: `nuclei_level`, `graph_level` (whole slides) and `tile_level`.
+Experiments are grouped by level: `nuclei_level` and `graph_level` (whole slides). Tile-level results come from pooling the nucleus predictions (`postprocessing/tile`).
 
 ## Postprocessing
 

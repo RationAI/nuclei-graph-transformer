@@ -1,3 +1,0 @@
-_partial_: true
-_target_: nuclei_graph.data.samplers.interleaved_weighted_sampler.BalancedInterleavedSlideSampler
-target_col: ???

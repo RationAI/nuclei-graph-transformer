@@ -9,7 +9,6 @@ from nuclei_graph.callbacks.masks import (
 from nuclei_graph.callbacks.predictions import (
     CropPredictionCallback,
     NucleiPredictionCallback,
-    TilePredictionCallback,
 )
 
 
@@ -23,5 +22,4 @@ __all__ = [
     "NucleiPredictionCallback",
     "NucleiPredictionMasksCallback",
     "ParamsEMAWeightAveraging",
-    "TilePredictionCallback",
 ]
