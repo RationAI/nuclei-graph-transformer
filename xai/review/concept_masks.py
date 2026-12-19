@@ -1,7 +1,7 @@
 """Whole-slide concept activation masks of the blinded review's concepts, for xOpat.
 
-For each concept in `letters` (named `concept_<letter>` as in the deck of
-`xai.review.session_material`) and each test slide, a single-channel uint8 BigTIFF with the
+For each concept in `letters` (named `concept_<letter>`, from
+`xai.review.concept_letters`) and each test slide, a single-channel uint8 BigTIFF with the
 nucleus polygons filled by the concept code c (the SAE activation, not the contribution):
 0 if c_ij = 0, else max(1, round(255 · min(c_ij / s_j, 1))), where s_j is the
 `scale_quantile` quantile of the positive c_j over all test nuclei. 0 is shared by the

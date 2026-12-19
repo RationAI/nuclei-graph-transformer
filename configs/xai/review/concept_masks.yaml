@@ -7,8 +7,8 @@ num_concepts: 16
 sae_seed: 1
 concept_dir: ${out_dir}/concepts/k${num_concepts}_seed${sae_seed} # output of xai.review.concept_material
 
-deck_key: ${out_dir}/session/key.csv # letters of the deck (xai.review.session_material)
-letters: [A, B, C, D, E, F, G, H] # the stable concepts (main section of the deck)
+deck_key: ${out_dir}/session/key.csv # from xai.review.concept_letters
+letters: [A, B, C, D, E, F, G, H] # the stable concepts (main section of the key)
 key_path: ${out_dir}/concept_masks/key.csv # label -> SAE index; local only, never logged
 
 scale_quantile: 0.99 # s_j: quantile of the positive c_j over all test nuclei
@@ -24,7 +24,7 @@ task_memory_gb: 16 # peak ≈ 13 GB for the largest test slide (≈ 1 Gpx at lev
 metadata:
   run_name: "SAE k${num_concepts} seed${sae_seed} concept activation masks"
   description: "Whole-slide activation masks (SAE codes) of the blinded review's
-    concepts, labeled by their deck letters, for xOpat."
+    concepts, labeled by their letters, for xOpat."
   hyperparams:
     source_dir: ${out_dir}
     level: ${level}

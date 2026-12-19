@@ -21,7 +21,7 @@ steps use the repo's TF32 matmul precision (`matmul_precision: high`).
 | 4. Completeness (GPU) | `python -m xai.sae.evaluate_sae +experiment=xai/radboud` | `completeness.csv`, `completeness_summary.csv`, `stability.csv`, `pca_spectrum.csv` |
 | 4b. Decision flips (CPU) | `python -m xai.sae.faithfulness_flips +experiment=xai/radboud` | `<project_path>/evaluation/radboud_test/faithfulness/flips/` (needs the refit of `xai.sae.refit_magnitudes`) |
 | 5. Concept material | `python -m xai.review.concept_material +experiment=xai/radboud num_concepts=16` | `concepts/k<k>_seed<s>/…` |
-| 6. Session material | `python -m xai.review.session_material +experiment=xai/radboud` | `session/`: blinded deck, response sheets, key, whole-slide concept overlays |
+| 6. Concept letters | `python -m xai.review.concept_letters +experiment=xai/radboud` | `session/key.csv` |
 | 7. Other training seeds | see [below](#other-training-seeds-step-7) | per new model `<project_path>/xai/<run_id>/` (steps 2–4), and `cross_model/` of the analysed model |
 | 7b. SAE seed 1, all latents | `python -m xai.seeds.cross_model_seed1 +experiment=xai/radboud_seeds` | `cross_model_seed1/` of the analysed model |
 | 8. Input perturbations (GPU) | `python -m xai.prediction.concept_perturbation +experiment=xai/radboud` | `<project_path>/evaluation/radboud_test/concepts/perturbation/` |
@@ -43,11 +43,9 @@ steps use the repo's TF32 matmul precision (`matmul_precision: high`).
 - **Step 5.** For the chosen k (seed with the lowest held-out RE): concept summary,
   per-nucleus codes and contributions, concept maps (high regions need ≥ 150 nuclei and
   ≥ 60% tissue by the tissue mask) and galleries.
-- **Step 6.** A blinded pathologist review: concepts relabeled with letters (fixed
-  seed), regions in a random order, no concept numbers, weights, importances,
-  activation values or labels in the deck; `key.csv` maps letters back. Overlays are
-  written like `nuclei_graph.callbacks.masks` (polygons filled with
-  ceil(255 · min(c_j / color_scale_max, 1)), level 0).
+- **Step 6.** The concepts get random letters (fixed seed) for the blinded pathologist
+  review, the stable ones first (A–H); `key.csv` maps the letters back. All later analyses
+  read it, so an existing key is never overwritten.
 - **Step 7.** The same SAE on other training seeds of the model, on the analysed model's
   nuclei (index copied, `xai.seeds.cross_model_prepare`); concepts matched to A–H by the Pearson
   correlation of activations on 2M fixed test nuclei (`xai.seeds.cross_model_concepts`), not by

@@ -1,0 +1,18 @@
+# @package _global_
+
+concept_summary: ${mlflow_project_pc}/${links.concept_material_run_id}/artifacts/k16_seed1/concept_summary.csv
+key_path: ${out_dir}/session/key.csv # read by all later analyses; never overwritten
+
+letter_seed: 2026
+example_concept: null # null = a random unstable concept
+include_unstable: true # append the other unstable concepts after the stable ones
+
+links: # recorded as tags
+  concept_material_run_id: 150c0c93268e450aa873fdad744a8f92
+
+metadata:
+  run_name: "XAI: Concept Letters (k=16)"
+  hyperparams:
+    letter_seed: ${letter_seed}
+    example_concept: ${example_concept}
+    include_unstable: ${include_unstable}
