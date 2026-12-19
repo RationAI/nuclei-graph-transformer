@@ -11,7 +11,7 @@ C3: the effect of removing each stable concept from the reconstructed logit, at 
     Youden threshold.
 
 Stages: export (foci and their size bins) and encode (validation codes) write per-nucleus data to
-`gap.out_dir`; analyze (C1-C3) and c1_refit (C1 with the refitted against the original codes) log
+`gap.out_dir`; analyze (C1, C3) and c1_refit (C1 with the refitted against the original codes) log
 their tables to MLflow. `gap.version` chooses the codes of analyze.
 """
 
@@ -31,7 +31,6 @@ from rationai.mlkit import autolog, with_cli_args
 from rationai.mlkit.lightning.loggers import MLFlowLogger
 
 import postprocessing.comparisons.disagreement_groups as dg
-import postprocessing.foci.homophily_groups as hg
 from nuclei_graph.xai.activations import load_activations
 from nuclei_graph.xai.metrics import LinearHead, baseline, concept_logit_weights
 from nuclei_graph.xai.sae import encode, load_autoencoder
@@ -210,9 +209,6 @@ def load_data(
     """
     g = config.gap
     ex = dict(np.load(foci_path(config)))
-    hom = dict(np.load(str(g.hom_h)))
-    assert len(hom["lab1"]) == len(ex["y"])
-    h, hbin = hg.h_bins(config, hom["lab1"], hom["same1"])
     slide_ids = ex["slide_ids"].tolist()
     slide, key, y = ex["slide"], ex["key"], ex["y"]
     n = len(y)
@@ -322,9 +318,6 @@ def load_data(
         "n_slides": len(slide_ids),
         "slide": slide[rows],
         "y": y[rows],
-        "cls": ex["cls"][rows],
-        "h": h[rows],
-        "hbin": hbin[rows],
         "z": z,
         "z_hat": z_hat,
         "b0": b0,
@@ -593,64 +586,6 @@ def c1(config: DictConfig, d: dict, sums: Sums, boot: dg.Bootstrap) -> tuple:
 
 
 # --------------------------------------------------------------------------
-# C2
-# --------------------------------------------------------------------------
-
-
-def c2(config: DictConfig, d: dict, sums: Sums, boot: dg.Bootstrap) -> pd.DataFrame:
-    labels = hg.bin_labels(config)
-    y, cls = d["y"], d["cls"]
-    comp = {str(k): int(v) for k, v in config.hom.compartments.items()}
-    groups = {
-        "carcinoma": y == 1,
-        "benign (all)": y == 0,
-        "benign: stroma": (y == 0) & (cls == comp["stroma"]),
-        "benign: benign epithelium": (y == 0) & (cls == comp["benign epithelium"]),
-    }
-    vals = np.column_stack([d["terms"], d["z"], d["z_hat"]])
-    names = [*d["term_names"], "logit z", "reconstructed logit z_hat"]
-    rows = []
-    for gname, gm in groups.items():
-        for b, blabel in enumerate(labels):
-            m = gm & (d["hbin"] == b)
-            n = sums.count(m)
-            if not m.any():
-                continue
-            s = sums.sum(m, vals)
-            pt = point(s, n)
-            rep = sums.rep(s, n)
-            for j, t in enumerate(names):
-                lo, hi = ci(boot, rep[:, j])
-                rows.append(
-                    {
-                        "group": gname,
-                        "h_bin": blabel,
-                        "h_bin_index": b,
-                        "n_nuclei": int(m.sum()),
-                        "n_slides": int((n > 0).sum()),
-                        "term": t,
-                        "mean": float(pt[j]),
-                        "ci_lo": lo,
-                        "ci_hi": hi,
-                    }
-                )
-        rows.append(
-            {
-                "group": gname,
-                "h_bin": "undefined",
-                "h_bin_index": -1,
-                "n_nuclei": int((gm & (d["hbin"] < 0)).sum()),
-                "n_slides": int((sums.count(gm & (d["hbin"] < 0)) > 0).sum()),
-                "term": "",
-                "mean": np.nan,
-                "ci_lo": np.nan,
-                "ci_hi": np.nan,
-            }
-        )
-    return pd.DataFrame(rows)
-
-
-# --------------------------------------------------------------------------
 # C3
 # --------------------------------------------------------------------------
 
@@ -701,12 +636,10 @@ def c3(
     }
     y, gr = d["y"], d["groups"]
     benign = y == 0
-    low_h = benign & (d["h"] < float(config.gap.benign_h_max))
     sets = {
         "recall_small": gr["small"],
         "recall_large": gr["large"],
         "fpr_all_benign": benign,
-        f"fpr_benign_h_lt_{config.gap.benign_h_max:g}": low_h,
     }
     info["n"] = {k: int(v.sum()) for k, v in sets.items()}
     dens = {k: sums.count(m) for k, m in sets.items()}
@@ -754,14 +687,12 @@ def stage_analyze(config: DictConfig, out: Path) -> None:
     boot = dg.Bootstrap(config, d["slide"], d["n_slides"])
     sums = Sums(boot, d["slide"], d["n_slides"])
     gap, act, info, sizes = c1(config, d, sums, boot)
-    c2t = c2(config, d, sums, boot)
     c3t, c3i = c3(config, d, sums, boot, version)
     enc = json.loads((out_dir(config, "cache") / "encode_checks.json").read_text())
 
     gap.to_csv(out / "c1_gap_decomposition.csv", index=False)
     act.to_csv(out / "c1_concept_activity.csv", index=False)
     sizes.to_csv(out / "c1_focus_groups.csv", index=False)
-    c2t.to_csv(out / "c2_by_homophily.csv", index=False)
     c3t.to_csv(out / "c3_readout_ablation.csv", index=False)
     checks = {
         **d["checks"],

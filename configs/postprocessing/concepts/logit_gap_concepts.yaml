@@ -9,15 +9,19 @@
 #   .venv/bin/python -m postprocessing.concepts.logit_gap_concepts 'stages=[export,encode,analyze]'
 
 defaults:
-  - /postprocessing/foci/homophily_groups
+  - /postprocessing/comparisons/disagreement_groups
   - _self_
+
+# this pod: the public project is mounted at /mnt/projects (the groups run read /mnt/public_projects)
+inputs_path: ${project_path}
+logger:
+  tracking_uri: ${mlflow_public_uri}
 
 stages: [export]
 
 gap:
   out_dir: ${project_path}/evaluation/radboud_test/logit_gap_concepts
   # foci and focus-size bins: ${gap.out_dir}/cache/foci_test.npz (stage export)
-  hom_h: ${hom.out_dir}/cache/homophily_test.npz # h (k = 24), stage test_h of homophily_groups
 
   # the analysed model and SAE (Section 6.4): thesis model c8f26853 (k-NN + RoVE, seed 3 of the
   # shape model), SAE k = 16, L1, seed 1 (SAE training run 4cf1db8f)
@@ -53,7 +57,6 @@ gap:
   large_bin: "1-3" # large: the 1-3 mm² bin
   grades: [3, 4]
   min_foci: 20 # per side and stratum
-  benign_h_max: 0.5 # C3: FPR over benign nuclei with h < 0.5
 
 metadata:
   run_name: "Logit gap of small foci by concept (POST HOC, exploratory; Radboud test)"
@@ -65,7 +68,6 @@ metadata:
     concepts A-H individually, the 8 unstable pooled. PANDA Radboud test carcinoma nuclei with
     foci as Appendix E.4 (closed area, ≥ 5 carcinoma nuclei): small < 0.003 mm², large = the
     1-3 mm² bin, other binned foci medium. C1: exact decomposition of mean z(small) − mean
-    z(large), overall and within Gleason pattern 3 and 4; C2: mean contributions by k = 24
-    homophily bin (carcinoma; benign by compartment); C3: readout ablation of each stable
+    z(large), overall and within Gleason pattern 3 and 4; C3: readout ablation of each stable
     concept at the validation Youden threshold of ẑ. 95% percentile intervals from the shared
     stratified slide resamples (seed 20261108, B = 2000).

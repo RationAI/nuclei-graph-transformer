@@ -2,7 +2,7 @@
 
 The neighbourhood of a focus is replaced by tissue of another slide while the focus is kept; a crop
 is then grown as in training and predicted with the existing checkpoints. Four observational checks
-(O1-O4) use the stored test predictions. Definitions are in the config; foci, thresholds and
+(O1-O3) use the stored test predictions. Definitions are in the config; foci, thresholds and
 resamples are those of `postprocessing.foci.receptive_field_radboud`.
 
 Stages:
@@ -11,7 +11,7 @@ Stages:
     units           foci, tumour pieces and donors
     build, predict  modified crops (CPU) and their logits (GPU)
     pilot_estimate  run time of all foci, extrapolated from a pilot
-    observe         O1-O4
+    observe         O1-O3
     analyze         checks and tables
 
 The first four stages write per-nucleus data to disk (`ct.out_dir`), the others log to MLflow.
@@ -250,7 +250,7 @@ def run_ids(config: DictConfig) -> set[str]:
     ct = config.ct
     ids = {ev for m in ct.models.values() for ev in m.eval_runs}
     ids |= set(config.proposed_model.training_runs)
-    return ids | {ct.rf_run, ct.homophily_run, ct.groups_run, config.gleason.run}
+    return ids | {ct.rf_run, ct.groups_run, config.gleason.run}
 
 
 def dataset_params(config: DictConfig) -> dict:

@@ -126,7 +126,7 @@ Evaluates predictions stored by the prediction runs. Most modules do not run the
 | `main_results/` | Nucleus-level test results of each dataset (`nucleus_results.py` is Radboud), case-balanced results, and `results.py`, which collects the metrics of many runs into CSVs |
 | `comparisons/` | Shape, texture, position and context: bootstrap comparisons of the model variants and the nuclei on which they disagree |
 | `error_analysis/` | Errors per slide, patient and iCAIRD zone, and how well the attention of the slide-level model localizes carcinoma |
-| `foci/` | Small carcinoma foci: their geometry and size, the receptive field and the homophily around them |
+| `foci/` | Small carcinoma foci: their geometry and size, and the receptive field around them |
 | `transplants/` | Context transplants around small foci |
 | `foci_training/` | Training interventions for small foci |
 | `concepts/` | Concepts and predictions: Gleason patterns, context, linear probes and the logit gap of small foci |

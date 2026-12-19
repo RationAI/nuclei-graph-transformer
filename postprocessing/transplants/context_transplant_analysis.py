@@ -700,41 +700,6 @@ def observe(config: DictConfig, out: Path) -> None:
     checks["nuclei_without_neighbours_200um"] = int((lb < 0).sum())
     checks["thresholds_mean_logit"] = th["mean"]
 
-    # O4: the homophily run's thesis-model columns, and the definition of A4
-    hres = Path(download_artifacts(ct.homophily_results))
-    deltas = pd.read_csv(hres / "deltas.csv")
-    secs = {
-        "h: carcinoma": "A1",
-        "h: benign": "A2",
-        "h: benign, benign epithelium": "A2",
-        "h: benign, stroma": "A2",
-        "h: carcinoma, small focus": "A5",
-        "h: carcinoma, other focus": "A5",
-    }
-    o4 = deltas[
-        (deltas["pair"] == "rove_vs_self") & deltas["section"].isin(secs)
-    ].copy()
-    o4.insert(0, "item", o4["section"].map(secs))
-    o4 = o4[
-        [
-            "item",
-            "section",
-            "group",
-            "metric",
-            "x",
-            "y",
-            "n",
-            "n_slides",
-            "value_x_pct",
-            "value_y_pct",
-            "delta_pp",
-            "ci_lo",
-            "ci_hi",
-        ]
-    ]
-    o4.to_csv(out / "o4_homophily_thesis_minus_self.csv", index=False)
-    a4 = pd.read_csv(hres / "within_slide_spearman.csv")
-    a4.to_csv(out / "o4_a4_within_slide_spearman.csv", index=False)
     (out / "observe_checks.json").write_text(json.dumps(checks, indent=1, default=int))
     print(json.dumps(checks, indent=1, default=int))
 

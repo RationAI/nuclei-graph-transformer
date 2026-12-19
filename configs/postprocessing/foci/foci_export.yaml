@@ -1,7 +1,7 @@
 # @package _global_
 
 # Foci, mask classes and centroids of the PANDA Radboud test nuclei (postprocessing.foci.foci_export); run
-# by the stage `export` of homophily_groups and logit_gap_concepts
+# by the stage `export` of logit_gap_concepts
 defaults:
   - /postprocessing/foci/receptive_field_radboud
   - _self_

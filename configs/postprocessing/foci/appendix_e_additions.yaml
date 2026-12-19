@@ -1,40 +1,20 @@
 # @package _global_
 
-# POST HOC, EXPLORATORY (postprocessing.foci.appendix_e_additions): two additions to thesis Appendix E,
-# PANDA Radboud test. No training, no inference. Definitions and checks fixed here before any result.
+# POST HOC, EXPLORATORY (postprocessing.foci.appendix_e_additions): seed spread (main model, three
+# seeds, test) and seed units of the small-foci interventions, from the tables logged by the two
+# test evaluations. PANDA Radboud test. No training, no inference; nothing is re-evaluated.
+# Definitions and checks fixed here before any result.
 #
 #   .venv/bin/python -m postprocessing.foci.appendix_e_additions
-#
-# Task 1: the homophily analysis (MLflow run 090758ee, code b02e5f55), pair k-NN - self-only (both
-# without positions in the attention), by h bin: carcinoma nuclei split into small foci and all
-# others, with their paired difference; benign nuclei split by compartment.
-# Task 2: seed spread (main model, three seeds, test) and seed units of the small-foci
-# interventions, from the tables logged by the two test evaluations. Nothing is re-evaluated.
 
 defaults:
-  - /postprocessing/foci/homophily_groups
+  - /data/sources/panda
   - _self_
 
-hom:
-  configurations: [self, knn]
-
-pairs:
-  - {name: knn_vs_self, question: Q3, x: knn, y: self, x_short: k-NN, y_short: self-only}
+logger:
+  tracking_uri: ${mlflow_public_uri}
 
 appendix_e:
-  homophily_uri: ${mlflow_project_pc}/090758eebfc14c999deea62480987209/artifacts/results
-
-  # Carcinoma groups: small = nuclei of foci with >= 5 carcinoma nuclei and closed area < 0.003 mm²
-  # (small_foci_radboud.eval_index, the two smallest bins); other = every other carcinoma nucleus,
-  # INCLUDING those of foci with < 5 carcinoma nuclei (the homophily run's own "other focus" section
-  # left these out). Paired difference: delta(small) - delta(other) within each slide resample.
-  # Benign groups: mask class by the vertex rule; "neither" = the benign nuclei of any other class
-  # (needed for the compartments to add up to the pooled column).
-  compartments: {benign epithelium: 2, stroma: 1}
-  # pooled columns of run 090758ee (pp, one decimal; bins in order, then over all): stop if different
-  expected_carcinoma: [-5.2, 2.5, 6.7, 8.9, 10.3, 11.2, 9.2]
-  expected_benign: [-25.6, -20.0, -14.2, -7.5, -0.6, 24.6, 12.7]
-
   wave1_test_uri: ${mlflow_project_pc}/5108531a198d44c0b90ad62d97202230/artifacts/results # main (3 seeds), control, A1, A2, A3, B1
   wave2_test_uri: ${mlflow_project_pc}/bd891ca02ed44c97add5b81eea721c16/artifacts/results # control (re-predicted), focal loss
   spread_model: main
@@ -58,7 +38,6 @@ appendix_e:
   expected_epithelium_share: {control: 0.880, a2_focus_weight: 0.855, a3_crop_balanced: 0.813}
 
 metadata:
-  run_name: "Appendix E additions (POST HOC): homophily by focus size and compartment; seed spread of the small-foci interventions"
+  run_name: "Appendix E additions (POST HOC): seed spread of the small-foci interventions"
   description: >-
-    Post hoc, exploratory: homophily bins by focus size and compartment, and the seed spread of the
-    small-foci interventions, from the tables of the test evaluations.
+    Post hoc, exploratory: the seed spread of the small-foci interventions, from the tables of the test evaluations.
