@@ -30,16 +30,16 @@ from sklearn.metrics import roc_auc_score
 from tqdm import tqdm
 
 from nuclei_graph.mlflow_utils import tag_parent_run
-from postprocessing.bootstrap_sources import bootstrap_p, holm
 from postprocessing.common import code_commit
-from postprocessing.disagreement_groups import load_test, metric_slug
+from postprocessing.comparisons.bootstrap_sources import bootstrap_p, holm
+from postprocessing.comparisons.disagreement_groups import load_test, metric_slug
 
 
 SOURCES = (
     "postprocessing/checks/small_foci_threshold_free.py",
     "configs/postprocessing/checks/small_foci_threshold_free.yaml",
-    "postprocessing/disagreement_groups.py",
-    "configs/postprocessing/disagreement_groups.yaml",
+    "postprocessing/comparisons/disagreement_groups.py",
+    "configs/postprocessing/comparisons/disagreement_groups.yaml",
 )
 
 

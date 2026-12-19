@@ -118,22 +118,21 @@ Experiments are grouped by level: `nuclei_level` and `graph_level` (whole slides
 
 ## Postprocessing
 
-Evaluates predictions stored by the prediction runs. Most modules do not run the model; the few that re-run inference do so in the code version of the original run (`*_at_commit.py`).
+Evaluates predictions stored by the prediction runs. Most modules do not run the model; the few that re-run inference do so in the code version of the original run (`workers/`).
 
-| Purpose | Modules |
+| Folder | Contents |
 |---|---|
-| General metrics | `crop/` (nuclei and slides), `tile/` (pooling of nuclei into tiles, thresholds, metrics, heatmaps) |
-| Main results | `nucleus_results.py` (Radboud), `nucleus_results_mmci.py`, `icaird_test_results.py`, `case_balanced.py` |
-| Comparison with pixel-based models | `tile/bootstrap_pixel_vs_nuclei.py`, `tile/case_balanced_tile.py` |
-| Shape, texture, position and context | `bootstrap_sources.py`, `results_sources.py`, `results_sources_epithelium.py`, `results_context.py`, `disagreement_*.py`, `source_probes.py`, `positions_checks.py` |
-| Error analyses | `slide_error_analysis_*.py`, `patient_*_mmci.py`, `icaird_zone_inspection.py` |
-| Small carcinoma foci | `focus_*_radboud.py`, `foci_radboud.py`, `receptive_field_*.py`, `homophily_*.py`, `context_transplant*.py` |
-| Training on small foci | `small_foci_*.py` |
-| Slide-level supervision | `attention_localization_mmci.py` |
-| Concepts and predictions | `gleason_concepts.py`, `context_probes*.py`, `context_concepts.py`, `sources_concepts.py`, `logit_gap_*.py`, `share_discrepancy.py` |
-| Post hoc additions | `appendix_e_additions.py` (homophily by focus size and compartment, seed spread of the small-foci results) |
-| Checks of single thesis numbers | `checks/` (MMCI slides missed by the slide-label model, MMCI slide AUROC by carcinoma share, small foci without a threshold) |
-| Helpers | `results.py` (tables of runs to CSV), `foci_export.py` (foci of the test nuclei, used by other analyses), `nucleus_inference_lowmem.py` (inference on very large slides), `log_artifact.py` (logs a local file to MLflow) |
+| `crop/`, `tile/` | General metrics of nuclei and slides; pooling of nuclei into tiles, with thresholds, metrics, heatmaps and the comparison with pixel-based models |
+| `main_results/` | Nucleus-level test results of each dataset (`nucleus_results.py` is Radboud), case-balanced results, and `results.py`, which collects the metrics of many runs into CSVs |
+| `comparisons/` | Shape, texture, position and context: bootstrap comparisons of the model variants and the nuclei on which they disagree |
+| `error_analysis/` | Errors per slide, patient and iCAIRD zone, and how well the attention of the slide-level model localizes carcinoma |
+| `foci/` | Small carcinoma foci: their geometry and size, the receptive field and the homophily around them |
+| `transplants/` | Context transplants around small foci |
+| `foci_training/` | Training interventions for small foci |
+| `concepts/` | Concepts and predictions: Gleason patterns, context, linear probes and the logit gap of small foci |
+| `checks/` | Checks of single thesis numbers (MMCI slides missed by the slide-label model, MMCI slide AUROC by carcinoma share, small foci without a threshold) |
+| `workers/` | Scripts that the analyses start to run a model with the code of an earlier commit |
+| `log_artifact.py` | Logs a local file to MLflow |
 
 The config of each analysis in [`configs/postprocessing/`](configs/postprocessing) lists the runs it evaluates, and the docstring of each module describes its method and outputs.
 

@@ -1,7 +1,7 @@
 """Benign-epithelium nuclei of the training slides, for their weight in the loss.
 
 A nucleus is benign epithelium if the vertex rule of the Radboud label masks gives it class 2 and it
-has no carcinoma label. The table (`postprocessing.small_foci_w2_radboud`, stage `benign_table`) lists
+has no carcinoma label. The table (`postprocessing.foci_training.small_foci_w2_radboud`, stage `benign_table`) lists
 them by their position in the id-sorted nuclei; slides and checksums are keyed as in the focus table
 (`nuclei_graph.data.foci`). `NucleiClassificationDataset` flags the nuclei in training only.
 """

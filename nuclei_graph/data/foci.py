@@ -1,7 +1,7 @@
 """Carcinoma foci of the training slides.
 
 A focus is a connected component of the Gleason 3-5 mask after a 50 µm closing. The table
-(`postprocessing.small_foci_radboud`, stage `foci_table`) lists the carcinoma nuclei of each slide by
+(`postprocessing.foci_training.small_foci_radboud`, stage `foci_table`) lists the carcinoma nuclei of each slide by
 their position in the id-sorted nuclei (`index`), with a 64-bit prefix of their id (`key`), their
 focus and its size in carcinoma nuclei; slides are keyed by a hash of the slide id.
 `NucleiClassificationDataset` uses it for focus-balanced seeding and the focus-size loss weight.

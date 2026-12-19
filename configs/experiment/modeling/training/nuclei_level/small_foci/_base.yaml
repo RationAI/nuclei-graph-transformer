@@ -68,7 +68,7 @@ model:
       attention_variant: vrope
       embedding_mode: ${data.dataset.embedding_mode}
 
-# focus table of the train-table slides (postprocessing.small_foci_radboud, stage foci_table;
+# focus table of the train-table slides (postprocessing.foci_training.small_foci_radboud, stage foci_table;
 # MLflow run f02506e1: 3,119 carcinoma slides, 22.65M carcinoma nuclei, 93,259 foci)
 foci_table: ${mlflow_project_pc}/f02506e14faf47cab11d50ad19b32c3e/artifacts/foci_table/radboud_train_foci.parquet
 

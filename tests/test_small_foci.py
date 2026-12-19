@@ -713,7 +713,7 @@ def test_a5_dataset_flags_negatives_only_and_draws_unchanged(
     assert not bool((flags[:n] & (batch["labels"]["nuclei"][:n] == 1)).any())
 
 
-# Step 0 (postprocessing/small_foci_w2_weights.py): 200 training batches of seed 0 (A2's config),
+# Step 0 (postprocessing/foci_training/small_foci_w2_weights.py): 200 training batches of seed 0 (A2's config),
 # aggregated to positive nuclei per batch, focus-area bin and focus size, and the negatives per batch
 # (no identifiers). Its reported A4 medians per bin and pooled positive / negative weight ratios:
 STEP0 = Path(__file__).parent / "data" / "small_foci_w2_step0"
@@ -838,7 +838,10 @@ def test_wave2_configs_change_only_the_loss(arm: str) -> None:
 
 def test_wave2_selection_rule_as_committed() -> None:
     """The committed rule: boundaries inclusive / strict as written."""
-    from postprocessing.small_foci_w2_radboud import apply_selection, selection_rule
+    from postprocessing.foci_training.small_foci_w2_radboud import (
+        apply_selection,
+        selection_rule,
+    )
 
     rule = selection_rule()
     assert rule["reference"] == "control"
@@ -879,7 +882,7 @@ def test_wave2_selection_rule_as_committed() -> None:
 
 
 def test_wave2_neighbour_share_bins() -> None:
-    from postprocessing.small_foci_w2_radboud import share_bins
+    from postprocessing.foci_training.small_foci_w2_radboud import share_bins
 
     config = OmegaConf.create(
         {"w2": {"neighbour_share_bins": [0.0, 0.25, 0.5, 0.75, 1.0]}}

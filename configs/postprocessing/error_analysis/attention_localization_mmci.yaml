@@ -1,0 +1,44 @@
+# @package _global_
+
+# Does the attention of the slide-supervised nuclei model (Shape + RoVE + k-NN, k = 44, full slides,
+# 3 seeds) localize carcinoma on the MMCI TL test set? (postprocessing.error_analysis.attention_localization_mmci)
+# Stored predictions only; labels and ignored nuclei as in run cd46b68f (code 304fe81f).
+
+defaults:
+  - /data/sources/prostate_cancer_mmci_tl
+  - _self_
+
+logger:
+  tracking_uri: ${mlflow_sensitive_uri}
+dataset_label: MMCI TL
+
+source_run: cd46b68f2b414df382c537374ceb6608 # slide-level error analysis: nucleus AUROC of z to reproduce
+source_commit: 304fe81f
+source_nucleus_table: nucleus_mmci.csv
+sanity_tolerance: 1.0e-4 # per seed, recomputed vs source_nucleus_table
+
+# evaluation runs (experiment 97) of the three seeds, in the order of the source run
+eval_runs:
+  - 34ddbea0d532473bb86b71c1fec3643c
+  - 5e0feb6448884ac484fb4114419f6317
+  - 9ae92cb08a674e6e9b87d2fb8e2378df
+predictions_artifact: predictions # per-slide nuclei_prediction, attention_score and graph_prediction
+
+metadata_uri: ${dataset.mlflow_uris.metadata.test}
+supervision_dir: ${dataset.paths.supervision.annotation}
+label_column: annot_label
+ignore_dir: ${dataset.paths.supervision.another_exclude} # Another pathology and Exclude ignored (final rule)
+# private ids, only used to check that no output contains one
+patient_label_mapping: ${project_path}/results/mmci_tl_per_patient/patient_label_mapping.csv
+
+small_share: 0.05 # carcinoma slides with < 5 % vs >= 5 % carcinoma nuclei
+top_fraction: 0.01 # top nuclei by attention
+
+
+metadata:
+  run_name: "Attention localization: slide-supervised nuclei model (MMCI test)"
+  description: >-
+    Carcinoma localization by the attention weights of the slide-supervised nuclei model (evaluation runs
+    34ddbea0, 5e0feb64, 9ae92cb0; labels as run cd46b68f, Another pathology and Exclude ignored):
+    within-slide AUROC, pooled nucleus AUROC / AUPRC, carcinoma among the top 1 % nuclei by attention and
+    attention mass on carcinoma nuclei. Aggregate numbers only.

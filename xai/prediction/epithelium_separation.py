@@ -34,7 +34,7 @@ from nuclei_graph.xai.metrics import (
     concept_logit_weights,
 )
 from nuclei_graph.xai.sae import load_autoencoder
-from postprocessing.focus_geometry_radboud import read_mask, vertex_classes
+from postprocessing.foci.focus_geometry_radboud import read_mask, vertex_classes
 from xai.common import head_logits, ids_checksum, tag_run
 from xai.prediction.concept_subsets import concept_names
 
@@ -129,7 +129,7 @@ def split_classes(
 def stored_geometry_check(
     config: DictConfig, slides: pd.DataFrame, cls: NDArray[np.int8]
 ) -> dict:
-    """Test classes against those of postprocessing.focus_geometry_radboud (exact)."""
+    """Test classes against those of postprocessing.foci.focus_geometry_radboud (exact)."""
     part = slides[slides["split"] == "test"].sort_values("offset")
     mismatch = compared = 0
     for row in part.itertuples(index=False):

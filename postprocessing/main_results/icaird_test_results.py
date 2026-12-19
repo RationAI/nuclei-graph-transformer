@@ -1,0 +1,878 @@
+# ruff: noqa: RUF002  (Greek letters / minus signs in report text are intended)
+"""Nucleus-level test results on iCAIRD cervix.
+
+Compares the shape model with the position-only model (three seeds each) from their stored test
+predictions. On positive slides only the nuclei inside the pathologist's regions are scored,
+since the regions are not exhaustive; every nucleus of a negative slide is benign.
+
+Reports AUPRC, calibrated AUPRC and AUROC with slide-bootstrap intervals and the paired
+difference, recall per slide at the validation Youden threshold, and the settings next to those
+of the PANDA Radboud model. The outputs hold no slide ids.
+
+    python -m postprocessing.main_results.icaird_test_results
+"""
+
+import json
+import re
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+import hydra
+import numpy as np
+import pandas as pd
+import yaml
+from mlflow.artifacts import download_artifacts
+from mlflow.tracking import MlflowClient
+from numpy.typing import NDArray
+from omegaconf import DictConfig
+from rationai.mlkit import autolog, with_cli_args
+from rationai.mlkit.lightning.loggers import MLFlowLogger
+from scipy.stats import rankdata
+
+from postprocessing.common import code_commit, sha256
+from postprocessing.comparisons.bootstrap_sources import (
+    bin_logits,
+    bootstrap_p,
+    hist_metrics,
+    load_run,
+    nucleus_keys,
+    slide_histograms,
+    stratified_resamples,
+    to_logits,
+)
+from postprocessing.error_analysis.patient_error_analysis_mmci import calibrated_ap
+from postprocessing.error_analysis.patient_score_quantiles_mmci import youden_threshold
+from postprocessing.main_results.nucleus_results_mmci import exact_metrics
+
+
+CODE = (
+    "postprocessing/main_results/icaird_test_results.py",
+    "configs/postprocessing/main_results/icaird_test_results.yaml",
+    "postprocessing/workers/nucleus_inference_at_commit.py",  # seed-2 test and validation predictions
+    "postprocessing/workers/nucleus_inference_lowmem.py",  # the largest validation slide
+)
+METRICS = ("AUPRC", "AUPRC_cal", "AUROC")
+CKPT = re.compile(
+    r"mlflow-artifacts:/\d+/([0-9a-f]{32})/artifacts/checkpoints/epoch=(\d+)-step=\d+/"
+)
+SLIDE_ID = re.compile(r"IC-CX-\d+")
+
+
+# --------------------------------------------------------------------------
+# 0. Runs
+# --------------------------------------------------------------------------
+
+
+def resolved_config(client: MlflowClient, run_id: str, tmp: Path) -> dict:
+    (tmp / run_id).mkdir(parents=True, exist_ok=True)
+    path = client.download_artifacts(
+        run_id, "configs/config-resolved.yaml", str(tmp / run_id)
+    )
+    return yaml.safe_load(Path(path).read_text())
+
+
+def callbacks(cfg: dict) -> list:
+    cbs = cfg["trainer"].get("callbacks") or []
+    return list(cbs.values()) if isinstance(cbs, dict) else list(cbs)
+
+
+def check_runs(
+    config: DictConfig, client: MlflowClient, tmp: Path
+) -> tuple[pd.DataFrame, dict]:
+    ex = config.expected_eval
+    rows, train_tables = [], {}
+    for model, m in config.models.items():
+        for seed, eval_id in enumerate(m.eval_runs, start=1):
+            ev = client.get_run(eval_id)
+            ecfg = resolved_config(client, eval_id, tmp)
+            train_id = ev.data.tags["mlflow.parentRunId"]
+            tr = client.get_run(train_id)
+            tcfg = resolved_config(client, train_id, tmp)
+            d, sup = ecfg["data"], ecfg["data"]["supervision"]["eval_strategy"]
+            net = ecfg["model"]["net"]["config"]
+            ck_run, ck_epoch = CKPT.search(ecfg["checkpoint"]).groups()
+            monitors = [
+                cb.get("monitor")
+                for cb in callbacks(tcfg)
+                if isinstance(cb, dict)
+                and cb.get("_target_", "").endswith("ModelCheckpoint")
+            ]
+            stored = [f.path for f in client.list_artifacts(train_id, "checkpoints")]
+            repl = (m.get("replacements") or {}).get(eval_id)
+            row = {
+                "model": model,
+                "seed": seed,
+                "eval_run": eval_id,
+                "training_run": train_id,
+                "predict_metadata": d["metadata"]["predict"],
+                "supervision_mode": sup["mode"],
+                "annot_dir": sup["annot_dir"],
+                "embedding_mode": d["dataset"]["embedding_mode"],
+                "train_embedding_mode": tcfg["data"]["dataset"]["embedding_mode"],
+                "k": d["k"],
+                "context": d["context"],
+                "attention_variant": net.get("attention_variant"),
+                "use_rope": net.get("use_rope"),
+                "checkpoint_run": ck_run,
+                "evaluated_epoch": int(ck_epoch),
+                "checkpoint_monitor": ",".join(map(str, monitors)),
+                "training_status": tr.info.status,
+                "training_last_epoch": int(tr.data.metrics.get("epoch", -1)),
+                "max_epochs": tcfg["trainer"]["max_epochs"],
+                "best_validation_epoch_now": int(tr.data.metrics["best/epoch"]),
+                "stored_checkpoints_now": ",".join(Path(s).name for s in stored),
+                "train_table": tcfg["data"]["metadata"]["train"],
+                "valid_table": tcfg["data"]["metadata"]["valid"],
+                "replaced": repl is not None,
+                "used_epoch": int(repl.checkpoint_epoch)
+                if repl is not None
+                else int(ck_epoch),
+                "eval_commit": ev.data.tags.get("mlflow.source.git.commit"),
+            }
+            rows.append(row)
+            for key in ("train", "valid"):
+                train_tables.setdefault(key, set()).add(tcfg["data"]["metadata"][key])
+    runs = pd.DataFrame(rows)
+
+    for model, m in config.models.items():
+        r = runs[runs["model"] == model]
+        assert len(r) == 3 and r["training_run"].is_unique, (
+            f"{model}: need 3 distinct seeds"
+        )
+        assert (r["embedding_mode"] == m.embedding_mode).all()
+        assert (r["train_embedding_mode"] == m.embedding_mode).all()
+    assert (runs["predict_metadata"] == config.metadata_uri).all(), (
+        "evaluations predict other test tables"
+    )
+    assert (runs["supervision_mode"] == ex.supervision_mode).all()
+    assert runs["annot_dir"].str.endswith(ex.annot_dir_suffix).all()
+    assert runs["annot_dir"].nunique() == 1
+    assert (runs["k"] == ex.k).all() and (runs["context"] == ex.context).all()
+    assert (runs["attention_variant"] == ex.attention_variant).all()
+    assert (runs["use_rope"] == ex.use_rope).all()
+    assert (runs["checkpoint_run"] == runs["training_run"]).all(), (
+        "evaluation loads another run's checkpoint"
+    )
+    assert (runs["checkpoint_monitor"] == config.checkpoint_monitor).all()
+    # the stored checkpoint (single, best validation loss) is the evaluated one, or the replacement's
+    for r in runs.itertuples():
+        assert r.stored_checkpoints_now.startswith(f"epoch={r.used_epoch}-"), (
+            f"{r.eval_run}: used epoch {r.used_epoch}, run holds {r.stored_checkpoints_now}"
+        )
+    # train / valid slides of both models' training runs
+    tables = {}
+    for key, uris in train_tables.items():
+        ids = {
+            u: frozenset(pd.read_parquet(download_artifacts(u))["slide_id"])
+            for u in uris
+        }
+        assert len(set(ids.values())) == 1, f"training runs use different {key} slides"
+        tables[key] = {
+            "uris": sorted(uris),
+            "slides": len(next(iter(ids.values()))),
+            "identical": True,
+        }
+    return runs, tables
+
+
+# --------------------------------------------------------------------------
+# 1. Labels
+# --------------------------------------------------------------------------
+
+
+def sparse_labels(
+    slides: pd.DataFrame, ref: pd.DataFrame, supervision_dir: Path, label_column: str
+) -> tuple[NDArray[np.int8], dict]:
+    """1 = label-1 nucleus of a positive slide, 0 = nucleus of a negative slide, −1 = ignored."""
+    slide = ref["slide"].to_numpy()
+    y = np.full(len(ref), -1, np.int8)
+    neg = ~slides["is_carcinoma"].to_numpy(bool)
+    y[neg[slide]] = 0
+    bounds = np.searchsorted(slide, np.arange(len(slides) + 1))
+    keys = ref["key"].to_numpy()
+    label_rows_match = True
+    for s, row in enumerate(slides.itertuples()):
+        if not row.is_carcinoma:
+            continue
+        d = pd.read_parquet(
+            supervision_dir / f"{row.slide_id}.parquet", columns=["id", label_column]
+        )
+        assert set(d[label_column].unique()) <= {0, 1}
+        k = nucleus_keys(d["id"])
+        lo, hi = bounds[s], bounds[s + 1]
+        pos = np.sort(k[d[label_column].to_numpy() == 1])
+        idx = np.searchsorted(keys[lo:hi], pos)
+        assert (idx < hi - lo).all() and (keys[lo:hi][idx] == pos).all(), (
+            f"slide {s}: labelled nuclei without a prediction"
+        )
+        y[lo + idx] = 1
+        label_rows_match &= len(d) == hi - lo
+    info = {
+        "label_rows_equal_predicted_nuclei_on_positive_slides": bool(label_rows_match)
+    }
+    return y, info
+
+
+# --------------------------------------------------------------------------
+# 2-3. Metrics, histograms, bootstrap
+# --------------------------------------------------------------------------
+
+
+def calibration(
+    n_pos: NDArray | float, n_neg: NDArray | float, pi0: float
+) -> NDArray | float:
+    pi = n_pos / (n_pos + n_neg)
+    return pi * (1 - pi0) / (pi0 * (1 - pi))
+
+
+def hist_calibrated(pos: NDArray, neg: NDArray, pi0: float) -> NDArray:
+    """Calibrated AP from (..., bins) counts in ascending score order (steps as hist_metrics)."""
+    c = np.asarray(calibration(pos.sum(-1), neg.sum(-1), pi0))
+    tp, fp = np.cumsum(pos[..., ::-1], axis=-1), np.cumsum(neg[..., ::-1], axis=-1)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        prec = np.where(tp + fp > 0, tp / (tp + c[..., None] * fp), 0.0)
+    return (pos[..., ::-1] * prec).sum(-1) / pos.sum(-1)
+
+
+def hist_all(pos: NDArray, neg: NDArray, pi0: float) -> dict[str, NDArray]:
+    out = hist_metrics(pos, neg)
+    out["AUPRC_cal"] = hist_calibrated(pos, neg, pi0)
+    return out
+
+
+def replicates(
+    pos: NDArray, neg: NDArray, weights: NDArray, pi0: float, chunk: int = 200
+) -> dict:
+    out: dict[str, list] = {m: [] for m in METRICS}
+    for start in range(0, len(weights), chunk):
+        w = weights[start : start + chunk]
+        for m, v in hist_all(w @ pos, w @ neg, pi0).items():
+            out[m].append(v)
+    return {m: np.concatenate(v) for m, v in out.items()}
+
+
+def exact_all(y: NDArray, p: NDArray, pi0: float) -> dict[str, float]:
+    e = exact_metrics(y, p)
+    n_pos = int((y == 1).sum())
+    e["AUPRC_cal"] = calibrated_ap(y, p, float(calibration(n_pos, len(y) - n_pos, pi0)))
+    return e
+
+
+def bootstrap_model(
+    probs: NDArray,
+    y: NDArray,
+    slide: NDArray,
+    n_slides: int,
+    weights: NDArray,
+    exact: list[dict],
+    config: DictConfig,
+    lo: float,
+    hi: float,
+) -> tuple[dict[str, NDArray], dict]:
+    """(seeds, resamples) replicates of each metric; histogram grid refined until exact."""
+    pi0 = float(config.pi0_reference)
+    n_bins = int(config.histogram.n_bins)
+    while True:
+        hists, errors = [], []
+        for p, e in zip(probs, exact, strict=True):
+            pos, neg = slide_histograms(
+                slide, bin_logits(to_logits(p), lo, hi, n_bins), y, n_slides, n_bins
+            )
+            full = hist_all(pos.sum(0), neg.sum(0), pi0)
+            errors.append({m: float(full[m] - e[m]) for m in METRICS})
+            hists.append((pos, neg))
+        max_err = max(abs(v) for err in errors for v in err.values())
+        print(
+            f"grid {n_bins} bins over logit [{lo:.3f}, {hi:.3f}]: max |error| {max_err:.2e}",
+            flush=True,
+        )
+        if max_err <= config.histogram.tolerance or n_bins >= config.histogram.max_bins:
+            break
+        del hists
+        n_bins *= 2
+    assert max_err <= config.histogram.tolerance, (
+        "histogram grid too coarse at max_bins"
+    )
+    rep = {m: np.empty((len(probs), len(weights))) for m in METRICS}
+    for i, (pos, neg) in enumerate(hists):
+        for m, v in replicates(pos, neg, weights, pi0).items():
+            rep[m][i] = v
+    assert all(np.isfinite(rep[m]).all() for m in METRICS)
+    return rep, {
+        "n_bins": n_bins,
+        "logit_range": [lo, hi],
+        "max_abs_error": max_err,
+        "errors": errors,
+    }
+
+
+# --------------------------------------------------------------------------
+# 4. Per slide
+# --------------------------------------------------------------------------
+
+
+def spearman(x: NDArray, v: NDArray) -> float:
+    return float(np.corrcoef(rankdata(x), rankdata(v))[0, 1])
+
+
+def per_slide(
+    config: DictConfig,
+    slides: pd.DataFrame,
+    y_all: NDArray,
+    slide_all: NDArray,
+    probs_all: NDArray,
+    t: float,
+    pi0_pooled: float,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Positive slides (share, recall, slide-vs-pooled-negatives metrics) and negative slides (FPR)."""
+    n_slides = len(slides)
+    total = np.bincount(slide_all, minlength=n_slides)
+    mean = probs_all.astype(np.float64).mean(0)
+    labelled = y_all >= 0
+    neg_sel = y_all == 0
+    neg_probs = probs_all[:, neg_sel]
+    neg_mean = mean[neg_sel]
+    bounds = np.searchsorted(slide_all, np.arange(n_slides + 1))
+    pos_rows, neg_rows = [], []
+    for s, row in enumerate(slides.itertuples()):
+        sel = slice(bounds[s], bounds[s + 1])
+        ys, ms = y_all[sel], mean[sel]
+        if row.is_carcinoma:
+            is1 = ys == 1
+            n1 = int(is1.sum())
+            seeds = []
+            for k in range(len(probs_all)):
+                p = np.concatenate([probs_all[k, sel][is1], neg_probs[k]])
+                yy = np.r_[np.ones(n1, np.int8), np.zeros(neg_probs.shape[1], np.int8)]
+                c = float(calibration(n1, neg_probs.shape[1], pi0_pooled))
+                seeds.append(
+                    {
+                        "AUPRC_cal_vs_negatives": calibrated_ap(yy, p, c),
+                        "AUROC_vs_negatives": exact_metrics(yy, p)["AUROC"],
+                    }
+                )
+            pos_rows.append(
+                {
+                    "_stratum": len(
+                        pos_rows
+                    ),  # position among the positive slides (dropped)
+                    "category": row.category,
+                    "nuclei": int(total[s]),
+                    "carcinoma_nuclei": n1,
+                    "ignored_nuclei": int((ys == -1).sum()),
+                    "carcinoma_share": n1 / total[s],
+                    "recall_youden": float((ms[is1] >= t).mean()),
+                    **pd.DataFrame(seeds).mean().to_dict(),
+                    "metrics_reliable": n1 >= int(config.min_carcinoma_nuclei),
+                }
+            )
+        else:
+            assert (ys == 0).all()
+            neg_rows.append(
+                {"nuclei": int(total[s]), "FPR_youden": float((ms >= t).mean())}
+            )
+    pos = pd.DataFrame(pos_rows)
+    bins = np.asarray(config.share_bins, float)
+    idx = np.clip(
+        np.searchsorted(bins, pos["carcinoma_share"], side="right") - 1,
+        0,
+        len(bins) - 2,
+    )
+    pos["share_bin"] = np.asarray(config.share_bin_labels)[idx]
+    neg = pd.DataFrame(neg_rows)
+    # pooled FPR of the negative slides at t (nucleus level)
+    assert (
+        abs(
+            float((neg_mean >= t).mean())
+            - np.average(neg["FPR_youden"], weights=neg["nuclei"])
+        )
+        < 1e-9
+    )
+    assert int(labelled.sum()) == int(
+        pos["carcinoma_nuclei"].sum() + neg["nuclei"].sum()
+    )
+    pos = pos.sort_values(
+        "carcinoma_share", ascending=False, kind="stable", ignore_index=True
+    )
+    pos.insert(
+        0, "slide", np.arange(1, len(pos) + 1)
+    )  # anonymous index, by carcinoma share
+    neg = neg.sort_values("FPR_youden", ascending=False, ignore_index=True)
+    neg.insert(0, "slide", np.arange(1, len(neg) + 1))
+    return pos, neg
+
+
+def bin_table(config: DictConfig, pos: pd.DataFrame, neg: pd.DataFrame) -> pd.DataFrame:
+    rows = []
+    for b in reversed(list(config.share_bin_labels)):
+        d = pos[pos["share_bin"] == b]
+        r = d[d["metrics_reliable"]]
+        rows.append(
+            {
+                "carcinoma_share": b,
+                "slides": len(d),
+                "median_recall": float(d["recall_youden"].median())
+                if len(d)
+                else np.nan,
+                "median_FPR": np.nan,  # no labelled benign nuclei on positive slides
+                "median_AUPRC_cal": float(r["AUPRC_cal_vs_negatives"].median())
+                if len(r)
+                else np.nan,
+                "median_AUROC": float(r["AUROC_vs_negatives"].median())
+                if len(r)
+                else np.nan,
+                "slides_with_metrics": len(r),
+            }
+        )
+    rows.append(
+        {
+            "carcinoma_share": "none",
+            "slides": len(neg),
+            "median_recall": np.nan,
+            "median_FPR": float(neg["FPR_youden"].median()),
+            "median_AUPRC_cal": np.nan,
+            "median_AUROC": np.nan,
+            "slides_with_metrics": 0,
+        }
+    )
+    return pd.DataFrame(rows)
+
+
+# --------------------------------------------------------------------------
+# 5. Settings
+# --------------------------------------------------------------------------
+
+
+def flat(d: object, prefix: str = "") -> dict:
+    out = {}
+    if isinstance(d, dict):
+        for k, v in d.items():
+            out |= flat(v, f"{prefix}.{k}" if prefix else str(k))
+    else:
+        out[prefix] = d
+    return out
+
+
+SETTINGS_SKIP = re.compile(
+    r"^(logger|metadata|dataset|mlflow|data_path|project_path|seed|checkpoint|mode)\b|"
+    r"\.(metadata|paths|annot_dir|cam_dir|pred_dir|ignore_dir)\b|path|num_workers"
+)
+
+
+def settings(
+    client: MlflowClient, runs: pd.DataFrame, radboud_run: str, tmp: Path
+) -> pd.DataFrame:
+    ref = flat(resolved_config(client, radboud_run, tmp))
+    rows = []
+    for model in runs["model"].unique():
+        t = runs[runs["model"] == model]["training_run"].iloc[0]
+        cfg = flat(resolved_config(client, t, tmp))
+        for k in sorted(set(ref) | set(cfg)):
+            if SETTINGS_SKIP.search(k):
+                continue
+            if ref.get(k) != cfg.get(k):
+                rows.append(
+                    {
+                        "model": model,
+                        "setting": k,
+                        "radboud": ref.get(k),
+                        "icaird": cfg.get(k),
+                    }
+                )
+    return pd.DataFrame(rows)
+
+
+# --------------------------------------------------------------------------
+# Main computation
+# --------------------------------------------------------------------------
+
+
+def load_predictions(
+    config: DictConfig, slide_ids: list[str]
+) -> dict[str, list[pd.DataFrame]]:
+    out = {}
+    for model, m in config.models.items():
+        frames = []
+        for eval_id in m.eval_runs:
+            repl = (m.get("replacements") or {}).get(eval_id)
+            if repl is not None:
+                frames.append(pd.read_parquet(repl.test_predictions))
+            else:
+                df, info = load_run(
+                    eval_id,
+                    slide_ids,
+                    Path(config.cache_dir),
+                    config.predictions_artifact,
+                )
+                assert info["test_slides_without_predictions"] == 0
+                assert info["files_outside_test_metadata"] == 0
+                frames.append(df)
+        out[model] = frames
+    return out
+
+
+def valid_predictions(config: DictConfig, vslides: pd.DataFrame) -> list[pd.DataFrame]:
+    """Each seed's validation predictions, parts merged; slide = row of `vslides`."""
+    d = Path(config.inference_dir)
+    index = {sid: i for i, sid in enumerate(vslides["slide_id"])}
+    shards = {
+        k: pd.read_parquet(d / f"valid_{k}_slides.parquet") for k in config.valid_parts
+    }
+    ids = [sid for sh in shards.values() for sid in sh["slide_id"]]
+    assert sorted(ids) == sorted(index), "validation parts != validation slides"
+    out = []
+    for run in config.valid_training_runs:
+        parts = []
+        for k, sh in shards.items():
+            f = pd.read_parquet(d / f"{run}_valid_{k}.parquet")
+            f["slide"] = (
+                sh["slide_id"]
+                .map(index)
+                .to_numpy()[f["slide"].to_numpy()]
+                .astype(np.int16)
+            )
+            parts.append(f[["slide", "key", "p"]])
+        out.append(
+            pd.concat(parts, ignore_index=True).sort_values(
+                ["slide", "key"], ignore_index=True
+            )
+        )
+    return out
+
+
+def compute(
+    config: DictConfig, client: MlflowClient, out: Path, tmp: Path
+) -> tuple[dict, list[str]]:
+    runs, tables = check_runs(config, client, tmp)
+    settings_df = settings(client, runs, config.radboud_training_run, tmp)
+
+    slides = pd.read_parquet(download_artifacts(config.metadata_uri)).sort_values(
+        "slide_id", ignore_index=True
+    )
+    slide_ids = slides["slide_id"].tolist()
+    n_slides = len(slides)
+
+    preds = load_predictions(config, slide_ids)
+    ref = preds["shape"][0][["slide", "key"]]
+    for frames in preds.values():
+        for f in frames:
+            assert np.array_equal(f["slide"].to_numpy(), ref["slide"].to_numpy()), (
+                "different slides"
+            )
+            assert np.array_equal(f["key"].to_numpy(), ref["key"].to_numpy()), (
+                "different nuclei"
+            )
+    nuclei_per_slide = np.bincount(ref["slide"].to_numpy(), minlength=n_slides)
+    assert (nuclei_per_slide == slides["nuclei_count"].to_numpy()).all(), (
+        "predictions != index nuclei"
+    )
+
+    y_all, label_info = sparse_labels(
+        slides, ref, Path(config.test_supervision_dir), config.label_column
+    )
+    slide_all = ref["slide"].to_numpy()
+    probs_all = {
+        m: np.stack([f["p"].to_numpy() for f in fr]) for m, fr in preds.items()
+    }
+    del preds
+    keep = y_all >= 0
+    y, slide = y_all[keep], slide_all[keep]
+    probs = {m: p[:, keep] for m, p in probs_all.items()}
+
+    pos_per_slide = np.bincount(slide, weights=(y == 1), minlength=n_slides)
+    lab_per_slide = np.bincount(slide, minlength=n_slides)
+    positive = slides["is_carcinoma"].to_numpy(bool)
+    assert np.array_equal(pos_per_slide > 0, positive), (
+        "a positive slide without label-1 nuclei"
+    )
+    assert lab_per_slide.min() > 0, "a test slide without labelled nuclei"
+    counts = {
+        "test_slides": n_slides,
+        "positive_slides": int(positive.sum()),
+        "negative_slides": int((~positive).sum()),
+        "patients": None,  # one slide per case; no patient ids
+        "test_nuclei": len(y_all),
+        "labeled_nuclei": len(y),
+        "positive_nuclei": int((y == 1).sum()),
+        "negative_nuclei": int((y == 0).sum()),
+        "ignored_nuclei": int((~keep).sum()),
+        "prevalence": float((y == 1).mean()),
+        "positive_slide_label1_min": int(pos_per_slide[positive].min()),
+        "positive_slide_label1_median": float(np.median(pos_per_slide[positive])),
+        **label_info,
+    }
+    summary = pd.read_csv(Path(config.test_supervision_dir) / "_summary.csv")
+    assert set(summary["slide_id"]) == set(slides.loc[positive, "slide_id"])
+    assert int(summary["inside"].sum()) == counts["positive_nuclei"], (
+        "label-1 nuclei != label builder summary"
+    )
+    counts["label1_matches_builder_summary"] = True
+    print(json.dumps(counts, indent=1), flush=True)
+
+    # exact metrics -------------------------------------------------------------
+    pi0 = float(config.pi0_reference)
+    exact = {m: [exact_all(y, p, pi0) for p in probs[m]] for m in probs}
+    # the replaced evaluation (epoch 567), for reference
+    replaced = {}
+    for m in config.models.values():
+        for eval_id in m.get("replacements") or {}:
+            df, _ = load_run(
+                eval_id, slide_ids, Path(config.cache_dir), config.predictions_artifact
+            )
+            assert np.array_equal(df["key"].to_numpy(), ref["key"].to_numpy())
+            replaced[eval_id] = exact_all(y, df["p"].to_numpy()[keep], pi0)
+    print("exact:", json.dumps(exact, indent=1), "replaced:", replaced, flush=True)
+
+    # shared resamples ------------------------------------------------------------
+    b = config.bootstrap
+    mult = stratified_resamples(positive, int(b.n_resamples), int(b.seed))
+    weights = mult.astype(np.float64)
+    np.savez_compressed(
+        out / "bootstrap_resamples_icaird_test.npz",
+        multiplicities=mult,
+        positive=positive,
+        seed=int(b.seed),
+        note=np.array("columns = test slides sorted by slide id (ids not stored)"),
+    )
+    finite = np.concatenate(
+        [lg[np.isfinite(lg)] for p in probs.values() for lg in map(to_logits, p)]
+    )
+    lo, hi = float(finite.min()), float(finite.max())
+    del finite
+    rep, grids = {}, {}
+    for m, pm in probs.items():
+        rep[m], grids[m] = bootstrap_model(
+            pm, y, slide, n_slides, weights, exact[m], config, lo, hi
+        )
+    np.savez_compressed(
+        out / "replicates.npz",
+        **{f"{m}/{k}": v for m in rep for k, v in rep[m].items()},
+    )
+
+    q = (1 - float(b.ci_level)) / 2 * 100
+    results = []
+    for m in probs:
+        row = {
+            "model": config.models[m].label,
+            **{
+                k: counts[k]
+                for k in (
+                    "test_slides",
+                    "positive_slides",
+                    "negative_slides",
+                    "labeled_nuclei",
+                    "positive_nuclei",
+                    "ignored_nuclei",
+                    "prevalence",
+                )
+            },
+        }
+        for met in METRICS:
+            seeds = np.array([e[met] for e in exact[m]])
+            ci = np.percentile(rep[m][met].mean(0), [q, 100 - q])
+            row |= {
+                met: float(seeds.mean()),
+                f"{met}_ci_lo": float(ci[0]),
+                f"{met}_ci_hi": float(ci[1]),
+                **{f"{met}_seed_{i + 1}": float(v) for i, v in enumerate(seeds)},
+                f"{met}_seed_sd": float(seeds.std(ddof=1)),
+            }
+        results.append(row)
+    results = pd.DataFrame(results)
+    results.to_csv(out / "nucleus_results_icaird.csv", index=False)
+
+    ladder = []
+    for met in METRICS:
+        d = rep["shape"][met].mean(0) - rep["position"][met].mean(0)
+        point = float(
+            np.mean([e[met] for e in exact["shape"]])
+            - np.mean([e[met] for e in exact["position"]])
+        )
+        ci = np.percentile(d, [q, 100 - q])
+        ladder.append(
+            {
+                "metric": met,
+                "delta_shape_minus_position": point,
+                "ci_lo": float(ci[0]),
+                "ci_hi": float(ci[1]),
+                "p_bootstrap": bootstrap_p(d) if met == "AUPRC" else np.nan,
+                "share_resamples_delta_positive": float((d > 0).mean()),
+            }
+        )
+    ladder = pd.DataFrame(ladder)
+    ladder.to_csv(out / "ladder_icaird.csv", index=False)
+
+    # 4. per slide ------------------------------------------------------------------
+    vslides = pd.read_parquet(
+        download_artifacts(config.valid_metadata_uri)
+    ).sort_values("slide_id", ignore_index=True)
+    vframes = valid_predictions(config, vslides)
+    vref = vframes[0][["slide", "key"]]
+    for f in vframes[1:]:
+        assert np.array_equal(f["key"].to_numpy(), vref["key"].to_numpy())
+    assert (
+        np.bincount(vref["slide"].to_numpy(), minlength=len(vslides))
+        == vslides["nuclei_count"].to_numpy()
+    ).all()
+    vy, vinfo = sparse_labels(
+        vslides, vref, Path(config.valid_supervision_dir), config.label_column
+    )
+    vmean = np.stack([f["p"].to_numpy() for f in vframes]).astype(np.float64).mean(0)
+    vkeep = vy >= 0
+    t, j = youden_threshold(vy[vkeep], vmean[vkeep])
+    vpred = vmean[vkeep] >= t
+    threshold = {
+        "youden_threshold": t,
+        "youden_J": j,
+        "validation_slides": len(vslides),
+        "validation_positive_slides": int(vslides["is_carcinoma"].sum()),
+        "validation_labeled_nuclei": int(vkeep.sum()),
+        "validation_positive_nuclei": int((vy == 1).sum()),
+        "validation_recall": float(vpred[vy[vkeep] == 1].mean()),
+        "validation_FPR": float(vpred[vy[vkeep] == 0].mean()),
+        **{f"validation_{k}": v for k, v in vinfo.items()},
+    }
+    print(threshold, flush=True)
+    del vframes, vmean, vy
+
+    pos, neg = per_slide(
+        config, slides, y_all, slide_all, probs_all["shape"], t, counts["prevalence"]
+    )
+    # Spearman CIs from the positive stratum of the shared resamples, columns in `pos` order
+    m_pos = mult[:, np.flatnonzero(positive)][:, pos.pop("_stratum").to_numpy()]
+    bins = bin_table(config, pos, neg)
+    pos.to_csv(out / "per_slide_icaird.csv", index=False)
+    neg.to_csv(out / "negative_slides_icaird.csv", index=False)
+    bins.to_csv(out / "share_bins_icaird.csv", index=False)
+
+    corr = []
+    for col in ("recall_youden", "AUPRC_cal_vs_negatives", "AUROC_vs_negatives"):
+        x, v = pos["carcinoma_share"].to_numpy(), pos[col].to_numpy()
+        reps = np.array([spearman(np.repeat(x, w), np.repeat(v, w)) for w in m_pos])
+        reps = reps[np.isfinite(reps)]
+        ci = np.percentile(reps, [q, 100 - q])
+        corr.append(
+            {
+                "variable": col,
+                "n_slides": len(x),
+                "spearman_rho": spearman(x, v),
+                "ci_lo": float(ci[0]),
+                "ci_hi": float(ci[1]),
+                "valid_resamples": len(reps),
+            }
+        )
+    corr.append(
+        {
+            "variable": "FPR_youden",
+            "n_slides": 0,
+            "spearman_rho": np.nan,
+            "ci_lo": np.nan,
+            "ci_hi": np.nan,
+            "valid_resamples": 0,
+        }
+    )
+    corr = pd.DataFrame(corr)
+    corr.to_csv(out / "spearman_icaird.csv", index=False)
+
+    neg_summary = {
+        "slides": len(neg),
+        "pooled_FPR": float(np.average(neg["FPR_youden"], weights=neg["nuclei"])),
+        "median_FPR": float(neg["FPR_youden"].median()),
+        "q1_FPR": float(neg["FPR_youden"].quantile(0.25)),
+        "q3_FPR": float(neg["FPR_youden"].quantile(0.75)),
+        "max_FPR": float(neg["FPR_youden"].max()),
+        "slides_FPR_above_0.05": int((neg["FPR_youden"] > 0.05).sum()),
+        "pooled_recall_positive_slides": float(
+            np.average(pos["recall_youden"], weights=pos["carcinoma_nuclei"])
+        ),
+    }
+
+    runs.to_csv(out / "runs.csv", index=False)
+    settings_df.to_csv(out / "settings_icaird.csv", index=False)
+    seed2 = Path(next(iter(config.models.shape.replacements.values())).test_predictions)
+    checks = {
+        "counts": counts,
+        "tables": tables,
+        "same_test_slides_and_nuclei": True,
+        "labels": "positive slides: annot_label = 1 of the re-annotation labels (>= 75 % of the polygon inside "
+        "the pathologist's regions) scored as 1, every other nucleus ignored; negative slides: all 0",
+        "replaced_evaluations": {
+            k: {
+                "exact_epoch_567": v,
+                "reason": "checkpoint replaced while training; re-predicted at the stored epoch",
+                "replacement_sha256": sha256(seed2),
+            }
+            for k, v in replaced.items()
+        },
+        "threshold": threshold,
+        "negative_slides": neg_summary,
+        "bootstrap": {
+            "n_resamples": int(b.n_resamples),
+            "seed": int(b.seed),
+            "unit": "slide",
+            "stratified": "positive (60) and negative (185) slides separately",
+            "shared_by_models": True,
+            "ci": f"{b.ci_level:.0%} percentile",
+            "p": "2 min(P(d <= 0), P(d >= 0))",
+        },
+        "histogram": {m: dict(g) for m, g in grids.items()},
+        "pi0_reference": pi0,
+    }
+    (out / "checks.json").write_text(json.dumps(checks, indent=1, default=str))
+    return checks, slide_ids
+
+
+# --------------------------------------------------------------------------
+# Outputs
+# --------------------------------------------------------------------------
+
+
+def preflight(out: Path, slide_ids: list[str]) -> None:
+    """Fails if an output holds an iCAIRD slide id."""
+    ids = set(slide_ids)
+    for path in out.iterdir():
+        if path.suffix in {".csv", ".json"}:
+            text = path.read_text()
+        elif path.suffix == ".npz":
+            z = np.load(path)
+            text = " ".join(map(str, z.files)) + " ".join(
+                str(z[k]) for k in z.files if z[k].dtype.kind in "US"
+            )
+        else:
+            continue
+        assert not SLIDE_ID.search(text) and not any(i in text for i in ids), (
+            f"slide id in {path.name}"
+        )
+
+
+@with_cli_args(["+postprocessing=main_results/icaird_test_results"])
+@hydra.main(
+    config_path="../../configs", config_name="postprocessing", version_base=None
+)
+@autolog
+def main(config: DictConfig, logger: MLFlowLogger) -> None:
+    logger.experiment.set_tag(logger.run_id, "code_commit", code_commit(*CODE))
+    with TemporaryDirectory() as tmp, TemporaryDirectory() as downloads:
+        out = Path(tmp)
+        checks, slide_ids = compute(config, logger.experiment, out, Path(downloads))
+        preflight(out, slide_ids)
+        logger.log_artifacts(tmp)
+        results = pd.read_csv(out / "nucleus_results_icaird.csv")
+        ladder = pd.read_csv(out / "ladder_icaird.csv")
+    metrics = {
+        "test/prevalence": float(results["prevalence"].iloc[0]),
+        "validation/youden_threshold": checks["threshold"]["youden_threshold"],
+    }
+    for r in results.itertuples():
+        key = "shape" if r.model.startswith("Shape") else "position"
+        for m in METRICS:
+            for suffix in ("", "_ci_lo", "_ci_hi"):
+                metrics[f"test/{key}/{m}{suffix}"] = float(getattr(r, m + suffix))
+    for r in ladder.itertuples():
+        key = f"test/delta_shape_minus_position/{r.metric}"
+        metrics[key] = float(r.delta_shape_minus_position)
+    logger.log_metrics(metrics)
+
+
+if __name__ == "__main__":
+    main()

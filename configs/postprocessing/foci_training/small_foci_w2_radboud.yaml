@@ -1,0 +1,64 @@
+# @package _global_
+
+# Study small_foci, Wave 2 (postprocessing.foci_training.small_foci_w2_radboud): the Wave 1 settings
+# (small_foci_radboud.yaml) with the Wave 2 work folder. Validation only: the test split is not used.
+#
+#   uv run -m postprocessing.foci_training.small_foci_w2_radboud                            # benign_table
+#   uv run -m postprocessing.foci_training.small_foci_w2_radboud 'stages=[predict,evaluate]' # validation evaluation
+
+defaults:
+  - /postprocessing/foci_training/small_foci_radboud
+  - _self_
+
+stages: [benign_table]
+local_project_path: ${project_path} # the public project here
+write_path: ${project_path}/evaluation/radboud_small_foci_w2
+# geometry_dirs.train = ${write_path}/focus_geometry_train: the train geometry recomputed in Wave 2
+# (its focus table identical to Wave 1's, f02506e1). The test geometry of 7287d498 is not on this
+# machine: recomputed with Wave 1's slide_geometry (closing 50 um only, the one evaluated), checked
+# against Wave 1's test counts.
+geometry_dirs:
+  test: ${write_path}/focus_geometry_test
+
+# the main model's validation predictions re-predicted at 96860cec (stage existing_validation): the
+# seed units of the selection rule
+existing_inference_cache: ${write_path}/existing_inference_cache
+# <evaluation run>/{checkpoint.ckpt,config.yaml}, from context_probes_extract model_set=sources
+existing_models_dir: ${project_path}/evaluation/radboud_test/context_probes/models
+
+w2:
+  # Wave 2 training runs (seed 0, one each). The first runs (A7 6642738d at c8f1ee38, A4 102b80d9 and
+  # A5 388ad69f at 856c63be) stopped at 12-08 02:36 (epochs 241 / 194 / 190 of 300) and were resumed at
+  # 856c63be from their best checkpoints (Lightning ckpt_path). Per arm, the run holding the single best
+  # validation loss over the whole trajectory (the checkpoint rule):
+  #   A7: resumed 5693fcd8, epoch 262, 0.3332 (original 227, 0.3336; resume ran to epoch 299)
+  #   A4: original 102b80d9, epoch 161, 0.2920 (resumes 390e4f30 / 1833a21a from it: epoch 171, 0.2927)
+  #   A5: resumed e1037c2a, epoch 195, 0.3002 (original 142, 0.3017; resume stopped at epoch 270)
+  arms:
+    a7_focal: {label: "A7 focal loss (gamma 2)", training_runs: [5693fcd8537e4cce95c9b82eeefe988e]}
+    a4_floored_focus_weight: {label: "A4 floored focus-size weight", training_runs: [102b80d9299f4869901a125f85050ecd]}
+    a5_floored_focus_weight_benign_epithelium: {label: "A5 A4 + benign-epithelium negatives 2.5", training_runs: [e1037c2a705f479f86df7968f11d6a62]}
+  predictions_dir: ${write_path}/predictions
+  # Wave 1 runs compared (study_models of small_foci_radboud.yaml; their Wave 1 validation predictions)
+  wave1_models: [control, a2_focus_weight, a3_crop_balanced]
+  wave1_predictions_dir: ${project_path}/evaluation/radboud_small_foci/predictions
+  # carcinoma share among the 24 nearest labelled neighbours (itself excluded): [0, .25), [.25, .5),
+  # [.5, .75), [.75, 1]
+  neighbour_k: 24
+  neighbour_share_bins: [0.0, 0.25, 0.5, 0.75, 1.0]
+  # small foci < 0.01 mm2 (the three smallest bins), reported next to Wave 1's small foci (< 0.003)
+  small3_max_mm2: 0.01
+  geometry_workers: 3 # test geometry (thread limit of this machine)
+  batch_ratios: ${write_path}/step0/batch_ratio_summary.csv # small_foci_w2_weights
+  # written by `evaluate`; this one was fixed before the test set was used
+  test_protocol: ${mlflow_project_pc}/bd891ca02ed44c97add5b81eea721c16/artifacts/results/test_protocol_w2.json
+
+validation_run: d9584c8968ac4544a6d2b7fdac92f9f2 # parent of the test run (no arm qualifies)
+
+metadata:
+  run_name: "small_foci W2: A7, A4, A5 vs control, A2, A3 (PANDA Radboud)"
+  description: >-
+    small_foci Wave 2, seed 0 per arm: A7 focal loss (gamma 2), A4 floored focus-size weight, A5 A4 +
+    benign-epithelium negatives 2.5, against the control and the Wave 1 arms A2 / A3, with the
+    committed selection rule (configs/postprocessing/foci_training/small_foci_w2_selection.yaml) and thresholds
+    from validation only.

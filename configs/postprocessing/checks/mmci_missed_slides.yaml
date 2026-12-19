@@ -5,7 +5,7 @@
 # rule are those of the slide error analysis (run cd46b68f), recomputed independently of it.
 
 defaults:
-  - /postprocessing/slide_error_analysis_mmci
+  - /postprocessing/error_analysis/slide_error_analysis_mmci
   - _self_
 
 analysis_run: cd46b68f2b414df382c537374ceb6608 # slide_error_analysis_mmci (cross-check)

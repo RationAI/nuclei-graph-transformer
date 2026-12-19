@@ -5,7 +5,7 @@
 # 027eeaee), PANDA Radboud test; share bins, thresholds and resamples of the groups run f666d5c2.
 
 defaults:
-  - /postprocessing/disagreement_groups
+  - /postprocessing/comparisons/disagreement_groups
   - _self_
 
 models: {self: self-only, knn: k-NN}

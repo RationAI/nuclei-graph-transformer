@@ -25,7 +25,7 @@ classes_dir: ${concept_dir}/epithelium_separation # nucleus classes, per split a
 label_masks_dir: ${dataset.paths.masks.annotation}
 overlap_threshold: 0.5 # majority-vertex rule of the thesis labels (preprocessing/labels/unipolar_heatmap.py)
 path_remap: null # {from: <prefix>, to: <prefix>} for slide_nuclei_path when the project is mounted elsewhere
-test_geometry_dir: null # optional: per-slide classes of postprocessing.focus_geometry_radboud (exact check)
+test_geometry_dir: null # optional: per-slide classes of postprocessing.foci.focus_geometry_radboud (exact check)
 n_jobs: 12
 
 bootstrap: 1000 # slide-level resamples (per split)

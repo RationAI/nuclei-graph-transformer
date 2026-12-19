@@ -1,0 +1,27 @@
+# @package _global_
+
+# Study small_foci, Wave 2, step 0: loss weights of the arms A2, A4 and A5 over the first training
+# batches (postprocessing/foci_training/small_foci_w2_weights.py).
+
+defaults:
+  - /postprocessing/foci_training/small_foci_w2_radboud
+  - _self_
+
+step0:
+  training_experiment: nuclei_level/small_foci/a2_focus_weight # gives the batches
+  batches: 200
+  geometry_dir: ${geometry_dirs.train}
+  # runs whose logged train/pos_ratio must equal that of the recorded batches
+  logged_runs:
+    A2: 17c151b78875422383793c8b1b4aa175
+    control: 1fcc9be8d4af49ddaa2bd366241a0080
+  large_bin: "1-3" # stop rule: A2 must keep a median weight of at least min_large_median here
+  min_large_median: 0.8
+  weights: # n = carcinoma nuclei of the focus
+    a2_power: 0.5 # n^-power, renormalised to mean 1 over the positives of the batch
+    a4: {n0: 2000.0, exponent: 0.35, cap: 4.0} # clamp((n0 / n)^exponent, 1, cap)
+    benign_epithelium: 2.5 # A5: A4, and this weight on the benign-epithelium negatives
+
+metadata:
+  run_name: "small_foci W2: realised loss weights of A2, A4 and A5 (200 training batches)"
+  description: "Weights of the supervised nuclei of the first training batches, by focus area."

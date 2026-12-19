@@ -1,0 +1,41 @@
+# @package _global_
+
+# POST HOC, EXPLORATORY (postprocessing.concepts.logit_gap_robustness): two robustness checks of the
+# small-foci logit-gap decomposition C1 (postprocessing.concepts.logit_gap_concepts, MLflow run 1d300fde,
+# refit_primary/; thesis tab:app-foci-concepts). No training, no forward pass, no new autoencoder.
+# Definitions fixed here before any result.
+#
+#   .venv/bin/python -m postprocessing.concepts.logit_gap_robustness
+#
+# Task 1: the gap within slides that hold both a small focus and a 1-3 mm² focus: pooled over nuclei
+# as C1, and slide-paired (per slide: mean over its small-focus nuclei minus mean over its
+# large-focus nuclei; slides weighted equally). In a Gleason stratum the slides must hold
+# small-focus nuclei AND large-focus nuclei of that pattern.
+# Task 2: error of ẑ against z on small-focus, large-focus and all test nuclei.
+
+defaults:
+  - /postprocessing/concepts/logit_gap_concepts
+  - _self_
+
+robustness:
+  min_slides: 20 # a Gleason stratum is analysed with at least this many slides
+  # C1 over all carcinoma nuclei (refitted magnitudes); stop if any differs at 3 decimals
+  expected_c1:
+    logit z (gap): -2.874
+    A: -0.811
+    B: -0.446
+    F: -0.386
+    unstable (8): -0.865
+    residual: -0.005
+  # the stored C1 tables, compared at full precision
+  c1_table: ${mlflow_project_pc}/${gap.logged_run}/artifacts/refit_primary/c1_gap_decomposition.csv
+  # validation Youden threshold of ẑ (tab:app-foci-ablation): recomputed, stop if it differs
+  expected_threshold: -0.669
+  refit_metrics: ${gap.xai_dir}/concepts/k16_seed1/refit_nnls/metrics.csv # FE, test = RMSE(z, ẑ)
+  near_threshold: 1.0 # descriptive: share of nuclei with |z − threshold| < this
+
+metadata:
+  run_name: "Small-foci logit gap: within-slide decomposition and per-nucleus faithfulness (POST HOC, exploratory; Radboud test)"
+  description: >-
+    Post hoc, exploratory: the small-foci logit gap within the slides that hold both small and large
+    foci, and the error of the reconstructed logit on both.

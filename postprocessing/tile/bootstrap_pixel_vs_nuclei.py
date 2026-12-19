@@ -32,8 +32,8 @@ from nuclei_graph.data.datasets.tile.base import (
     BaseTileDataset,
     get_slide_data,
 )
-from postprocessing.bootstrap_sources import bootstrap_p
 from postprocessing.common import code_commit
+from postprocessing.comparisons.bootstrap_sources import bootstrap_p
 
 
 METRICS = ("AUPRC", "AUROC")
