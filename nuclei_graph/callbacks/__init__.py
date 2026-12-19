@@ -11,7 +11,6 @@ from nuclei_graph.callbacks.predictions import (
     NucleiPredictionCallback,
     TilePredictionCallback,
 )
-from nuclei_graph.callbacks.provider_metrics import ProviderGraphMetricsCallback
 
 
 __all__ = [
@@ -24,6 +23,5 @@ __all__ = [
     "NucleiPredictionCallback",
     "NucleiPredictionMasksCallback",
     "ParamsEMAWeightAveraging",
-    "ProviderGraphMetricsCallback",
     "TilePredictionCallback",
 ]

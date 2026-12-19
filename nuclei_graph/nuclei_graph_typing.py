@@ -67,7 +67,6 @@ class Metadata(TypedDict):
 class Targets(TypedDict):
     nuclei: Tensor | None
     graph: Tensor | None
-    pseudo: NotRequired[Tensor | None]  # pseudo-positive nuclei (training only)
     # size (carcinoma nuclei) of each nucleus's carcinoma focus, 0 outside (training only)
     focus_nuclei: NotRequired[Tensor | None]
     # whether each nucleus is benign epithelium (training only, small_foci A5)

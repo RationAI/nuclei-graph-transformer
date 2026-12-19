@@ -2,7 +2,7 @@
 
 # Predictions of a slide-level-supervised training run (graph_level training config):
 # test slides by default; data.metadata.predict=${dataset.mlflow_uris.metadata.train}
-# predicts the training slides (validation scores and pseudo-labels).
+# predicts the training slides (validation scores).
 
 defaults:
   - /experiment/modeling/prediction/base@_here_

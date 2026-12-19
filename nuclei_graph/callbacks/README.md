@@ -18,8 +18,8 @@ Most callbacks accept an optional `mlflow_run_id` constructor argument: when set
 5. **Activations** (`activations.py`)  
    Stores the nucleus representations used by the concept analysis (see [`xai/README.md`](../../xai/README.md)).
 
-6. **Training Helpers** (`ema.py`, `final_checkpoint.py`, `provider_metrics.py`)  
-   Averaging of the weights, saving of the last checkpoint, and validation metrics per data provider.
+6. **Training Helpers** (`ema.py`, `final_checkpoint.py`)  
+   Averaging of the weights and saving of the last checkpoint.
 
 ## Output Structure Overview
 

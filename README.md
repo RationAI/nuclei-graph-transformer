@@ -112,7 +112,7 @@ The main options of a model:
 | Nucleus descriptor (`embedding_mode`) | `efd` – shape (elliptic Fourier descriptors); `bbox` – texture (image patch); `blank` – position only |
 | Context (`context`) | `none` – each nucleus alone; `knn` – its `k` nearest nuclei; `dense` – all nuclei of the crop |
 | Positions (`use_rope`, `attention_variant`) | rotary encoding on or off; `standard`, `vrope` (values rotated as well) or `rel_value` |
-| Training labels (`data/supervision`) | `annotation`, `annotation_sparse` (non-exhaustive annotations), `cam`, `agreement` (annotation and CAM agree), `prediction` (another model), `slide_label` |
+| Training labels (`data/supervision`) | `annotation`, `annotation_sparse` (non-exhaustive annotations), `cam`, `agreement` (annotation and CAM agree), `prediction` (another model) |
 
 Experiments are grouped by level: `nuclei_level`, `graph_level` (whole slides) and `tile_level`.
 
@@ -129,7 +129,7 @@ Evaluates predictions stored by the prediction runs. Most modules do not run the
 | Error analyses | `slide_error_analysis_*.py`, `patient_*_mmci.py`, `icaird_zone_inspection.py` |
 | Small carcinoma foci | `focus_*_radboud.py`, `foci_radboud.py`, `receptive_field_*.py`, `homophily_*.py`, `context_transplant*.py` |
 | Training on small foci | `small_foci_*.py` |
-| Slide-level supervision | `attention_localization_mmci.py`, `sl_pretrain_vs_region.py` |
+| Slide-level supervision | `attention_localization_mmci.py` |
 | Concepts and predictions | `gleason_concepts.py`, `context_probes*.py`, `context_concepts.py`, `sources_concepts.py`, `logit_gap_*.py`, `share_discrepancy.py` |
 | Checks of single thesis numbers | `checks/` (MMCI slides missed by the slide-label model, MMCI slide AUROC by carcinoma share, small foci without a threshold) |
 

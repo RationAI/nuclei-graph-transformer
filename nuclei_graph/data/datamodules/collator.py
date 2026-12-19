@@ -109,7 +109,6 @@ class GraphCollator:
         all_pos, all_features, all_knns = [], [], []
         all_labels_nuclei: list[Tensor] = []
         all_labels_graph: list[Tensor] = []
-        all_labels_pseudo: list[Tensor] = []
         all_focus_nuclei: list[Tensor] = []
         all_benign: list[Tensor] = []
         all_sup_masks: list[Tensor] = []
@@ -158,9 +157,6 @@ class GraphCollator:
                     assert b["labels"]["graph"] is not None
                     all_labels_graph.append(b["labels"]["graph"])
 
-                pseudo = b["labels"].get("pseudo")
-                if pseudo is not None:
-                    all_labels_pseudo.append(pseudo[sort_indices])
                 focus_nuclei = b["labels"].get("focus_nuclei")
                 if focus_nuclei is not None:
                     all_focus_nuclei.append(focus_nuclei[sort_indices])
@@ -176,11 +172,6 @@ class GraphCollator:
         if not self.predict:
             targets["nuclei"] = self._pad(torch.cat(all_labels_nuclei), target_seq_len)
             targets["graph"] = torch.cat(all_labels_graph) if all_labels_graph else None
-            if all_labels_pseudo:
-                assert len(all_labels_pseudo) == len(batch)
-                targets["pseudo"] = self._pad(
-                    torch.cat(all_labels_pseudo), target_seq_len, value=False
-                )
             if all_focus_nuclei:
                 assert len(all_focus_nuclei) == len(batch)
                 targets["focus_nuclei"] = self._pad(
