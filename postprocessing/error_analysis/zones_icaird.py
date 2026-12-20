@@ -419,9 +419,8 @@ def radboud_curve(config: DictConfig, level: float) -> tuple[pd.DataFrame, dict]
     )  # focus geometry: + inside; here negative inside
     has_carcinoma = np.zeros(len(slides), bool)
     has_carcinoma[np.unique(slide[np.isfinite(sd)])] = True
-    z = np.load(rb.resamples, allow_pickle=True)
-    assert np.array_equal(z["slide_ids"], slides["slide_id"].to_numpy())
-    weights = z["multiplicities"][:, has_carcinoma]
+    weights = load_resamples(rb.resamples, slides["slide_id"].tolist())
+    weights = weights[:, has_carcinoma]
     remap = np.cumsum(has_carcinoma) - 1
     m = has_carcinoma[slide]
     curve = binned_medians(
