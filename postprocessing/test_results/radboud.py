@@ -311,7 +311,7 @@ def compute(config: DictConfig, client: MlflowClient, out: Path) -> dict:
     return checks
 
 
-@with_cli_args(["+postprocessing=main_results/nucleus_results"])
+@with_cli_args(["+postprocessing=test_results/radboud"])
 @hydra.main(
     config_path="../../configs", config_name="postprocessing", version_base=None
 )

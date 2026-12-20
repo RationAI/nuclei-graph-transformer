@@ -28,7 +28,7 @@ coarse_classes: "(?i)^(high\\s*grade|malignant)$" # = the merged carcinoma mask 
 tissue_masks: ${dataset.mlflow_uris.masks.tissue}
 inside_fraction: 0.75 # >= 75 % of the 64 polygon vertices inside (rule of the re-annotation labels)
 
-# Test predictions, seed order 1, 2, 3 (as icaird_test_results; slide = row of the sorted test slides)
+# Test predictions, seed order 1, 2, 3 (as test_results/icaird; slide = row of the sorted test slides)
 test_predictions:
   - ${project_path}/evaluation/icaird_test/predictions/98f53183f3064eb19f6d121e08445369.parquet
   - ${project_path}/evaluation/icaird_test/inference/f1778db59b254b658f79d73fe15897ed_test.parquet # seed 2 at epoch 687
@@ -36,7 +36,7 @@ test_predictions:
 threshold_key: threshold.youden_threshold # dotted path in ${results_uri}/checks.json: seed-mean validation Youden threshold
 resamples: ${results_uri}/bootstrap_resamples_icaird_test.npz # B = 2,000, seed 20261108, stratified
 
-# Validation set of the operating points (as icaird_test_results, run b973c17b): seed-mean predictions
+# Validation set of the operating points (as test_results/icaird, run b973c17b): seed-mean predictions
 # of the three shape checkpoints, training supervision (annotation_sparse) as labels.
 validation:
   metadata_uri: ${dataset.mlflow_uris.metadata.valid}
@@ -59,7 +59,7 @@ lowgrade:
   inference_dir: ${project_path}/evaluation/icaird_test/inference
   mapping_excluded_uri: ${mlflow_project_pc}/8ac7be17811d47ce8a2b607ca934d499/artifacts/icaird_cervix/excluded_slides.csv
   index_csv: ${dataset.paths.wsi_data.metadata_csv}
-  training_runs: # seed order; local checkpoints of the validation inference (icaird_test_results)
+  training_runs: # seed order; local checkpoints of the validation inference (test_results/icaird)
     - {run: b11255b6544141b2ab5834c07df0bf1c, checkpoint: epoch=411-step=20188}
     - {run: f1778db59b254b658f79d73fe15897ed, checkpoint: epoch=687-step=33712}
     - {run: 85397ce971cb4c1a87eeafcea3699ad9, checkpoint: epoch=299-step=14700}

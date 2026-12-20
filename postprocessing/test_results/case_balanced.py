@@ -9,7 +9,7 @@ change of the AUROC to small and large cases.
 
 The outputs hold no slide, patient or case ids.
 
-    python -m postprocessing.main_results.case_balanced
+    python -m postprocessing.test_results.case_balanced
 """
 
 import json
@@ -27,7 +27,6 @@ from rationai.mlkit.lightning.loggers import MLFlowLogger
 from sklearn.metrics import average_precision_score, roc_auc_score
 
 from postprocessing.common import code_commit
-from postprocessing.main_results.icaird_test_results import sparse_labels
 from postprocessing.predictions import (
     epithelium_classes,
     label_predictions,
@@ -46,6 +45,7 @@ from postprocessing.stats import (
     slide_histograms,
     to_logits,
 )
+from postprocessing.test_results.icaird import sparse_labels
 
 
 METRICS = ("AUPRC", "AUROC", "AUPRC_cal")
@@ -1097,7 +1097,7 @@ def compute(config: DictConfig, out: Path) -> list[str]:
     return private
 
 
-@with_cli_args(["+postprocessing=main_results/case_balanced"])
+@with_cli_args(["+postprocessing=test_results/case_balanced"])
 @hydra.main(
     config_path="../../configs", config_name="postprocessing", version_base=None
 )

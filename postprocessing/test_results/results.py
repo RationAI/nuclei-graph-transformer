@@ -4,7 +4,7 @@ The configuration of a row (position encoding, attention, k, ...) is read from t
 values and intervals from the MLflow run linked in the column "Evaluation". The CSVs are logged to
 MLflow.
 
-    python -m postprocessing.main_results.results input_path=<tables.md>
+    python -m postprocessing.test_results.results input_path=<tables.md>
 """
 
 import json
@@ -377,7 +377,7 @@ def slugify(text: str) -> str:
     return text.strip("_") or "table"
 
 
-@with_cli_args(["+postprocessing=main_results/results"])
+@with_cli_args(["+postprocessing=test_results/results"])
 @hydra.main(
     config_path="../../configs", config_name="postprocessing", version_base=None
 )

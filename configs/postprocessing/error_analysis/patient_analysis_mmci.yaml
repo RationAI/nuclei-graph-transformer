@@ -16,11 +16,11 @@ logger:
   tracking_uri: ${mlflow_sensitive_uri}
 dataset_label: MMCI TL
 
-# tab:res-nucleus MMCI run of the same rule (nucleus_results_mmci.py): labels, predictions, per-patient
+# tab:res-nucleus MMCI run of the same rule (test_results/mmci.py): labels, predictions, per-patient
 # table and bootstrap replicates are the reference here. The run is a child of it.
 results_run: e86822433e4e4e33a07fc6d5ee522bbf # tab:res-nucleus MMCI, Another pathology and Exclude ignored
 
-# Test rule (as nucleus_results_mmci.py): both ignored (final), Another pathology only, or none
+# Test rule (as test_results/mmci.py): both ignored (final), Another pathology only, or none
 ignore_another_pathology: true
 ignore_exclude: true
 test_ignore_dir: ${dataset.paths.supervision.another_exclude}
@@ -32,7 +32,7 @@ supervision_dir: ${dataset.paths.supervision.annotation}
 another_pathology_dir: ${dataset.paths.supervision.another_pathology} # the pipeline's Another pathology files
 label_column: annot_label
 predictions_artifact: predictions
-test_cache_dir: ${project_path}/evaluation/mmci_test/predictions # cache of nucleus_results_mmci.py
+test_cache_dir: ${project_path}/evaluation/mmci_test/predictions # cache of test_results/mmci.py
 patient_label_mapping: ${project_path}/results/mmci_tl_per_patient/patient_label_mapping.csv
 
 # Thresholds on the seed-mean validation score (runs d73e1fe0 / fa827d68), applied to the seed-mean test score

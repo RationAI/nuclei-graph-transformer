@@ -15,7 +15,7 @@ logger:
   tracking_uri: ${mlflow_public_uri}
 dataset_label: PANDA Radboud
 
-results_run: 6aa01c0448ec42a49ae5137ceaf4f12e # tab:res-nucleus Radboud (postprocessing.main_results.nucleus_results)
+results_run: 6aa01c0448ec42a49ae5137ceaf4f12e # tab:res-nucleus Radboud (postprocessing.test_results.radboud)
 # seed order of the results run (runs.csv); asserted against its artifacts
 training_runs:
   - 5401eebe1212414d99b19e903a22db31

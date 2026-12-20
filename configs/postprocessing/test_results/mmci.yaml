@@ -2,7 +2,7 @@
 
 # tab:res-nucleus, MMCI row: nucleus-level test results of the model (shape embedding, rotated
 # values, k-NN attention, k = 44, agreement supervision) on the MMCI TL test set
-# (postprocessing.main_results.nucleus_results_mmci; method of postprocessing/main_results/nucleus_results.py at cb07dc8c,
+# (postprocessing.test_results.mmci; method of radboud.py, nucleus_results.py at cb07dc8c,
 # Radboud row, run 6aa01c04 on the public MLflow). Stored test predictions; no training, no inference.
 
 defaults:
@@ -20,7 +20,7 @@ predictions_artifact: predictions
 # Final MMCI rule: Another pathology and Exclude nuclei are ignored at test, matching the tile level
 # (the filtered tiles drop every tile touching either). Ignore files: preprocessing/labels/ignore_mmci.py
 # (all splits; for the test slides identical to the test_ignore files of run e8682243).
-# Variants (explicit experiment configs nucleus_results_mmci/...): ignore_another_pathology (Another
+# Variants (explicit experiment configs test_results/mmci/...): ignore_another_pathology (Another
 # pathology ignored, Exclude 0; run dc419c48) and another_negative (both 0; run 19c2ef40).
 ignore_another_pathology: true
 ignore_exclude: true

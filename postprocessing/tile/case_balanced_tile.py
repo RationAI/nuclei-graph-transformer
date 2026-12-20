@@ -2,7 +2,7 @@
 
 Re-weights the tiles of the pixel-vs-nuclei bootstrap (`source_run`,
 `bootstrap_pixel_vs_nuclei.py`) so that every patient contributes equally to each class, as
-`postprocessing/main_results/case_balanced.py` does for nuclei. Reports AUPRC, calibrated AUPRC and AUROC under
+`postprocessing/test_results/case_balanced.py` does for nuclei. Reports AUPRC, calibrated AUPRC and AUROC under
 both weightings, with the same patient resamples and comparisons; the pooled replicates must be
 reproduced exactly. Patients are named P1-P10.
 """
@@ -23,9 +23,9 @@ from rationai.mlkit.lightning.loggers import MLFlowLogger
 from sklearn.metrics import average_precision_score, roc_auc_score
 
 from postprocessing.common import code_commit
-from postprocessing.main_results.case_balanced import metrics_from_steps
 from postprocessing.privacy import check_private
 from postprocessing.stats import holm
+from postprocessing.test_results.case_balanced import metrics_from_steps
 from postprocessing.tile.bootstrap_pixel_vs_nuclei import bootstrap_p
 
 

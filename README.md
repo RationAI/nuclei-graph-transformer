@@ -123,7 +123,7 @@ Evaluates predictions stored by the prediction runs. Most modules do not run the
 | Folder | Contents |
 |---|---|
 | `crop/`, `tile/` | General metrics of nuclei and slides; pooling of nuclei into tiles, with thresholds, metrics, heatmaps and the comparison with pixel-based models |
-| `main_results/` | Nucleus-level test results of each dataset (`nucleus_results.py` is Radboud), case-balanced results, and `results.py`, which collects the metrics of many runs into CSVs |
+| `test_results/` | Nucleus-level results on the test sets: one script per dataset (`radboud.py`, `mmci.py`, `icaird.py`) and `case_balanced.py`, where every slide or patient of all three counts equally. `results.py` collects the metrics of many runs into CSVs |
 | `comparisons/` | Shape, texture, position and context: bootstrap comparisons of the model variants and the nuclei on which they disagree |
 | `error_analysis/` | Errors per slide, patient and iCAIRD zone, and how well the attention of the slide-level model localizes carcinoma |
 | `foci/` | Small carcinoma foci: their geometry and size, and the receptive field around them |

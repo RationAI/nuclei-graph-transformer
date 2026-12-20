@@ -9,7 +9,7 @@ defaults:
   - _self_
 
 analysis_run: cd46b68f2b414df382c537374ceb6608 # slide_error_analysis_mmci (cross-check)
-nucleus_eval_checks: ${mlflow_project_sc}/e86822433e4e4e33a07fc6d5ee522bbf/artifacts/checks.json # nucleus_results_mmci
+nucleus_eval_checks: ${mlflow_project_sc}/e86822433e4e4e33a07fc6d5ee522bbf/artifacts/checks.json # test_results/mmci
 expected: {slides: 87, carcinoma_slides: 37}
 
 thesis: # numbers checked

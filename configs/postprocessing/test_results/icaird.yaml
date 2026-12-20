@@ -1,6 +1,6 @@
 # @package _global_
 
-# iCAIRD cervix test results for the thesis (postprocessing.main_results.icaird_test_results, NB-A-114):
+# iCAIRD cervix test results for the thesis (postprocessing.test_results.icaird, NB-A-114):
 # (1) tab:res-nucleus iCAIRD row, Shape + RoVE + k-NN (k = 24); (2) per-slide picture at the
 # validation Youden threshold; (3) information ladder (Q4): position only (blank token) vs shape on
 # the same nuclei; (4) settings check (training configs vs the PANDA Radboud model).

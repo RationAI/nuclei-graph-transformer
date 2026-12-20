@@ -4,7 +4,7 @@ From the stored test predictions, per patient and pooled: prevalence, AUPRC, cal
 and AUROC, recall and false positive rate at the validation thresholds, and score quantiles. Another
 pathology and Exclude nuclei are ignored, as at the tile level; the config also allows counting
 them as benign. The labels and metrics are checked against `results_run`
-(`nucleus_results_mmci.py`).
+(`test_results/mmci.py`).
 
 Patients are named P1-P10. The run is a child of `results_run`.
 """
@@ -26,11 +26,6 @@ from rationai.mlkit.lightning.loggers import MLFlowLogger
 from nuclei_graph.mlflow_utils import tag_parent_run
 from postprocessing.common import code_commit, sha256
 from postprocessing.error_analysis.patient_error_analysis_mmci import ignored
-from postprocessing.main_results.nucleus_results_mmci import (
-    IGNORE_RULES,
-    ignore_directory,
-    ignore_rule,
-)
 from postprocessing.predictions import (
     label_predictions,
     load_ignore,
@@ -47,6 +42,11 @@ from postprocessing.stats import (
     slide_histograms,
     to_logits,
     torch_metrics,
+)
+from postprocessing.test_results.mmci import (
+    IGNORE_RULES,
+    ignore_directory,
+    ignore_rule,
 )
 
 

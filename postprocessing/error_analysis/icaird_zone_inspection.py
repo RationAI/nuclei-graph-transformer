@@ -766,13 +766,13 @@ def analysis(
 def validation_thresholds(config: DictConfig) -> dict:
     """Recompute the validation Youden threshold and the negative-slide quantile threshold.
 
-    Validation set, labels and seed mean as icaird_test_results (run b973c17b): the 392 validation
+    Validation set, labels and seed mean as test_results/icaird (run b973c17b): the 392 validation
     slides, the training supervision (label-1 nuclei of positive slides = inside the coarse dataset
     annotation; label-0 nuclei of positive slides ignored; every nucleus of a negative slide = 0),
     the mean p of the three shape checkpoints. t2 = the `quantile` of the scores of all nuclei of
     the validation negative slides (pooled over nuclei).
     """
-    from postprocessing.main_results.icaird_test_results import (
+    from postprocessing.test_results.icaird import (
         sparse_labels,
         valid_predictions,
     )

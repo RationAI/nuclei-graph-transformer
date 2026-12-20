@@ -1,7 +1,7 @@
 # ruff: noqa: RUF001  (Greek letters / minus signs in report text are intended)
 """Nucleus-level test results on MMCI (tab:res-nucleus, MMCI row).
 
-Same method as the Radboud row (`nucleus_results.py`), on the stored test predictions of three
+Same method as the Radboud row (`radboud.py`), on the stored test predictions of three
 seeds, with two differences: the bootstrap resamples patients (those of the tile-level
 comparison), and the predictions are checked against the pooled tile scores of that comparison.
 Also reports the metrics per patient (P1-P10).
@@ -749,7 +749,7 @@ def compute(
     return checks, private_ids
 
 
-@with_cli_args(["+postprocessing=main_results/nucleus_results_mmci"])
+@with_cli_args(["+postprocessing=test_results/mmci"])
 @hydra.main(
     config_path="../../configs", config_name="postprocessing", version_base=None
 )

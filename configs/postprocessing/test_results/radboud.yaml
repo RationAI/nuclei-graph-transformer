@@ -1,7 +1,7 @@
 # @package _global_
 
 # tab:res-nucleus: nucleus-level test results of the model (shape embedding, rotated values,
-# k-NN attention, k = 24) on PANDA Radboud test (postprocessing.main_results.nucleus_results).
+# k-NN attention, k = 24) on PANDA Radboud test (postprocessing.test_results.radboud).
 # Stored test predictions of the three evaluation runs; no training, no inference.
 
 defaults:

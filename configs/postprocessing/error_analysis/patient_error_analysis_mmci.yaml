@@ -21,7 +21,7 @@ supervision_dir: ${dataset.paths.supervision.annotation}
 another_pathology_dir: ${dataset.paths.supervision.another_pathology}
 label_column: annot_label
 predictions_artifact: predictions
-test_cache_dir: ${project_path}/evaluation/mmci_test/predictions # cache of nucleus_results_mmci.py
+test_cache_dir: ${project_path}/evaluation/mmci_test/predictions # cache of test_results/mmci.py
 patient_label_mapping: ${project_path}/results/mmci_tl_per_patient/patient_label_mapping.csv
 
 # Calibrated AUPRC (Siblini et al., IDA 2020, arXiv 1909.02827): precision with the patient's

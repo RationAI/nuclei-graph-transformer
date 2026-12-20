@@ -1,6 +1,6 @@
 # @package _global_
 
-# Case-balanced nucleus-level evaluation (postprocessing.main_results.case_balanced): every case (a slide; an
+# Case-balanced nucleus-level evaluation (postprocessing.test_results.case_balanced): every case (a slide; an
 # MMCI patient) contributes equally within its class, w_i = 1 / n(case, class), next to the pooled
 # values of the thesis tables. Stored test predictions of existing evaluation runs; no training, no
 # inference. The bootstrap resamples of the pooled versions are reused, not redrawn.
@@ -20,7 +20,7 @@ histogram:
   max_doublings: 3 # of each set's reference grid
 
 # --------------------------------------------------------------------------------------------
-# (a) iCAIRD test, run b973c17b (postprocessing.main_results.icaird_test_results)
+# (a) iCAIRD test, run b973c17b (postprocessing.test_results.icaird)
 # --------------------------------------------------------------------------------------------
 icaird:
   reference_uri: ${mlflow_project_pc}/b973c17b033140f687f8bd93fe22aed6/artifacts # pooled
@@ -30,7 +30,7 @@ icaird:
   resamples: ${icaird.reference_uri}/bootstrap_resamples_icaird_test.npz # seed 20261108, stratified by slide label
   cache_dir: ${project_path}/evaluation/icaird_test/predictions
   predictions_artifact: predictions
-  models: # as configs/postprocessing/main_results/icaird_test_results.yaml
+  models: # as configs/postprocessing/test_results/icaird.yaml
     shape:
       label: Shape + RoVE
       eval_runs: [98f53183f3064eb19f6d121e08445369, 7f555b52001b4764906de53eecacb1ac, 38cb840775cb40c4958fa1896270f399]
@@ -126,7 +126,7 @@ radboud:
         - {name: relpos_vs_rotated, label: "RPV − RoVE", weights: {shape_knn_relpos: 1, shape_knn: -1}, report: true}
 
 # --------------------------------------------------------------------------------------------
-# (c) MMCI TL test, run e8682243 (postprocessing.main_results.nucleus_results_mmci): patient = case
+# (c) MMCI TL test, run e8682243 (postprocessing.test_results.mmci): patient = case
 # --------------------------------------------------------------------------------------------
 mmci:
   # inputs on the sensitive server, addressed directly: the run itself logs to the public one
@@ -136,7 +136,7 @@ mmci:
   supervision_dir: ${project_path}/nuclei_supervision/MMCI-TL-Data/annotation
   label_column: annot_label
   test_ignore_dir: ${project_path}/nuclei_supervision/MMCI-TL-Data/test_ignore # Another pathology + Exclude ignored
-  cache_dir: ${project_path}/evaluation/mmci_test/predictions # written by postprocessing.main_results.nucleus_results_mmci
+  cache_dir: ${project_path}/evaluation/mmci_test/predictions # written by postprocessing.test_results.mmci
   predictions_artifact: predictions
   eval_runs: [69d2eaeeacaa4942b074edf2bea5d3fd, 778e0c2b4daf457a9cea637b7c6d70ca, bfea483039a04d53b2b6020b4edd80b0]
   # The patient resamples of the pooled MMCI row (tile-level run e97db5a5, seed 20261114, B = 2000;

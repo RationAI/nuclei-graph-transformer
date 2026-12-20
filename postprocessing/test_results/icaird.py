@@ -9,7 +9,7 @@ Reports AUPRC, calibrated AUPRC and AUROC with slide-bootstrap intervals and the
 difference, recall per slide at the validation Youden threshold, and the settings next to those
 of the PANDA Radboud model. The outputs hold no slide ids.
 
-    python -m postprocessing.main_results.icaird_test_results
+    python -m postprocessing.test_results.icaird
 """
 
 import json
@@ -781,7 +781,7 @@ def compute(
     return checks, slide_ids
 
 
-@with_cli_args(["+postprocessing=main_results/icaird_test_results"])
+@with_cli_args(["+postprocessing=test_results/icaird"])
 @hydra.main(
     config_path="../../configs", config_name="postprocessing", version_base=None
 )
