@@ -5,8 +5,9 @@ the validation nuclei (on which the probes are fitted) and for every test nucleu
 with the code and config of its evaluation run (`nucleus_inference_at_commit.py`).
 
 Stages: prepare (checkpoints and configs from MLflow), sample (slide tables and validation
-sample), test_rows (test nuclei), extract (finished outputs are kept), check (the new test
-probabilities against the stored ones).
+sample), test_rows (test nuclei), test_check (a sample of test slides, for models needed on
+validation only), extract (finished outputs are kept), check (the new test probabilities against
+the stored ones).
 
     python -m postprocessing.concepts.context_probes_extract model_set=context
 """
@@ -100,7 +101,7 @@ def prepare(config: DictConfig) -> None:
                 "commit": model.commit,
                 "config_source": "training" if from_training else "evaluation",
                 "checkpoint_artifact": artifact,
-                "data_context": cfg["data"]["context"],
+                "data_context": cfg["data"].get("context"),  # absent: k-NN only
                 "net_context": cfg["model"]["net"]["config"].get("context"),
                 "k": cfg["data"]["k"],
                 "block_size": cfg["data"]["block_size"],
@@ -130,7 +131,7 @@ def slide_tables(config: DictConfig) -> dict[str, pd.DataFrame]:
         split: slides[slides["split"] == split].sort_values(
             "slide_id", ignore_index=True
         )
-        for split in config.splits
+        for split in ("validation", "test")
     }
 
 
@@ -214,6 +215,21 @@ def test_rows(config: DictConfig) -> None:
     print({"test": {"slides": len(part), "nuclei": len(df)}})
 
 
+def test_check(config: DictConfig) -> None:
+    """A fixed sample of the test slides and of their nuclei (split `test_check`)."""
+    work_dir, settings = Path(config.work_dir), config.test_check
+    slides = pd.read_parquet(work_dir / "slides_test.parquet")
+    rng = np.random.default_rng(settings.seed)
+    chosen = np.sort(rng.choice(len(slides), size=settings.slides, replace=False))
+    rows = pd.read_parquet(work_dir / config.splits.test.rows, columns=["slide", "key"])
+    rows = rows[rows["slide"].isin(chosen)]
+    rows["slide"] = np.searchsorted(chosen, rows["slide"]).astype(np.int16)
+    rows = rows.sort_values(["slide", "key"]).iloc[:: settings.row_step]
+    slides.iloc[chosen].to_parquet(work_dir / "slides_test_check.parquet", index=False)
+    rows.to_parquet(work_dir / config.splits.test_check.rows, index=False)
+    print({"test_check": {"slides": len(chosen), "h_rows": len(rows)}})
+
+
 # --------------------------------------------------------------------------
 # inference at a commit
 # --------------------------------------------------------------------------
@@ -275,7 +291,8 @@ def extract(config: DictConfig) -> None:
             cfg = yaml.safe_load(config_path.read_text())
             config_path = model_dir / "config_extract.yaml"
             config_path.write_text(yaml.safe_dump(with_context(cfg, model.context)))
-        for split, files in config.splits.items():
+        for split in config.extract_splits:
+            files = config.splits[split]
             out = work_dir / "outputs" / f"{model.eval_run}_{files.output}.parquet"
             h_out = out.with_name(f"{out.stem}_h.npy")
             name = f"{model.configuration}{model.seed}_{files.output}"
@@ -305,11 +322,12 @@ def extract(config: DictConfig) -> None:
 
 def check(config: DictConfig) -> None:
     work_dir = Path(config.work_dir)
-    slides = pd.read_parquet(work_dir / "slides_test.parquet")
+    slides = pd.read_parquet(work_dir / f"slides_{config.check_split}.parquet")
+    extracted = [config.splits[split] for split in config.extract_splits]
     rows = []
     for model in models(config):
         prefix = work_dir / "outputs" / model.eval_run
-        out = Path(f"{prefix}_{config.splits.test.output}.parquet")
+        out = Path(f"{prefix}_{config.splits[config.check_split].output}.parquet")
         if not out.exists():
             continue
         stored, y = stored_on(config, slides, model.eval_run)
@@ -317,7 +335,7 @@ def check(config: DictConfig) -> None:
             files.output: json.loads(
                 Path(f"{prefix}_{files.output}_h.json").read_text()
             )
-            for files in config.splits.values()
+            for files in extracted
         }
         rows.append(
             {
@@ -335,13 +353,15 @@ def check(config: DictConfig) -> None:
             }
         )
         print(rows[-1], flush=True)
-    pd.DataFrame(rows).to_csv(table_path(config, "check"), index=False)
+    name = "check" if config.check_split == "test" else f"check_{config.check_split}"
+    pd.DataFrame(rows).to_csv(table_path(config, name), index=False)
 
 
 STAGES = {
     "prepare": prepare,
     "sample": sample,
     "test_rows": test_rows,
+    "test_check": test_check,
     "extract": extract,
     "check": check,
 }
