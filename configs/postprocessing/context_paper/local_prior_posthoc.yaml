@@ -1,0 +1,29 @@
+# @package _global_
+
+# Context paper, test P1 (postprocessing.context_paper.local_prior_posthoc): the proposed model's
+# logit minus β times the logit of its neighbours' mean predicted probability within 200 µm, on the
+# stored predictions of its three seeds. Data, foci and evaluation settings as small-foci Wave 2.
+#
+#   uv run python -m postprocessing.context_paper.local_prior_posthoc
+
+defaults:
+  - /postprocessing/foci_training/small_foci_w2_radboud
+  - _self_
+
+stages: [prior, analyze]
+write_path: ${project_path}/evaluation/radboud_test/local_prior_posthoc
+geometry_dirs:
+  train: ${project_path}/evaluation/radboud_small_foci_w2/focus_geometry_train
+  test: ${project_path}/evaluation/radboud_small_foci_w2/focus_geometry_test
+existing_inference_cache: ${project_path}/evaluation/radboud_small_foci_w2/existing_inference_cache
+
+prior:
+  radius_um: 200
+  pseudo_count: 1.0 # smoothing toward the seed's validation mean probability, in nuclei
+  betas: [0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.25, 1.5]
+  workers: 8
+  chunk: 20000 # query nuclei per neighbour search
+
+metadata:
+  run_name: "context paper P1: post-hoc local-prior correction (PANDA Radboud)"
+  description: "Proposed model, three seeds: logit - beta x logit(mean neighbour probability within 200 um); M1-M5 on test."
