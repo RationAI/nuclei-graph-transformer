@@ -133,7 +133,7 @@ Evaluates predictions stored by the prediction runs. Most modules do not run the
 | `checks/` | Checks of single thesis numbers (MMCI slides missed by the slide-label model, MMCI slide AUROC by carcinoma share, small foci without a threshold) |
 | `workers/` | Scripts that the analyses start to run a model with the code of an earlier commit |
 | `log_artifact.py` | Logs a local file to MLflow |
-| `stats.py`, `predictions.py`, `privacy.py`, `old_code.py`, `common.py` | Shared by the analyses: metrics, bootstrap intervals and thresholds; loading of stored predictions and labels; the check that no slide or patient id is logged; running a worker with the code of an earlier commit; code version and checksums |
+| `stats.py`, `predictions.py`, `privacy.py`, `run_at_commit.py`, `common.py` | Shared by the analyses: metrics, bootstrap intervals and thresholds; loading of stored predictions and labels; the check that no slide or patient id is logged; running a worker with the code of an earlier commit; code version and checksums |
 
 The config of each analysis in [`configs/postprocessing/`](configs/postprocessing) lists the runs it evaluates, and the docstring of each module describes its method and outputs.
 

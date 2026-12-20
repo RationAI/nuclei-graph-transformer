@@ -7,11 +7,11 @@ import pandas as pd
 import pytest
 from omegaconf import OmegaConf
 
-from postprocessing import old_code, stats
+from postprocessing import run_at_commit, stats
 from postprocessing.common import REPO
-from postprocessing.old_code import WORKERS, worktree
 from postprocessing.predictions import label_predictions, load_resamples, remap
 from postprocessing.privacy import check_private
+from postprocessing.run_at_commit import WORKERS, worktree
 
 
 @pytest.fixture
@@ -152,13 +152,13 @@ def test_run_worker_uses_the_old_code(tmp_path, monkeypatch):
         "pathlib.Path(job['out'], shard).write_text(os.environ['OMP_NUM_THREADS'])\n"
         "sys.exit(int(shard == job['fails']))\n"
     )
-    monkeypatch.setattr(old_code, "WORKERS", tmp_path)
+    monkeypatch.setattr(run_at_commit, "WORKERS", tmp_path)
     job = {"out": str(tmp_path), "fails": None}
     folder = tmp_path / "jobs"
-    old_code.run_worker("worker", "HEAD", job, folder, "n", shards=2, threads=3)
+    run_at_commit.run_worker("worker", "HEAD", job, folder, "n", shards=2, threads=3)
     assert [(tmp_path / str(shard)).read_text() for shard in range(2)] == ["3", "3"]
     with pytest.raises(AssertionError, match="exit codes"):
-        old_code.run_worker(
+        run_at_commit.run_worker(
             "worker", "HEAD", job | {"fails": "1"}, folder, "n", shards=2
         )
     assert not list(folder.glob("code_*"))

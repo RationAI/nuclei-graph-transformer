@@ -40,8 +40,8 @@ from tqdm import tqdm
 import postprocessing.foci.receptive_field_radboud as rf
 from postprocessing.common import code_commit
 from postprocessing.concepts.context_probes_extract import with_context
-from postprocessing.old_code import run_worker
 from postprocessing.privacy import check_private
+from postprocessing.run_at_commit import run_worker
 
 
 CONDITIONS = {"F": ("T1", "S1"), "P": ("T2", "S2")}

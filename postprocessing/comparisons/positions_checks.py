@@ -32,8 +32,8 @@ from postprocessing.comparisons.results_sources import (
     training_schedule_check,
 )
 from postprocessing.concepts.context_probes_extract import compare
-from postprocessing.old_code import run_worker
 from postprocessing.predictions import label_predictions, load_labels, load_run, remap
+from postprocessing.run_at_commit import run_worker
 
 
 CONFIG_FILE = "configs/config-resolved.yaml"

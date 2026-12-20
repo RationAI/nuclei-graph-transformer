@@ -44,7 +44,6 @@ from nuclei_graph.mlflow_utils import tag_parent_run
 from postprocessing.common import code_commit
 from postprocessing.foci.foci_radboud import to_logit
 from postprocessing.foci.focus_geometry_radboud import slide_geometry
-from postprocessing.old_code import run_worker
 from postprocessing.predictions import (
     label_predictions,
     load_labels,
@@ -54,6 +53,7 @@ from postprocessing.predictions import (
     remap,
 )
 from postprocessing.privacy import check_private
+from postprocessing.run_at_commit import run_worker
 from postprocessing.stats import (
     bin_logits,
     bootstrap_p,

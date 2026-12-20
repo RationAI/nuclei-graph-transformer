@@ -24,7 +24,6 @@ from mlflow.tracking import MlflowClient
 from omegaconf import DictConfig, OmegaConf
 from rationai.mlkit import with_cli_args
 
-from postprocessing.old_code import run_worker
 from postprocessing.predictions import (
     label_predictions,
     load_labels,
@@ -32,6 +31,7 @@ from postprocessing.predictions import (
     nucleus_keys,
     remap,
 )
+from postprocessing.run_at_commit import run_worker
 from postprocessing.stats import exact_metrics
 
 

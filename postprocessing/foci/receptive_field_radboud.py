@@ -33,9 +33,9 @@ from tqdm import tqdm
 
 import postprocessing.foci.foci_radboud as fr
 from postprocessing.common import code_commit
-from postprocessing.old_code import run_worker
 from postprocessing.predictions import load_resamples, nucleus_keys
 from postprocessing.privacy import check_private
+from postprocessing.run_at_commit import run_worker
 from postprocessing.stats import percentile_interval, weighted_median
 
 

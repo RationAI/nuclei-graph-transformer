@@ -35,7 +35,6 @@ from tqdm import tqdm
 
 from postprocessing.common import code_commit
 from postprocessing.foci.focus_geometry_radboud import slide_geometry
-from postprocessing.old_code import run_worker
 from postprocessing.predictions import (
     label_predictions,
     load_labels,
@@ -45,6 +44,7 @@ from postprocessing.predictions import (
     validation_slides,
 )
 from postprocessing.privacy import check_private
+from postprocessing.run_at_commit import run_worker
 from postprocessing.stats import (
     operating_point,
     percentile_interval,
