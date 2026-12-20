@@ -33,7 +33,7 @@ from rationai.mlkit.lightning.loggers import MLFlowLogger
 from scipy.stats import rankdata
 from tqdm import tqdm
 
-from postprocessing.common import code_commit
+from postprocessing.common import logged_commit, results_folder
 from postprocessing.foci.focus_geometry_radboud import slide_geometry
 from postprocessing.predictions import (
     label_predictions,
@@ -54,7 +54,6 @@ from postprocessing.stats import (
 
 
 CKPT_EPOCH = re.compile(r"epoch=(\d+)")
-COMMIT_TAGS = ("mlflow.source.git.commit", "code_commit", "git.commit", "git_commit")
 
 
 # --------------------------------------------------------------------------
@@ -70,7 +69,7 @@ def run_info(client: MlflowClient, eval_run: str, tmp: Path) -> dict:
     """Training run, commit, checkpoint artifact and resolved configs of an evaluation run."""
     tags = client.get_run(eval_run).data.tags
     training = tags["mlflow.parentRunId"]
-    commit = next((tags[k] for k in COMMIT_TAGS if k in tags), None)
+    commit = logged_commit(tags)
     assert commit, f"{eval_run}: no commit tag"
     (tmp / eval_run).mkdir(parents=True, exist_ok=True)
     (tmp / training).mkdir(parents=True, exist_ok=True)
@@ -99,7 +98,7 @@ def run_info(client: MlflowClient, eval_run: str, tmp: Path) -> dict:
     return {
         "eval_run": eval_run,
         "training_run": training,
-        "commit": commit.split()[0],
+        "commit": commit,
         "checkpoint": files[0],
         "checkpoint_epoch": epoch,
         "checkpoint_source": "evaluation config"
@@ -1028,9 +1027,7 @@ def stage_analysis(config: DictConfig, thresholds: dict, out: Path) -> None:
 )
 @autolog
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
-    logger.experiment.set_tag(logger.run_id, "code_commit", code_commit())
-    with TemporaryDirectory() as tmp, TemporaryDirectory() as downloads:
-        out = Path(tmp)
+    with results_folder(logger) as out, TemporaryDirectory() as downloads:
         if "validation" in config.stages:
             thresholds = stage_validation(config, logger.experiment, Path(downloads))
         else:
@@ -1046,7 +1043,6 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
         allowed = {r for m in all_models(config).values() for r in m.eval_runs}
         allowed |= {r["training_run"] for t in thresholds.values() for r in t["runs"]}
         check_private(out, run_ids=allowed)
-        logger.log_artifacts(tmp)
 
 
 if __name__ == "__main__":

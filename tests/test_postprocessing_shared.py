@@ -1,15 +1,22 @@
 """The helpers shared by the analyses: statistics, privacy check and older code."""
 
 import json
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import pytest
 from omegaconf import OmegaConf
 
-from postprocessing import run_at_commit, stats
-from postprocessing.common import REPO
-from postprocessing.predictions import label_predictions, load_resamples, remap
+from postprocessing import common, predictions, run_at_commit, stats
+from postprocessing.common import REPO, logged_commit, results_folder
+from postprocessing.predictions import (
+    label_predictions,
+    load_patient_resamples,
+    load_resamples,
+    load_runs,
+    remap,
+)
 from postprocessing.privacy import check_private
 from postprocessing.run_at_commit import WORKERS, worktree
 
@@ -37,6 +44,28 @@ def test_histograms_reproduce_the_exact_metrics(scores):
     expected = stats.exact_metrics(y[twice], p[twice])
     for metric, value in stats.replicate_metrics(pos, neg, weights).items():
         assert value[0] == pytest.approx(expected[metric], abs=1e-5)
+
+
+def test_grid_is_refined_until_it_reproduces_the_metrics(scores):
+    y, p, slide = scores
+    probs = np.stack([p, np.clip(p**2, 1e-6, 1)])
+    exact = [stats.exact_metrics(y, row) for row in probs]
+    grid = stats.logit_grid(
+        probs, y, exact, n_bins=10, max_bins=200_000, tolerance=1e-4
+    )
+    assert grid.n_bins > 10
+    assert grid.summary()["max_abs_error"] == grid.max_error <= 1e-4
+    pos, neg = grid.histogram(p, y)
+    assert (pos.sum(), neg.sum()) == (y.sum(), (y == 0).sum())
+    with pytest.raises(AssertionError, match="too coarse"):
+        stats.logit_grid(probs, y, exact, n_bins=10, max_bins=20, tolerance=1e-4)
+
+    weights = np.ones((3, 20))
+    replicates = stats.replicate_runs(probs, y, slide, weights, grid)
+    for metric, values in replicates.items():
+        assert values.shape == (2, 3)
+        for run, value in zip(exact, values, strict=True):
+            assert value == pytest.approx(run[metric], abs=1e-4)
 
 
 def test_calibrated_ap(scores):
@@ -81,6 +110,31 @@ def test_resamples_are_checked(tmp_path):
     for wrong in ([*"abced"], positive, 1), ([*"abcde"], ~positive, 1), (None, None, 2):
         with pytest.raises(AssertionError, match="resamples"):
             load_resamples(str(path), *wrong)
+
+
+def test_patient_resamples_weight_the_slides_of_a_patient(tmp_path, monkeypatch):
+    path = tmp_path / "resamples.npz"
+    np.savez(path, patients=["b", "a"], multiplicities=[[2, 0], [1, 1]], seed=3)
+    monkeypatch.setattr(predictions, "download_artifacts", lambda **_: str(path))
+    resamples = load_patient_resamples("run", "file", pd.Series(["a", "b", "b"]))
+    assert resamples.weights.tolist() == [[0, 2, 2], [1, 1, 1]]
+    assert (resamples.patients, resamples.seed) == (["b", "a"], 3)
+    with pytest.raises(AssertionError, match="other patients"):
+        load_patient_resamples("run", "file", pd.Series(["a", "c"]))
+
+
+def test_runs_must_cover_the_same_nuclei(monkeypatch):
+    def load_run(run_id, *_):
+        key = [1, 2, 3] if run_id != "other" else [1, 2, 4]
+        return pd.DataFrame({"slide": 0, "key": key, "p": 0.5}), {"run": run_id}
+
+    monkeypatch.setattr(predictions, "load_run", load_run)
+    keys, probs, infos = load_runs(["a", "b"], ["s"], Path(), "")
+    assert keys["key"].tolist() == [1, 2, 3]
+    assert probs.shape == (2, 3)
+    assert infos == [{"run": "a"}, {"run": "b"}]
+    with pytest.raises(AssertionError, match="other nuclei"):
+        load_runs(["a", "other"], ["s"], Path(), "")
 
 
 def test_label_predictions():
@@ -162,3 +216,44 @@ def test_run_worker_uses_the_old_code(tmp_path, monkeypatch):
             "worker", "HEAD", job | {"fails": "1"}, folder, "n", shards=2
         )
     assert not list(folder.glob("code_*"))
+
+
+class FakeLogger:
+    """Records the tags and files that would go to MLflow."""
+
+    run_id = "run"
+
+    def __init__(self):
+        self.tags, self.files = {}, None
+        self.experiment = self
+
+    def set_tag(self, run_id, key, value):
+        assert run_id == self.run_id
+        self.tags[key] = value
+
+    def log_artifacts(self, folder):
+        self.files = sorted(p.name for p in Path(folder).iterdir())
+
+
+def test_results_folder(monkeypatch):
+    """The files are logged after the block, and not at all if it fails."""
+    monkeypatch.setattr(common, "code_commit", lambda: "abc")
+    logger = FakeLogger()
+    with results_folder(logger, tags={"source": "x"}) as out:
+        assert logger.tags == {"code_commit": "abc", "source": "x"}
+        (out / "a.csv").touch()
+        assert logger.files is None
+    assert logger.files == ["a.csv"]
+    assert not out.exists()
+
+    logger = FakeLogger()
+    with pytest.raises(ValueError), results_folder(logger) as out:
+        (out / "a.csv").touch()
+        raise ValueError
+    assert logger.files is None
+    assert not out.exists()
+
+
+def test_logged_commit():
+    assert logged_commit({"code_commit": "abc (dirty)", "x": "y"}) == "abc"
+    assert logged_commit({"x": "y"}) == ""

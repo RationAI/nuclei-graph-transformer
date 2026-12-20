@@ -13,7 +13,6 @@ Uses stored predictions and the shared slide resamples. Logs `metrics.csv`, `del
 import json
 import multiprocessing as mp
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
 import hydra
 import numpy as np
@@ -26,8 +25,7 @@ from rationai.mlkit.lightning.loggers import MLFlowLogger
 from scipy.spatial import cKDTree
 from tqdm import tqdm
 
-from nuclei_graph.mlflow_utils import tag_parent_run
-from postprocessing.common import REPO, code_commit
+from postprocessing.common import REPO, results_folder
 from postprocessing.predictions import (
     epithelium_classes,
     label_predictions,
@@ -678,28 +676,22 @@ def contrasts(config: DictConfig) -> pd.DataFrame:
 )
 @autolog
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
-    tag_parent_run(logger.run_id, config.parent_run_id)
-    client = logger.experiment
-    client.set_tag(logger.run_id, "code_commit", code_commit())
-    for key, value in config.links.items():
-        client.set_tag(logger.run_id, key, value)
-    with TemporaryDirectory() as tmp:
-        out = Path(tmp)
+    with results_folder(logger, config.parent_run_id, config.links) as out:
         if config.stage == "contrasts":
             contrasts(config).to_csv(out / "contrasts.csv", index=False)
-            logger.log_artifacts(tmp)
             return
 
         compute(config, out)
-        logger.log_artifacts(tmp)
-        metrics = {}
-        for r in pd.read_csv(out / "thresholds.csv").itertuples():
-            metrics[f"threshold/{r.configuration}"] = float(r.threshold)
-        for r in pd.read_csv(out / "deltas.csv").itertuples():
-            metrics[
-                f"{r.pair}/{metric_slug(r.section)}/{metric_slug(r.group)}/delta_pp"
-            ] = float(r.delta_pp)
-        logger.log_metrics(metrics)
+        thresholds = pd.read_csv(out / "thresholds.csv")
+        deltas = pd.read_csv(out / "deltas.csv")
+    metrics = {}
+    for r in thresholds.itertuples():
+        metrics[f"threshold/{r.configuration}"] = float(r.threshold)
+    for r in deltas.itertuples():
+        metrics[
+            f"{r.pair}/{metric_slug(r.section)}/{metric_slug(r.group)}/delta_pp"
+        ] = float(r.delta_pp)
+    logger.log_metrics(metrics)
 
 
 if __name__ == "__main__":

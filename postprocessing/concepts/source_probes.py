@@ -33,9 +33,8 @@ from rationai.mlkit import autolog, with_cli_args
 from rationai.mlkit.lightning.loggers import MLFlowLogger
 from sklearn.metrics import roc_auc_score
 
-from nuclei_graph.mlflow_utils import tag_parent_run
 from nuclei_graph.xai.sae import encode, load_autoencoder
-from postprocessing.common import code_commit
+from postprocessing.common import results_folder
 from postprocessing.concepts.context_probes import ols_fit, r2
 from postprocessing.concepts.gleason_concepts import (
     H_TAG,
@@ -567,17 +566,10 @@ def compute(config: DictConfig, out: Path) -> None:
 )
 @autolog
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
-    tag_parent_run(logger.run_id, config.parent_run_id)
     client = logger.experiment
     parent = client.get_run(config.analysed.eval_run).data.tags["mlflow.parentRunId"]
     assert parent == config.analysed.model_run, parent
-    commit = code_commit()
-    client.set_tag(logger.run_id, "code_commit", commit)
-    client.log_param(logger.run_id, "code_commit", commit)
-    for key, value in config.links.items():
-        client.set_tag(logger.run_id, key, value)
-    with TemporaryDirectory() as tmp:
-        out = Path(tmp)
+    with results_folder(logger, config.parent_run_id, config.links) as out:
         if config.source_run_id:
             recombine(config, out)
         else:
@@ -585,13 +577,13 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
             for name in ("models_sources.csv", "check_sources.csv", "sample.json"):
                 path = Path(config.probe_inputs_dir) / name
                 logger.log_artifact(str(path), "extraction")
-        logger.log_artifacts(tmp)
-        s = pd.read_csv(out / "sources.csv")
-        metrics = {f"{r.target}/{r.group}": r.mean for r in s.itertuples()}
-        for r in pd.read_csv(out / "contrasts.csv").itertuples():
-            name = r.contrast.replace(" − ", "_minus_")
-            metrics[f"difference/{r.target}/{name}"] = r.difference
-        logger.log_metrics(metrics)
+        sources = pd.read_csv(out / "sources.csv")
+        contrasts = pd.read_csv(out / "contrasts.csv")
+    metrics = {f"{r.target}/{r.group}": r.mean for r in sources.itertuples()}
+    for r in contrasts.itertuples():
+        name = r.contrast.replace(" − ", "_minus_")
+        metrics[f"difference/{r.target}/{name}"] = r.difference
+    logger.log_metrics(metrics)
 
 
 if __name__ == "__main__":

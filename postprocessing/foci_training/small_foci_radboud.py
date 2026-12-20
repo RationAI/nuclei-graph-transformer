@@ -22,7 +22,6 @@ import re
 from collections import defaultdict
 from itertools import pairwise
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
 import hydra
 import numpy as np
@@ -40,8 +39,7 @@ from tqdm import tqdm
 
 from nuclei_graph.data.datamodules.base import split_train_val
 from nuclei_graph.data.foci import FOCI_COLUMNS, slide_key
-from nuclei_graph.mlflow_utils import tag_parent_run
-from postprocessing.common import code_commit
+from postprocessing.common import results_folder
 from postprocessing.foci.foci_radboud import to_logit
 from postprocessing.foci.focus_geometry_radboud import slide_geometry
 from postprocessing.predictions import (
@@ -1344,19 +1342,15 @@ RESULT_STAGES = {
 )
 @autolog
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
-    if "test" in config.stages:
-        tag_parent_run(logger.run_id, config.validation_run)
-    logger.experiment.set_tag(logger.run_id, "code_commit", code_commit())
-    with TemporaryDirectory() as tmp:
+    parent = config.validation_run if "test" in config.stages else None
+    with results_folder(logger, parent) as out:
         for name in config.stages:
             if name in DISK_STAGES:
                 DISK_STAGES[name](config)
                 continue
-            out = Path(tmp, name)
-            out.mkdir()
-            RESULT_STAGES[name](config, out)
-        check_private(Path(tmp), run_ids=study_run_ids(config))
-        logger.log_artifacts(tmp)
+            (out / name).mkdir()
+            RESULT_STAGES[name](config, out / name)
+        check_private(out, run_ids=study_run_ids(config))
 
 
 if __name__ == "__main__":

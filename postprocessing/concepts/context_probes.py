@@ -13,7 +13,6 @@ Logs `probes.csv`, `configurations.csv` and `checks.json`, without slide ids.
 
 import json
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
 import hydra
 import numpy as np
@@ -24,9 +23,8 @@ from omegaconf import DictConfig
 from rationai.mlkit import autolog, with_cli_args
 from rationai.mlkit.lightning.loggers import MLFlowLogger
 
-from nuclei_graph.mlflow_utils import tag_parent_run
 from nuclei_graph.xai.sae import encode, load_autoencoder
-from postprocessing.common import code_commit
+from postprocessing.common import results_folder
 from postprocessing.predictions import nucleus_keys
 from xai.common import concept_letters
 
@@ -181,25 +179,15 @@ def compute(config: DictConfig, out: Path) -> None:
 )
 @autolog
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
-    tag_parent_run(logger.run_id, config.parent_run_id)
-    client = logger.experiment
-    client.set_tag(logger.run_id, "code_commit", code_commit())
-    for key, value in config.links.items():
-        client.set_tag(logger.run_id, key, value)
-    with TemporaryDirectory() as tmp:
-        out = Path(tmp)
+    with results_folder(logger, config.parent_run_id, config.links) as out:
         compute(config, out)
-        logger.log_artifacts(tmp)
         for name in ("models.csv", "check.csv", "pilot.csv", "sample.json"):
             if (path := Path(config.work_dir) / name).exists():
                 logger.log_artifact(str(path), "extraction")
         conf = pd.read_csv(out / "configurations.csv")
-        logger.log_metrics(
-            {
-                f"r2_test/{r.configuration}/{r.concept}": r.mean
-                for r in conf.itertuples()
-            }
-        )
+    logger.log_metrics(
+        {f"r2_test/{r.configuration}/{r.concept}": r.mean for r in conf.itertuples()}
+    )
 
 
 if __name__ == "__main__":

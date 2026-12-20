@@ -28,7 +28,7 @@ from rationai.mlkit.lightning.loggers import MLFlowLogger
 from scipy.stats import spearmanr
 from sklearn.metrics import roc_auc_score
 
-from postprocessing.common import code_commit
+from postprocessing.common import results_folder
 from postprocessing.privacy import check_private
 
 
@@ -162,14 +162,7 @@ def cross_check(
     return totals, match, diff
 
 
-@with_cli_args(["+postprocessing=checks/mmci_missed_slides"])
-@hydra.main(
-    config_path="../../configs", config_name="postprocessing", version_base=None
-)
-@autolog
-def main(config: DictConfig, logger: MLFlowLogger) -> None:
-    logger.experiment.set_tag(logger.run_id, "code_commit", code_commit())
-    client = logger.experiment
+def compute(config: DictConfig, client: MlflowClient, out: Path) -> None:
     meta, thresholds = slide_table(config, client)
     totals, match, ref_diff = cross_check(config, client, meta)
 
@@ -221,12 +214,19 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
     pos[["name", "slide_id"]].to_csv(key_file, index=False)
     mapping = pd.read_csv(config.patient_label_mapping, dtype=str)
     private = [*mapping["patient_id"], *mapping["case_id"], *meta["slide_id"]]
-    with TemporaryDirectory() as tmp:
-        out = Path(tmp)
-        (out / "checks.json").write_text(json.dumps(res, indent=1))
-        pos[cols].to_csv(out / "mmci_missed_slides.csv", index=False)
-        check_private(out, private)
-        logger.log_artifacts(tmp)
+    (out / "checks.json").write_text(json.dumps(res, indent=1))
+    pos[cols].to_csv(out / "mmci_missed_slides.csv", index=False)
+    check_private(out, private)
+
+
+@with_cli_args(["+postprocessing=checks/mmci_missed_slides"])
+@hydra.main(
+    config_path="../../configs", config_name="postprocessing", version_base=None
+)
+@autolog
+def main(config: DictConfig, logger: MLFlowLogger) -> None:
+    with results_folder(logger) as out:
+        compute(config, logger.experiment, out)
 
 
 if __name__ == "__main__":

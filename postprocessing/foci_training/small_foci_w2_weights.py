@@ -15,7 +15,6 @@ import contextlib
 import json
 from itertools import pairwise
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
 import hydra
 import numpy as np
@@ -34,6 +33,7 @@ from nuclei_graph.data.datamodules import collator as collator_module
 from nuclei_graph.data.datasets.crop.nuclei_classification import (
     NucleiClassificationDataset,
 )
+from postprocessing.common import results_folder
 
 
 # --------------------------------------------------------------------------
@@ -335,8 +335,7 @@ def analyse(
 )
 @autolog
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
-    with TemporaryDirectory() as tmp:
-        out = Path(tmp)
+    with results_folder(logger) as out:
         checks, ratios = analyse(record(config), out, config)
         for name, run in config.step0.logged_runs.items():
             logged = logged_pos_ratio(run)
@@ -347,7 +346,6 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
                 "max_abs_diff": float(max(diff)) if diff else None,
             }
         (out / "checks.json").write_text(json.dumps(checks, indent=1))
-        logger.log_artifacts(tmp)
 
 
 if __name__ == "__main__":

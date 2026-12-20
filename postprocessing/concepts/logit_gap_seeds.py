@@ -14,7 +14,6 @@ concept pooled as "unmatched"; the residual. Output: each seed's full decomposit
 
 import json
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
 import hydra
 import numpy as np
@@ -29,10 +28,9 @@ from rationai.mlkit.lightning.loggers import MLFlowLogger
 
 import postprocessing.comparisons.disagreement_groups as dg
 import postprocessing.concepts.logit_gap_concepts as lg
-from nuclei_graph.mlflow_utils import tag_parent_run
 from nuclei_graph.xai.metrics import LinearHead, baseline, concept_logit_weights
 from nuclei_graph.xai.sae import encode, load_autoencoder
-from postprocessing.common import code_commit
+from postprocessing.common import results_folder
 from postprocessing.privacy import check_private
 
 
@@ -191,11 +189,8 @@ def compute(config: DictConfig, out: Path) -> None:
 )
 @autolog
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
-    tag_parent_run(logger.run_id, config.gap.logged_run)
-    logger.experiment.set_tag(logger.run_id, "code_commit", code_commit())
-    with TemporaryDirectory() as tmp:
-        compute(config, Path(tmp))
-        logger.log_artifacts(tmp)
+    with results_folder(logger, config.gap.logged_run) as out:
+        compute(config, out)
 
 
 if __name__ == "__main__":

@@ -3,8 +3,7 @@
 Each nucleus belongs to the stable concept with the largest |φ|, its contribution to the
 reconstructed logit, or to "other" (an unstable or no active concept). Per group, compares the mean
 log-loss of the seed-mean probability between the self-only, k-NN and dense models of
-`postprocessing.comparisons.results_context`, with intervals from the shared slide resamples. Uses stored
-predictions and codes.
+tab:res-context, with intervals from the shared slide resamples. Uses stored predictions and codes.
 
 Logs `groups.csv`, `replicates.npz` and `checks.json`, without slide ids.
 
@@ -13,7 +12,6 @@ Logs `groups.csv`, `replicates.npz` and `checks.json`, without slide ids.
 
 import json
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
 import hydra
 import numpy as np
@@ -23,10 +21,9 @@ from omegaconf import DictConfig
 from rationai.mlkit import autolog, with_cli_args
 from rationai.mlkit.lightning.loggers import MLFlowLogger
 
-from nuclei_graph.mlflow_utils import tag_parent_run
 from nuclei_graph.xai.metrics import LinearHead, concept_logit_weights
 from nuclei_graph.xai.sae import load_autoencoder
-from postprocessing.common import code_commit
+from postprocessing.common import results_folder
 from postprocessing.predictions import (
     label_predictions,
     load_labels,
@@ -272,27 +269,20 @@ def compute(config: DictConfig, out: Path) -> None:
 )
 @autolog
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
-    tag_parent_run(logger.run_id, config.parent_run_id)
-    client = logger.experiment
-    client.set_tag(logger.run_id, "code_commit", code_commit())
-    for key, value in config.links.items():
-        client.set_tag(logger.run_id, key, value)
-    with TemporaryDirectory() as tmp:
-        out = Path(tmp)
+    with results_folder(logger, config.parent_run_id, config.links) as out:
         compute(config, out)
-        logger.log_artifacts(tmp)
         table = pd.read_csv(out / "groups.csv")
-        metrics = {}
-        for r in table.to_dict("records"):
-            g = r["group"]
-            metrics[f"{g}/n_nuclei"] = float(r["n_nuclei"])
-            metrics[f"{g}/carcinoma_share"] = float(r["carcinoma_share"])
-            for n in config.configurations_used:
-                metrics[f"{g}/log_loss_{n}"] = r[f"log_loss_{n}"]
-            for d in config.differences:
-                for suffix in ("", "_ci_lo", "_ci_hi"):
-                    metrics[f"{g}/{d.name}{suffix}"] = r[f"{d.name}{suffix}"]
-        logger.log_metrics(metrics)
+    metrics = {}
+    for r in table.to_dict("records"):
+        g = r["group"]
+        metrics[f"{g}/n_nuclei"] = float(r["n_nuclei"])
+        metrics[f"{g}/carcinoma_share"] = float(r["carcinoma_share"])
+        for n in config.configurations_used:
+            metrics[f"{g}/log_loss_{n}"] = r[f"log_loss_{n}"]
+        for d in config.differences:
+            for suffix in ("", "_ci_lo", "_ci_hi"):
+                metrics[f"{g}/{d.name}{suffix}"] = r[f"{d.name}{suffix}"]
+    logger.log_metrics(metrics)
 
 
 if __name__ == "__main__":

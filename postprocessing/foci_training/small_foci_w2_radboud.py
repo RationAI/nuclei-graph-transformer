@@ -24,7 +24,6 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from itertools import pairwise
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
 import hydra
 import numpy as np
@@ -42,8 +41,7 @@ from tqdm import tqdm
 import postprocessing.foci_training.small_foci_radboud as w1
 from nuclei_graph.data.benign_epithelium import BENIGN_COLUMNS
 from nuclei_graph.data.foci import nucleus_keys, slide_key
-from nuclei_graph.mlflow_utils import tag_parent_run
-from postprocessing.common import REPO, code_commit
+from postprocessing.common import REPO, results_folder
 from postprocessing.foci_training.small_foci_radboud import train_table
 from postprocessing.privacy import check_private
 
@@ -796,21 +794,17 @@ RESULT_STAGES = {
 )
 @autolog
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
-    if "test" in config.stages:
-        tag_parent_run(logger.run_id, config.validation_run)
-    logger.experiment.set_tag(logger.run_id, "code_commit", code_commit())
-    with TemporaryDirectory() as tmp:
+    parent = config.validation_run if "test" in config.stages else None
+    with results_folder(logger, parent) as out:
         for name in config.stages:
             if name in DISK_STAGES:
                 DISK_STAGES[name](config)
                 continue
-            out = Path(tmp, name)
-            out.mkdir()
-            RESULT_STAGES[name](config, out)
+            (out / name).mkdir()
+            RESULT_STAGES[name](config, out / name)
         check_private(
-            Path(tmp), run_ids=w1.study_run_ids(config) | set(arm_runs(config).values())
+            out, run_ids=w1.study_run_ids(config) | set(arm_runs(config).values())
         )
-        logger.log_artifacts(tmp)
 
 
 if __name__ == "__main__":

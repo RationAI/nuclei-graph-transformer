@@ -24,7 +24,6 @@ log their tables to MLflow. analyze needs sham, coverage the stages sham and str
 import json
 import multiprocessing as mp
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
 import hydra
 import numpy as np
@@ -41,7 +40,7 @@ from tqdm import tqdm
 import postprocessing.foci.receptive_field_radboud as rf
 import postprocessing.transplants.context_transplant as ct_mod
 import postprocessing.transplants.context_transplant_analysis as an
-from postprocessing.common import code_commit
+from postprocessing.common import results_folder
 from postprocessing.privacy import check_private
 from postprocessing.transplants.context_transplant_seams_coverage import stage_coverage
 from postprocessing.transplants.context_transplant_seams_extra import (
@@ -523,16 +522,14 @@ RESULT_STAGES = {
 )
 @autolog
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
-    logger.experiment.set_tag(logger.run_id, "code_commit", code_commit())
-    with TemporaryDirectory() as tmp:
+    with results_folder(logger) as out:
         for stage in config.stages:
             print(f"== {stage}", flush=True)
             if stage in DISK_STAGES:
                 DISK_STAGES[stage](config)
             else:
-                RESULT_STAGES[stage](config, Path(tmp))
-        check_private(Path(tmp), run_ids=ct_mod.run_ids(config))
-        logger.log_artifacts(tmp)
+                RESULT_STAGES[stage](config, out)
+        check_private(out, run_ids=ct_mod.run_ids(config))
 
 
 if __name__ == "__main__":

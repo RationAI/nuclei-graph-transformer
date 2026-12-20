@@ -19,7 +19,6 @@ import json
 import subprocess
 import sys
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
 import hydra
 import numpy as np
@@ -35,7 +34,7 @@ import postprocessing.comparisons.disagreement_groups as dg
 from nuclei_graph.xai.activations import load_activations
 from nuclei_graph.xai.metrics import LinearHead, baseline, concept_logit_weights
 from nuclei_graph.xai.sae import encode, load_autoencoder
-from postprocessing.common import REPO, code_commit
+from postprocessing.common import REPO, results_folder
 from postprocessing.predictions import nucleus_keys
 from postprocessing.privacy import check_private
 from postprocessing.stats import youden_threshold
@@ -809,13 +808,11 @@ RESULT_STAGES = {"analyze": stage_analyze, "c1_refit": stage_c1_refit}
 )
 @autolog
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
-    logger.experiment.set_tag(logger.run_id, "code_commit", code_commit())
     g = config.gap
-    for name, stage in DISK_STAGES.items():
-        if name in config.stages:
-            stage(config)
-    with TemporaryDirectory() as tmp:
-        out = Path(tmp)
+    with results_folder(logger) as out:
+        for name, stage in DISK_STAGES.items():
+            if name in config.stages:
+                stage(config)
         for name, stage in RESULT_STAGES.items():
             if name in config.stages:
                 stage(config, out)
@@ -823,7 +820,6 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
             out,
             run_ids={g.model_run, g.sae_training_run, g.refit_run, config.gleason.run},
         )
-        logger.log_artifacts(tmp)
 
 
 if __name__ == "__main__":

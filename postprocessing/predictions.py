@@ -7,8 +7,10 @@ and the first 64 bits of their id.
 """
 
 import json
+from collections.abc import Sequence
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import NamedTuple
 
 import numpy as np
 import pandas as pd
@@ -21,6 +23,7 @@ from tqdm import tqdm
 
 from nuclei_graph.data.datamodules.base import split_train_val
 from nuclei_graph.data.supervision import SPARSE_ONLY_MARKER
+from postprocessing.common import sha256
 
 
 # --- runs ---
@@ -150,6 +153,28 @@ def load_run(
     return df, info
 
 
+def load_runs(
+    run_ids: Sequence[str], slide_ids: list[str], cache_dir: Path, artifact: str
+) -> tuple[pd.DataFrame, NDArray[np.float32], list[dict]]:
+    """(slide, key) of the nuclei, the (runs, nuclei) predictions and each run's `load_run` info.
+
+    The runs must hold predictions for the same nuclei.
+    """
+    keys, probs, infos = None, [], []
+    for run_id in run_ids:
+        df, info = load_run(run_id, slide_ids, cache_dir, artifact)
+        if keys is None:
+            keys = df[["slide", "key"]]
+        for column in ("slide", "key"):
+            assert np.array_equal(df[column].to_numpy(), keys[column].to_numpy()), (
+                f"{run_id}: other nuclei than the first run"
+            )
+        probs.append(df["p"].to_numpy())
+        infos.append(info)
+        print(f"{run_id[:8]}: {len(df):,} nuclei", flush=True)
+    return keys, np.stack(probs), infos
+
+
 def load_labels(
     slides: pd.DataFrame, supervision_dir: Path, label_column: str
 ) -> pd.DataFrame:
@@ -268,3 +293,31 @@ def load_resamples(
     if seed is not None:
         assert int(saved["seed"]) == seed, "resamples: other seed"
     return saved["multiplicities"].astype(np.float64)
+
+
+class PatientResamples(NamedTuple):
+    """`weights` is (resamples, slides): the multiplicity of each slide's patient."""
+
+    patients: list[str]
+    weights: NDArray[np.float64]
+    seed: int
+    sha256: str
+
+
+def load_patient_resamples(
+    run_id: str, artifact: str, slide_patients: pd.Series
+) -> PatientResamples:
+    """Saved patient multiplicities, checked to be for the patients of these slides."""
+    path = download_artifacts(run_id=run_id, artifact_path=artifact)
+    saved = np.load(path)
+    patients = [str(p) for p in saved["patients"]]
+    assert sorted(patients) == sorted(slide_patients.unique()), (
+        "resamples: other patients"
+    )
+    multiplicities = saved["multiplicities"]
+    assert (multiplicities.sum(1) == len(patients)).all()
+    column = {p: i for i, p in enumerate(patients)}
+    weights = multiplicities[:, slide_patients.map(column).to_numpy()]
+    return PatientResamples(
+        patients, weights.astype(np.float64), int(saved["seed"]), sha256(path)
+    )

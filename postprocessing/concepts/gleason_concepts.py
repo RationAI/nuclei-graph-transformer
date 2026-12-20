@@ -13,7 +13,6 @@ Intervals use the shared slide resamples. Everything is logged to MLflow, withou
 import json
 import multiprocessing as mp
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
 import hydra
 import numpy as np
@@ -28,9 +27,8 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import roc_auc_score
 from tqdm import tqdm
 
-from nuclei_graph.mlflow_utils import tag_parent_run
 from nuclei_graph.xai.sae import encode, load_autoencoder
-from postprocessing.common import code_commit
+from postprocessing.common import results_folder
 from postprocessing.foci.focus_geometry_radboud import read_mask, vertex_classes
 from postprocessing.predictions import epithelium_classes, load_resamples, nucleus_keys
 from postprocessing.stats import bootstrap_p, hist_metrics, percentile_interval
@@ -700,30 +698,26 @@ def compute(config: DictConfig, out: Path) -> None:
 )
 @autolog
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
-    tag_parent_run(logger.run_id, config.parent_run_id)
-    client = logger.experiment
-    client.set_tag(logger.run_id, "code_commit", code_commit())
-    for key, value in config.links.items():
-        client.set_tag(logger.run_id, key, value)
-    with TemporaryDirectory() as tmp:
-        out = Path(tmp)
+    with results_folder(logger, config.parent_run_id, config.links) as out:
         compute(config, out)
-        logger.log_artifacts(tmp)
-        metrics = {}
-        for r in pd.read_csv(out / "concept_auroc.csv").itertuples():
-            metrics[f"concept_auroc/{r.concept}"] = r.auroc_g45_vs_g3
-            metrics[f"concept_auroc/{r.concept}/ci_lo"] = r.ci_lo
-            metrics[f"concept_auroc/{r.concept}/ci_hi"] = r.ci_hi
-        for r in pd.read_csv(out / "probes.csv").itertuples():
-            metrics[f"probe_auroc/{r.model}/seed{r.seed}"] = r.test_auroc
-        s = pd.read_csv(out / "probe_summary.csv")
-        for key, r in zip(
-            ("analysed", "self_mean", "difference"), s.itertuples(), strict=True
-        ):
-            metrics[f"probe_auroc/{key}"] = r.auroc
-            metrics[f"probe_auroc/{key}/ci_lo"] = r.ci_lo
-            metrics[f"probe_auroc/{key}/ci_hi"] = r.ci_hi
-        logger.log_metrics(metrics)
+        concepts, probes, summary = (
+            pd.read_csv(out / f"{name}.csv")
+            for name in ("concept_auroc", "probes", "probe_summary")
+        )
+    metrics = {}
+    for r in concepts.itertuples():
+        metrics[f"concept_auroc/{r.concept}"] = r.auroc_g45_vs_g3
+        metrics[f"concept_auroc/{r.concept}/ci_lo"] = r.ci_lo
+        metrics[f"concept_auroc/{r.concept}/ci_hi"] = r.ci_hi
+    for r in probes.itertuples():
+        metrics[f"probe_auroc/{r.model}/seed{r.seed}"] = r.test_auroc
+    for key, r in zip(
+        ("analysed", "self_mean", "difference"), summary.itertuples(), strict=True
+    ):
+        metrics[f"probe_auroc/{key}"] = r.auroc
+        metrics[f"probe_auroc/{key}/ci_lo"] = r.ci_lo
+        metrics[f"probe_auroc/{key}/ci_hi"] = r.ci_hi
+    logger.log_metrics(metrics)
 
 
 if __name__ == "__main__":

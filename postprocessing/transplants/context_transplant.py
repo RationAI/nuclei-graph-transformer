@@ -22,7 +22,6 @@ The first four stages write per-nucleus data to disk (`ct.out_dir`), the others 
 import json
 import time
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
 import hydra
 import numpy as np
@@ -38,7 +37,7 @@ from scipy.spatial import cKDTree
 from tqdm import tqdm
 
 import postprocessing.foci.receptive_field_radboud as rf
-from postprocessing.common import code_commit
+from postprocessing.common import results_folder
 from postprocessing.concepts.context_probes_extract import with_context
 from postprocessing.privacy import check_private
 from postprocessing.run_at_commit import run_worker
@@ -791,16 +790,14 @@ RESULT_STAGES = {
 )
 @autolog
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
-    logger.experiment.set_tag(logger.run_id, "code_commit", code_commit())
-    with TemporaryDirectory() as tmp:
+    with results_folder(logger) as out:
         for stage in config.stages:
             print(f"== {stage}", flush=True)
             if stage in DISK_STAGES:
                 DISK_STAGES[stage](config)
             else:
-                RESULT_STAGES[stage](config, Path(tmp))
-        check_private(Path(tmp), run_ids=run_ids(config))
-        logger.log_artifacts(tmp)
+                RESULT_STAGES[stage](config, out)
+        check_private(out, run_ids=run_ids(config))
 
 
 if __name__ == "__main__":

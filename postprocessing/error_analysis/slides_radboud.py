@@ -24,7 +24,7 @@ from rationai.mlkit import autolog, with_cli_args
 from rationai.mlkit.lightning.loggers import MLFlowLogger
 from tqdm import tqdm
 
-from postprocessing.common import code_commit
+from postprocessing.common import logged_commit, results_folder
 from postprocessing.predictions import (
     label_predictions,
     load_labels,
@@ -47,7 +47,6 @@ from postprocessing.stats import (
 
 
 CKPT_EPOCH = re.compile(r"epoch=(\d+)")
-COMMIT_TAGS = ("mlflow.source.git.commit", "code_commit", "git.commit", "git_commit")
 GROUPS = ("all", "ISUP 1", "ISUP >= 2")
 
 
@@ -74,9 +73,9 @@ def reference(config: DictConfig, client: MlflowClient, tmp: Path) -> dict:
     for e, t in zip(config.eval_runs, config.training_runs, strict=True):
         tags = client.get_run(e).data.tags
         assert tags["mlflow.parentRunId"] == t
-        commit = next((tags[k] for k in COMMIT_TAGS if k in tags), None)
+        commit = logged_commit(tags)
         assert commit, f"{e}: no commit tag among {sorted(tags)}"
-        commits.append(commit.split()[0])
+        commits.append(commit)
     assert len(set(commits)) == 1, f"evaluation runs at different commits: {commits}"
     return {
         "runs": runs,
@@ -642,12 +641,9 @@ def compute(
 )
 @autolog
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
-    logger.experiment.set_tag(logger.run_id, "code_commit", code_commit())
-    with TemporaryDirectory() as tmp, TemporaryDirectory() as downloads:
-        out = Path(tmp)
+    with results_folder(logger) as out, TemporaryDirectory() as downloads:
         checks, allowed = compute(config, logger.experiment, out, Path(downloads))
         check_private(out, run_ids=allowed)
-        logger.log_artifacts(tmp)
     key = "positive_slides_unreliable_AUPRC"
     metrics = {f"test/{key}": checks["test"][key]}
     for name in ("youden", "recall90"):

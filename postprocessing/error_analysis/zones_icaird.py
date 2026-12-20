@@ -17,7 +17,6 @@ import hashlib
 import json
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
 import hydra
 import numpy as np
@@ -34,8 +33,7 @@ from rationai.mlkit.lightning.loggers import MLFlowLogger
 from ratiopath.parsers import GeoJSONParser
 from tqdm import tqdm
 
-from nuclei_graph.mlflow_utils import tag_parent_run
-from postprocessing.common import code_commit, sha256
+from postprocessing.common import results_folder, sha256
 from postprocessing.predictions import load_resamples, nucleus_keys
 from postprocessing.stats import percentile_interval, spearman, youden_threshold
 from preprocessing.labels.reannotation_icaird_cervix import load_regions
@@ -1025,15 +1023,12 @@ def followup(config: DictConfig, out: Path) -> dict[str, float]:
 )
 @autolog
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
-    tag_parent_run(logger.run_id, config.parent_run_id)
-    logger.experiment.set_tag(logger.run_id, "code_commit", code_commit())
-    if "lowgrade_job" in config.stages:
-        lowgrade_job(config)
-    slides = test_slides(config)
-    if "zones" in config.stages:
-        compute_zones(config, slides)
-    with TemporaryDirectory() as tmp:
-        out = Path(tmp)
+    with results_folder(logger, config.parent_run_id) as out:
+        if "lowgrade_job" in config.stages:
+            lowgrade_job(config)
+        slides = test_slides(config)
+        if "zones" in config.stages:
+            compute_zones(config, slides)
         if "analysis" in config.stages:
             zone_checks = pd.read_csv(Path(config.cache_dir) / "zone_checks.csv")
             counts = analysis(config, slides, zone_checks, out)
@@ -1048,7 +1043,6 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
             )
         if "followup" in config.stages:
             logger.log_metrics(followup(config, out))
-        logger.log_artifacts(tmp)
 
 
 if __name__ == "__main__":

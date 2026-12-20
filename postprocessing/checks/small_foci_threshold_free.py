@@ -16,7 +16,6 @@ Logs `results.csv`, `differences.csv` and `checks.json` to a run nested under th
 import json
 import multiprocessing as mp
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
 import hydra
 import numpy as np
@@ -29,8 +28,7 @@ from rationai.mlkit.lightning.loggers import MLFlowLogger
 from sklearn.metrics import roc_auc_score
 from tqdm import tqdm
 
-from nuclei_graph.mlflow_utils import tag_parent_run
-from postprocessing.common import code_commit
+from postprocessing.common import code_commit, results_folder
 from postprocessing.comparisons.disagreement_groups import load_test, metric_slug
 from postprocessing.predictions import load_resamples
 from postprocessing.stats import bootstrap_p, holm, percentile_interval
@@ -269,29 +267,24 @@ def differences(
 )
 @autolog
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
-    tag_parent_run(logger.run_id, config.parent_run_id)
-    client = logger.experiment
-    for key, value in config.links.items():
-        client.set_tag(logger.run_id, key, value)
-    with TemporaryDirectory() as tmp:
-        out = Path(tmp)
+    with results_folder(logger, config.parent_run_id, config.links) as out:
         checks = compute(config, out)
-        logger.log_artifacts(tmp)
-        client.set_tag(logger.run_id, "code_commit", checks["code_commit"])
-        for m in config.models:
-            client.log_param(
-                logger.run_id, f"{m}_eval_runs", ",".join(checks["eval_runs"][m])
-            )
+        results = pd.read_csv(out / "results.csv")
+        differences = pd.read_csv(out / "differences.csv")
+    for m in config.models:
+        logger.experiment.log_param(
+            logger.run_id, f"{m}_eval_runs", ",".join(checks["eval_runs"][m])
+        )
 
-        metrics = {}
-        for r in pd.read_csv(out / "results.csv").itertuples():
-            for k in ("auroc_pooled", "auroc_same", "recall_pct"):
-                metrics[f"{r.model}/{metric_slug(r.bin)}/{k}"] = float(getattr(r, k))
-        for r in pd.read_csv(out / "differences.csv").itertuples():
-            stem = f"knn_minus_self/{metric_slug(r.bin)}/{r.metric}"
-            for k in ("difference", "ci_lo", "ci_hi", "p"):
-                metrics[f"{stem}/{k}"] = float(getattr(r, k))
-        logger.log_metrics(metrics)
+    metrics = {}
+    for r in results.itertuples():
+        for k in ("auroc_pooled", "auroc_same", "recall_pct"):
+            metrics[f"{r.model}/{metric_slug(r.bin)}/{k}"] = float(getattr(r, k))
+    for r in differences.itertuples():
+        stem = f"knn_minus_self/{metric_slug(r.bin)}/{r.metric}"
+        for k in ("difference", "ci_lo", "ci_hi", "p"):
+            metrics[f"{stem}/{k}"] = float(getattr(r, k))
+    logger.log_metrics(metrics)
 
 
 if __name__ == "__main__":

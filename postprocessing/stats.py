@@ -5,6 +5,8 @@ Bootstrap replicates of AUPRC and AUROC are computed from per-slide histograms o
 """
 
 import math
+from collections.abc import Callable, Sequence
+from typing import NamedTuple
 
 import numpy as np
 import torch
@@ -15,9 +17,11 @@ from torchmetrics.functional.classification import (
     binary_auroc,
     binary_average_precision,
 )
+from tqdm import tqdm
 
 
 METRICS = ("AUPRC", "AUROC")
+HistogramMetrics = Callable[[NDArray, NDArray], dict[str, NDArray]]
 
 
 # --- metrics ---
@@ -157,16 +161,106 @@ def hist_all(pos: NDArray, neg: NDArray, pi0: float) -> dict[str, NDArray]:
     return out
 
 
+class LogitGrid(NamedTuple):
+    """Uniform logit bins and, per run, the histogram metrics minus the exact ones."""
+
+    lo: float
+    hi: float
+    n_bins: int
+    errors: list[dict[str, float]]
+
+    @property
+    def max_error(self) -> float:
+        return max(abs(error) for run in self.errors for error in run.values())
+
+    def bins(self, p: NDArray) -> NDArray[np.int64]:
+        return bin_logits(to_logits(p), self.lo, self.hi, self.n_bins)
+
+    def summary(self) -> dict:
+        return {
+            "n_bins": self.n_bins,
+            "logit_range": [self.lo, self.hi],
+            "max_abs_error": self.max_error,
+        }
+
+    def histogram(self, p: NDArray, y: NDArray) -> tuple[NDArray, NDArray]:
+        """Counts of positive and negative nuclei per bin."""
+        bins = self.bins(p)
+        pos = np.bincount(bins[y == 1], minlength=self.n_bins)
+        neg = np.bincount(bins[y == 0], minlength=self.n_bins)
+        return pos.astype(np.float64), neg.astype(np.float64)
+
+
+def logit_range(probs: NDArray) -> tuple[float, float]:
+    """The finite logits' range over all runs."""
+    finite = (z[np.isfinite(z)] for z in map(to_logits, probs))
+    lows, highs = zip(*((z.min(), z.max()) for z in finite), strict=True)
+    return float(min(lows)), float(max(highs))
+
+
+def logit_grid(
+    probs: NDArray,
+    y: NDArray,
+    exact: Sequence[dict[str, float]],
+    limits: tuple[float, float] | None = None,
+    *,
+    n_bins: int,
+    max_bins: int,
+    tolerance: float,
+    metrics: HistogramMetrics = hist_metrics,
+) -> LogitGrid:
+    """The grid, doubled until every run's histogram metrics match its `exact` ones.
+
+    It spans `limits`, by default the `logit_range` of the runs.
+    """
+    lo, hi = limits or logit_range(probs)
+    while True:
+        grid = LogitGrid(lo, hi, n_bins, [])
+        for p, reference in zip(probs, exact, strict=True):
+            values = metrics(*grid.histogram(p, y))
+            grid.errors.append({m: float(v - reference[m]) for m, v in values.items()})
+        print(f"histogram: {n_bins} bins, max |error| {grid.max_error:.2e}", flush=True)
+        if grid.max_error <= tolerance:
+            return grid
+        assert n_bins < max_bins, "histogram grid too coarse at max_bins"
+        n_bins *= 2
+
+
 def replicate_metrics(
-    pos: NDArray, neg: NDArray, weights: NDArray, chunk: int = 250
+    pos: NDArray,
+    neg: NDArray,
+    weights: NDArray,
+    metrics: HistogramMetrics = hist_metrics,
+    chunk: int = 250,
 ) -> dict[str, NDArray]:
     """Each replicate's metrics, nuclei weighted by their slide's multiplicity."""
-    out: dict[str, list[NDArray]] = {m: [] for m in METRICS}
-    for start in range(0, len(weights), chunk):
-        w = weights[start : start + chunk]
-        for metric, values in hist_metrics(w @ pos, w @ neg).items():
-            out[metric].append(values)
-    return {m: np.concatenate(v) for m, v in out.items()}
+    parts = [
+        metrics(
+            weights[start : start + chunk] @ pos, weights[start : start + chunk] @ neg
+        )
+        for start in range(0, len(weights), chunk)
+    ]
+    return {m: np.concatenate([part[m] for part in parts]) for m in parts[0]}
+
+
+def replicate_runs(
+    probs: NDArray,
+    y: NDArray,
+    slide: NDArray,
+    weights: NDArray,
+    grid: LogitGrid,
+    metrics: HistogramMetrics = hist_metrics,
+) -> dict[str, NDArray]:
+    """(runs, resamples) replicates of every metric."""
+    runs = []
+    for p in tqdm(probs, desc="bootstrap replicates"):
+        pos, neg = slide_histograms(
+            slide, grid.bins(p), y, weights.shape[1], grid.n_bins
+        )
+        runs.append(replicate_metrics(pos, neg, weights, metrics))
+    replicates = {m: np.stack([run[m] for run in runs]) for m in runs[0]}
+    assert all(np.isfinite(values).all() for values in replicates.values())
+    return replicates
 
 
 # --- bootstrap ---

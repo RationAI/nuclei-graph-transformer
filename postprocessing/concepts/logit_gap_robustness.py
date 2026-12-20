@@ -15,8 +15,6 @@ Definitions are in ``configs/postprocessing/concepts/logit_gap_robustness.yaml``
 """
 
 import json
-from pathlib import Path
-from tempfile import TemporaryDirectory
 
 import hydra
 import numpy as np
@@ -29,7 +27,7 @@ from rationai.mlkit.lightning.loggers import MLFlowLogger
 
 import postprocessing.comparisons.disagreement_groups as dg
 import postprocessing.concepts.logit_gap_concepts as lg
-from postprocessing.common import code_commit
+from postprocessing.common import results_folder
 from postprocessing.privacy import check_private
 from postprocessing.stats import youden_threshold
 
@@ -243,18 +241,16 @@ def task2(
 )
 @autolog
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
-    logger.experiment.set_tag(logger.run_id, "code_commit", code_commit())
-    g = config.gap
-    assert g.version == "refit"
-    lg.NEG, lg.POS = list(g.negative), list(g.positive)
-    d = lg.load_data(config, "refit")
-    boot = dg.Bootstrap(config, d["slide"], d["n_slides"])
-    sums = lg.Sums(boot, d["slide"], d["n_slides"])
-    gap, act, sizes, c1 = task1(config, d, sums, boot)
-    t2, info2 = task2(config, d, sums, boot)
-    checks = {"c1": c1, "task2": info2, "data": d["checks"]}
-    with TemporaryDirectory() as tmp:
-        out = Path(tmp)
+    with results_folder(logger) as out:
+        g = config.gap
+        assert g.version == "refit"
+        lg.NEG, lg.POS = list(g.negative), list(g.positive)
+        d = lg.load_data(config, "refit")
+        boot = dg.Bootstrap(config, d["slide"], d["n_slides"])
+        sums = lg.Sums(boot, d["slide"], d["n_slides"])
+        gap, act, sizes, c1 = task1(config, d, sums, boot)
+        t2, info2 = task2(config, d, sums, boot)
+        checks = {"c1": c1, "task2": info2, "data": d["checks"]}
         for name, df in (
             ("task1_decomposition.csv", gap),
             ("task1_active_shares.csv", act),
@@ -264,7 +260,6 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
             df.to_csv(out / name, index=False)
         (out / "checks.json").write_text(json.dumps(checks, indent=1, default=float))
         check_private(out, run_ids={config.gleason.run})
-        logger.log_artifacts(tmp)
 
 
 if __name__ == "__main__":

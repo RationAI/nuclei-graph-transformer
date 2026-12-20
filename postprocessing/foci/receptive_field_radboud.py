@@ -15,7 +15,6 @@ The first four stages write per-nucleus data to disk (`rf_path`). Foci and size 
 import json
 from itertools import pairwise
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
 import hydra
 import numpy as np
@@ -32,7 +31,7 @@ from scipy.stats import rankdata
 from tqdm import tqdm
 
 import postprocessing.foci.foci_radboud as fr
-from postprocessing.common import code_commit
+from postprocessing.common import results_folder
 from postprocessing.predictions import load_resamples, nucleus_keys
 from postprocessing.privacy import check_private
 from postprocessing.run_at_commit import run_worker
@@ -809,16 +808,14 @@ DISK_STAGES = {
 )
 @autolog
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
-    logger.experiment.set_tag(logger.run_id, "code_commit", code_commit())
-    for stage in config.stages:
-        print(f"== {stage}", flush=True)
-        if stage in DISK_STAGES:
-            DISK_STAGES[stage](config)
-            continue
-        assert stage == "analyze", stage
-        with TemporaryDirectory() as tmp:
-            stage_analyze(config, Path(tmp))
-            logger.log_artifacts(tmp)
+    with results_folder(logger) as out:
+        for stage in config.stages:
+            print(f"== {stage}", flush=True)
+            if stage in DISK_STAGES:
+                DISK_STAGES[stage](config)
+            else:
+                assert stage == "analyze", stage
+                stage_analyze(config, out)
 
 
 if __name__ == "__main__":

@@ -25,7 +25,6 @@ from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from concurrent.futures.process import BrokenProcessPool
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
 import hydra
 import numpy as np
@@ -37,8 +36,7 @@ from rationai.mlkit import autolog, with_cli_args
 from rationai.mlkit.lightning.loggers import MLFlowLogger
 from tqdm import tqdm
 
-from nuclei_graph.mlflow_utils import tag_parent_run
-from postprocessing.common import code_commit
+from postprocessing.common import results_folder
 from postprocessing.comparisons.disagreement_groups import (
     Bootstrap,
     configurations,
@@ -1190,26 +1188,21 @@ def metric_slug(text: str) -> str:
 )
 @autolog
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
-    tag_parent_run(logger.run_id, config.parent_run_id)
-    client = logger.experiment
-    client.set_tag(logger.run_id, "code_commit", code_commit())
-    for key, value in config.links.items():
-        client.set_tag(logger.run_id, key, value)
-    with TemporaryDirectory() as tmp:
-        out = Path(tmp)
+    with results_folder(logger, config.parent_run_id, config.links) as out:
         compute(config, out)
-        logger.log_artifacts(tmp)
-        metrics = {}
-        for r in pd.read_csv(out / "contrast_sets.csv").itertuples():
-            stem = f"{r.operating_point}/{r.pair}/{metric_slug(r.group)}"
-            metrics[f"{stem}/n_x_gt_y"] = float(r.n_x_gt_y)
-            metrics[f"{stem}/n_y_gt_x"] = float(r.n_y_gt_x)
-        for r in pd.read_csv(out / "hypotheses.csv").itertuples():
-            if r.operating_point == "youden":
-                metrics[
-                    f"hypothesis/{r.hypothesis}/{metric_slug(r.group)}/{r.feature}/d"
-                ] = float(r.contrast)
-        logger.log_metrics(metrics)
+        sets = pd.read_csv(out / "contrast_sets.csv")
+        hypotheses = pd.read_csv(out / "hypotheses.csv")
+    metrics = {}
+    for r in sets.itertuples():
+        stem = f"{r.operating_point}/{r.pair}/{metric_slug(r.group)}"
+        metrics[f"{stem}/n_x_gt_y"] = float(r.n_x_gt_y)
+        metrics[f"{stem}/n_y_gt_x"] = float(r.n_y_gt_x)
+    for r in hypotheses.itertuples():
+        if r.operating_point == "youden":
+            metrics[
+                f"hypothesis/{r.hypothesis}/{metric_slug(r.group)}/{r.feature}/d"
+            ] = float(r.contrast)
+    logger.log_metrics(metrics)
 
 
 if __name__ == "__main__":

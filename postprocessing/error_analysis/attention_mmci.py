@@ -29,7 +29,7 @@ from rationai.mlkit import autolog, with_cli_args
 from rationai.mlkit.lightning.loggers import MLFlowLogger
 from sklearn.metrics import average_precision_score, roc_auc_score
 
-from postprocessing.common import code_commit
+from postprocessing.common import results_folder
 from postprocessing.predictions import (
     label_predictions,
     load_ignore,
@@ -322,11 +322,8 @@ def compute(config: DictConfig, client: MlflowClient, out: Path) -> list[str]:
 )
 @autolog
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
-    logger.experiment.set_tag(logger.run_id, "code_commit", code_commit())
-    with TemporaryDirectory() as tmp:
-        out = Path(tmp)
+    with results_folder(logger) as out:
         check_private(out, compute(config, logger.experiment, out))
-        logger.log_artifacts(tmp)
         summary = pd.read_csv(out / "summary.csv")
     group = (
         summary["group"]

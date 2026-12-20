@@ -24,7 +24,7 @@ from rationai.mlkit.lightning.loggers import MLFlowLogger
 from sklearn.metrics import roc_auc_score
 
 from postprocessing.checks.mmci_missed_slides import SEEDS, slide_table
-from postprocessing.common import code_commit
+from postprocessing.common import results_folder
 
 
 LEVEL = 0.95
@@ -50,14 +50,7 @@ def draw(rng: np.random.Generator, n: int, n_boot: int) -> np.ndarray:
     return np.stack([np.bincount(r, minlength=n) for r in d])
 
 
-@with_cli_args(["+postprocessing=checks/mmci_slide_auroc_share"])
-@hydra.main(
-    config_path="../../configs", config_name="postprocessing", version_base=None
-)
-@autolog
-def main(config: DictConfig, logger: MLFlowLogger) -> None:
-    logger.experiment.set_tag(logger.run_id, "code_commit", code_commit())
-    client = logger.experiment
+def compute(config: DictConfig, client: MlflowClient, out: Path) -> None:
     n_boot = int(config.bootstrap.n_resamples)
 
     meta, _ = slide_table(config, client)
@@ -145,16 +138,23 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
             for (m, g), v in thesis.items()
         },
     }
-    with TemporaryDirectory() as tmp:
-        out = Path(tmp)
-        (out / "checks.json").write_text(json.dumps(checks, indent=1))
-        res.to_csv(out / "auroc_share.csv", index=False)
-        np.savez_compressed(
-            out / "bootstrap_resamples.npz",
-            seed=int(config.bootstrap.seed),
-            **{f"multiplicities_{k}": v for k, v in mult.items()},
-        )
-        logger.log_artifacts(tmp)
+    (out / "checks.json").write_text(json.dumps(checks, indent=1))
+    res.to_csv(out / "auroc_share.csv", index=False)
+    np.savez_compressed(
+        out / "bootstrap_resamples.npz",
+        seed=int(config.bootstrap.seed),
+        **{f"multiplicities_{k}": v for k, v in mult.items()},
+    )
+
+
+@with_cli_args(["+postprocessing=checks/mmci_slide_auroc_share"])
+@hydra.main(
+    config_path="../../configs", config_name="postprocessing", version_base=None
+)
+@autolog
+def main(config: DictConfig, logger: MLFlowLogger) -> None:
+    with results_folder(logger) as out:
+        compute(config, logger.experiment, out)
 
 
 if __name__ == "__main__":

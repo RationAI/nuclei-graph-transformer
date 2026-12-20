@@ -1,12 +1,20 @@
-"""Helpers shared by the analyses: code provenance and file checksums."""
+"""Helpers shared by the analyses: code provenance, logging of results and file checksums."""
 
 import hashlib
 import subprocess
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from rationai.mlkit.lightning.loggers import MLFlowLogger
+
+from nuclei_graph.mlflow_utils import tag_parent_run
 
 
 REPO = Path(__file__).resolve().parents[1]
 CODE = ("configs", "nuclei_graph", "postprocessing", "xai")
+COMMIT_TAGS = ("mlflow.source.git.commit", "code_commit", "git.commit", "git_commit")
 
 
 def code_commit() -> str:
@@ -19,6 +27,30 @@ def code_commit() -> str:
 
     dirty = git("status", "--porcelain", "--", *CODE)
     return f"{git('rev-parse', 'HEAD')}{' (dirty)' if dirty else ''}"
+
+
+def logged_commit(tags: Mapping[str, str]) -> str:
+    """The code commit in a run's tags (older runs use other tag names); "" without one."""
+    commit = next((tags[key] for key in COMMIT_TAGS if key in tags), "")
+    return commit.split()[0] if commit else ""
+
+
+@contextmanager
+def results_folder(
+    logger: MLFlowLogger,
+    parent_run: str | None = None,
+    tags: Mapping[str, str] | None = None,
+) -> Iterator[Path]:
+    """A temporary folder whose files are logged to the run, unless the block fails.
+
+    Tags the run with the code commit, its parent and `tags` first.
+    """
+    tag_parent_run(logger.run_id, parent_run)
+    for key, value in {"code_commit": code_commit(), **(tags or {})}.items():
+        logger.experiment.set_tag(logger.run_id, key, value)
+    with TemporaryDirectory() as tmp:
+        yield Path(tmp)
+        logger.log_artifacts(tmp)
 
 
 def sha256(path: Path | str) -> str:

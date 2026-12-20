@@ -11,8 +11,6 @@ Logs share_discrepancy.csv (shares, active share and carcinoma share per concept
 """
 
 import json
-from pathlib import Path
-from tempfile import TemporaryDirectory
 
 import hydra
 import numpy as np
@@ -25,7 +23,7 @@ from rationai.mlkit.lightning.loggers import MLFlowLogger
 
 from nuclei_graph.xai.metrics import LinearHead, concept_logit_weights
 from nuclei_graph.xai.sae import load_autoencoder
-from postprocessing.common import code_commit
+from postprocessing.common import results_folder
 from postprocessing.privacy import check_private
 from xai.common import concept_letters
 
@@ -134,16 +132,12 @@ def compute(config: DictConfig) -> tuple[pd.DataFrame, dict]:
 )
 @autolog
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
-    client = logger.experiment
-    client.set_tag(logger.run_id, "code_commit", code_commit())
-    for name, run in config.runs.items():
-        client.set_tag(logger.run_id, f"{name}_run", run)
-    table, checks = compute(config)
-    with TemporaryDirectory() as tmp:
-        table.to_csv(Path(tmp, "share_discrepancy.csv"), index=False)
-        Path(tmp, "checks.json").write_text(json.dumps(checks, indent=2))
-        check_private(Path(tmp), run_ids=set(config.runs.values()))
-        logger.log_artifacts(tmp)
+    tags = {f"{name}_run": run for name, run in config.runs.items()}
+    with results_folder(logger, tags=tags) as out:
+        table, checks = compute(config)
+        table.to_csv(out / "share_discrepancy.csv", index=False)
+        (out / "checks.json").write_text(json.dumps(checks, indent=2))
+        check_private(out, run_ids=set(config.runs.values()))
 
 
 if __name__ == "__main__":

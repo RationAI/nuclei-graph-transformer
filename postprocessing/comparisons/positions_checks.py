@@ -15,7 +15,6 @@ Stages:
 import re
 import subprocess
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
 import hydra
 import numpy as np
@@ -27,6 +26,7 @@ from omegaconf import DictConfig
 from rationai.mlkit import autolog, with_cli_args
 from rationai.mlkit.lightning.loggers import MLFlowLogger
 
+from postprocessing.common import logged_commit, results_folder
 from postprocessing.comparisons.results_sources import (
     checkpoint_check,
     training_schedule_check,
@@ -37,7 +37,6 @@ from postprocessing.run_at_commit import run_worker
 
 
 CONFIG_FILE = "configs/config-resolved.yaml"
-COMMIT_TAGS = ("mlflow.source.git.commit", "code_commit", "git.commit", "git_commit")
 DEFAULTS = {"context": "knn", "use_rope": True, "attention_variant": "standard"}
 
 
@@ -114,7 +113,7 @@ def check_run(
         metadata_uri = eval_config["data"]["metadata"].get(table)
     else:
         metadata_uri = eval_config.get("metadata_uri")
-    commit = next((run.data.tags[t] for t in COMMIT_TAGS if t in run.data.tags), "")
+    commit = logged_commit(run.data.tags)
     checkpoint = checkpoint_check(client, eval_run, config.block_mask_fix_date)
     checkpoint.pop("logged")
     source = re.search(r"/([0-9a-f]{32})/", str(eval_config.get("checkpoint")))
@@ -247,16 +246,15 @@ def check_commits(config: DictConfig, runs: pd.DataFrame) -> pd.DataFrame:
 )
 @autolog
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
-    with TemporaryDirectory() as tmp:
+    with results_folder(logger) as out:
         if "runs" in config.stages:
             runs = check_runs(config)
-            runs.to_csv(Path(tmp, "preflight_runs.csv"), index=False)
+            runs.to_csv(out / "preflight_runs.csv", index=False)
         else:
             runs = pd.read_csv(download_artifacts(config.runs_table))
         if "commits" in config.stages:
             commits = check_commits(config, runs)
-            commits.to_csv(Path(tmp, "commit_check.csv"), index=False)
-        logger.log_artifacts(tmp)
+            commits.to_csv(out / "commit_check.csv", index=False)
 
 
 if __name__ == "__main__":
