@@ -65,7 +65,8 @@ diagnostics:
   fn_median_margin: 0.05 # carcinoma median below the others' by more -> tendency to false negatives
   fp_share_factor: 2.0 # benign share above the others' 99th percentile > factor x 1% -> false positives
 
-# Thesis labels P1-P10, ordered by the share of carcinoma nuclei (prevalence); old -> thesis
+# Thesis labels P1-P10, ordered by the share of carcinoma nuclei (prevalence); old -> thesis. The old
+# labels are those of the results runs logged until 2026-12-20, as e8682243 and 19c2ef40.
 thesis_from_old:
   P1: P1
   P2: P3

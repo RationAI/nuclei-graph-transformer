@@ -86,7 +86,7 @@ histogram:
   max_bins: 400000
   tolerance: 1.0e-4
 
-# P1-P10 as the tile-level per-patient breakdown (private; read only, never logged)
+# Real ids -> thesis P1-P10 (ranked by carcinoma nucleus share); private, read only, never logged
 patient_label_mapping: ${project_path}/results/mmci_tl_per_patient/patient_label_mapping.csv
 # Annotation XMLs next to the slides (for the Exclude / Another pathology nucleus counts)
 annotation_suffix: .xml

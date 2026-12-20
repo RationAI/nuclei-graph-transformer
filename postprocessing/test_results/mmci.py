@@ -4,7 +4,7 @@
 Same method as the Radboud row (`radboud.py`), on the stored test predictions of three
 seeds, with two differences: the bootstrap resamples patients (those of the tile-level
 comparison), and the predictions are checked against the pooled tile scores of that comparison.
-Also reports the metrics per patient (P1-P10).
+Also reports the metrics per patient (P1-P10 as in the thesis).
 
 The outputs are checked for slide, patient and case ids before logging; the resamples contain patient
 ids and are only referenced.
@@ -688,9 +688,9 @@ def compute(
     results.to_csv(out / "nucleus_results_mmci.csv", index=False)
     runs.to_csv(out / "runs.csv", index=False)
 
-    # 4. per patient (P labels only) -------------------------------------------------
+    # per patient (thesis labels, no ids) --------------------------------------------
     mapping = pd.read_csv(config.patient_label_mapping, dtype=str)
-    plabel = dict(zip(mapping["patient_id"], mapping["patient"], strict=True))
+    plabel = dict(zip(mapping["patient_id"], mapping["thesis_label"], strict=True))
     assert set(plabel) == set(patients)
     nucleus_patient = slide_patient[slide]
     pp = []
@@ -717,6 +717,7 @@ def compute(
 
     checks = {
         "counts": counts,
+        "patient_labels": "thesis",  # runs without this entry have the older labels
         "labels": "annot_label left-joined on (slide_id, id), missing -> 0, is_carcinoma = False -> 0 "
         "(postprocessing/crop/metrics); carcinoma annotation = Carcinoma minus (Exclude ∪ Another "
         "pathology), so their nuclei are 0",

@@ -423,30 +423,32 @@ def patient_tables(
 def agreement(
     config: DictConfig, ref: dict, table: pd.DataFrame, per_seed: list[dict]
 ) -> dict:
-    """Differences from the results run's tables (whose patients have the old labels)."""
+    """Differences from the results run's tables."""
     t = table.set_index("patient")
     pooled, t = t.loc["pooled"], t.drop("pooled")
-    old = ref["per_patient"]
-    old = old.assign(patient=old["patient"].map(dict(config.thesis_from_old)))
-    old = old.set_index("patient").loc[t.index]
+    stored = ref["per_patient"]
+    if "patient_labels" not in ref["checks"]:  # logged before the thesis labels
+        thesis = stored["patient"].map(dict(config.thesis_from_old))
+        stored = stored.assign(patient=thesis)
+    stored = stored.set_index("patient").loc[t.index]
     counts = {
         "labelled_nuclei_equal": bool(
-            (old["labeled_nuclei"] == t["labelled_nuclei"]).all()
+            (stored["labeled_nuclei"] == t["labelled_nuclei"]).all()
         ),
         "carcinoma_nuclei_equal": bool(
-            (old["positive_nuclei"] == t["carcinoma_nuclei"]).all()
+            (stored["positive_nuclei"] == t["carcinoma_nuclei"]).all()
         ),
     }
     prevalence = {
         "prevalence_max_abs_diff": float(
-            (old["prevalence"] - t["prevalence"]).abs().max()
+            (stored["prevalence"] - t["prevalence"]).abs().max()
         ),
         "pooled_prevalence_abs_diff": abs(
             float(ref["pooled"]["prevalence"]) - pooled["prevalence"]
         ),
     }
     metrics = {
-        f"{m}_max_abs_diff": float((old[m] - t[m]).abs().max()) for m in METRICS
+        f"{m}_max_abs_diff": float((stored[m] - t[m]).abs().max()) for m in METRICS
     } | {
         f"pooled_{m}_seed_{k}_abs_diff": abs(
             float(ref["pooled"][f"{m}_seed_{k}"]) - seed[m]
