@@ -89,5 +89,4 @@ huncrc/
 
 ### Statistics
 
-- `nuclei_counts.py` logs `nuclei_counts/nuclei_counts.csv` (per dataset and split) and `nuclei_counts/nuclei_counts_by_class.csv` (positive and negative slides) to MLflow.
 - `nuclei_crop_radius.py` only prints its result.

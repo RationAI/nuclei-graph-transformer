@@ -77,7 +77,7 @@ Values that have to be supplied, such as the checkpoint, are marked `???` in the
 
 ## Exploration
 
-One script per dataset lists the slides, checks that they are readable and collects their metadata (labels, annotations, resolution) in a table used by the later steps. `nuclei_counts.py` counts the nuclei per dataset and split, and `nuclei_crop_radius.py` measures how far a training crop reaches around a nucleus.
+One script per dataset lists the slides, checks that they are readable and collects their metadata (labels, annotations, resolution) in a table used by the later steps. `nuclei_crop_radius.py` measures how far a training crop reaches around a nucleus.
 
 Output formats: [`exploration/README.md`](exploration/README.md).
 
