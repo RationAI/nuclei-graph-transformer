@@ -38,12 +38,12 @@ from tqdm import tqdm
 
 import nuclei_graph.data.datamodules.collator as collator_module
 from nuclei_graph.data.datasets.crop.prediction import PredictionDataset
-from nuclei_graph.mlflow_utils import tag_parent_run
-from postprocessing.common import REPO, code_commit, sha256
+from postprocessing.common import REPO, results_folder
 from postprocessing.predictions import (
     label_predictions,
     load_ignore,
     load_labels,
+    load_patient_resamples,
     load_run,
     nucleus_keys,
     run_config,
@@ -51,15 +51,14 @@ from postprocessing.predictions import (
 )
 from postprocessing.privacy import check_private
 from postprocessing.stats import (
-    bin_logits,
+    LogitGrid,
     calibrated_ap,
     calibration,
+    logit_range,
     operating_point,
     percentile_interval,
     recall_threshold,
-    replicate_metrics,
-    slide_histograms,
-    to_logits,
+    replicate_runs,
     torch_metrics,
     youden_threshold,
 )
@@ -653,44 +652,25 @@ def bootstrap(
     probs: NDArray,
 ) -> dict:
     """Intervals over the results run's patient resamples; its replicates must be reproduced."""
-    path = Path(
-        download_artifacts(
-            run_id=config.resamples_run, artifact_path=config.resamples_artifact
-        )
+    resamples = load_patient_resamples(
+        config.resamples_run, config.resamples_artifact, test["patient_id"]
     )
-    checksum = sha256(path)
-    assert checksum == ref["checks"]["resamples"]["sha256"]
-    r = np.load(path)
-    assert int(r["seed"]) == int(config.resamples_seed)
-    patients = [str(p) for p in r["patients"]]
-    assert sorted(patients) == sorted(test["patient_id"].unique())
-    column = {p: i for i, p in enumerate(patients)}
-    weights = r["multiplicities"][:, test["patient_id"].map(column).to_numpy()]
-    weights = weights.astype(np.float64)
-
+    assert resamples.sha256 == ref["checks"]["resamples"]["sha256"]
+    assert resamples.seed == int(config.resamples_seed)
     hist = ref["checks"]["histogram"]
-    n_bins = int(hist["n_bins"])
-    logits = [to_logits(p) for p in probs]
-    finite = np.concatenate([lg[np.isfinite(lg)] for lg in logits])
-    lo, hi = float(finite.min()), float(finite.max())
-    del finite
-    assert [lo, hi] == hist["logit_range"], "logit range != results run's"
-
-    reps = []
-    for lg in logits:
-        bins = bin_logits(lg, lo, hi, n_bins)
-        pos, neg = slide_histograms(slide, bins, y, len(test), n_bins)
-        reps.append(replicate_metrics(pos, neg, weights))
+    grid = LogitGrid(*logit_range(probs), int(hist["n_bins"]), [])
+    assert [grid.lo, grid.hi] == hist["logit_range"], "logit range != results run's"
+    replicates = replicate_runs(probs, y, slide, resamples.weights, grid)
     out = {
         "resamples_run": config.resamples_run,
-        "resamples_sha256": checksum,
-        "n_resamples": len(weights),
+        "resamples_sha256": resamples.sha256,
+        "n_resamples": len(resamples.weights),
         "unit": "patient (all slides and nuclei of a drawn patient, with multiplicity)",
-        "histogram_bins": n_bins,
-        "logit_range": [lo, hi],
+        "histogram_bins": grid.n_bins,
+        "logit_range": [grid.lo, grid.hi],
     }
     for m in METRICS:
-        rep = np.stack([r[m] for r in reps])
+        rep = replicates[m]
         diff = float(np.abs(rep - ref["replicates"][m]).max())
         assert diff <= float(config.replicate_tolerance), (
             f"{m} replicates differ: {diff}"
@@ -831,13 +811,12 @@ def compute(
 )
 @autolog
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
-    tag_parent_run(logger.run_id, config.results_run)
-    logger.experiment.set_tag(logger.run_id, "code_commit", code_commit())
-    with TemporaryDirectory() as tmp, TemporaryDirectory() as downloads:
-        out = Path(tmp)
+    with (
+        results_folder(logger, config.results_run) as out,
+        TemporaryDirectory() as downloads,
+    ):
         checks, private = compute(config, logger.experiment, out, Path(downloads))
         check_private(out, private)
-        logger.log_artifacts(tmp)
         table, ops = (
             pd.read_csv(out / f"{name}.csv").set_index("patient").loc["pooled"]
             for name in ("patient_analysis_mmci", "patient_operating_points_mmci")

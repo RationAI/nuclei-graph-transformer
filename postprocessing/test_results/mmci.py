@@ -34,30 +34,31 @@ from shapely import MultiPolygon
 from shapely.ops import unary_union
 
 from nuclei_graph.data.datasets.tile.base import BaseTileDataset, get_slide_data
-from postprocessing.common import code_commit, sha256
+from postprocessing.common import results_folder
 from postprocessing.predictions import (
     label_predictions,
     load_ignore,
     load_labels,
-    load_run,
+    load_patient_resamples,
+    load_runs,
     model_config,
-    run_config,
 )
 from postprocessing.privacy import check_private
-from postprocessing.stats import (
-    METRICS,
-    bin_logits,
-    hist_metrics,
-    replicate_metrics,
-    slide_histograms,
-    to_logits,
-    torch_metrics,
+from postprocessing.stats import METRICS, logit_grid, replicate_runs, torch_metrics
+from postprocessing.test_results.common import (
+    RESULT_COUNTS,
+    EvaluatedRun,
+    check_training_runs,
+    load_evaluated_run,
+    result_columns,
+    run_metric_columns,
+    training_columns,
 )
 
 
-CKPT = re.compile(
-    r"mlflow-artifacts:/\d+/([0-9a-f]{32})/artifacts/checkpoints/epoch=(\d+)-step=\d+/"
-)
+CHECKPOINT = re.compile(r"/([0-9a-f]{32})/artifacts/checkpoints/epoch=(\d+)-step=\d+/")
+
+
 # --------------------------------------------------------------------------
 # 0. Runs
 # --------------------------------------------------------------------------
@@ -80,128 +81,68 @@ def closest_epochs(
     return sorted(dist)[:3]
 
 
+def checkpoint_columns(
+    client: MlflowClient, run: EvaluatedRun, keys: list[str]
+) -> dict:
+    """The evaluated checkpoint, and the training epochs closest to the re-validation.
+
+    Where the saved evaluation config lost the checkpoint, it is the training run's only one, if
+    that epoch is also the closest.
+    """
+    train_id = run.training.info.run_id
+    closest = closest_epochs(client, train_id, run.evaluation.data.metrics, keys)
+    match = CHECKPOINT.search(str(run.eval_config.get("checkpoint")))
+    if match:
+        checkpoint_run, epoch = match[1], int(match[2])
+        source = "saved evaluation config"
+    else:
+        checkpoint_run = train_id
+        epoch = int(re.search(r"epoch=(\d+)", run.checkpoints[0])[1])
+        source = "inferred: single checkpoint; re-validation closest to its epoch"
+        assert len(run.checkpoints) == 1 and closest[0][1] == epoch, (
+            f"{run.evaluation.info.run_id}: checkpoint not recorded and not inferable"
+        )
+    return {
+        "checkpoint_run": checkpoint_run,
+        "checkpoint_epoch": epoch,
+        "checkpoint_source": source,
+        "revalidation_closest_epoch": closest[0][1],
+        "revalidation_max_abs_diff": closest[0][0],
+        "revalidation_runner_up": f"epoch {closest[1][1]} ({closest[1][0]:.4f})",
+    }
+
+
 def check_runs(config: DictConfig, client: MlflowClient, tmp: Path) -> pd.DataFrame:
-    fix = pd.Timestamp(config.block_mask_fix_date, tz="UTC")
+    """The settings and checkpoint of every evaluation run, as expected by the config."""
     rows = []
     for seed, eval_id in enumerate(config.eval_runs, start=1):
-        ev = client.get_run(eval_id)
-        train_id = ev.data.tags["mlflow.parentRunId"]
-        tr = client.get_run(train_id)
-        ev_cfg, tr_cfg = (
-            run_config(client, eval_id, tmp),
-            run_config(client, train_id, tmp),
-        )
-
-        monitors = [
-            cb.get("monitor")
-            for cb in tr_cfg["trainer"]["callbacks"]
-            if isinstance(cb, dict)
-            and cb.get("_target_", "").endswith("ModelCheckpoint")
-        ]
-        checkpoints = [f.path for f in client.list_artifacts(train_id, "checkpoints")]
-        best = int(tr.data.metrics["best/epoch"])
-        closest = closest_epochs(
-            client, train_id, ev.data.metrics, list(config.revalidation_metrics)
-        )
-        ckpt = ev_cfg.get("checkpoint")
-        if ckpt and CKPT.search(str(ckpt)):
-            ckpt_run, ckpt_epoch = CKPT.search(str(ckpt)).groups()
-            ckpt_epoch, source = int(ckpt_epoch), "saved evaluation config"
+        run = load_evaluated_run(client, eval_id, tmp)
+        params = run.evaluation.data.params
+        if "model" in run.eval_config:
+            settings, source = model_config(run.eval_config), "saved config"
         else:
-            ckpt_run, ckpt_epoch = (
-                train_id,
-                int(re.search(r"epoch=(\d+)", checkpoints[0]).group(1)),
-            )
-            source = "inferred: single checkpoint; re-validation closest to its epoch"
-            assert len(checkpoints) == 1 and closest[0][1] == ckpt_epoch, (
-                f"{eval_id}: checkpoint not recorded and not inferable"
-            )
-        has_model = "model" in ev_cfg
-        eval_cfg = (
-            model_config(ev_cfg)
-            if has_model
-            else {
-                "embedding_mode": ev.data.params.get("embedding_mode"),
-                "attention_variant": ev.data.params.get("attention_variant"),
+            settings = {
+                k: params.get(k) for k in ("embedding_mode", "attention_variant")
             }
-        )
-        sup = tr_cfg["data"]["supervision"]
+            source = "MLflow params (config overwritten)"
+        supervision = run.train_config["data"]["supervision"]
         rows.append(
             {
                 "seed": seed,
-                "training_run": train_id,
-                "eval_run": eval_id,
-                **model_config(tr_cfg),
-                **{f"eval_{k}": v for k, v in eval_cfg.items()},
-                "eval_config_source": "saved config"
-                if has_model
-                else "MLflow params (config overwritten)",
-                "train_supervision": sup["train_strategy"]["mode"],
-                "validation_supervision": sup["eval_strategy"]["mode"],
-                "test_label_source": ev.data.params.get("prediction_supervision_mode"),
-                "params_disagreeing_with_config": ",".join(
-                    k
-                    for k in config.expected_config
-                    if k in tr.data.params
-                    and tr.data.params[k] != model_config(tr_cfg)[k]
-                ),
-                "checkpoint_monitor": ",".join(map(str, monitors)),
-                "training_split_size": tr_cfg["data"]["split_size"],
-                "checkpoints_in_training_run": len(checkpoints),
-                "checkpoint_run": ckpt_run,
-                "checkpoint_epoch": ckpt_epoch,
-                "checkpoint_source": source,
-                "best_validation_epoch": best,
-                "revalidation_closest_epoch": closest[0][1],
-                "revalidation_max_abs_diff": closest[0][0],
-                "revalidation_runner_up": f"epoch {closest[1][1]} ({closest[1][0]:.4f})",
-                "best_validation_loss": tr.data.metrics.get("best/validation/loss"),
-                "best_validation_AUPRC": tr.data.metrics.get("best/validation/AUPRC"),
-                "last_logged_epoch": int(tr.data.metrics["epoch"]),
-                "max_epochs": tr_cfg["trainer"]["max_epochs"],
-                "training_status": tr.info.status,
-                "trained_before_block_mask_fix": pd.Timestamp(
-                    max(
-                        m.timestamp
-                        for m in client.get_metric_history(train_id, "epoch")
-                    ),
-                    unit="ms",
-                    tz="UTC",
-                )
-                < fix,
-                "evaluated_before_block_mask_fix": pd.Timestamp(
-                    ev.info.start_time, unit="ms", tz="UTC"
-                )
-                < fix,
+                **training_columns(client, run, config),
+                **{f"eval_{k}": v for k, v in settings.items()},
+                "eval_config_source": source,
+                "train_supervision": supervision["train_strategy"]["mode"],
+                "validation_supervision": supervision["eval_strategy"]["mode"],
+                "test_label_source": params.get("prediction_supervision_mode"),
+                **checkpoint_columns(client, run, list(config.revalidation_metrics)),
             }
         )
     runs = pd.DataFrame(rows)
-
-    assert len(runs) == 3 and runs["training_run"].is_unique, (
-        "need exactly 3 distinct seeds"
-    )
-    assert list(runs["training_run"]) == list(config.expected_training_runs), (
-        "unexpected training runs"
-    )
-    assert (runs["params_disagreeing_with_config"] == "").all(), (
-        "MLflow params contradict the config"
-    )
-    for key, value in config.expected_config.items():
-        assert (runs[key] == str(value)).all(), f"training {key} != {value}"
-        if f"eval_{key}" in runs:
-            ok = runs[f"eval_{key}"].isna() | (
-                runs[f"eval_{key}"].astype(str) == str(value)
-            )
-            assert ok.all(), f"evaluation {key} != {value}"
+    check_training_runs(runs, config)
+    assert list(runs["training_run"]) == list(config.expected_training_runs)
     assert (runs["train_supervision"] == config.expected_supervision).all()
     assert (runs["validation_supervision"] == config.expected_supervision).all()
-    assert (runs["checkpoint_monitor"] == config.checkpoint_monitor).all()
-    assert (runs["training_split_size"] > 0).all(), "no validation split"
-    assert (runs["checkpoints_in_training_run"] == 1).all()
-    assert (runs["checkpoint_run"] == runs["training_run"]).all(), (
-        "evaluation loads another run's checkpoint"
-    )
-    assert (runs["checkpoint_epoch"] == runs["best_validation_epoch"]).all()
     assert (runs["revalidation_closest_epoch"] == runs["checkpoint_epoch"]).all()
     return runs
 
@@ -475,95 +416,107 @@ def ignore_directory(config: DictConfig) -> Path | None:
     }[ignore_rule(config)]
 
 
+def ignored_nuclei(
+    config: DictConfig,
+    slides: pd.DataFrame,
+    nuclei: pd.DataFrame,
+    y: NDArray,
+    regions: dict,
+) -> tuple[NDArray[np.bool_], dict]:
+    """Mask of the nuclei the rule ignores, all labelled 0, and their counts."""
+    info = {"rule": IGNORE_RULES[ignore_rule(config)]}
+    ignore_dir = ignore_directory(config)
+    if ignore_dir is None:
+        return np.zeros(len(y), bool), info
+    files = load_ignore(slides, ignore_dir)
+    merged = nuclei.merge(files, on=["slide", "key"], how="left", validate="1:1")
+    ignore = merged["ignore"].eq(True).to_numpy()
+    slide = nuclei["slide"].to_numpy()
+    assert int(ignore.sum()) == len(files), "ignored nuclei without a prediction"
+    assert not (y[ignore] == 1).any(), "an ignored nucleus is labelled 1"
+    info |= {
+        "ignore_files": int(files["slide"].nunique()),
+        "ignored": int(ignore.sum()),
+        "ignored_labelled_1_before": 0,
+        "ignored_per_slide_max": int(np.bincount(slide[ignore]).max()),
+    }
+    for part in ("another_pathology", "exclude"):
+        if part in files:
+            mask = merged[part].eq(1).to_numpy()
+            info[f"ignored_{part}"] = int(mask.sum())
+            info[f"ignored_{part}_slides"] = int(np.unique(slide[mask]).size)
+            info[f"ignored_{part}_labelled_1"] = int((y[mask] == 1).sum())
+    if config.ignore_exclude:
+        assert info["ignored_exclude"] == regions["exclude"], (
+            "Exclude nuclei in the ignore files != centroids in the Exclude polygons"
+        )
+        assert info["ignored_another_pathology"] == regions["another_ignore_files"], (
+            "Another pathology nuclei in the ignore files != the pipeline's ignore files"
+        )
+    return ignore, info
+
+
+def patient_table(
+    y: NDArray, probs: NDArray, patient: NDArray, labels: list[str]
+) -> pd.DataFrame:
+    """Metrics per patient; `patient` holds each nucleus' row in `labels` (P1, P2, ...)."""
+    rows = []
+    for label in sorted(labels, key=lambda label: int(label[1:])):
+        sel = patient == labels.index(label)
+        seeds = [torch_metrics(y[sel], p[sel]) for p in probs]
+        rows.append(
+            {
+                "patient": label,
+                "labeled_nuclei": int(sel.sum()),
+                "positive_nuclei": int((y[sel] == 1).sum()),
+                "prevalence": float(y[sel].mean()),
+                **{m: float(np.mean([s[m] for s in seeds])) for m in METRICS},
+                **{
+                    f"{m}_seed_{k}": s[m]
+                    for m in METRICS
+                    for k, s in enumerate(seeds, start=1)
+                },
+            }
+        )
+    return pd.DataFrame(rows)
+
+
 def compute(
     config: DictConfig, client: MlflowClient, out: Path, tmp: Path
 ) -> tuple[dict, list[str]]:
     runs = check_runs(config, client, tmp)
-
     meta = pd.read_parquet(download_artifacts(config.metadata_uri)).sort_values(
         "slide_id", ignore_index=True
     )
     meta["patient_id"] = meta["patient_id"].astype(str)
     assert meta["slide_id"].is_unique
-    slides = meta[["slide_id", "is_carcinoma"]]
-    slide_ids = slides["slide_id"].tolist()
-    carcinoma = slides["is_carcinoma"].to_numpy(bool)
-    labels = load_labels(slides, Path(config.supervision_dir), config.label_column)
-    assert set(np.unique(labels["label_sup"])) <= {0, 1}
+    slide_ids = meta["slide_id"].tolist()
+    carcinoma = meta["is_carcinoma"].to_numpy(bool)
 
-    frames, pred_dirs = [], []
-    for eval_id in config.eval_runs:
-        df, info = load_run(
-            eval_id, slide_ids, Path(config.cache_dir), config.predictions_artifact
-        )
+    nuclei, probs, infos = load_runs(
+        config.eval_runs, slide_ids, Path(config.cache_dir), config.predictions_artifact
+    )
+    for info in infos:
         assert info["test_slides_without_predictions"] == 0
         assert info["files_outside_test_metadata"] == 0
-        frames.append(df)
-        pred_dirs.append(
-            Path(
-                download_artifacts(
-                    run_id=eval_id, artifact_path=config.predictions_artifact
-                )
-            )
-        )
-    ref = frames[0][["slide", "key"]]
-    for f in frames[1:]:
-        assert np.array_equal(f["slide"].to_numpy(), ref["slide"].to_numpy())
-        assert np.array_equal(f["key"].to_numpy(), ref["key"].to_numpy()), (
-            "seeds cover different nuclei"
-        )
-    y, unmatched = label_predictions(ref, labels, carcinoma)
-    slide = ref["slide"].to_numpy()
-    probs = np.stack([f["p"].to_numpy() for f in frames])
-    n_slides = len(slides)
+    labels = load_labels(meta, Path(config.supervision_dir), config.label_column)
+    y, unmatched = label_predictions(nuclei, labels, carcinoma)
 
+    pred_dirs = [
+        Path(download_artifacts(run_id=r, artifact_path=config.predictions_artifact))
+        for r in config.eval_runs
+    ]
     tiles = tile_check(config, client, meta, pred_dirs)
     tile_filter = tile_filter_check(config, client)
     regions = region_counts(config, meta)
+    ignore, ignore_info = ignored_nuclei(config, meta, nuclei, y, regions)
+    y, probs = y[~ignore], probs[:, ~ignore]
+    slide = nuclei["slide"].to_numpy()[~ignore]
 
-    # Another pathology / Exclude nuclei at test: ignored (default) or labelled 0 (variants)
-    ignore = np.zeros(len(y), bool)
-    ignore_info = {"rule": IGNORE_RULES[ignore_rule(config)]}
-    ignore_dir = ignore_directory(config)
-    if ignore_dir is not None:
-        ign = load_ignore(slides, ignore_dir)
-        merged = ref.merge(ign, on=["slide", "key"], how="left", validate="1:1")
-        ignore = merged["ignore"].eq(True).to_numpy()
-        assert int(ignore.sum()) == len(ign), (
-            "ignore rows without a predicted test nucleus"
-        )
-        assert int((y[ignore] == 1).sum()) == 0, "an ignored nucleus is labelled 1"
-        ignore_info |= {
-            "ignore_files": int(ign["slide"].nunique()),
-            "ignored": int(ignore.sum()),
-            "ignored_labelled_1_before": int((y[ignore] == 1).sum()),
-            "ignored_per_slide_max": int(
-                np.bincount(slide[ignore], minlength=n_slides).max()
-            ),
-        }
-        for part in ("another_pathology", "exclude"):
-            if part in ign:
-                mask = merged[part].eq(1).to_numpy()
-                ignore_info[f"ignored_{part}"] = int(mask.sum())
-                ignore_info[f"ignored_{part}_slides"] = int(np.unique(slide[mask]).size)
-                ignore_info[f"ignored_{part}_labelled_1"] = int((y[mask] == 1).sum())
-        if config.ignore_exclude:
-            assert ignore_info["ignored_exclude"] == regions["exclude"], (
-                "Exclude nuclei in the ignore files != centroids in the Exclude polygons"
-            )
-            assert (
-                ignore_info["ignored_another_pathology"]
-                == regions["another_ignore_files"]
-            ), (
-                "Another pathology nuclei in the ignore files != the pipeline's ignore files"
-            )
-        keep = ~ignore
-        y, slide, probs = y[keep], slide[keep], probs[:, keep]
-
-    positives_per_slide = np.bincount(slide, weights=(y == 1), minlength=n_slides)
-    positive = positives_per_slide > 0
+    assert np.bincount(slide, minlength=len(meta)).min() > 0, "a slide has no nuclei"
+    positive = np.bincount(slide, weights=(y == 1), minlength=len(meta)) > 0
     counts = {
-        "test_slides": n_slides,
+        "test_slides": len(meta),
         "carcinoma_slides": int(carcinoma.sum()),
         "positive_slides": int(positive.sum()),
         "negative_slides": int((~positive).sum()),
@@ -575,145 +528,40 @@ def compute(
         "prevalence": float(np.mean(y == 1)),
         "carcinoma_slide_nuclei_without_supervision_row": unmatched,
     }
-    assert np.bincount(slide, minlength=n_slides).min() > 0, (
-        "a test slide has no nuclei"
-    )
 
+    # metrics, with the patient resamples of the tile-level bootstrap
     exact = [torch_metrics(y, p) for p in probs]
-    for i, e in enumerate(exact):
-        runs.loc[i, [f"{m}_exact" for m in METRICS]] = [e[m] for m in METRICS]
-    for i, run in enumerate(
-        config.eval_runs
-    ):  # the existing evaluation's logged values, where any
-        logged = client.get_run(run).data.metrics
-        for m in METRICS:
-            runs.loc[i, f"{m}_logged_by_evaluation"] = logged.get(
-                f"test_thresholded/nuclei_{m}"
-            )
-
-    # patient resamples of the tile-level bootstrap --------------------------------
-    res_path = Path(
-        download_artifacts(
-            run_id=config.resamples_run, artifact_path=config.resamples_artifact
-        )
+    grid = logit_grid(probs, y, exact, **config.histogram)
+    resamples = load_patient_resamples(
+        config.resamples_run, config.resamples_artifact, meta["patient_id"]
     )
-    r = np.load(res_path)
-    assert int(r["seed"]) == int(config.resamples_seed)
-    patients = [str(p) for p in r["patients"]]
-    assert sorted(patients) == sorted(meta["patient_id"].unique()), (
-        "resample patients != test patients"
-    )
-    mult = r["multiplicities"]
-    assert (
-        mult.shape == (len(r["patient_ids"]), len(patients))
-        and (mult.sum(1) == len(patients)).all()
-    )
-    pidx = {p: i for i, p in enumerate(patients)}
-    slide_patient = meta["patient_id"].map(pidx).to_numpy()
-    weights = mult[:, slide_patient].astype(np.float64)  # (resamples, slides)
-    pos_w = weights @ np.bincount(slide, weights=(y == 1), minlength=n_slides)
-    neg_w = weights @ np.bincount(slide, weights=(y == 0), minlength=n_slides)
-    assert (pos_w > 0).all() and (neg_w > 0).all(), (
-        "a resample lacks positive or negative nuclei"
-    )
-    res_sha = sha256(res_path)
-
-    # histograms, validated against the exact metrics ------------------------------
-    logits = [to_logits(p) for p in probs]
-    finite = np.concatenate([lg[np.isfinite(lg)] for lg in logits])
-    lo, hi = float(finite.min()), float(finite.max())
-    del finite
-    n_bins = int(config.histogram.n_bins)
-    while True:
-        hists, errors = [], []
-        for lg, e in zip(logits, exact, strict=True):
-            pos, neg = slide_histograms(
-                slide, bin_logits(lg, lo, hi, n_bins), y, n_slides, n_bins
-            )
-            full = hist_metrics(pos.sum(0), neg.sum(0))
-            errors.append({m: float(full[m] - e[m]) for m in METRICS})
-            hists.append((pos, neg))
-        max_err = max(abs(v) for err in errors for v in err.values())
-        print(
-            f"histogram grid {n_bins} bins over logit [{lo:.3f}, {hi:.3f}]: max |error| {max_err:.2e}"
-        )
-        if max_err <= config.histogram.tolerance or n_bins >= config.histogram.max_bins:
-            break
-        n_bins *= 2
-    assert max_err <= config.histogram.tolerance, (
-        "histogram grid too coarse at max_bins"
-    )
-    for i, err in enumerate(errors):
-        runs.loc[i, [f"{m}_hist_minus_exact" for m in METRICS]] = [
-            err[m] for m in METRICS
-        ]
-
-    rep = {m: np.empty((len(probs), len(weights))) for m in METRICS}
-    for i, (pos, neg) in enumerate(hists):
-        for m, v in replicate_metrics(pos, neg, weights).items():
-            rep[m][i] = v
-    del hists
-    assert all(np.isfinite(rep[m]).all() for m in METRICS)
+    assert resamples.seed == int(config.resamples_seed)
+    replicates = replicate_runs(probs, y, slide, resamples.weights, grid)
     np.savez_compressed(
-        out / "replicates.npz", eval_runs=np.array(list(config.eval_runs)), **rep
+        out / "replicates.npz", eval_runs=np.array(list(config.eval_runs)), **replicates
     )
-
-    # results (columns of the Radboud nucleus_results.csv) --------------------------
-    q = (1 - config.ci_level) / 2 * 100
     row = {
         "dataset": config.dataset_label,
-        **{
-            k: counts[k]
-            for k in (
-                "test_slides",
-                "patients",
-                "labeled_nuclei",
-                "positive_nuclei",
-                "ignored_nuclei",
-                "prevalence",
-            )
-        },
+        **{k: counts[k] for k in RESULT_COUNTS},
+        **result_columns(exact, replicates, config.ci_level),
     }
-    for m in METRICS:
-        per_seed = np.array([e[m] for e in exact])
-        lo_ci, hi_ci = np.percentile(rep[m].mean(0), [q, 100 - q])
-        row |= {
-            m: float(per_seed.mean()),
-            f"{m}_ci_lo": float(lo_ci),
-            f"{m}_ci_hi": float(hi_ci),
-            **{f"{m}_seed_{k + 1}": float(v) for k, v in enumerate(per_seed)},
-            f"{m}_seed_sd": float(per_seed.std(ddof=1)),
-        }
-    results = pd.DataFrame([row])
-    results.to_csv(out / "nucleus_results_mmci.csv", index=False)
+    pd.DataFrame([row]).to_csv(out / "nucleus_results_mmci.csv", index=False)
+    runs = runs.assign(**run_metric_columns(exact, grid))
+    logged = [client.get_run(run).data.metrics for run in config.eval_runs]
+    for m in METRICS:  # the existing evaluation's values, where any
+        runs[f"{m}_logged_by_evaluation"] = [
+            metrics.get(f"test_thresholded/nuclei_{m}") for metrics in logged
+        ]
     runs.to_csv(out / "runs.csv", index=False)
 
-    # per patient (thesis labels, no ids) --------------------------------------------
+    # per patient (thesis labels, no ids)
     mapping = pd.read_csv(config.patient_label_mapping, dtype=str)
-    plabel = dict(zip(mapping["patient_id"], mapping["thesis_label"], strict=True))
-    assert set(plabel) == set(patients)
-    nucleus_patient = slide_patient[slide]
-    pp = []
-    for p in sorted(patients, key=lambda p: int(plabel[p][1:])):
-        sel = nucleus_patient == pidx[p]
-        ys = y[sel]
-        per = [torch_metrics(ys, pr[sel]) for pr in probs]
-        pp.append(
-            {
-                "patient": plabel[p],
-                "labeled_nuclei": int(sel.sum()),
-                "positive_nuclei": int((ys == 1).sum()),
-                "prevalence": float(ys.mean()),
-                **{m: float(np.mean([e[m] for e in per])) for m in METRICS},
-                **{
-                    f"{m}_seed_{k + 1}": e[m]
-                    for m in METRICS
-                    for k, e in enumerate(per)
-                },
-            }
-        )
-    pp = pd.DataFrame(pp)
-    pp.to_csv(out / "nucleus_per_patient_mmci.csv", index=False)
+    label_of = dict(zip(mapping["patient_id"], mapping["thesis_label"], strict=True))
+    assert set(label_of) == set(resamples.patients)
+    ids = sorted(label_of)
+    patient = meta["patient_id"].map(ids.index).to_numpy()[slide]
+    table = patient_table(y, probs, patient, [label_of[i] for i in ids])
+    table.to_csv(out / "nucleus_per_patient_mmci.csv", index=False)
 
     checks = {
         "counts": counts,
@@ -728,26 +576,23 @@ def compute(
         "resamples": {
             "run": config.resamples_run,
             "artifact": config.resamples_artifact,
-            "sha256": res_sha,
-            "seed": int(r["seed"]),
-            "n_resamples": len(weights),
+            "sha256": resamples.sha256,
+            "seed": resamples.seed,
+            "n_resamples": len(resamples.weights),
             "unit": "patient (all slides and nuclei of a drawn patient, with multiplicity)",
             "patients_match_test_patients": True,
             "relogged": False,
         },
         "histogram": {
-            "n_bins": n_bins,
-            "logit_range": [lo, hi],
+            **grid.summary(),
             "tolerance": float(config.histogram.tolerance),
-            "max_abs_error": max_err,
-            "errors": dict(zip(config.eval_runs, errors, strict=True)),
+            "errors": dict(zip(config.eval_runs, grid.errors, strict=True)),
         },
         "tile_check": tiles,
         "tile_filter_check": tile_filter,
     }
     (out / "checks.json").write_text(json.dumps(checks, indent=1, default=str))
-    private_ids = [*mapping["patient_id"], *mapping["case_id"], *slide_ids]
-    return checks, private_ids
+    return checks, [*mapping["patient_id"], *mapping["case_id"], *slide_ids]
 
 
 @with_cli_args(["+postprocessing=test_results/mmci"])
@@ -756,12 +601,9 @@ def compute(
 )
 @autolog
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
-    logger.experiment.set_tag(logger.run_id, "code_commit", code_commit())
-    with TemporaryDirectory() as tmp, TemporaryDirectory() as downloads:
-        out = Path(tmp)
+    with results_folder(logger) as out, TemporaryDirectory() as downloads:
         checks, private_ids = compute(config, logger.experiment, out, Path(downloads))
         check_private(out, private_ids)
-        logger.log_artifacts(tmp)
         runs = pd.read_csv(out / "runs.csv")
         res = pd.read_csv(out / "nucleus_results_mmci.csv").iloc[0]
     # read by the per-patient analyses of this run

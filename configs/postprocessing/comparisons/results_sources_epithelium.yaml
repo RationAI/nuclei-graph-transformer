@@ -3,8 +3,8 @@
 # Q2 "How much do shape, texture, and position contribute?" on the epithelial test nuclei of
 # PANDA Radboud only. The configurations, evaluation runs and the eight comparisons of
 # tab:res-sources (postprocessing.comparisons.results_sources, the "sources" family of runs a925ae67 and
-# 4081f97a); the epithelial nuclei of the Q3 context run (postprocessing.comparisons.results_context, run
-# 027eeaee). Paired slide-level bootstrap over the stored test predictions, reusing the Q2
+# 4081f97a); the epithelial nuclei of the Q3 context run (postprocessing.comparisons.results_epithelium with
+# results_context, run 027eeaee). Paired slide-level bootstrap over the stored test predictions, reusing the Q2
 # resamples and the 4081f97a logit grid. No training, no inference.
 
 defaults:
@@ -95,6 +95,13 @@ comparisons:
 # Supporting, not in a Holm family: a comparison's epithelial value minus its all-nuclei value,
 # paired within each resample (does the gap grow or shrink on epithelial nuclei?).
 subset_contrasts: [shape_vs_texture_self, shape_vs_texture_knn]
+# Orderings on the epithelial nuclei: they hold if each comparison is Holm-significant with its sign.
+rankings:
+  texture_gt_shape_with_context: {shape_vs_texture_knn: -1}
+  shape_gt_position_with_context: {shape_vs_position_knn: 1}
+  texture_gt_position_with_context: {texture_vs_position_knn: 1}
+  texture_gt_shape_gt_position: {shape_vs_texture_knn: -1, shape_vs_position_knn: 1, texture_vs_position_knn: 1}
+  texture_gt_shape_self_only: {shape_vs_texture_self: -1}
 
 epithelium:
   classes_dir: ${project_path}/evaluation/xai_epithelium_separation/classes/test

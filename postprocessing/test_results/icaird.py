@@ -14,6 +14,7 @@ of the PANDA Radboud model. The outputs hold no slide ids.
 
 import json
 import re
+from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -27,22 +28,23 @@ from omegaconf import DictConfig
 from rationai.mlkit import autolog, with_cli_args
 from rationai.mlkit.lightning.loggers import MLFlowLogger
 
-from postprocessing.common import code_commit, sha256
+from postprocessing.common import results_folder, sha256
 from postprocessing.predictions import load_run, nucleus_keys, run_config
 from postprocessing.privacy import check_private
 from postprocessing.stats import (
-    bin_logits,
     bootstrap_p,
     calibrated_ap,
     calibration,
     hist_all,
-    slide_histograms,
+    logit_grid,
+    logit_range,
+    replicate_runs,
     spearman,
     stratified_resamples,
-    to_logits,
     torch_metrics,
     youden_threshold,
 )
+from postprocessing.test_results.common import checkpoint_monitors, result_columns
 
 
 METRICS = ("AUPRC", "AUPRC_cal", "AUROC")
@@ -54,11 +56,6 @@ CKPT = re.compile(
 # --------------------------------------------------------------------------
 # 0. Runs
 # --------------------------------------------------------------------------
-
-
-def callbacks(cfg: dict) -> list:
-    cbs = cfg["trainer"].get("callbacks") or []
-    return list(cbs.values()) if isinstance(cbs, dict) else list(cbs)
 
 
 def check_runs(
@@ -76,12 +73,6 @@ def check_runs(
             d, sup = ecfg["data"], ecfg["data"]["supervision"]["eval_strategy"]
             net = ecfg["model"]["net"]["config"]
             ck_run, ck_epoch = CKPT.search(ecfg["checkpoint"]).groups()
-            monitors = [
-                cb.get("monitor")
-                for cb in callbacks(tcfg)
-                if isinstance(cb, dict)
-                and cb.get("_target_", "").endswith("ModelCheckpoint")
-            ]
             stored = [f.path for f in client.list_artifacts(train_id, "checkpoints")]
             repl = (m.get("replacements") or {}).get(eval_id)
             row = {
@@ -100,7 +91,7 @@ def check_runs(
                 "use_rope": net.get("use_rope"),
                 "checkpoint_run": ck_run,
                 "evaluated_epoch": int(ck_epoch),
-                "checkpoint_monitor": ",".join(map(str, monitors)),
+                "checkpoint_monitor": checkpoint_monitors(tcfg),
                 "training_status": tr.info.status,
                 "training_last_epoch": int(tr.data.metrics.get("epoch", -1)),
                 "max_epochs": tcfg["trainer"]["max_epochs"],
@@ -203,70 +194,11 @@ def sparse_labels(
 # --------------------------------------------------------------------------
 
 
-def replicates(
-    pos: NDArray, neg: NDArray, weights: NDArray, pi0: float, chunk: int = 200
-) -> dict:
-    out: dict[str, list] = {m: [] for m in METRICS}
-    for start in range(0, len(weights), chunk):
-        w = weights[start : start + chunk]
-        for m, v in hist_all(w @ pos, w @ neg, pi0).items():
-            out[m].append(v)
-    return {m: np.concatenate(v) for m, v in out.items()}
-
-
 def exact_all(y: NDArray, p: NDArray, pi0: float) -> dict[str, float]:
     e = torch_metrics(y, p)
     pi = int((y == 1).sum()) / len(y)
     e["AUPRC_cal"] = calibrated_ap(y, p, calibration(pi, pi0))
     return e
-
-
-def bootstrap_model(
-    probs: NDArray,
-    y: NDArray,
-    slide: NDArray,
-    n_slides: int,
-    weights: NDArray,
-    exact: list[dict],
-    config: DictConfig,
-    lo: float,
-    hi: float,
-) -> tuple[dict[str, NDArray], dict]:
-    """(seeds, resamples) replicates of each metric; histogram grid refined until exact."""
-    pi0 = float(config.pi0_reference)
-    n_bins = int(config.histogram.n_bins)
-    while True:
-        hists, errors = [], []
-        for p, e in zip(probs, exact, strict=True):
-            pos, neg = slide_histograms(
-                slide, bin_logits(to_logits(p), lo, hi, n_bins), y, n_slides, n_bins
-            )
-            full = hist_all(pos.sum(0), neg.sum(0), pi0)
-            errors.append({m: float(full[m] - e[m]) for m in METRICS})
-            hists.append((pos, neg))
-        max_err = max(abs(v) for err in errors for v in err.values())
-        print(
-            f"grid {n_bins} bins over logit [{lo:.3f}, {hi:.3f}]: max |error| {max_err:.2e}",
-            flush=True,
-        )
-        if max_err <= config.histogram.tolerance or n_bins >= config.histogram.max_bins:
-            break
-        del hists
-        n_bins *= 2
-    assert max_err <= config.histogram.tolerance, (
-        "histogram grid too coarse at max_bins"
-    )
-    rep = {m: np.empty((len(probs), len(weights))) for m in METRICS}
-    for i, (pos, neg) in enumerate(hists):
-        for m, v in replicates(pos, neg, weights, pi0).items():
-            rep[m][i] = v
-    assert all(np.isfinite(rep[m]).all() for m in METRICS)
-    return rep, {
-        "n_bins": n_bins,
-        "logit_range": [lo, hi],
-        "max_abs_error": max_err,
-        "errors": errors,
-    }
 
 
 # --------------------------------------------------------------------------
@@ -593,15 +525,19 @@ def compute(
         seed=int(b.seed),
         note=np.array("columns = test slides sorted by slide id (ids not stored)"),
     )
-    finite = np.concatenate(
-        [lg[np.isfinite(lg)] for p in probs.values() for lg in map(to_logits, p)]
-    )
-    lo, hi = float(finite.min()), float(finite.max())
-    del finite
+    limits = logit_range(np.concatenate(list(probs.values())))
     rep, grids = {}, {}
     for m, pm in probs.items():
-        rep[m], grids[m] = bootstrap_model(
-            pm, y, slide, n_slides, weights, exact[m], config, lo, hi
+        grids[m] = logit_grid(
+            pm,
+            y,
+            exact[m],
+            limits,
+            **config.histogram,
+            metrics=partial(hist_all, pi0=pi0),
+        )
+        rep[m] = replicate_runs(
+            pm, y, slide, weights, grids[m], metrics=partial(hist_all, pi0=pi0)
         )
     np.savez_compressed(
         out / "replicates.npz",
@@ -626,16 +562,7 @@ def compute(
                 )
             },
         }
-        for met in METRICS:
-            seeds = np.array([e[met] for e in exact[m]])
-            ci = np.percentile(rep[m][met].mean(0), [q, 100 - q])
-            row |= {
-                met: float(seeds.mean()),
-                f"{met}_ci_lo": float(ci[0]),
-                f"{met}_ci_hi": float(ci[1]),
-                **{f"{met}_seed_{i + 1}": float(v) for i, v in enumerate(seeds)},
-                f"{met}_seed_sd": float(seeds.std(ddof=1)),
-            }
+        row |= result_columns(exact[m], rep[m], float(b.ci_level), METRICS)
         results.append(row)
     results = pd.DataFrame(results)
     results.to_csv(out / "nucleus_results_icaird.csv", index=False)
@@ -774,7 +701,7 @@ def compute(
             "ci": f"{b.ci_level:.0%} percentile",
             "p": "2 min(P(d <= 0), P(d >= 0))",
         },
-        "histogram": {m: dict(g) for m, g in grids.items()},
+        "histogram": {m: {**g.summary(), "errors": g.errors} for m, g in grids.items()},
         "pi0_reference": pi0,
     }
     (out / "checks.json").write_text(json.dumps(checks, indent=1, default=str))
@@ -787,12 +714,9 @@ def compute(
 )
 @autolog
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
-    logger.experiment.set_tag(logger.run_id, "code_commit", code_commit())
-    with TemporaryDirectory() as tmp, TemporaryDirectory() as downloads:
-        out = Path(tmp)
+    with results_folder(logger) as out, TemporaryDirectory() as downloads:
         checks, slide_ids = compute(config, logger.experiment, out, Path(downloads))
         check_private(out, slide_ids)
-        logger.log_artifacts(tmp)
         results = pd.read_csv(out / "nucleus_results_icaird.csv")
         ladder = pd.read_csv(out / "ladder_icaird.csv")
     metrics = {

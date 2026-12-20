@@ -69,10 +69,9 @@ configurations:
     eval_runs: [9363c68f37da442f89c940d80efa49d5, df298e11a4c543dbaf57a378baab98e6, ba58d016ece74741a93b409d49526e5a]
 
 # Paired differences: sum of weight x seed-averaged metric, within each resample. Holm on the
-# AUPRC comparisons of a family with `holm: true`, once all its comparisons can be computed.
+# AUPRC comparisons of each family.
 families:
   sources:
-    holm: true
     comparisons:
       - name: shape_vs_texture_self
         label: Shape − texture, self-only
@@ -99,7 +98,6 @@ families:
         label: Position only (k-NN + rotated values) − shape self-only
         weights: {position_knn: 1, shape_self: -1}
   context:
-    holm: true
     comparisons:
       - name: knn_vs_self
         label: k-NN − self-only (no positions)
@@ -111,7 +109,6 @@ families:
         label: Whole slide (dense) − self-only (no positions)
         weights: {shape_dense_nopos: 1, shape_self: -1}
   positions:
-    holm: true
     comparisons:
       - name: rope_vs_none
         label: RoPE − none (k-NN)
@@ -132,7 +129,6 @@ families:
 bootstrap:
   ci_level: 0.95
   alpha: 0.05 # Holm, within a family, AUPRC only
-  min_seeds: 3 # a configuration with fewer evaluation runs is not used
 histogram:
   tolerance: 1.0e-4 # |histogram − exact| for every run's full-test-set AUROC and AUPRC; the grid is the Q2 run's
   max_bins: 160000

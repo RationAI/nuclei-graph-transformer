@@ -21,6 +21,7 @@ predictions_artifact: predictions
 # Run 4081f97a7b3040a8a257599e1860d76c (Q2/Q3 positions): its replicates, configurations,
 # comparisons and per-run checks are compared with the ones recomputed here.
 reference_run: 4081f97a7b3040a8a257599e1860d76c
+reference_family: context
 reference_uri: ${mlflow_project_pc}/${reference_run}/artifacts
 # Saved by the Q2 run (205c2bea); seed 20261108, 2,000 resamples stratified by positive slide.
 resamples: ${mlflow_project_pc}/205c2bea1a104839b258ac89a93cef2d/artifacts/bootstrap_resamples_radboud_test.npz
@@ -46,7 +47,6 @@ configurations:
   thesis:
     label: thesis model (k-NN + RoVE)
     short: k-NN + RoVE
-    reference_line: true # not in a comparison; a dashed line in the figure
     training_runs: [5401eebe, 084da1a0, c8f26853]
     eval_runs: [a5ee0cd9d08f4e3e92e5e55d71a1d9a7, 98fc505c09ed41348e5b5b200afd465c, 777fb4134250483bab02ba57ce484ea4]
 
@@ -65,7 +65,6 @@ comparisons:
   - name: dense_vs_self
     label: dense − self-only
     weights: {dense: 1, self: -1}
-reference_comparisons: {knn_vs_self: knn_vs_self, dense_vs_knn: dense_vs_knn, dense_vs_self: dense_vs_self}
 
 # Epithelial nuclei: carcinoma ∪ benign epithelium by the vertex rule (xai.prediction.epithelium_separation,
 # MLflow run 0b24e5db). Its per-slide class cache (index = id order) is read, not recomputed.

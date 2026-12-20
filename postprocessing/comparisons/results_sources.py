@@ -23,33 +23,39 @@ import yaml
 from mlflow.artifacts import download_artifacts
 from mlflow.exceptions import MlflowException
 from mlflow.tracking import MlflowClient
-from numpy.typing import NDArray
 from omegaconf import DictConfig
 from rationai.mlkit import autolog, with_cli_args
 from rationai.mlkit.lightning.loggers import MLFlowLogger
-from tqdm import tqdm
 
-from postprocessing.common import code_commit
-from postprocessing.comparisons.bootstrap_sources import LOGGED_KEYS
-from postprocessing.predictions import label_predictions, load_labels, load_run
+from postprocessing.common import logged_commit, results_folder
+from postprocessing.comparisons.common import (
+    COMPARISON_VALUES,
+    CONFIGURATION_VALUES,
+    LABEL_RULE,
+    LOGGED_KEYS,
+    SeedMeans,
+    TestSet,
+    comparison_table,
+    configuration_table,
+    eval_run_tags,
+    load_test_set,
+    max_difference,
+    pr_curve,
+    save_replicates,
+    table_metrics,
+)
+from postprocessing.predictions import load_resamples
 from postprocessing.stats import (
     METRICS,
-    bin_logits,
-    bootstrap_p,
+    LogitGrid,
     exact_metrics,
-    fmt_p,
-    hist_metrics,
-    holm,
-    replicate_metrics,
-    slide_histograms,
-    to_logits,
+    logit_grid,
+    replicate_runs,
 )
 
 
 CHECKPOINT = re.compile(r"epoch=(\d+)-step=(\d+)")
 RESUME = re.compile(r"/\d+/([0-9a-f]{32})/artifacts/checkpoints/(epoch=\d+-step=\d+)")
-PRIMARY_METRIC = "AUPRC"
-COMMIT_TAGS = ("mlflow.source.git.commit", "code_commit", "git.commit", "git_commit")
 
 
 # --------------------------------------------------------------------------
@@ -106,11 +112,10 @@ def checkpoint_check(client: MlflowClient, run_id: str, fix_date: str) -> dict:
     epochs = {m.step: int(m.value) for m in client.get_metric_history(parent, "epoch")}
     at_checkpoint = [m.value for m in history if abs(m.step - (step or -9)) <= 1]
     eval_date, train_date = date(run.info.start_time), date(train.info.start_time)
-    commit = next((run.data.tags[k] for k in COMMIT_TAGS if k in run.data.tags), "")
     return {
         "eval_run": run_id,
         "eval_date": eval_date,
-        "eval_commit": commit.split()[0][:8] if commit else None,
+        "eval_commit": logged_commit(run.data.tags)[:8] or None,
         "training_run": parent,
         "training_run_name": train.info.run_name,
         "training_status": train.info.status,
@@ -207,31 +212,78 @@ def training_schedule_check(client: MlflowClient, training_run: str) -> dict:
     }
 
 
-# --------------------------------------------------------------------------
-# Figure
-# --------------------------------------------------------------------------
+def run_table(
+    config: DictConfig,
+    client: MlflowClient,
+    test: TestSet,
+    exact: list[dict],
+    grid: LogitGrid,
+) -> pd.DataFrame:
+    """Per run: checkpoint and schedule checks, recomputed against logged metrics."""
+    rows = []
+    for run, info, own, error in zip(
+        test.runs, test.load_info, exact, grid.errors, strict=True
+    ):
+        check = checkpoint_check(client, run.eval_run, str(config.block_mask_fix_date))
+        logged = check.pop("logged")
+        schedule = training_schedule_check(client, check["training_run"])
+        row = {**run._asdict(), **check, **schedule, **info}
+        row["same_nuclei_as_first_run"] = True  # asserted by load_runs
+        for m in METRICS:
+            row[f"{m}_recomputed"] = own[m]
+            row[f"{m}_logged"] = logged[m]
+            row[f"{m}_recomputed_minus_logged"] = (
+                None if logged[m] is None else own[m] - logged[m]
+            )
+            row[f"{m}_hist_minus_exact"] = error[m]
+        rows.append(row)
+        print(f"{run.configuration} seed {run.seed}: checked, {own}", flush=True)
+    return pd.DataFrame(rows)
 
 
-def pr_curve(pos: NDArray, neg: NDArray, grid: NDArray) -> NDArray:
-    """Precision on `grid` (recall), from ascending-score histogram counts."""
-    pos_d, neg_d = pos[::-1], neg[::-1]
-    keep = (pos_d + neg_d) > 0
-    tp, fp = np.cumsum(pos_d)[keep], np.cumsum(neg_d)[keep]
-    recall, precision = tp / pos.sum(), tp / (tp + fp)
-    last = np.r_[recall[1:] != recall[:-1], True]  # last operating point per recall
-    recall, precision = recall[last], precision[last]
-    if recall[0] > 0:
-        recall, precision = np.r_[0.0, recall], np.r_[precision[0], precision]
-    return np.interp(grid, recall, precision)
-
-
-# configurations of tab:res-positions (written separately when all are complete)
-POSITION_CONFIGS = (
-    "shape_knn_nopos",
-    "shape_knn_rope",
-    "shape_knn",
-    "shape_knn_relpos",
-)
+def run_summary(runs: pd.DataFrame) -> dict:
+    """The runs that each check singles out."""
+    evals = runs["eval_run"]
+    logged = runs.dropna(subset=["AUPRC_logged"])
+    difference = logged[[f"{m}_recomputed_minus_logged" for m in METRICS]]
+    unfinished = ["eval_run", "training_run", "checkpoint_epoch", "last_logged_epoch"]
+    return {
+        "reproduction": {
+            "runs_with_logged_test_metrics": logged["eval_run"].tolist(),
+            "runs_without_logged_test_metrics": evals[
+                runs["AUPRC_logged"].isna()
+            ].tolist(),
+            "max_abs_recomputed_minus_logged": float(
+                np.abs(difference.to_numpy(float)).max()
+            ),
+        },
+        "checkpoints": {
+            "not_best_validation": evals[~runs["checkpoint_is_best"]].tolist(),
+            "not_recorded_in_evaluation": evals[
+                runs["checkpoint_source"] != "evaluation config"
+            ].tolist(),
+            "training_unfinished": runs.loc[
+                runs["training_unfinished"], unfinished
+            ].to_dict("records"),
+        },
+        "training_schedule": {
+            status: sorted(
+                set(runs.loc[runs["schedule_check"] == status, "training_run"])
+            )
+            for status in ("flagged", "unknown")
+        },
+        "evaluation_commits": {
+            str(commit): evals[runs["eval_commit"] == commit].str[:8].tolist()
+            for commit in runs["eval_commit"].unique()
+        },
+        **{
+            key: evals[runs[key]].tolist()
+            for key in (
+                "evaluated_before_block_mask_fix",
+                "trained_before_block_mask_fix",
+            )
+        },
+    }
 
 
 # --------------------------------------------------------------------------
@@ -239,350 +291,106 @@ POSITION_CONFIGS = (
 # --------------------------------------------------------------------------
 
 
-def compute(config: DictConfig, client: MlflowClient, out: Path) -> dict:
-    cache = Path(config.cache_dir)
-    q2_dir = Path(download_artifacts(config.q2_uri))
-    b = config.bootstrap
-
-    slides = pd.read_parquet(download_artifacts(config.metadata_uri))[
-        ["slide_id", "is_carcinoma"]
-    ].sort_values("slide_id", ignore_index=True)
-    slide_ids = slides["slide_id"].tolist()
-    labels = load_labels(slides, Path(config.supervision_dir), config.label_column)
-    carcinoma = slides["is_carcinoma"].to_numpy(bool)
-
-    # A configuration without all its seeds is not used at all.
-    incomplete = {
-        n: len(c.eval_runs)
-        for n, c in config.configurations.items()
-        if len(c.eval_runs) < b.min_seeds
-    }
-    names = [n for n in config.configurations if n not in incomplete]
-    runs = [
-        (n, i, r)
-        for n in names
-        for i, r in enumerate(config.configurations[n].eval_runs)
-    ]
-    assert len({r for _, _, r in runs}) == len(runs), "a run is listed twice"
-
-    # 1. nuclei, reproduction, checkpoints --------------------------------------
-    saved = np.load(q2_dir / config.resamples_file)
-    reference = None
-    probs_list, run_rows = [], []
-    for name, seed_i, run_id in runs:
-        df, info = load_run(run_id, slide_ids, cache, config.predictions_artifact)
-        y, missing = label_predictions(df, labels, carcinoma)
-        if reference is None:
-            reference = df[["slide", "key"]]
-            y_ref, slide = y, df["slide"].to_numpy()
-        same = (
-            len(df) == len(reference)
-            and np.array_equal(df["slide"].to_numpy(), reference["slide"].to_numpy())
-            and np.array_equal(df["key"].to_numpy(), reference["key"].to_numpy())
+def pr_curves(config: DictConfig, test: TestSet, grid: LogitGrid) -> dict:
+    """Each seed's precision on the recall grid, for the configurations of the figure."""
+    recall = np.linspace(0, 1, int(config.pr_curves.recall_grid))
+    curves = {
+        name: np.stack(
+            [
+                pr_curve(*grid.histogram(p, test.y), recall)
+                for run, p in zip(test.runs, test.probs, strict=True)
+                if run.configuration == name
+            ]
         )
-        assert same, f"{run_id} does not cover the nucleus set of the first run"
-        own = exact_metrics(y, df["p"].to_numpy())
-        check = checkpoint_check(client, run_id, str(config.block_mask_fix_date))
-        logged = check.pop("logged")
-        run_rows.append(
-            {
-                "configuration": name,
-                "seed": seed_i + 1,
-                **check,
-                **training_schedule_check(client, check["training_run"]),
-                **info,
-                "same_nuclei_as_first_run": same,
-                "carcinoma_slide_nuclei_without_supervision_row": missing,
-                **{f"{m}_recomputed": own[m] for m in METRICS},
-                **{f"{m}_logged": logged[m] for m in METRICS},
-                **{
-                    f"{m}_recomputed_minus_logged": (own[m] - logged[m])
-                    if logged[m] is not None
-                    else None
-                    for m in METRICS
-                },
-            }
-        )
-        probs_list.append(df["p"].to_numpy())
-        print(f"{name} seed {seed_i + 1} {run_id[:8]}: {own}", flush=True)
-    probs = np.stack(probs_list)
-    del probs_list
-    y = y_ref
-    n_slides = len(slides)
-
-    pos_per_slide = np.bincount(slide, weights=(y == 1), minlength=n_slides)
-    nuc_per_slide = np.bincount(slide, minlength=n_slides)
-    positive = pos_per_slide > 0
-    assert (nuc_per_slide > 0).all(), "a test slide has no nuclei"
-    counts = {
-        "test_slides": n_slides,
-        "positive_slides": int(positive.sum()),
-        "negative_slides": int((~positive).sum()),
-        "nuclei": len(y),
-        "carcinoma_nuclei": int((y == 1).sum()),
-        "benign_nuclei": int((y == 0).sum()),
-        "prevalence": float(np.mean(y == 1)),
-        "runs_covering_identical_nuclei": True,
+        for name in config.pr_curves.configurations
     }
+    return {"recall": recall, **curves}
 
-    # 2. the saved resamples ----------------------------------------------------
-    assert saved["slide_ids"].tolist() == slide_ids, "resamples: different slides"
-    assert np.array_equal(saved["positive"], positive), "resamples: different strata"
-    multiplicities = saved["multiplicities"]
-    assert multiplicities.shape[1] == n_slides
-    assert (multiplicities[:, positive].sum(1) == positive.sum()).all()
-    assert (multiplicities[:, ~positive].sum(1) == (~positive).sum()).all()
-    n_resamples = len(multiplicities)
-    weights = multiplicities.astype(np.float64)
 
-    # 3. histograms on the Q2 grid, validated, then replicates ------------------
-    q2_checks = json.loads((q2_dir / "checks.json").read_text())
-    assert counts["nuclei"] == q2_checks["counts"]["nuclei"], "not the Q2 nucleus set"
-    assert counts["carcinoma_nuclei"] == q2_checks["counts"]["carcinoma_nuclei"]
-    lo, hi = q2_checks["histogram"]["logit_range"]
-    n_bins = int(q2_checks["histogram"]["n_bins"])
-    exact = [exact_metrics(y, p) for p in probs]
-    while True:
-        errors = []
-        for p, e in zip(probs, exact, strict=True):
-            bins = bin_logits(to_logits(p), lo, hi, n_bins)
-            full = hist_metrics(
-                np.bincount(bins[y == 1], minlength=n_bins).astype(np.float64),
-                np.bincount(bins[y == 0], minlength=n_bins).astype(np.float64),
-            )
-            errors.append({m: float(full[m] - e[m]) for m in METRICS})
-        max_err = max(abs(v) for err in errors for v in err.values())
-        print(f"histogram: {n_bins} bins, max |error| {max_err:.2e}", flush=True)
-        if max_err <= config.histogram.tolerance or n_bins >= config.histogram.max_bins:
-            break
-        n_bins *= 2
-    assert max_err <= config.histogram.tolerance, "histogram grid too coarse"
-    for row, err in zip(run_rows, errors, strict=True):
-        row.update({f"{m}_hist_minus_exact": err[m] for m in METRICS})
-
-    grid = np.linspace(0, 1, int(config.pr_curves.recall_grid))
-    rep = {m: np.empty((len(runs), n_resamples)) for m in METRICS}
-    curves: dict[str, list[NDArray]] = {n: [] for n in config.pr_curves.configurations}
-    for i, p in enumerate(tqdm(probs, desc="bootstrap replicates")):
-        bins = bin_logits(to_logits(p), lo, hi, n_bins)
-        pos, neg = slide_histograms(slide, bins, y, n_slides, n_bins)
-        if runs[i][0] in curves:
-            curves[runs[i][0]].append(pr_curve(pos.sum(0), neg.sum(0), grid))
-        for m, v in replicate_metrics(pos, neg, weights).items():
-            rep[m][i] = v
-    curve_arrays = {n: np.stack(c) for n, c in curves.items()}
-    np.savez_compressed(
-        out / "replicates.npz",
-        eval_runs=np.array([r for _, _, r in runs]),
-        configurations=np.array([n for n, _, _ in runs]),
-        **{m: rep[m] for m in METRICS},
+def against_first_analysis(
+    folder: Path, configurations: pd.DataFrame, comparisons: pd.DataFrame
+) -> dict:
+    """The differences to the tables of the Q2 run, whose configurations are repeated here."""
+    conf = pd.read_csv(folder / "configurations.csv").merge(
+        configurations, on=["configuration", "metric"], suffixes=("_q2", "")
     )
-    np.savez_compressed(out / "pr_curves.npz", recall=grid, **curve_arrays)
-
-    # 4. configurations ---------------------------------------------------------
-    alpha_ci = (1 - b.ci_level) / 2 * 100
-    avg_rep: dict[str, dict[str, NDArray]] = {m: {} for m in METRICS}
-    avg_point: dict[str, dict[str, float]] = {m: {} for m in METRICS}
-    conf_rows = []
-    for name in names:
-        idx = [i for i, (n, _, _) in enumerate(runs) if n == name]
-        c = config.configurations[name]
-        for m in METRICS:
-            per_seed = np.array([exact[i][m] for i in idx])
-            avg_rep[m][name] = rep[m][idx].mean(0)
-            avg_point[m][name] = float(per_seed.mean())
-            lo_ci, hi_ci = np.percentile(avg_rep[m][name], [alpha_ci, 100 - alpha_ci])
-            conf_rows.append(
-                {
-                    "configuration": name,
-                    "label": c.label,
-                    "source": c.source,
-                    "metric": m,
-                    "n_seeds": len(idx),
-                    "point": avg_point[m][name],
-                    "ci_lo": float(lo_ci),
-                    "ci_hi": float(hi_ci),
-                    "seed_sd": float(per_seed.std(ddof=1)),
-                    **{f"seed_{k + 1}": float(v) for k, v in enumerate(per_seed)},
-                    **{f"run_{k + 1}": runs[i][2] for k, i in enumerate(idx)},
-                }
-            )
-    conf = pd.DataFrame(conf_rows)
-    conf.to_csv(out / "configurations.csv", index=False)
-
-    # 5. paired comparisons -----------------------------------------------------
-    comp_rows = []
-    for family, spec in config.families.items():
-        waiting = sorted(
-            {n for c in spec.comparisons for n in c.weights if n in incomplete}
-        )
-        for m in METRICS:
-            rows = []
-            for c in spec.comparisons:
-                row = {
-                    "family": family,
-                    "metric": m,
-                    "comparison": c.name,
-                    "label": c.label,
-                    "weights": json.dumps(dict(c.weights)),
-                }
-                absent = [n for n in c.weights if n in incomplete]
-                if absent:
-                    row["status"] = f"not computed: waiting for {', '.join(absent)}"
-                    rows.append(row)
-                    continue
-                diff = sum(w * avg_rep[m][n] for n, w in c.weights.items())
-                point = sum(w * avg_point[m][n] for n, w in c.weights.items())
-                lo_ci, hi_ci = np.percentile(diff, [alpha_ci, 100 - alpha_ci])
-                p = bootstrap_p(diff)
-                row |= {
-                    "status": "supporting"
-                    if m != PRIMARY_METRIC
-                    else "preliminary"
-                    if waiting or not spec.holm
-                    else "final",
-                    "difference": float(point),
-                    "ci_lo": float(lo_ci),
-                    "ci_hi": float(hi_ci),
-                    "ci_excludes_zero": bool(lo_ci > 0 or hi_ci < 0),
-                    "replicate_mean": float(diff.mean()),
-                    "p": p,
-                    "p_display": fmt_p(p, n_resamples),
-                }
-                if row["status"] == "preliminary":
-                    row["significant"] = "not tested: family incomplete"
-                rows.append(row)
-            final = [r for r in rows if r["status"] == "final"]
-            if final:
-                adjusted = holm(np.array([r["p"] for r in final]))
-                for r, a in zip(final, adjusted, strict=True):
-                    r["p_holm"] = float(a)
-                    r["significant"] = "yes" if a < b.alpha else "no"
-                    r["p_holm_display"] = fmt_p(float(a), n_resamples)
-            comp_rows += rows
-    comp = pd.DataFrame(comp_rows)[
-        [
-            "family",
-            "status",
-            "metric",
-            "comparison",
-            "label",
-            "weights",
-            "difference",
-            "ci_lo",
-            "ci_hi",
-            "ci_excludes_zero",
-            "replicate_mean",
-            "p",
-            "p_holm",
-            "significant",
-            "p_display",
-            "p_holm_display",
-        ]
-    ]
-    comp.to_csv(out / "comparisons.csv", index=False)
-
-    # 6. outputs ----------------------------------------------------------------
-    pd.DataFrame([counts]).to_csv(out / "counts.csv", index=False)
-    checks_df = pd.DataFrame(run_rows)
-    checks_df.to_csv(out / "checks.csv", index=False)
-    if not set(POSITION_CONFIGS) & set(incomplete):
-        conf[conf["configuration"].isin(POSITION_CONFIGS)].to_csv(
-            out / "positions_configurations.csv", index=False
-        )
-        comp[comp["family"] == "positions"].to_csv(
-            out / "positions_comparisons.csv", index=False
-        )
-
-    # 7. checks summary ---------------------------------------------------------
-    previous = pd.read_csv(q2_dir / "configurations.csv")
-    previous_comp = pd.read_csv(q2_dir / "comparisons.csv")
-    merged = previous.merge(conf, on=["configuration", "metric"], suffixes=("_q2", ""))
-    merged_comp = previous_comp.merge(
-        comp[comp["family"] == "sources"],
+    comp = pd.read_csv(folder / "comparisons.csv").merge(
+        comparisons[comparisons["family"] == "sources"],
         on=["comparison", "metric"],
         suffixes=("_q2", ""),
     )
-    logged = checks_df.dropna(subset=["AUPRC_logged"])
+    return {
+        "max_abs_configuration_difference": max_difference(
+            conf, ["point", "ci_lo", "ci_hi"], "_q2"
+        ),
+        "max_abs_comparison_difference": max_difference(
+            comp, ["difference", "ci_lo", "ci_hi", "p"], "_q2"
+        ),
+    }
+
+
+def compute(config: DictConfig, client: MlflowClient, out: Path) -> dict:
+    b = config.bootstrap
+    q2_dir = Path(download_artifacts(config.q2_uri))
+    q2_checks = json.loads((q2_dir / "checks.json").read_text())
+    test = load_test_set(config)
+    counts = test.counts()
+    for key in ("nuclei", "carcinoma_nuclei"):
+        assert counts[key] == q2_checks["counts"][key], "not the Q2 nucleus set"
+
+    exact = [exact_metrics(test.y, p) for p in test.probs]
+    grid = logit_grid(
+        test.probs,
+        test.y,
+        exact,
+        q2_checks["histogram"]["logit_range"],
+        n_bins=int(q2_checks["histogram"]["n_bins"]),
+        **config.histogram,
+    )
+    runs = run_table(config, client, test, exact, grid)
+
+    resamples = str(q2_dir / config.resamples_file)
+    weights = load_resamples(resamples, test.slides["slide_id"].tolist(), test.positive)
+    replicates = replicate_runs(test.probs, test.y, test.slide, weights, grid)
+    save_replicates(out / "replicates.npz", test.runs, replicates)
+    np.savez_compressed(out / "pr_curves.npz", **pr_curves(config, test, grid))
+
+    means = SeedMeans(test.runs, exact, replicates, b.ci_level)
+    configurations = configuration_table(
+        config.configurations, means, ("label", "source")
+    )
+    comparisons = pd.concat(
+        [
+            comparison_table(name, family.comparisons, means, b.alpha)
+            for name, family in config.families.items()
+        ],
+        ignore_index=True,
+    )
+    pd.DataFrame([counts]).to_csv(out / "counts.csv", index=False)
+    runs.to_csv(out / "checks.csv", index=False)
+    configurations.to_csv(out / "configurations.csv", index=False)
+    comparisons.to_csv(out / "comparisons.csv", index=False)
+
     checks = {
         "counts": counts,
-        "labels": "annot_label left-joined on (slide_id, id), missing -> 0, is_carcinoma = False -> 0 "
-        "(postprocessing.crop.metrics.load_and_merge_data); no nucleus excluded",
+        "labels": LABEL_RULE,
         "resamples": {
             "file": f"{config.q2_uri}/{config.resamples_file}",
-            "n_resamples": n_resamples,
-            "seed": int(saved["seed"]),
+            "n_resamples": len(weights),
+            "seed": int(np.load(resamples)["seed"]),
             "slides_identical": True,
             "strata_identical": True,
         },
-        "reproduction": {
-            "runs_with_logged_test_metrics": logged["eval_run"].tolist(),
-            "runs_without_logged_test_metrics": checks_df.loc[
-                checks_df["AUPRC_logged"].isna(), "eval_run"
-            ].tolist(),
-            "max_abs_recomputed_minus_logged": float(
-                np.abs(
-                    logged[[f"{m}_recomputed_minus_logged" for m in METRICS]].to_numpy(
-                        float
-                    )
-                ).max()
-            ),
-        },
-        "checkpoints": {
-            "not_best_validation": checks_df.loc[
-                ~checks_df["checkpoint_is_best"], "eval_run"
-            ].tolist(),
-            "not_recorded_in_evaluation": checks_df.loc[
-                checks_df["checkpoint_source"] != "evaluation config", "eval_run"
-            ].tolist(),
-            "training_unfinished": checks_df.loc[
-                checks_df["training_unfinished"],
-                ["eval_run", "training_run", "checkpoint_epoch", "last_logged_epoch"],
-            ].to_dict("records"),
-        },
-        "training_schedule": {
-            status: sorted(
-                set(
-                    checks_df.loc[checks_df["schedule_check"] == status, "training_run"]
-                )
-            )
-            for status in ("flagged", "unknown")
-        },
-        "incomplete_configurations": incomplete,
-        "evaluation_commits": {
-            str(c): checks_df.loc[checks_df["eval_commit"] == c, "eval_run"]
-            .str[:8]
-            .tolist()
-            for c in checks_df["eval_commit"].unique()
-        },
-        "evaluated_before_block_mask_fix": checks_df.loc[
-            checks_df["evaluated_before_block_mask_fix"], "eval_run"
-        ].tolist(),
-        "trained_before_block_mask_fix": checks_df.loc[
-            checks_df["trained_before_block_mask_fix"], "eval_run"
-        ].tolist(),
+        **run_summary(runs),
         "histogram": {
-            "n_bins": n_bins,
-            "logit_range_q2": [lo, hi],
+            "n_bins": grid.n_bins,
+            "logit_range_q2": [grid.lo, grid.hi],
             "tolerance": float(config.histogram.tolerance),
-            "max_abs_error": max_err,
+            "max_abs_error": grid.max_error,
         },
         "q2_reproduced": {
             "third_shape_model_run_q2": config.q2_third_shape_model_run,
-            "max_abs_configuration_difference": float(
-                np.abs(
-                    merged[["point", "ci_lo", "ci_hi"]].to_numpy()
-                    - merged[["point_q2", "ci_lo_q2", "ci_hi_q2"]].to_numpy()
-                ).max()
-            ),
-            "max_abs_comparison_difference": float(
-                np.abs(
-                    merged_comp[["difference", "ci_lo", "ci_hi", "p"]].to_numpy()
-                    - merged_comp[
-                        ["difference_q2", "ci_lo_q2", "ci_hi_q2", "p_q2"]
-                    ].to_numpy()
-                ).max()
-            ),
+            **against_first_analysis(q2_dir, configurations, comparisons),
         },
     }
     (out / "checks.json").write_text(json.dumps(checks, indent=1, default=str))
@@ -595,34 +403,20 @@ def compute(config: DictConfig, client: MlflowClient, out: Path) -> dict:
 )
 @autolog
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
-    client = logger.experiment
-    client.set_tag(logger.run_id, "code_commit", code_commit())
-    for name in config.configurations:
-        client.set_tag(
-            logger.run_id,
-            f"eval_runs.{name}",
-            ",".join(config.configurations[name].eval_runs),
+    tags = eval_run_tags(config.configurations)
+    with results_folder(logger, tags=tags) as out:
+        checks = compute(config, logger.experiment, out)
+        configurations = pd.read_csv(out / "configurations.csv")
+        comparisons = pd.read_csv(out / "comparisons.csv")
+    histogram = checks["histogram"]
+    logger.log_metrics(
+        {f"counts/{k}": float(v) for k, v in checks["counts"].items()}
+        | {f"histogram/{k}": histogram[k] for k in ("n_bins", "max_abs_error")}
+        | table_metrics("test", configurations, ["configuration"], CONFIGURATION_VALUES)
+        | table_metrics(
+            "diff", comparisons, ["family", "comparison"], COMPARISON_VALUES
         )
-    with TemporaryDirectory() as tmp:
-        out = Path(tmp)
-        checks = compute(config, client, out)
-        logger.log_artifacts(tmp)
-
-        conf = pd.read_csv(out / "configurations.csv")
-        comp = pd.read_csv(out / "comparisons.csv")
-        metrics = {f"counts/{k}": float(v) for k, v in checks["counts"].items()}
-        metrics["histogram/n_bins"] = checks["histogram"]["n_bins"]
-        metrics["histogram/max_abs_error"] = checks["histogram"]["max_abs_error"]
-        for r in conf.itertuples():
-            for key in ("point", "ci_lo", "ci_hi", "seed_sd"):
-                metrics[f"test/{r.configuration}/{r.metric}_{key}"] = getattr(r, key)
-        for r in comp.itertuples():
-            for key in ("difference", "ci_lo", "ci_hi", "p", "p_holm"):
-                if pd.notna(getattr(r, key)):
-                    metrics[f"diff/{r.family}/{r.comparison}/{r.metric}_{key}"] = (
-                        getattr(r, key)
-                    )
-        logger.log_metrics(metrics)
+    )
 
 
 if __name__ == "__main__":
