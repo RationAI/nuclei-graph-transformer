@@ -1,0 +1,65 @@
+# @package _global_
+
+# Context paper, analysis A1 (postprocessing.context_paper.coupling_table): M1-M5 and the coupling
+# of the logit with the local carcinoma share for the nine configurations of results_sources.yaml,
+# from their stored test predictions. Data, foci, the 200 um neighbour sums and the metrics as P1.
+#
+#   uv run python -m postprocessing.context_paper.coupling_table
+
+defaults:
+  - /postprocessing/context_paper/local_prior_posthoc
+  - _self_
+
+# <evaluation run>_validation.parquet: validation predictions (context_probes_extract)
+probes_dir: ${project_path}/evaluation/radboud_test/context_probes
+
+coupling:
+  baseline: shape_knn # M1: its benign-epithelium FPR at the validation Youden thresholds
+  # carcinoma share within each radius and on the slide, per carcinoma nucleus
+  # (stage radius of postprocessing.foci.receptive_field_radboud)
+  radius_share: ${project_path}/evaluation/radboud_receptive_field/_tmp/radius_share.npy
+  radii_um: [25, 50, 100, 200, 400, 800, 1600]
+  # evaluation runs as configurations of comparisons/results_sources.yaml
+  configurations:
+    shape_self:
+      label: Shape, self-only
+      eval_runs: [24ef0778c482421ea1776caa0051bf35, 683bc01ddab944919dbc1f53317da338, eaa33dc4279f4c53a001a4754ef144d5]
+    shape_knn:
+      label: Shape, k-NN, rotated values (model)
+      eval_runs: [a5ee0cd9d08f4e3e92e5e55d71a1d9a7, 98fc505c09ed41348e5b5b200afd465c, 777fb4134250483bab02ba57ce484ea4]
+    shape_knn_nopos:
+      label: Shape, k-NN, no positions
+      eval_runs: [28cfe9796d924a3ca31a3922947aca05, be5e23d0adad4c0b8f1e77da8057a7ba, 8eef7874b48c4051aaa86b7b6be4c50f]
+    shape_knn_rope:
+      label: Shape, k-NN, RoPE
+      eval_runs: [76fc240c8da748ae8f96dc95991950ab, d4b470306d134c2f9af7f61098f84e87, ba19f8dff0474f87ab94fb0b23051e44]
+    shape_knn_relpos:
+      label: Shape, exact k-NN, relative-position values
+      eval_runs: [4dda120e5f154736866cb6c7d8cbf5b6, e72e2d6e84074c2ebc78f50caba82dcf, 27960cda928943eb95256d6f5b40844f]
+    shape_dense_nopos:
+      label: Shape, dense, no positions
+      eval_runs: [9363c68f37da442f89c940d80efa49d5, df298e11a4c543dbaf57a378baab98e6, ba58d016ece74741a93b409d49526e5a]
+    position_knn:
+      label: Position only, k-NN, rotated values
+      eval_runs: [1f5e2e4ae47f4c21af954e62352a2eff, da7333771a3e46ec9f719da2b3f31061, d0311fe0668c4591b9727ed2a5bb14d4]
+    texture_self:
+      label: Texture, self-only
+      eval_runs: [6ab750115ce64417b5b96f73add2e3b2, 1807361872dc4973852eddcb366f0631, 56b80c8abbe545d3a1dcca1cfeddd6b8]
+    texture_knn:
+      label: Texture, k-NN, rotated values
+      eval_runs: [750915eae4e54d9493667ab27a1c5398, c34590a148594bb08814b4f7220bebbe, 06b0580706da4afdb7641cb3a18eff77]
+  # paired differences of the coupling (sum of weight x seed mean, within each resample); exploratory
+  comparisons:
+    - {name: position_vs_shape, label: "Position only − shape (k-NN)", weights: {position_knn: 1, shape_knn: -1}}
+    - {name: shape_vs_texture, label: "Shape − texture (k-NN)", weights: {shape_knn: 1, texture_knn: -1}}
+    - {name: context_shape, label: "Shape: k-NN − self-only", weights: {shape_knn: 1, shape_self: -1}}
+    - {name: context_texture, label: "Texture: k-NN − self-only", weights: {texture_knn: 1, texture_self: -1}}
+    - {name: knn_vs_self, label: "k-NN − self-only (no positions)", weights: {shape_knn_nopos: 1, shape_self: -1}}
+    - {name: dense_vs_knn, label: "Dense − k-NN (no positions)", weights: {shape_dense_nopos: 1, shape_knn_nopos: -1}}
+    - {name: rope_vs_none, label: "RoPE − none (k-NN)", weights: {shape_knn_rope: 1, shape_knn_nopos: -1}}
+    - {name: rotated_vs_none, label: "Rotated values − none (k-NN)", weights: {shape_knn: 1, shape_knn_nopos: -1}}
+    - {name: relpos_vs_none, label: "Relative-position values − none (k-NN)", weights: {shape_knn_relpos: 1, shape_knn_nopos: -1}}
+
+metadata:
+  run_name: "context paper A1: coupling table (PANDA Radboud)"
+  description: "Nine configurations, three seeds: M1-M5 and the Spearman of the logit with the carcinoma share within r (radius curve), from the stored test predictions."

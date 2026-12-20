@@ -1,0 +1,355 @@
+"""Coupling table of the compared configurations (context paper, analysis A1).
+
+For the nine configurations of the sources, context and positions comparisons (three seeds each),
+from their stored PANDA Radboud test predictions: the fixed metrics M1-M5 of the plan, and the
+radius curve of the receptive-field analysis (Spearman of the logit with the carcinoma share
+within r, and the partial correlation given log focus area), with intervals and paired
+differences between configurations from the canonical slide resamples.
+
+M1 and M5 take their thresholds from validation predictions and stay empty for the runs that
+have none stored.
+
+    python -m postprocessing.context_paper.coupling_table
+"""
+
+import json
+from pathlib import Path
+
+import hydra
+import numpy as np
+import pandas as pd
+from numpy.typing import NDArray
+from omegaconf import DictConfig, OmegaConf
+from rationai.mlkit import autolog, with_cli_args
+from rationai.mlkit.lightning.loggers import MLFlowLogger
+from scipy.stats import rankdata
+
+import postprocessing.context_paper.local_prior_posthoc as lp
+import postprocessing.foci.receptive_field_radboud as rf
+import postprocessing.foci_training.small_foci_radboud as w1
+from postprocessing.common import results_folder
+from postprocessing.foci.foci_radboud import to_logit
+from postprocessing.predictions import load_resamples, load_run
+from postprocessing.privacy import check_private
+from postprocessing.stats import percentile_interval, youden_threshold
+
+
+STATS = ("spearman", "partial_log_area")
+
+
+# --------------------------------------------------------------------------
+# Inputs
+# --------------------------------------------------------------------------
+
+
+def split_inputs(config: DictConfig, split: str) -> dict:
+    data = w1.load_split(config, split)
+    ix = w1.eval_index(config, data)
+    g = lp.groups(data, ix, lp.read_prior(config, data))
+    return {"data": data, "ix": ix, "g": g}
+
+
+def test_logits(config: DictConfig, data: dict, eval_run: str) -> NDArray[np.float32]:
+    """The stored test predictions of the evaluation run, as logits in split order."""
+    dirs = [Path(d) for d in config.test_cache_dirs]
+    cache = next((d for d in dirs if (d / f"{eval_run}.json").exists()), dirs[-1])
+    slide_ids = data["slides"]["slide_id"].tolist()
+    df = load_run(eval_run, slide_ids, cache, config.predictions_artifact)[0]
+    df = w1.aligned(data, df, eval_run[:8])
+    return to_logit(df["p"].to_numpy(), float(config.fusion.logit_clip))
+
+
+def validation_logits(
+    config: DictConfig, data: dict, eval_run: str
+) -> NDArray[np.float32] | None:
+    """Validation predictions of the run's checkpoint (context_probes_extract); None if not stored."""
+    probes = Path(config.probes_dir)
+    path = probes / "outputs" / f"{eval_run}_validation.parquet"
+    if not (path.exists() and path.with_name(f"{path.stem}_h.json").exists()):
+        return None
+    df = pd.read_parquet(path, columns=["slide", "key", "p"])
+    probe_slides = pd.read_parquet(probes / "slides_validation.parquet")
+    row = {sid: i for i, sid in enumerate(data["slides"]["slide_id"])}
+    to_split = np.array([row[s] for s in probe_slides["slide_id"]], np.int16)
+    df["slide"] = to_split[df["slide"].to_numpy()]
+    df = w1.aligned(data, df, f"{eval_run[:8]} validation")
+    return to_logit(df["p"].to_numpy(), float(config.fusion.logit_clip))
+
+
+# --------------------------------------------------------------------------
+# M1-M5
+# --------------------------------------------------------------------------
+
+
+def baseline_fpr(config: DictConfig, val: dict) -> float:
+    """Benign-epithelium FPR of the baseline at its validation Youden thresholds, seed mean."""
+    y, be = val["data"]["y"], val["g"]["benign_epi"]
+    rates = []
+    for run in config.coupling.configurations[config.coupling.baseline].eval_runs:
+        z = validation_logits(config, val["data"], run)
+        assert z is not None, f"baseline {run[:8]}: no validation predictions"
+        rates.append(float((z[be] >= youden_threshold(y, z)[0]).mean()))
+    return float(np.mean(rates))
+
+
+def metric_rows(
+    config: DictConfig, val: dict, test: dict, logits: dict, target: float
+) -> pd.DataFrame:
+    y, be = val["data"]["y"], val["g"]["benign_epi"]
+    rows = []
+    for name, c in config.coupling.configurations.items():
+        for seed, run in enumerate(c.eval_runs, start=1):
+            zv = validation_logits(config, val["data"], run)
+            t_m1 = t_y = np.nan
+            if zv is not None:
+                t_y = youden_threshold(y, zv)[0]
+                t_m1 = lp.threshold_at_fpr(zv[be], target)
+            m = lp.metrics(logits[name][seed - 1], test["data"], test["g"], t_m1, t_y)
+            if zv is None:
+                m["M1"] = m["M5"] = np.nan
+            rows.append(
+                {
+                    "configuration": name,
+                    "seed": seed,
+                    "eval_run": run,
+                    "validation_predictions": zv is not None,
+                    **m,
+                }
+            )
+            print(f"  {name} {seed}", flush=True)
+    return pd.DataFrame(rows)
+
+
+# --------------------------------------------------------------------------
+# Coupling: rank correlations of the logit with the carcinoma share
+# --------------------------------------------------------------------------
+
+
+def subsets(config: DictConfig, test: dict) -> tuple[list[dict], dict]:
+    """Nuclei, shares and control of every (subset, radius); the check of the two share sources."""
+    data, g = test["data"], test["g"]
+    car = np.flatnonzero(data["y"] == 1)
+    share = np.load(config.coupling.radius_share)
+    radii = [float(r) for r in config.coupling.radii_um]
+    assert share.shape == (len(car), len(radii) + 1), "radius shares: other nuclei"
+    # the receptive-field shares against the neighbour sums of P1, at its radius
+    j = radii.index(float(config.prior.radius_um))
+    both = np.isfinite(share[:, j]) & np.isfinite(g["share"][car])
+    gap = np.abs(share[both, j] - g["share"][car][both])
+    check = {
+        "share_max_abs_difference": float(gap.max()),
+        "share_mean_abs_difference": float(gap.mean()),
+        "nuclei_with_one_share_only": int(
+            (np.isfinite(share[:, j]) != np.isfinite(g["share"][car])).sum()
+        ),
+    }
+    assert check["share_mean_abs_difference"] < 1e-4, check
+    log_area = np.log10(rf.focus_area(data)[car])
+    labels = [f"{r:g} um" for r in radii] + ["slide"]
+    out = []
+    for name, sel in (
+        ("carcinoma", np.ones(len(car), bool)),
+        ("small foci", g["small"][car]),
+    ):
+        for k, label in enumerate(labels):
+            ok = sel & np.isfinite(share[:, k])
+            out.append(
+                {
+                    "subset": name,
+                    "radius": label,
+                    "idx": car[ok],
+                    "share": share[ok, k],
+                    "control": log_area[ok],
+                }
+            )
+    benign = (data["y"] == 0) & np.isfinite(g["share"])
+    for name, sel in (
+        ("benign", benign),
+        ("benign epithelium", benign & g["benign_epi"]),
+    ):
+        out.append(
+            {
+                "subset": name,
+                "radius": labels[j],
+                "idx": np.flatnonzero(sel),
+                "share": g["share"][sel],
+                "control": None,
+            }
+        )
+    return out, check
+
+
+def rank_correlations(
+    zs: list[NDArray],
+    share: NDArray,
+    control: NDArray | None,
+    slide: NDArray,
+    weights: NDArray,
+) -> dict[str, tuple[NDArray, NDArray]]:
+    """Per stat: (the value of each seed, the seed mean in each resample).
+
+    Spearman of logit and share, and its partial given `control` (NaN without one). The ranks
+    are those of the whole subset: a resample reweights the per-slide sums of `rf.suff_stats`.
+    """
+    ry = rankdata(share)
+    rz = np.zeros(len(share)) if control is None else rankdata(control)
+    point, reps = [], []
+    for z in zs:
+        s = rf.suff_stats(slide, rankdata(z), ry, rz, weights.shape[1])
+        with np.errstate(invalid="ignore", divide="ignore"):
+            point.append(rf.corr_from_stats(s.sum(0)))
+            reps.append(rf.corr_from_stats(weights @ s))
+    return {
+        stat: (
+            np.array([float(p[k]) for p in point]),
+            np.mean([r[k] for r in reps], 0),
+        )
+        for k, stat in enumerate(STATS)
+    }
+
+
+def coupling_tables(
+    config: DictConfig, test: dict, logits: dict, subs: list[dict]
+) -> dict[str, pd.DataFrame]:
+    data = test["data"]
+    b = config.bootstrap
+    weights = load_resamples(
+        b.resamples,
+        data["slides"]["slide_id"].tolist(),
+        test["ix"]["positive_slides"],
+        int(b.resamples_seed),
+    )
+    level = float(b.ci_level)
+    curve, seeds, diffs = [], [], []
+    for sub in subs:
+        tag = {"subset": sub["subset"], "radius": sub["radius"]}
+        print(f"  {sub['subset']}, {sub['radius']}", flush=True)
+        slide = data["slide"][sub["idx"]].astype(np.int64)
+        res = {
+            name: rank_correlations(
+                [z[sub["idx"]] for z in zs],
+                sub["share"],
+                sub["control"],
+                slide,
+                weights,
+            )
+            for name, zs in logits.items()
+        }
+        for name, r in res.items():
+            row = {**tag, "configuration": name, "nuclei": len(sub["idx"])}
+            for stat in STATS:
+                point, reps = r[stat]
+                lo, hi = percentile_interval(reps, level)
+                row |= {
+                    stat: point.mean(),
+                    f"{stat}_sd": point.std(ddof=1),
+                    f"{stat}_lo": lo,
+                    f"{stat}_hi": hi,
+                }
+                seeds += [
+                    {**tag, "configuration": name, "stat": stat, "seed": i, "value": v}
+                    for i, v in enumerate(point, start=1)
+                ]
+            curve.append(row)
+        for c in config.coupling.comparisons:
+            row = {**tag, "comparison": c.name, "label": c.label}
+            for stat in STATS:
+                point = sum(w * res[n][stat][0].mean() for n, w in c.weights.items())
+                reps = sum(w * res[n][stat][1] for n, w in c.weights.items())
+                lo, hi = percentile_interval(reps, level)
+                row |= {stat: point, f"{stat}_lo": lo, f"{stat}_hi": hi}
+            diffs.append(row)
+    return {
+        "coupling_radius_curve": pd.DataFrame(curve),
+        "coupling_radius_curve_per_seed": pd.DataFrame(seeds),
+        "coupling_differences": pd.DataFrame(diffs),
+    }
+
+
+# --------------------------------------------------------------------------
+# analyze
+# --------------------------------------------------------------------------
+
+
+def summarize(
+    config: DictConfig, per_seed: pd.DataFrame, curve: pd.DataFrame
+) -> pd.DataFrame:
+    """Per configuration: seed mean and SD of M1-M5, and the partial coupling of carcinoma nuclei."""
+    cols = list(lp.METRICS)
+    stats = per_seed.groupby("configuration", sort=False)[cols].agg(["mean", "std"])
+    stats.columns = ["_".join(c) for c in stats.columns]
+    stats["seeds_with_thresholds"] = per_seed.groupby("configuration", sort=False)[
+        "validation_predictions"
+    ].sum()
+    at = (curve["subset"] == "carcinoma") & (
+        curve["radius"] == f"{float(config.prior.radius_um):g} um"
+    )
+    partial = curve[at].set_index("configuration")[
+        ["partial_log_area", "partial_log_area_sd"]
+    ]
+    partial.columns = ["M3_carcinoma_partial_mean", "M3_carcinoma_partial_std"]
+    labels = {n: c.label for n, c in config.coupling.configurations.items()}
+    out = stats.join(partial).reset_index()
+    out.insert(1, "label", out["configuration"].map(labels))
+    return out
+
+
+def stage_analyze(config: DictConfig, out: Path) -> None:
+    val = split_inputs(config, "validation")
+    test = split_inputs(config, "test")
+    logits = {
+        name: [test_logits(config, test["data"], run) for run in c.eval_runs]
+        for name, c in config.coupling.configurations.items()
+    }
+    target = baseline_fpr(config, val)
+    print(f"== M1-M5 (baseline benign-epithelium FPR {target:.4f})", flush=True)
+    per_seed = metric_rows(config, val, test, logits, target)
+    per_seed.to_csv(out / "metrics_per_seed.csv", index=False)
+    print("== coupling", flush=True)
+    subs, check = subsets(config, test)
+    tables = coupling_tables(config, test, logits, subs)
+    for name, table in tables.items():
+        table.to_csv(out / f"{name}.csv", index=False)
+    summary = summarize(config, per_seed, tables["coupling_radius_curve"])
+    summary.to_csv(out / "metrics_summary.csv", index=False)
+    (out / "settings.json").write_text(
+        json.dumps(
+            {
+                "coupling": OmegaConf.to_container(config.coupling, resolve=True),
+                "baseline_benign_epithelium_fpr_validation": target,
+                "M1": "small-focus sensitivity on test at the validation threshold giving the baseline's benign-epithelium FPR (the baseline at its validation Youden thresholds, seed mean)",
+                "M3": "Spearman of the logit with the carcinoma share of the other nuclei within 200 um, within class; partial given log10 focus area for carcinoma nuclei",
+                "M5": "benign-epithelium FPR on test at the run's validation Youden threshold",
+                "intervals": "seed mean over the canonical slide resamples, ranks of the whole subset kept",
+                "share_check": check,
+                "runs_without_validation_predictions": per_seed.loc[
+                    ~per_seed["validation_predictions"], "eval_run"
+                ].tolist(),
+            },
+            indent=1,
+        )
+    )
+    pd.set_option("display.width", 250)
+    print(summary.round(3).to_string())
+    at = (
+        tables["coupling_differences"]["radius"]
+        == f"{float(config.prior.radius_um):g} um"
+    )
+    print(tables["coupling_differences"][at].round(3).to_string())
+
+
+@with_cli_args(["+postprocessing=context_paper/coupling_table"])
+@hydra.main(
+    config_path="../../configs", config_name="postprocessing", version_base=None
+)
+@autolog
+def main(config: DictConfig, logger: MLFlowLogger) -> None:
+    with results_folder(logger) as out:
+        (out / "analyze").mkdir()
+        stage_analyze(config, out / "analyze")
+        runs = {r for c in config.coupling.configurations.values() for r in c.eval_runs}
+        check_private(out, run_ids=runs)
+
+
+if __name__ == "__main__":
+    main()
