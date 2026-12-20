@@ -86,7 +86,3 @@ huncrc/
 - `category`, `polyp_type`, `sample_origin`, `haggit_level`: dataset-provided slide labels.
 - `extent_x`, `extent_y`, `mpp_x`, `mpp_y` (`float`): size and resolution of the slide.
 - `seg_extent_x`, `seg_extent_y`, `seg_mpp_x`, `seg_mpp_y` (`float`): the same of the slide the nuclei were segmented on.
-
-### Statistics
-
-- `nuclei_crop_radius.py` only prints its result.

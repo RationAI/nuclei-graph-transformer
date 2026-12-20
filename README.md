@@ -77,7 +77,7 @@ Values that have to be supplied, such as the checkpoint, are marked `???` in the
 
 ## Exploration
 
-One script per dataset lists the slides, checks that they are readable and collects their metadata (labels, annotations, resolution) in a table used by the later steps. `nuclei_crop_radius.py` measures how far a training crop reaches around a nucleus.
+One script per dataset lists the slides, checks that they are readable and collects their metadata (labels, annotations, resolution) in a table used by the later steps.
 
 Output formats: [`exploration/README.md`](exploration/README.md).
 
@@ -123,7 +123,7 @@ Evaluates predictions stored by the prediction runs. Most modules do not run the
 | Folder | Contents |
 |---|---|
 | `crop/`, `tile/` | General metrics of nuclei and slides; pooling of nuclei into tiles, with thresholds, metrics, heatmaps and the comparison with pixel-based models |
-| `test_results/` | Nucleus-level results on the test sets: one script per dataset (`radboud.py`, `mmci.py`, `icaird.py`) and `case_balanced.py`, where every slide or patient of all three counts equally. `results.py` collects the metrics of many runs into CSVs |
+| `test_results/` | Nucleus-level results on the test sets: one script per dataset (`radboud.py`, `mmci.py`, `icaird.py`) and `case_balanced.py`, where every slide or patient of all three counts equally. |
 | `comparisons/` | Shape, texture, position and context: bootstrap comparisons of the model variants and the nuclei on which they disagree |
 | `error_analysis/` | Errors per slide, patient and iCAIRD zone, and how well the attention of the slide-level model localizes carcinoma |
 | `foci/` | Small carcinoma foci: their geometry and size, and the receptive field around them |
