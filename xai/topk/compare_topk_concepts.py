@@ -10,6 +10,7 @@
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import NamedTuple
 
 import hydra
 import numpy as np
@@ -26,7 +27,7 @@ from nuclei_graph.xai.metrics import LinearHead, concept_logit_weights
 from nuclei_graph.xai.runtime import setup_precision
 from nuclei_graph.xai.sae import load_autoencoder
 from nuclei_graph.xai.stability import cosine_similarity, matched_cosines
-from nuclei_graph.xai.topk import encode_topk, load_topk
+from nuclei_graph.xai.topk import TopKAutoencoder, encode_topk, load_topk
 from xai.common import tag_run
 from xai.morphometry.concept_morphometry import (
     MEASUREMENTS,
@@ -37,6 +38,28 @@ from xai.morphometry.concept_morphometry import (
 
 
 SHARES = (0.5, 0.8, 0.9)
+# columns printed to the log
+MATCHING_SUMMARY = [
+    "seed",
+    "letter",
+    "sae_index",
+    "best_cosine",
+    "best_correlation",
+    "n_contained",
+    "contained_summed_phi_correlation",
+    "category",
+]
+LATENT_SUMMARY = [
+    "seed",
+    "rank",
+    "latent",
+    "share_abs_phi",
+    "best_cosine_letter",
+    "best_cosine",
+    "best_correlation_letter",
+    "best_correlation",
+    "new_pattern",
+]
 
 
 def unit_rows(weight: torch.Tensor) -> NDArray[np.float64]:
@@ -338,303 +361,361 @@ def dense_columns(indices: NDArray, values: NDArray, latents: list[int]) -> NDAr
     return out
 
 
-def compare(config: DictConfig, out: Path) -> pd.DataFrame:
-    """Writes the tables to `out`; returns the number of stable latents per seed."""
-    head = LinearHead.from_npz(str(Path(config.activations_dir) / "head.npz"))
-    test = load_activations(config.activations_dir, "test")
-    key = pd.read_csv(config.deck_key)
-    concepts = pd.DataFrame(
-        {"concept": key["concept"].astype(int), "letter": key["letter"].astype(str)}
-    )
-    concepts["stable"] = concepts["concept"].isin(list(config.stable_concepts))
-    stable_letters = concepts.loc[concepts["stable"], "letter"].tolist()
-    assert (
-        key.set_index("concept").loc[list(config.stable_concepts), "stability"]
-        == "stable"
-    ).all()
+# --------------------------------------------------------------------------
+# Inputs
+# --------------------------------------------------------------------------
 
-    # the k = 16 SAE: directions of every seed, codes and φ of the analysed seed
-    k16 = {s: load_autoencoder(p)[0] for s, p in config.reference_models.items()}
-    k16_dirs = {s: unit_rows(model.decoder_weight) for s, model in k16.items()}
-    reference = k16[config.reference_seed]
-    U_ref = reference.decoder_weight.detach().double().numpy()
-    w_ref = concept_logit_weights(U_ref, head)
-    kappa = np.load(config.reference_codes, mmap_mode="r")
-    assert kappa.shape == (len(test), 16)
-    k16_mean_abs_phi = np.abs(w_ref) * np.asarray(kappa.mean(0, dtype=np.float64))
-    k16_frequency = np.asarray((kappa > 0).mean(0))
-    concepts["share_abs_phi"] = (k16_mean_abs_phi / k16_mean_abs_phi.sum())[
-        concepts["concept"]
-    ]
-    deviation = float(
-        np.abs(
-            concepts.set_index("letter")["share_abs_phi"]
-            - key.set_index("letter")["share_abs_phi"]
-        ).max()
+
+class AnalysedSae(NamedTuple):
+    """The k = 16 SAE: every seed's directions, the analysed seed's codes and concepts."""
+
+    directions: dict[int, NDArray[np.float64]]  # unit rows, per seed
+    decoder: NDArray[np.float64]
+    logit_weights: NDArray[np.float64]
+    codes: NDArray  # (test nuclei, concepts)
+    mean_abs_phi: NDArray[np.float64]
+    concepts: pd.DataFrame  # concept, letter, stable, share_abs_phi, frequency
+    share_deviation: float  # of share_abs_phi from the review key
+
+
+def load_analysed_sae(config: DictConfig, head: LinearHead) -> AnalysedSae:
+    models = {s: load_autoencoder(p)[0] for s, p in config.reference_models.items()}
+    decoder = models[config.reference_seed].decoder_weight.detach().double().numpy()
+    logit_weights = concept_logit_weights(decoder, head)
+    codes = np.load(config.reference_codes, mmap_mode="r")
+    assert codes.shape[1] == len(decoder) == 16
+    mean_abs_phi = np.abs(logit_weights) * np.asarray(codes.mean(0, dtype=np.float64))
+
+    key = pd.read_csv(config.deck_key).sort_values("concept", ignore_index=True)
+    assert key["concept"].tolist() == list(range(16))
+    stable = key["concept"].isin(list(config.stable_concepts))
+    assert (key.loc[stable, "stability"] == "stable").all()
+    concepts = pd.DataFrame(
+        {
+            "concept": key["concept"].astype(int),
+            "letter": key["letter"].astype(str),
+            "stable": stable,
+            "share_abs_phi": mean_abs_phi / mean_abs_phi.sum(),
+            "frequency": np.asarray((codes > 0).mean(0)),
+        }
     )
+    deviation = float(np.abs(concepts["share_abs_phi"] - key["share_abs_phi"]).max())
     print(f"k = 16 |φ| shares vs. the review key: max deviation {deviation:.2e}")
     assert deviation < 1e-6
-    concepts = concepts.sort_values("concept").reset_index(drop=True)
+    return AnalysedSae(
+        {s: unit_rows(model.decoder_weight) for s, model in models.items()},
+        decoder,
+        logit_weights,
+        codes,
+        mean_abs_phi,
+        concepts,
+        deviation,
+    )
 
-    # --- undercomplete TopK (m = 16, K = 4) vs. the k = 16 SAE ---
-    uc = config.undercomplete
-    uc_models = {
-        s: load_topk(
-            str(
-                Path(config.topk_dir)
-                / "models"
-                / f"topk_m{uc.num_latents}_k{uc.k}_seed{s}.pt"
-            )
-        )[0]
-        for s in uc.seeds
-    }
-    uc_dirs = {s: unit_rows(model.w_dec) for s, model in uc_models.items()}
-    letter_of = concepts.set_index("concept")["letter"]
+
+def topk_name(sae: DictConfig, seed: int) -> str:
+    return f"topk_m{sae.num_latents}_k{sae.k}_seed{seed}"
+
+
+def load_topk_seeds(config: DictConfig, sae: DictConfig) -> dict[int, TopKAutoencoder]:
+    models = Path(config.topk_dir) / "models"
+    return {s: load_topk(str(models / f"{topk_name(sae, s)}.pt"))[0] for s in sae.seeds}
+
+
+# --------------------------------------------------------------------------
+# Undercomplete TopK (m = 16, K = 4)
+# --------------------------------------------------------------------------
+
+
+def undercomplete_matching(
+    config: DictConfig, analysed: AnalysedSae, directions: dict[int, NDArray]
+) -> pd.DataFrame:
+    """The latent of every TopK seed matched to each concept of every k = 16 seed."""
+    letters = analysed.concepts["letter"]
     rows = []
-    for b, reference_dirs in k16_dirs.items():
-        for a, dirs in uc_dirs.items():
-            match, cosine = matched_cosines(reference_dirs, dirs)
-            for j in range(len(reference_dirs)):
-                is_ref = b == config.reference_seed
-                rows.append(
-                    {
-                        "k16_seed": b,
-                        "k16_concept": j,
-                        "letter": letter_of[j] if is_ref else "",
-                        "stable_k16": bool(is_ref and j in config.stable_concepts),
-                        "m16_seed": a,
-                        "m16_latent": int(match[j]),
-                        "cosine": float(cosine[j]),
-                    }
-                )
-    uc_matching = pd.DataFrame(rows)
-    uc_matching.to_csv(out / "undercomplete_matching.csv", index=False)
-    # the decision table: the stable eight of the analysed k = 16 seed, every m = 16 seed
-    stable_eight = uc_matching[
-        (uc_matching["k16_seed"] == config.reference_seed) & uc_matching["stable_k16"]
-    ].pivot(
+    for b, reference in analysed.directions.items():
+        analysed_seed = b == config.reference_seed
+        for a, dirs in directions.items():
+            match, cosine = matched_cosines(reference, dirs)
+            rows += [
+                {
+                    "k16_seed": b,
+                    "k16_concept": j,
+                    "letter": letters[j] if analysed_seed else "",
+                    "stable_k16": analysed_seed and j in config.stable_concepts,
+                    "m16_seed": a,
+                    "m16_latent": int(match[j]),
+                    "cosine": float(cosine[j]),
+                }
+                for j in range(len(reference))
+            ]
+    return pd.DataFrame(rows)
+
+
+def stable_concept_matches(matching: pd.DataFrame) -> pd.DataFrame:
+    """The decision table: the analysed seed's stable concepts against every TopK seed."""
+    table = matching[matching["stable_k16"]].pivot(
         index=["letter", "k16_concept"],
         columns="m16_seed",
         values=["cosine", "m16_latent"],
     )
-    stable_eight.columns = [f"{v}_m16_seed{seed}" for v, seed in stable_eight.columns]
-    latent_columns = stable_eight.filter(like="m16_latent_").columns
-    stable_eight[latent_columns] = stable_eight[latent_columns].astype(int)
-    cosines = stable_eight.filter(like="cosine_")
-    stable_eight["cosine_mean"] = cosines.mean(axis=1)
-    stable_eight["cosine_min"] = cosines.min(axis=1)
-    stable_eight = stable_eight.reset_index().rename(
-        columns={"k16_concept": "sae_index"}
+    table.columns = [f"{v}_m16_seed{seed}" for v, seed in table.columns]
+    latents = table.filter(like="m16_latent_").columns
+    table[latents] = table[latents].astype(int)
+    cosines = table.filter(like="cosine_")
+    table["cosine_mean"], table["cosine_min"] = (
+        cosines.mean(axis=1),
+        cosines.min(axis=1),
     )
-    stable_eight = stable_eight.sort_values("letter")
-    stable_eight.to_csv(out / "undercomplete_stable_eight.csv", index=False)
-    print(stable_eight.round(3).to_string(index=False))
+    table = table.reset_index().rename(columns={"k16_concept": "sae_index"})
+    return table.sort_values("letter")
 
-    stability = pd.concat(
+
+def undercomplete_stability(
+    config: DictConfig, analysed: AnalysedSae, directions: dict[int, NDArray]
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """The stability of both SAEs' latents over seeds, and the stable latents per seed."""
+    thresholds = list(config.stability_thresholds)
+    table = pd.concat(
         [
-            cross_seed_stability(
-                uc_dirs, list(config.stability_thresholds), "topk_m16_k4"
-            ),
-            cross_seed_stability(
-                k16_dirs, list(config.stability_thresholds), "sae_l1_k16"
-            ),
+            cross_seed_stability(directions, thresholds, "topk_m16_k4"),
+            cross_seed_stability(analysed.directions, thresholds, "sae_l1_k16"),
         ],
         ignore_index=True,
     )
-    stability.to_csv(out / "undercomplete_stability.csv", index=False)
-    stable_counts = stability.groupby(["model", "seed"])[
-        [f"stable_{t:g}" for t in config.stability_thresholds]
-    ].sum()
-    print(stable_counts.to_string())
-    k16_stable = stability[
-        (stability["model"] == "sae_l1_k16")
-        & (stability["seed"] == config.reference_seed)
+    own = table[
+        (table["model"] == "sae_l1_k16") & (table["seed"] == config.reference_seed)
     ]
-    assert sorted(k16_stable.loc[k16_stable["stable_0.8"], "latent"]) == sorted(
-        config.stable_concepts
-    )
+    stable = own.loc[own["stable_0.8"], "latent"]
+    assert sorted(stable) == sorted(config.stable_concepts)
+    columns = [f"stable_{t:g}" for t in thresholds]
+    return table, table.groupby(["model", "seed"])[columns].sum()
 
-    share_rows = []
-    for a, model in uc_models.items():
-        indices, values = encode_topk(model, test.h)
-        w_uc = concept_logit_weights(
+
+def undercomplete_shares(
+    analysed: AnalysedSae,
+    models: dict[int, TopKAutoencoder],
+    directions: dict[int, NDArray],
+    h: NDArray,
+    head: LinearHead,
+    reference_seed: int,
+) -> pd.DataFrame:
+    """Contribution share, weight and frequency of each concept and its matched latents."""
+    rows = []
+    for a, model in models.items():
+        weights = concept_logit_weights(
             model.decoder_weight.detach().double().numpy(), head
         )
-        imp = sparse_importance(indices, values, w_uc)
-        match, cosine = matched_cosines(k16_dirs[config.reference_seed], uc_dirs[a])
-        for j in range(16):
-            l = int(match[j])
-            share_rows.append(
+        latents = sparse_importance(*encode_topk(model, h), weights)
+        match, cosine = matched_cosines(
+            analysed.directions[reference_seed], directions[a]
+        )
+        for c in analysed.concepts.itertuples():
+            latent = latents.loc[int(match[c.concept])]
+            rows.append(
                 {
                     "m16_seed": a,
-                    "letter": letter_of[j],
-                    "sae_index": j,
-                    "stable_k16": j in config.stable_concepts,
-                    "k16_share_abs_phi": float(concepts.loc[j, "share_abs_phi"]),
-                    "k16_logit_weight": float(w_ref[j]),
-                    "m16_latent": l,
-                    "cosine": float(cosine[j]),
-                    "m16_share_abs_phi": float(imp.loc[l, "share_abs_phi"]),
-                    "m16_logit_weight": float(imp.loc[l, "logit_weight"]),
-                    "m16_frequency": float(imp.loc[l, "frequency"]),
-                    "k16_frequency": float(k16_frequency[j]),
+                    "letter": c.letter,
+                    "sae_index": c.concept,
+                    "stable_k16": c.stable,
+                    "k16_share_abs_phi": c.share_abs_phi,
+                    "k16_logit_weight": float(analysed.logit_weights[c.concept]),
+                    "m16_latent": int(match[c.concept]),
+                    "cosine": float(cosine[c.concept]),
+                    "m16_share_abs_phi": float(latent["share_abs_phi"]),
+                    "m16_logit_weight": float(latent["logit_weight"]),
+                    "m16_frequency": float(latent["frequency"]),
+                    "k16_frequency": c.frequency,
                 }
             )
-    shares = pd.DataFrame(share_rows)
-    shares.to_csv(out / "undercomplete_shares.csv", index=False)
+    return pd.DataFrame(rows)
 
-    # --- main configuration: importance and matching ---
+
+def compare_undercomplete(
+    config: DictConfig, analysed: AnalysedSae, h: NDArray, head: LinearHead, out: Path
+) -> pd.DataFrame:
+    """Writes the `undercomplete_*.csv` tables; returns the stable latents per seed."""
+    models = load_topk_seeds(config, config.undercomplete)
+    directions = {s: unit_rows(model.w_dec) for s, model in models.items()}
+    matching = undercomplete_matching(config, analysed, directions)
+    stable = stable_concept_matches(matching)
+    stability, stable_counts = undercomplete_stability(config, analysed, directions)
+    shares = undercomplete_shares(
+        analysed, models, directions, h, head, config.reference_seed
+    )
+    for name, table in {
+        "matching": matching,
+        "stable_eight": stable,
+        "stability": stability,
+        "shares": shares,
+    }.items():
+        table.to_csv(out / f"undercomplete_{name}.csv", index=False)
+    print(stable.round(3).to_string(index=False))
+    print(stable_counts.to_string())
+    return stable_counts
+
+
+# --------------------------------------------------------------------------
+# Overcomplete TopK
+# --------------------------------------------------------------------------
+
+
+class SparseCodes(NamedTuple):
+    """A TopK seed with its test codes and most important latents."""
+
+    model: TopKAutoencoder
+    indices: NDArray
+    values: NDArray
+    top_latents: list[int]
+
+
+def compare_overcomplete(
+    config: DictConfig, analysed: AnalysedSae, head: LinearHead, out: Path
+) -> dict[int, SparseCodes]:
+    """Writes the importance, concentration and matching tables of the main configuration."""
     rng = np.random.default_rng(config.seed)
-    sub = np.sort(rng.choice(len(test), config.subsample, replace=False))
-    kappa_sub = np.asarray(kappa[sub], dtype=np.float64)
-    phi_sub = kappa_sub * w_ref
-    main_cfg = config.main
-    importance_parts, concept_rows, latent_rows = [], [], []
-    concentration_rows = [
+    n = len(analysed.codes)
+    sub = np.sort(rng.choice(n, config.subsample, replace=False))
+    kappa = np.asarray(analysed.codes[sub], dtype=np.float64)
+    phi = kappa * analysed.logit_weights
+    concepts = analysed.concepts
+
+    codes, importance, matching, matching_latents = {}, [], [], []
+    concentrations = [
         {
             "model": f"sae_l1_k16_seed{config.reference_seed}",
-            **concentration(k16_mean_abs_phi),
+            **concentration(analysed.mean_abs_phi),
         }
     ]
-    top_latents: dict[int, list[int]] = {}
-    main_codes = {}
-    for s in main_cfg.seeds:
-        name = f"topk_m{main_cfg.num_latents}_k{main_cfg.k}_seed{s}"
-        model = load_topk(str(Path(config.topk_dir) / "models" / f"{name}.pt"))[0]
-        codes_dir = Path(config.topk_dir) / "codes" / name
-        indices = np.load(codes_dir / "codes_test_indices.npy", mmap_mode="r")
-        values = np.load(codes_dir / "codes_test_values.npy", mmap_mode="r")
-        assert len(indices) == len(test)
-        main_codes[s] = (indices, values, model)
-        U = model.decoder_weight.detach().double().numpy()
-        imp = sparse_importance(
-            np.asarray(indices), np.asarray(values), concept_logit_weights(U, head)
+    for s, model in load_topk_seeds(config, config.main).items():
+        name = topk_name(config.main, s)
+        folder = Path(config.topk_dir) / "codes" / name
+        indices = np.load(folder / "codes_test_indices.npy", mmap_mode="r")
+        values = np.load(folder / "codes_test_values.npy", mmap_mode="r")
+        assert len(indices) == n
+        decoder = model.decoder_weight.detach().double().numpy()
+        latents = sparse_importance(
+            np.asarray(indices),
+            np.asarray(values),
+            concept_logit_weights(decoder, head),
         )
-        importance_parts.append(imp.assign(model=name, seed=s))
-        concentration_rows.append(
-            {"model": name, **concentration(imp["mean_abs_phi"].to_numpy())}
+        importance.append(latents.assign(model=name, seed=s))
+        concentrations.append(
+            {"model": name, **concentration(latents["mean_abs_phi"].to_numpy())}
         )
-        top_latents[s] = imp.nsmallest(config.top_latents, "rank")["latent"].tolist()
+        top = latents.nsmallest(config.top_latents, "rank")["latent"].tolist()
+        codes[s] = SparseCodes(model, indices, values, top)
 
-        z = subsample_matrix(indices, values, sub, main_cfg.num_latents)
-        cosine = cosine_similarity(U, U_ref)
-        corr = correlation(z, kappa_sub)
-        contained, n_active = containment_matrix(z, kappa_sub, config.min_active)
-        concept_rows += match_concepts(
-            s, concepts, cosine, corr, contained, z, phi_sub, imp, config
+        z = subsample_matrix(indices, values, sub, config.main.num_latents)
+        cosine = cosine_similarity(decoder, analysed.decoder)
+        corr = correlation(z, kappa)
+        contained, n_active = containment_matrix(z, kappa, config.min_active)
+        matching += match_concepts(
+            s, concepts, cosine, corr, contained, z, phi, latents, config
         )
-        latent_rows += match_latents(
-            s, concepts, cosine, corr, contained, n_active, imp, config
+        matching_latents += match_latents(
+            s, concepts, cosine, corr, contained, n_active, latents, config
         )
 
-    importance = pd.concat(importance_parts, ignore_index=True)
-    importance.to_csv(out / "importance.csv", index=False)
-    pd.DataFrame(concentration_rows).to_csv(out / "concentration.csv", index=False)
-    matching = pd.DataFrame(concept_rows)
-    matching.to_csv(out / "matching.csv", index=False)
-    matching_latents = pd.DataFrame(latent_rows)
-    matching_latents.to_csv(out / "matching_latents.csv", index=False)
+    pd.concat(importance, ignore_index=True).to_csv(out / "importance.csv", index=False)
+    pd.DataFrame(concentrations).to_csv(out / "concentration.csv", index=False)
+    pd.DataFrame(matching).to_csv(out / "matching.csv", index=False)
+    pd.DataFrame(matching_latents).to_csv(out / "matching_latents.csv", index=False)
     with pd.option_context("display.width", 250, "display.max_columns", 30):
-        print(pd.DataFrame(concentration_rows).to_string(index=False))
-        print(
-            matching[
-                [
-                    "seed",
-                    "letter",
-                    "sae_index",
-                    "best_cosine",
-                    "best_correlation",
-                    "n_contained",
-                    "contained_summed_phi_correlation",
-                    "category",
-                ]
-            ].to_string(index=False)
-        )
-        print(
-            matching_latents[
-                [
-                    "seed",
-                    "rank",
-                    "latent",
-                    "share_abs_phi",
-                    "best_cosine_letter",
-                    "best_cosine",
-                    "best_correlation_letter",
-                    "best_correlation",
-                    "new_pattern",
-                ]
-            ].to_string(index=False)
-        )
+        print(pd.DataFrame(concentrations).to_string(index=False))
+        print(pd.DataFrame(matching)[MATCHING_SUMMARY].to_string(index=False))
+        print(pd.DataFrame(matching_latents)[LATENT_SUMMARY].to_string(index=False))
+    return codes
 
-    # --- morphometry of the top latents ---
-    m = config.morphometry
-    test_morph, test_slide = morphometry_split(
+
+# --------------------------------------------------------------------------
+# Morphometry of the top latents
+# --------------------------------------------------------------------------
+
+
+def spearman_consistency(both: pd.DataFrame) -> dict:
+    """Agreement of the test and validation correlations."""
+    test, validation = both["rho_test"], both["rho_validation"]
+    difference, large = (test - validation).abs(), test.abs() >= 0.1
+    return {
+        "n_pairs": len(both),
+        "max_abs_diff": float(difference.max()),
+        "median_abs_diff": float(difference.median()),
+        "sign_agreement_large": float(
+            (np.sign(test[large]) == np.sign(validation[large])).mean()
+        ),
+    }
+
+
+def compare_morphometry(
+    config: DictConfig, codes: dict[int, SparseCodes], out: Path
+) -> None:
+    """Writes the activation curves and correlations of the top latents, per seed."""
+    morph, slide = morphometry_split(
         config, "test", [*MEASUREMENTS, "od_random_sample"]
     )
-    polygon = [c for c, od in MEASUREMENTS.items() if not od]
-    if m.validation:
+    od = [c for c, is_od in MEASUREMENTS.items() if is_od]
+    polygon = [c for c, is_od in MEASUREMENTS.items() if not is_od]
+    if config.morphometry.validation:
         validation = load_activations(config.activations_dir, "validation")
         val_morph, val_slide = morphometry_split(config, "validation", polygon)
     consistency = {}
-    for s, (indices, values, model) in main_codes.items():
-        name = f"topk_m{main_cfg.num_latents}_k{main_cfg.k}_seed{s}"
-        morph_dir = out / "morphometry" / name
-        morph_dir.mkdir(parents=True, exist_ok=True)
-        latents = top_latents[s]
-        names = [f"L{l}" for l in latents]
-        codes = dense_columns(np.asarray(indices), np.asarray(values), latents)
+    for s, seed in codes.items():
+        name = topk_name(config.main, s)
+        folder = out / "morphometry" / name
+        folder.mkdir(parents=True)
+        latents, names = seed.top_latents, [f"L{i}" for i in seed.top_latents]
+        active = dense_columns(
+            np.asarray(seed.indices), np.asarray(seed.values), latents
+        )
         curves, spearman, medians = latent_morphometry(
-            codes, names, test_morph, test_slide, list(MEASUREMENTS), config
+            active, names, morph, slide, list(MEASUREMENTS), config
         )
-        curves.to_csv(morph_dir / "activation_curves.csv", index=False)
-        od_top = curves[
-            (curves["bin"] == "top")
-            & curves["measurement"].isin(
-                [col for col, od in MEASUREMENTS.items() if od]
-            )
-        ][["latent", "measurement", "n", "reliable"]]
-        od_top.to_csv(morph_dir / "od_top_n.csv", index=False)
-        print(
-            name,
-            "OD top n:",
-            od_top.drop_duplicates("latent").set_index("latent")["n"].to_dict(),
+        top = curves[(curves["bin"] == "top") & curves["measurement"].isin(od)]
+        top = top[["latent", "measurement", "n", "reliable"]]
+        for file, table in {
+            "activation_curves": curves,
+            "od_top_n": top,
+            "spearman": spearman,
+            "medians": medians,
+        }.items():
+            table.to_csv(folder / f"{file}.csv", index=False)
+        n_top = top.drop_duplicates("latent").set_index("latent")["n"].to_dict()
+        print(name, "OD top n:", n_top)
+        if not config.morphometry.validation:
+            continue
+        active = dense_columns(*encode_topk(seed.model, validation.h), latents)
+        curves, val_spearman, _ = latent_morphometry(
+            active, names, val_morph, val_slide, polygon, config
         )
-        spearman.to_csv(morph_dir / "spearman.csv", index=False)
-        medians.to_csv(morph_dir / "medians.csv", index=False)
-        if m.validation:
-            val_indices, val_values = encode_topk(model, validation.h)
-            val_codes = dense_columns(val_indices, val_values, latents)
-            curves_v, spearman_v, _ = latent_morphometry(
-                val_codes, names, val_morph, val_slide, polygon, config
-            )
-            curves_v.to_csv(morph_dir / "activation_curves_validation.csv", index=False)
-            both = spearman.merge(
-                spearman_v,
-                on=["latent", "measurement"],
-                suffixes=("_test", "_validation"),
-            )
-            both.to_csv(morph_dir / "spearman_test_vs_validation.csv", index=False)
-            diff = (both["rho_test"] - both["rho_validation"]).abs()
-            large = both["rho_test"].abs() >= 0.1
-            consistency[name] = {
-                "n_pairs": len(both),
-                "max_abs_diff": float(diff.max()),
-                "median_abs_diff": float(diff.median()),
-                "sign_agreement_large": float(
-                    (
-                        np.sign(both["rho_test"][large])
-                        == np.sign(both["rho_validation"][large])
-                    ).mean()
-                ),
-            }
+        curves.to_csv(folder / "activation_curves_validation.csv", index=False)
+        both = spearman.merge(
+            val_spearman,
+            on=["latent", "measurement"],
+            suffixes=("_test", "_validation"),
+        )
+        both.to_csv(folder / "spearman_test_vs_validation.csv", index=False)
+        consistency[name] = spearman_consistency(both)
     (out / "morphometry" / "validation_consistency.json").write_text(
         json.dumps(consistency, indent=2)
     )
     print(json.dumps(consistency, indent=2))
 
+
+def compare(config: DictConfig, out: Path) -> pd.DataFrame:
+    """Writes the tables to `out`; returns the number of stable latents per seed."""
+    head = LinearHead.from_npz(str(Path(config.activations_dir) / "head.npz"))
+    test = load_activations(config.activations_dir, "test")
+    analysed = load_analysed_sae(config, head)
+    assert len(analysed.codes) == len(test)
+    stable_counts = compare_undercomplete(config, analysed, test.h, head, out)
+    codes = compare_overcomplete(config, analysed, head, out)
+    compare_morphometry(config, codes, out)
+
+    concepts = analysed.concepts
     summary = {
-        "k16_share_deviation_from_key": deviation,
-        "stable_letters": stable_letters,
+        "k16_share_deviation_from_key": analysed.share_deviation,
+        "stable_letters": sorted(concepts.loc[concepts["stable"], "letter"]),
         "stable_counts": {
             f"{model}/seed{seed}": row.to_dict()
             for (model, seed), row in stable_counts.iterrows()

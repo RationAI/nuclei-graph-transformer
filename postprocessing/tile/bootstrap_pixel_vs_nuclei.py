@@ -9,7 +9,6 @@ models are averaged over the metrics of three seeds, never over their scores.
 import json
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 
 import hydra
@@ -32,12 +31,19 @@ from nuclei_graph.data.datasets.tile.base import (
     BaseTileDataset,
     get_slide_data,
 )
-from postprocessing.common import code_commit
-from postprocessing.stats import bootstrap_p, holm
+from postprocessing.common import results_folder
+from postprocessing.stats import bootstrap_p, holm, percentile_interval
 
 
 METRICS = ("AUPRC", "AUROC")
 KEYS = ["slide_id", "x", "y"]
+TILING = {
+    "tile_extent_x": 224,
+    "tile_extent_y": 224,
+    "stride_x": 112,
+    "stride_y": 112,
+    "level": 1,
+}
 
 
 # ----------------------------------------------------------------------------- metrics
@@ -223,81 +229,70 @@ def roi_nuclei_counts(
     return counts.to_numpy()
 
 
-# ----------------------------------------------------------------------------- main computation
-def compute(config: DictConfig, client: MlflowClient, out: Path) -> dict:
-    checks: dict = {}
-    thr = config.thresholds
+# ----------------------------------------------------------------------------- inputs
+def load_tiles(
+    config: DictConfig,
+) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame, dict]:
+    """The filtered and unfiltered tiles with patient and label, the slides and their metadata.
 
-    # ---- tilings, patients, QC
+    The quality-control filter of the unfiltered tiling must give the filtered tiling.
+    """
     tiles, slides = load_tiling(config.tiles_uri)
     raw, _ = load_tiling(config.unfiltered_tiles_uri)
     meta = pd.read_parquet(download_artifacts(artifact_uri=config.metadata_uri))
     meta["patient_id"] = meta["patient_id"].astype(str)
     from_stem = meta["slide_id"].str.extract(r"TP-\d{4}_(\d+)-")[0]
-    assert (from_stem == meta["patient_id"]).all(), (
-        "patient_id does not match the slide stem"
-    )
+    assert (from_stem == meta["patient_id"]).all(), "patient_id != the slide stem's"
+    assert slides[list(TILING)].drop_duplicates().to_dict("records") == [TILING]
+
     patient_of = dict(zip(meta["slide_id"], meta["patient_id"], strict=True))
-
-    geometry = slides[
-        ["tile_extent_x", "tile_extent_y", "stride_x", "stride_y", "level"]
-    ]
-    geometry = geometry.drop_duplicates().to_dict("records")
-    assert geometry == [
-        {
-            "tile_extent_x": 224,
-            "tile_extent_y": 224,
-            "stride_x": 112,
-            "stride_y": 112,
-            "level": 1,
-        }
-    ], geometry
-    checks["tiling"] = {
-        "tile_extent": 224,
-        "stride": 112,
-        "level": 1,
-        "mpp_level": sorted({round(float(v), 4) for v in slides["mpp_x"]}),
-        "roi": f"central {config.tile_size - 2 * config.margin} px (margin {config.margin})",
-        "coordinates": "level-1 pixels, top-left tile corner",
-    }
-
+    threshold = config.thresholds.carcinoma_roi_t
     for df in (tiles, raw):
         assert not df.duplicated(KEYS).any()
         df["patient_id"] = df["slide_id"].map(patient_of)
         assert df["patient_id"].notna().all()
-        df["label"] = (df[CARCINOMA_P] > thr.carcinoma_roi_t).astype(int)
+        df["label"] = (df[CARCINOMA_P] > threshold).astype(int)
 
-    masks = qc_mask(raw, thr)
-    keep_qc = np.logical_and.reduce(list(masks.values()))
-    qc_keys = raw.loc[keep_qc, KEYS].sort_values(KEYS).reset_index(drop=True)
-    assert qc_keys.equals(tiles[KEYS].sort_values(KEYS).reset_index(drop=True)), (
+    keep = np.logical_and.reduce(list(qc_mask(raw, config.thresholds).values()))
+    kept = raw.loc[keep, KEYS].sort_values(KEYS).reset_index(drop=True)
+    assert kept.equals(tiles[KEYS].sort_values(KEYS).reset_index(drop=True)), (
         "QC filter of the unfiltered tiling does not reproduce the filtered tiling"
     )
-    assert np.logical_and.reduce(list(qc_mask(tiles, thr).values())).all()
-    checks["qc_filter_reproduced"] = True
+    checks = {
+        "tiling": {
+            "tile_extent": TILING["tile_extent_x"],
+            "stride": TILING["stride_x"],
+            "level": TILING["level"],
+            "mpp_level": sorted({round(float(v), 4) for v in slides["mpp_x"]}),
+            "roi": f"central {config.tile_size - 2 * config.margin} px (margin {config.margin})",
+            "coordinates": "level-1 pixels, top-left tile corner",
+        },
+        "qc_filter_reproduced": True,
+    }
+    return tiles, raw, slides, meta, checks
 
-    # ---- sources
-    sources: dict[str, pd.DataFrame] = {}
-    schema = {}
+
+def pixel_scores(
+    config: DictConfig, client: MlflowClient
+) -> tuple[dict[str, pd.DataFrame], dict]:
+    """The stored tile predictions of the pixel models, in a column named as the model."""
+    sources, schema = {}, {}
     for name, m in config.pixel_models.items():
         run = client.get_run(m.run)
-        assert run.info.run_name.strip() == m.expected_run_name, (
-            name,
-            run.info.run_name,
-        )
+        run_name = run.info.run_name.strip()
+        assert run_name == m.expected_run_name, (name, run_name)
         df = load_pixel(m.run, config.pixel_predictions_artifact)
+        assert not df.duplicated(KEYS).any()
+        score = df["prediction"]
         schema[name] = {
             "run": m.run,
-            "run_name": run.info.run_name.strip(),
+            "run_name": run_name,
             "columns": {c: str(t) for c, t in df.dtypes.items()},
             "n_rows": len(df),
             "score_column": "prediction",
-            "score_range": [
-                float(df["prediction"].min()),
-                float(df["prediction"].max()),
-            ],
+            "score_range": [float(score.min()), float(score.max())],
             "score_type": "probability (sigmoid output in [0, 1])"
-            if df["prediction"].between(0, 1).all()
+            if score.between(0, 1).all()
             else "logit / unbounded",
             "label_column": "target (bool)",
             "label_threshold": run.data.params.get(
@@ -305,134 +300,110 @@ def compute(config: DictConfig, client: MlflowClient, out: Path) -> dict:
             ),
             "keys": "slide (stem), x, y: level-1 top-left, 224 px tiles, stride 112",
         }
-        assert not df.duplicated(KEYS).any()
         sources[name] = df.rename(columns={"prediction": name})
+    return sources, schema
 
-    pooling_rows = []
-    nuc_cols: dict[str, list[str]] = {}
+
+def nucleus_scores(
+    config: DictConfig, client: MlflowClient
+) -> tuple[dict[str, pd.DataFrame], dict, pd.DataFrame]:
+    """The pooled tile predictions of the nucleus models' seeds, and each seed's pooling."""
+    sources, schema, pooling = {}, {}, []
     for name, m in config.nucleus_models.items():
-        nuc_cols[name] = []
         for i, run in enumerate(m.eval_runs, start=1):
-            col = f"{name}_seed{i}"
-            sel = pooling_selection(client, run, config.pooling_statistics_artifact)
-            pooling_rows.append({"model": name, "seed": i, "run": run, **sel})
+            selected = pooling_selection(
+                client, run, config.pooling_statistics_artifact
+            )
+            pooling.append({"model": name, "seed": i, "run": run, **selected})
             df = load_nucleus(run, config.tile_predictions_artifact)
             assert not df.duplicated(KEYS).any()
-            schema[col] = {
+            column = f"{name}_seed{i}"
+            schema[column] = {
                 "run": run,
                 "n_rows": len(df),
                 "n_slides": df["slide_id"].nunique(),
             }
-            sources[col] = df.rename(columns={"tile_prediction": col})
-            nuc_cols[name].append(col)
-    pooling = pd.DataFrame(pooling_rows)
-    pooling.to_csv(out / "pooling_selection.csv", index=False)
-    checks["schema"] = schema
+            sources[column] = df.rename(columns={"tile_prediction": column})
+    return sources, schema, pd.DataFrame(pooling)
 
-    # ---- join on (slide_id, x, y); label agreement
+
+def score_columns(config: DictConfig) -> dict[str, list[str]]:
+    """The score columns of each model: one for a pixel model, its seeds for a nucleus model."""
+    return {name: [name] for name in config.pixel_models} | {
+        name: [f"{name}_seed{i}" for i in range(1, len(m.eval_runs) + 1)]
+        for name, m in config.nucleus_models.items()
+    }
+
+
+def align(
+    tiles: pd.DataFrame, sources: dict[str, pd.DataFrame]
+) -> tuple[pd.DataFrame, dict]:
+    """The tiles that every source predicts, with all scores; the labels must agree."""
     base = tiles[[*KEYS, "patient_id", "label", CARCINOMA_P]]
     aligned = base
-    join_counts = {"filtered_tiling": {"n": len(base), "pos": int(base["label"].sum())}}
-    label_checks = {}
+    joins = {"filtered_tiling": {"n": len(base), "pos": int(base["label"].sum())}}
+    labels = {}
     for name, df in sources.items():
-        cols = [*KEYS, name] + (["target"] if "target" in df else [])
-        j = base[KEYS].merge(df[KEYS], on=KEYS, how="outer", indicator=True)["_merge"]
-        lab = df.merge(base[[*KEYS, "label"]], on=KEYS, how="left")
-        own_pos = int(df["target"].sum()) if "target" in df else int(lab["label"].sum())
-        join_counts[name] = {
+        sides = base[KEYS].merge(df[KEYS], on=KEYS, how="outer", indicator=True)
+        ours = df.merge(base[[*KEYS, "label"]], on=KEYS, how="left")
+        target = ours["target"] if "target" in df else ours["label"]
+        joins[name] = {
             "n": len(df),
-            "pos": own_pos,
-            "neg": len(df) - own_pos,
-            "only_in_source": int((j == "right_only").sum()),
-            "only_in_tiling": int((j == "left_only").sum()),
+            "pos": int(target.sum()),
+            "neg": len(df) - int(target.sum()),
+            "only_in_source": int((sides["_merge"] == "right_only").sum()),
+            "only_in_tiling": int((sides["_merge"] == "left_only").sum()),
         }
         if "target" in df:
-            both = lab.dropna(subset=["label"])
+            both = ours.dropna(subset=["label"])
             disagree = int((both["target"].astype(int) != both["label"]).sum())
-            label_checks[name] = {"joined": len(both), "disagree": disagree}
-            if disagree:
-                raise ValueError(
-                    f"{name}: {disagree} tiles where target != our label; stop."
-                )
-        aligned = aligned.merge(
-            df[cols].drop(columns=["target"], errors="ignore"), on=KEYS, how="inner"
-        )
-    checks["label_agreement"] = label_checks
-    checks["join"] = join_counts
+            labels[name] = {"joined": len(both), "disagree": disagree}
+            assert not disagree, f"{name}: {disagree} tiles where target != our label"
+        aligned = aligned.merge(df[[*KEYS, name]], on=KEYS, how="inner")
     aligned = aligned.sort_values(KEYS).reset_index(drop=True)
-    at_threshold = int((aligned[CARCINOMA_P] == thr.carcinoma_roi_t).sum())
-    checks["label_rule"] = {
-        "ours": f"carcinoma_roi_percentage > {thr.carcinoma_roi_t}",
-        "pixel_target": f"identical on all joined tiles (carcinoma_roi_t = {thr.carcinoma_roi_t}, strict >)",
-        "tiles_exactly_at_threshold": at_threshold,
+    return aligned, {"label_agreement": labels, "join": joins}
+
+
+def empty_roi_check(aligned: pd.DataFrame, seeds: list[str]) -> dict:
+    """Tiles without a nucleus in the ROI: every seed of the nucleus models scores them 0."""
+    empty, positive = aligned["empty_roi"], aligned["label"] == 1
+    zero = aligned[seeds] == 0.0
+    check = {
+        "n": int(empty.sum()),
+        "pos": int((empty & positive).sum()),
+        "neg": int((empty & ~positive).sum()),
+        "matches_all_seeds_zero": bool((zero.all(axis=1) == empty).all()),
+        "zero_score_but_nonempty": int((zero.any(axis=1) & ~empty).sum()),
     }
+    assert check["matches_all_seeds_zero"], f"empty ROIs != the 0.0 scores: {check}"
+    return check
 
-    kept_by_join = raw.set_index(KEYS).index.isin(aligned.set_index(KEYS).index)
-    excl = exclusion_table(raw, masks, pd.Series(kept_by_join, index=raw.index))
-    excl.to_csv(out / "exclusions.csv", index=False)
 
-    # ---- empty ROIs
-    aligned["roi_nuclei"] = roi_nuclei_counts(aligned, slides, meta, config)
-    aligned["empty_roi"] = aligned["roi_nuclei"] == 0
-    all_zero = np.logical_and.reduce(
-        [aligned[c].to_numpy() == 0.0 for cols in nuc_cols.values() for c in cols]
+def patient_counts(aligned: pd.DataFrame, patients: list[str]) -> pd.DataFrame:
+    counts = aligned.groupby("patient_id").agg(
+        n_slides=("slide_id", "nunique"),
+        n_tiles=("label", "size"),
+        n_pos=("label", "sum"),
+        n_empty_roi=("empty_roi", "sum"),
     )
-    any_zero = np.logical_or.reduce(
-        [aligned[c].to_numpy() == 0.0 for cols in nuc_cols.values() for c in cols]
-    )
-    checks["empty_roi"] = {
-        "n": int(aligned["empty_roi"].sum()),
-        "pos": int((aligned["empty_roi"] & (aligned["label"] == 1)).sum()),
-        "neg": int((aligned["empty_roi"] & (aligned["label"] == 0)).sum()),
-        "matches_all_seeds_zero": bool((all_zero == aligned["empty_roi"]).all()),
-        "zero_score_but_nonempty": int((any_zero & ~aligned["empty_roi"]).sum()),
-    }
-    if not checks["empty_roi"]["matches_all_seeds_zero"]:
-        raise ValueError(
-            f"empty ROI geometry does not match the 0.0 scores: {checks['empty_roi']}"
-        )
+    counts["n_neg"] = counts["n_tiles"] - counts["n_pos"]
+    return counts.reindex(patients).reset_index()
 
-    # ---- patients
-    patients = sorted(aligned["patient_id"].unique(), key=int)
-    pidx = aligned["patient_id"].map({p: i for i, p in enumerate(patients)}).to_numpy()
-    y = aligned["label"].to_numpy()
-    per_patient = (
-        aligned.assign(slide=aligned["slide_id"])
-        .groupby("patient_id")
-        .agg(
-            n_slides=("slide", "nunique"),
-            n_tiles=("label", "size"),
-            n_pos=("label", "sum"),
-            n_empty_roi=("empty_roi", "sum"),
-        )
-        .reindex(patients)
-        .reset_index()
-    )
-    per_patient["n_neg"] = per_patient["n_tiles"] - per_patient["n_pos"]
-    per_patient.to_csv(out / "patients.csv", index=False)
 
-    # ---- point estimates (torchmetrics)
-    score_cols = [
-        *config.pixel_models.keys(),
-        *[c for cs in nuc_cols.values() for c in cs],
-    ]
-    point = {c: tm_metrics(y, aligned[c].to_numpy()) for c in score_cols}
-    nonempty = ~aligned["empty_roi"].to_numpy()
-    point_ne = {
-        c: tm_metrics(y[nonempty], aligned.loc[nonempty, c].to_numpy())
-        for c in score_cols
-    }
-
-    # NB-A-64 reproduction (full test set = each pixel model's own original tile set here)
-    repro = {}
+def reproduction(
+    config: DictConfig,
+    client: MlflowClient,
+    sources: dict[str, pd.DataFrame],
+    point: dict[str, dict[str, float]],
+) -> dict:
+    """Recomputed against logged metrics; the pixel models' must be those of NB-A-64."""
+    checks = {}
     for name, m in config.pixel_models.items():
         logged = client.get_run(m.run).data.metrics
-        full = tm_metrics(
-            sources[name]["target"].astype(int).to_numpy(),
-            sources[name][name].to_numpy(),
-        )
-        repro[name] = {
-            "own_tile_set_n": len(sources[name]),
+        own = sources[name]  # the model's own tile set
+        full = tm_metrics(own["target"].astype(int).to_numpy(), own[name].to_numpy())
+        checks[name] = {
+            "own_tile_set_n": len(own),
             "recomputed": full,
             "logged": {
                 "AUPRC": logged.get("test/AUPRC"),
@@ -441,197 +412,174 @@ def compute(config: DictConfig, client: MlflowClient, out: Path) -> dict:
             "nb_a_64": dict(m.nb_a_64),
             "on_intersection": point[name],
         }
-        for metric in METRICS:
-            if round(full[metric], 3) != m.nb_a_64[metric]:
-                raise ValueError(
-                    f"{name} {metric} {full[metric]:.4f} does not reproduce NB-A-64"
-                )
-    for name, cols in nuc_cols.items():
-        for col, run in zip(cols, config.nucleus_models[name].eval_runs, strict=True):
+        rounded = {metric: round(value, 3) for metric, value in full.items()}
+        assert rounded == dict(m.nb_a_64), f"{name}: {full} does not reproduce NB-A-64"
+    columns = score_columns(config)
+    for name, m in config.nucleus_models.items():
+        for column, run in zip(columns[name], m.eval_runs, strict=True):
             logged = client.get_run(run).data.metrics
-            repro[col] = {
-                "recomputed": point[col],
-                "logged": {
-                    "AUPRC": logged.get("test_thresholded/AUPRC"),
-                    "AUROC": logged.get("test_thresholded/AUROC"),
-                },
+            checks[column] = {
+                "recomputed": point[column],
+                "logged": {k: logged.get(f"test_thresholded/{k}") for k in METRICS},
             }
-    checks["reproduction"] = repro
+    return checks
 
-    # ---- bootstrap resamples
-    b = config.bootstrap
+
+# ----------------------------------------------------------------------------- bootstrap
+def draw_patients(
+    b: DictConfig, y: NDArray, patient: NDArray, patients: list[str], out: Path
+) -> tuple[NDArray, NDArray, dict]:
+    """(resamples, patients) draws and multiplicities, each with both classes; saved for reuse.
+
+    `patient` holds the row of each tile's patient in `patients`.
+    """
+    n = len(patients)
     rng = np.random.default_rng(b.seed)
-    n_p = len(patients)
-    pos_pp = np.bincount(pidx, weights=y, minlength=n_p)
-    neg_pp = np.bincount(pidx, weights=1 - y, minlength=n_p)
-    draws, redraws = [], 0
-    while len(draws) < b.n_resamples:
-        d = rng.integers(0, n_p, size=n_p)
-        mult = np.bincount(d, minlength=n_p)
-        if pos_pp @ mult == 0 or neg_pp @ mult == 0:
+    positive = np.bincount(patient, weights=y, minlength=n)
+    negative = np.bincount(patient, weights=1 - y, minlength=n)
+    kept, redraws = [], 0
+    while len(kept) < b.n_resamples:
+        draw = rng.integers(0, n, size=n)
+        multiplicity = np.bincount(draw, minlength=n)
+        if positive @ multiplicity == 0 or negative @ multiplicity == 0:
             redraws += 1
             continue
-        draws.append(d)
-    draws = np.stack(draws)
-    mults = np.stack([np.bincount(d, minlength=n_p) for d in draws])
-    patient_arr = np.asarray(patients)
+        kept.append(draw)
+    draws = np.stack(kept)
+    multiplicities = np.stack([np.bincount(d, minlength=n) for d in draws])
+    names = np.asarray(patients)
     np.savez_compressed(
         out / "bootstrap_resamples.npz",
-        patient_ids=patient_arr[draws],  # (n_resamples, n_patients): drawn patient ids
-        patients=patient_arr,
-        multiplicities=mults,  # (n_resamples, n_patients), columns in `patients` order
+        patient_ids=names[draws],  # (n_resamples, n_patients): drawn patient ids
+        patients=names,
+        multiplicities=multiplicities,  # (n_resamples, n_patients), columns in `patients` order
         seed=b.seed,
         redraws=redraws,
     )
-    pd.DataFrame(
-        patient_arr[draws], columns=[f"draw_{i + 1}" for i in range(n_p)]
-    ).rename_axis("resample").to_csv(out / "bootstrap_resamples.csv")
-    checks["bootstrap"] = {
+    table = pd.DataFrame(names[draws], columns=[f"draw_{i + 1}" for i in range(n)])
+    table.rename_axis("resample").to_csv(out / "bootstrap_resamples.csv")
+    check = {
         "n_resamples": int(b.n_resamples),
         "seed": int(b.seed),
         "redraws": redraws,
-        "n_patients": n_p,
-        "patients_without_positive_tiles": [
-            p for p, v in zip(patients, pos_pp, strict=True) if v == 0
-        ],
-        "patients_without_negative_tiles": [
-            p for p, v in zip(patients, neg_pp, strict=True) if v == 0
-        ],
+        "n_patients": n,
+        "patients_without_positive_tiles": names[positive == 0].tolist(),
+        "patients_without_negative_tiles": names[negative == 0].tolist(),
     }
+    return draws, multiplicities, check
 
-    # ---- replicate metrics
-    rankings = {}
-    reps = {c: {m: np.empty(b.n_resamples) for m in METRICS} for c in score_cols}
-    max_err_full = 0.0
-    for c in tqdm(score_cols, desc="rank"):
-        rankings[c] = WeightedRanking(aligned[c].to_numpy(), y, pidx, n_p)
-        full = rankings[c].metrics(np.ones(n_p))
-        max_err_full = max(max_err_full, *(abs(full[m] - point[c][m]) for m in METRICS))
-    for i in tqdm(range(b.n_resamples), desc="bootstrap"):
-        for c in score_cols:
-            r = rankings[c].metrics(mults[i].astype(float))
+
+def replicate_scores(
+    b: DictConfig,
+    aligned: pd.DataFrame,
+    patient: NDArray,
+    point: dict[str, dict[str, float]],
+    draws: NDArray,
+    multiplicities: NDArray,
+) -> tuple[dict[str, dict[str, NDArray]], dict]:
+    """Every score column's replicates; the weighted metrics must equal torchmetrics'."""
+    y, n = aligned["label"].to_numpy(), multiplicities.shape[1]
+    resampled = [
+        np.concatenate([np.flatnonzero(patient == p) for p in draws[i]])
+        for i in range(b.n_torchmetrics_checks)
+    ]
+    replicates, error_full, error_resampled = {}, 0.0, 0.0
+    for column in tqdm(point, desc="bootstrap"):
+        score = aligned[column].to_numpy()
+        ranking = WeightedRanking(score, y, patient, n)
+        rows = [ranking.metrics(m.astype(float)) for m in multiplicities]
+        replicates[column] = {m: np.array([row[m] for row in rows]) for m in METRICS}
+        full = ranking.metrics(np.ones(n))
+        for m in METRICS:
+            error_full = max(error_full, abs(full[m] - point[column][m]))
+        for i, idx in enumerate(resampled):
+            exact = tm_metrics(y[idx], score[idx])
             for m in METRICS:
-                reps[c][m][i] = r[m]
-    max_err_rep = 0.0
-    for i in range(b.n_torchmetrics_checks):
-        idx = np.concatenate([np.flatnonzero(pidx == p) for p in draws[i]])
-        for c in score_cols:
-            tm = tm_metrics(y[idx], aligned[c].to_numpy()[idx])
-            max_err_rep = max(
-                max_err_rep, *(abs(tm[m] - reps[c][m][i]) for m in METRICS)
-            )
-    checks["weighted_vs_torchmetrics"] = {
-        "max_abs_error_full_set": max_err_full,
-        "max_abs_error_replicated_resamples": max_err_rep,
+                error_resampled = max(error_resampled, abs(exact[m] - rows[i][m]))
+    assert error_full < 1e-6 and error_resampled < 1e-6, (error_full, error_resampled)
+    return replicates, {
+        "max_abs_error_full_set": error_full,
+        "max_abs_error_replicated_resamples": error_resampled,
         "n_resamples_checked": int(b.n_torchmetrics_checks),
     }
-    assert max_err_full < 1e-6 and max_err_rep < 1e-6, checks[
-        "weighted_vs_torchmetrics"
-    ]
-    np.savez_compressed(
-        out / "replicates.npz",
-        **{f"{c}__{m}": reps[c][m] for c in score_cols for m in METRICS},
-    )
 
-    # ---- model table
-    lo_q, hi_q = 100 * (1 - b.ci_level) / 2, 100 * (1 + b.ci_level) / 2
-    model_reps, model_point = {}, {}
+
+# ----------------------------------------------------------------------------- tables
+def model_table(
+    config: DictConfig,
+    point: dict[str, dict[str, float]],
+    point_nonempty: dict[str, dict[str, float]],
+    replicates: dict[str, dict[str, NDArray]],
+) -> pd.DataFrame:
+    """Metrics of every model, for nucleus models the mean over the seeds' metrics."""
     rows = []
-    n_tiles, n_pos = len(aligned), int(y.sum())
-    for name, m in config.pixel_models.items():
-        model_reps[name] = reps[name]
-        model_point[name] = point[name]
-        row = {"model": name, "label": m.label, "kind": "pixel", "runs": m.run}
-        for metric in METRICS:
-            row[metric] = point[name][metric]
-            row[f"{metric}_ci_lo"], row[f"{metric}_ci_hi"] = np.percentile(
-                reps[name][metric], [lo_q, hi_q]
-            )
-            row[f"{metric}_no_empty_roi"] = point_ne[name][metric]
-        rows.append(row)
-    for name, cols in nuc_cols.items():
-        model_reps[name] = {
-            m: np.mean([reps[c][m] for c in cols], axis=0) for m in METRICS
-        }
-        model_point[name] = {
-            m: float(np.mean([point[c][m] for c in cols])) for m in METRICS
-        }
+    for name, columns in score_columns(config).items():
+        nucleus = name in config.nucleus_models
+        m = config.nucleus_models[name] if nucleus else config.pixel_models[name]
         row = {
             "model": name,
-            "label": config.nucleus_models[name].label,
-            "kind": "nucleus (mean of 3 seeds)",
-            "runs": ",".join(config.nucleus_models[name].eval_runs),
+            "label": m.label,
+            "kind": "nucleus (mean of 3 seeds)" if nucleus else "pixel",
+            "runs": ",".join(m.eval_runs) if nucleus else m.run,
         }
         for metric in METRICS:
-            row[metric] = model_point[name][metric]
-            row[f"{metric}_ci_lo"], row[f"{metric}_ci_hi"] = np.percentile(
-                model_reps[name][metric], [lo_q, hi_q]
-            )
+            seeds = [point[c][metric] for c in columns]
+            values = np.mean([replicates[c][metric] for c in columns], axis=0)
+            lo, hi = percentile_interval(values, config.bootstrap.ci_level)
+            row[metric] = float(np.mean(seeds))
+            row[f"{metric}_ci_lo"], row[f"{metric}_ci_hi"] = lo, hi
             row[f"{metric}_no_empty_roi"] = float(
-                np.mean([point_ne[c][metric] for c in cols])
+                np.mean([point_nonempty[c][metric] for c in columns])
             )
-            for i, c in enumerate(cols, start=1):
-                row[f"{metric}_seed{i}"] = point[c][metric]
-            seeds = [point[c][metric] for c in cols]
-            row[f"{metric}_seed_min"], row[f"{metric}_seed_max"] = (
-                min(seeds),
-                max(seeds),
-            )
+            if nucleus:
+                for i, seed in enumerate(seeds, start=1):
+                    row[f"{metric}_seed{i}"] = seed
+                row[f"{metric}_seed_min"] = min(seeds)
+                row[f"{metric}_seed_max"] = max(seeds)
         rows.append(row)
-    models = pd.DataFrame(rows)
-    models["n_tiles"], models["n_pos"] = n_tiles, n_pos
-    models.to_csv(out / "models.csv", index=False)
+    return pd.DataFrame(rows)
 
-    # ---- comparisons
-    comp_rows = []
-    for a, bb in config.comparisons:
-        row = {"comparison": f"{a} - {bb}", "a": a, "b": bb}
-        for metric in METRICS:
-            diff = model_reps[a][metric] - model_reps[bb][metric]
-            row[f"d{metric}"] = model_point[a][metric] - model_point[bb][metric]
-            row[f"d{metric}_ci_lo"], row[f"d{metric}_ci_hi"] = np.percentile(
-                diff, [lo_q, hi_q]
-            )
-            row[f"d{metric}_p_raw"] = bootstrap_p(diff)
-            row[f"d{metric}_no_empty_roi"] = (
-                models.set_index("model").loc[a, f"{metric}_no_empty_roi"]
-                - models.set_index("model").loc[bb, f"{metric}_no_empty_roi"]
-            )
-        comp_rows.append(row)
-    comps = pd.DataFrame(comp_rows)
-    comps[f"d{config.holm_metric}_p_holm"] = holm(
-        comps[f"d{config.holm_metric}_p_raw"].to_numpy()
+
+def comparison_table(
+    config: DictConfig,
+    models: pd.DataFrame,
+    replicates: dict[str, dict[str, NDArray]],
+) -> pd.DataFrame:
+    """Paired differences of models; Holm over the comparisons for `holm_metric`."""
+    models, columns = models.set_index("model"), score_columns(config)
+    pairs = [tuple(pair) for pair in config.comparisons]
+    table = pd.DataFrame(
+        {
+            "comparison": [f"{a} - {b}" for a, b in pairs],
+            "a": [a for a, _ in pairs],
+            "b": [b for _, b in pairs],
+        }
     )
-    order = ["comparison", "a", "b"]
-    for metric in METRICS:
-        order += [
-            f"d{metric}",
-            f"d{metric}_ci_lo",
-            f"d{metric}_ci_hi",
-            f"d{metric}_p_raw",
-        ]
-        if metric == config.holm_metric:
-            order.append(f"d{metric}_p_holm")
-        order.append(f"d{metric}_no_empty_roi")
-    comps = comps[order]
-    comps.to_csv(out / "comparisons.csv", index=False)
 
-    # ---- sensitivity table (all models and seeds, empty ROIs excluded)
-    sens = pd.DataFrame(
-        [
-            {
-                "score": c,
-                **{f"{m}_all": point[c][m] for m in METRICS},
-                **{f"{m}_no_empty_roi": point_ne[c][m] for m in METRICS},
-            }
-            for c in score_cols
-        ]
-    )
-    sens["n_tiles_no_empty_roi"] = int(nonempty.sum())
-    sens["n_pos_no_empty_roi"] = int(y[nonempty].sum())
-    sens.to_csv(out / "sensitivity_no_empty_roi.csv", index=False)
+    def difference(column: str) -> list[float]:
+        return [models.loc[a, column] - models.loc[b, column] for a, b in pairs]
 
-    # ---- aligned table
+    for m in METRICS:
+        means = {
+            name: np.mean([replicates[c][m] for c in columns[name]], axis=0)
+            for pair in pairs
+            for name in pair
+        }
+        diffs = [means[a] - means[b] for a, b in pairs]
+        intervals = [percentile_interval(d, config.bootstrap.ci_level) for d in diffs]
+        p_values = np.array([bootstrap_p(d) for d in diffs])
+        table[f"d{m}"] = difference(m)
+        table[f"d{m}_ci_lo"] = [lo for lo, _ in intervals]
+        table[f"d{m}_ci_hi"] = [hi for _, hi in intervals]
+        table[f"d{m}_p_raw"] = p_values
+        if m == config.holm_metric:
+            table[f"d{m}_p_holm"] = holm(p_values)
+        table[f"d{m}_no_empty_roi"] = difference(f"{m}_no_empty_roi")
+    return table
+
+
+def aligned_table(config: DictConfig, aligned: pd.DataFrame) -> pd.DataFrame:
+    """The aligned tiles with all scores; every metric uses the per-seed columns."""
     table = aligned[
         [
             "slide_id",
@@ -644,21 +592,92 @@ def compute(config: DictConfig, client: MlflowClient, out: Path) -> dict:
             CARCINOMA_P,
         ]
     ].copy()
-    for name in config.pixel_models:
-        table[name] = aligned[name]
-    for name, cols in nuc_cols.items():
-        # descriptive only; every metric uses the per-seed columns
-        table[f"{name}_mean_of_seeds"] = aligned[cols].mean(axis=1)
-        for c in cols:
-            table[c] = aligned[c]
-    table.to_parquet(out / "aligned_tiles.parquet", index=False)
+    for name, columns in score_columns(config).items():
+        if name in config.nucleus_models:  # descriptive only
+            table[f"{name}_mean_of_seeds"] = aligned[columns].mean(axis=1)
+        table[columns] = aligned[columns]
+    return table
+
+
+# ----------------------------------------------------------------------------- main computation
+def compute(config: DictConfig, client: MlflowClient, out: Path) -> dict:
+    tiles, raw, slides, meta, checks = load_tiles(config)
+    pixel, pixel_schema = pixel_scores(config, client)
+    nucleus, nucleus_schema, pooling = nucleus_scores(config, client)
+    pooling.to_csv(out / "pooling_selection.csv", index=False)
+    aligned, join_checks = align(tiles, pixel | nucleus)
+    threshold = config.thresholds.carcinoma_roi_t
+    checks |= {
+        "schema": pixel_schema | nucleus_schema,
+        **join_checks,
+        "label_rule": {
+            "ours": f"carcinoma_roi_percentage > {threshold}",
+            "pixel_target": f"identical on all joined tiles (carcinoma_roi_t = {threshold}, strict >)",
+            "tiles_exactly_at_threshold": int(
+                (aligned[CARCINOMA_P] == threshold).sum()
+            ),
+        },
+    }
+    joined = raw.set_index(KEYS).index.isin(aligned.set_index(KEYS).index)
+    exclusions = exclusion_table(
+        raw, qc_mask(raw, config.thresholds), pd.Series(joined, index=raw.index)
+    )
+    exclusions.to_csv(out / "exclusions.csv", index=False)
+
+    aligned["roi_nuclei"] = roi_nuclei_counts(aligned, slides, meta, config)
+    aligned["empty_roi"] = aligned["roi_nuclei"] == 0
+    checks["empty_roi"] = empty_roi_check(aligned, list(nucleus))
+    patients = sorted(aligned["patient_id"].unique(), key=int)
+    patient_counts(aligned, patients).to_csv(out / "patients.csv", index=False)
+
+    # exact metrics, on all tiles and without the empty ROIs
+    y, nonempty = aligned["label"].to_numpy(), ~aligned["empty_roi"].to_numpy()
+    scores = {c: aligned[c].to_numpy() for c in (*pixel, *nucleus)}
+    point = {c: tm_metrics(y, s) for c, s in scores.items()}
+    point_nonempty = {
+        c: tm_metrics(y[nonempty], s[nonempty]) for c, s in scores.items()
+    }
+    checks["reproduction"] = reproduction(config, client, pixel, point)
+
+    patient = aligned["patient_id"].map(patients.index).to_numpy()
+    draws, multiplicities, checks["bootstrap"] = draw_patients(
+        config.bootstrap, y, patient, patients, out
+    )
+    replicates, checks["weighted_vs_torchmetrics"] = replicate_scores(
+        config.bootstrap, aligned, patient, point, draws, multiplicities
+    )
+    np.savez_compressed(
+        out / "replicates.npz",
+        **{f"{c}__{m}": values[m] for c, values in replicates.items() for m in METRICS},
+    )
+
+    models = model_table(config, point, point_nonempty, replicates)
+    models["n_tiles"], models["n_pos"] = len(aligned), int(y.sum())
+    models.to_csv(out / "models.csv", index=False)
+    comparison_table(config, models, replicates).to_csv(
+        out / "comparisons.csv", index=False
+    )
+    sensitivity = pd.DataFrame(
+        {
+            "score": c,
+            **{f"{m}_all": point[c][m] for m in METRICS},
+            **{f"{m}_no_empty_roi": point_nonempty[c][m] for m in METRICS},
+            "n_tiles_no_empty_roi": int(nonempty.sum()),
+            "n_pos_no_empty_roi": int(y[nonempty].sum()),
+        }
+        for c in scores
+    )
+    sensitivity.to_csv(out / "sensitivity_no_empty_roi.csv", index=False)
+    aligned_table(config, aligned).to_parquet(
+        out / "aligned_tiles.parquet", index=False
+    )
 
     checks["counts"] = {
-        "n_tiles": n_tiles,
-        "n_pos": n_pos,
-        "n_neg": n_tiles - n_pos,
+        "n_tiles": len(aligned),
+        "n_pos": int(y.sum()),
+        "n_neg": int((1 - y).sum()),
         "n_slides": int(aligned["slide_id"].nunique()),
-        "n_patients": n_p,
+        "n_patients": len(patients),
         "n_unfiltered_tiles": len(raw),
     }
     (out / "checks.json").write_text(json.dumps(checks, indent=1, default=float))
@@ -671,29 +690,22 @@ def compute(config: DictConfig, client: MlflowClient, out: Path) -> dict:
 )
 @autolog
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
-    logger.experiment.set_tag(
-        logger.run_id,
-        "code_commit",
-        code_commit(),
-    )
-    with TemporaryDirectory() as tmp:
-        out = Path(tmp)
+    with results_folder(logger) as out:
         checks = compute(config, logger.experiment, out)
-        logger.log_artifacts(tmp)
         models = pd.read_csv(out / "models.csv")
         comps = pd.read_csv(out / "comparisons.csv")
-        metrics = {f"counts/{k}": float(v) for k, v in checks["counts"].items()}
-        metrics["counts/empty_roi"] = checks["empty_roi"]["n"]
-        metrics["bootstrap/redraws"] = checks["bootstrap"]["redraws"]
-        for r in models.to_dict("records"):
-            for m in METRICS:
-                for suffix in ("", "_ci_lo", "_ci_hi", "_no_empty_roi"):
-                    metrics[f"test/{r['model']}/{m}{suffix}"] = r[f"{m}{suffix}"]
-        for r in comps.to_dict("records"):
-            name = f"{r['a']}_minus_{r['b']}"
-            for k, v in r.items():
-                if k.startswith("d"):
-                    metrics[f"diff/{name}/{k[1:]}"] = v
+    metrics = {f"counts/{k}": float(v) for k, v in checks["counts"].items()}
+    metrics["counts/empty_roi"] = checks["empty_roi"]["n"]
+    metrics["bootstrap/redraws"] = checks["bootstrap"]["redraws"]
+    for r in models.to_dict("records"):
+        for m in METRICS:
+            for suffix in ("", "_ci_lo", "_ci_hi", "_no_empty_roi"):
+                metrics[f"test/{r['model']}/{m}{suffix}"] = r[f"{m}{suffix}"]
+    for r in comps.to_dict("records"):
+        name = f"{r['a']}_minus_{r['b']}"
+        for k, v in r.items():
+            if k.startswith("d"):
+                metrics[f"diff/{name}/{k[1:]}"] = v
     logger.log_metrics({k: float(v) for k, v in metrics.items()})
 
 

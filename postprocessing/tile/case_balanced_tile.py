@@ -9,7 +9,6 @@ reproduced exactly. Patients are named P1-P10.
 
 import json
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
 import hydra
 import numpy as np
@@ -22,11 +21,10 @@ from rationai.mlkit import autolog, with_cli_args
 from rationai.mlkit.lightning.loggers import MLFlowLogger
 from sklearn.metrics import average_precision_score, roc_auc_score
 
-from postprocessing.common import code_commit
+from postprocessing.common import results_folder
 from postprocessing.privacy import check_private
-from postprocessing.stats import holm
+from postprocessing.stats import bootstrap_p, holm
 from postprocessing.test_results.case_balanced import metrics_from_steps
-from postprocessing.tile.bootstrap_pixel_vs_nuclei import bootstrap_p
 
 
 METRICS = ("AUPRC", "AUPRC_cal", "AUROC")
@@ -287,11 +285,8 @@ def compute(config: DictConfig, out: Path) -> list[str]:
 )
 @autolog
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
-    logger.experiment.set_tag(logger.run_id, "code_commit", code_commit())
-    with TemporaryDirectory() as tmp:
-        out = Path(tmp)
+    with results_folder(logger) as out:
         check_private(out, compute(config, out))
-        logger.log_artifacts(tmp)
         models = pd.read_csv(out / "models.csv")
         comps = pd.read_csv(out / "comparisons.csv")
     metrics = {

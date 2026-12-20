@@ -8,11 +8,11 @@ metrics of the nuclei model. Each model is used at its own validation threshold.
 Slides are named by patient label and running number (`P3 s2`), never by slide id.
 """
 
-import hashlib
 import json
 import shutil
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import NamedTuple
 
 import hydra
 import numpy as np
@@ -27,27 +27,29 @@ from rationai.mlkit.lightning.loggers import MLFlowLogger
 from scipy.stats import spearmanr
 from sklearn.metrics import average_precision_score, roc_auc_score
 
-from postprocessing.common import code_commit
+from postprocessing.common import results_folder
 from postprocessing.predictions import (
     label_predictions,
     load_ignore,
     load_labels,
+    load_patient_resamples,
     nucleus_keys,
+    run_config,
 )
 from postprocessing.privacy import check_private
 from postprocessing.stats import (
-    bin_logits,
-    hist_metrics,
+    bootstrap_p,
+    logit_grid,
     percentile_interval,
-    replicate_metrics,
-    slide_histograms,
-    to_logits,
+    replicate_runs,
     torch_metrics,
 )
 
 
 METRICS = ("AUROC", "AUPRC")
+LOGGED = ("AUROC", "AUPRC", "recall", "specificity")
 NUCLEI = "nuclei model"
+VIRCHOW = "MIL Virchow2"
 
 
 def slide_metrics(y: NDArray, s: NDArray, w: NDArray | None = None) -> dict[str, float]:
@@ -69,12 +71,6 @@ def errors_at(y: NDArray, s: NDArray, t: float) -> dict:
         "recall": tp / (tp + fn),
         "specificity": tn / (tn + fp),
     }
-
-
-def value_of(df: pd.DataFrame, model: str, metric: str) -> float:
-    row = df[(df["model"] == model) & (df["metric"] == metric)]
-    assert len(row) == 1, (model, metric)
-    return float(row["value"].iloc[0])
 
 
 def read_eval_run(
@@ -109,116 +105,119 @@ def read_eval_run(
     return pd.Series(scores), nuclei
 
 
-def compute(
-    config: DictConfig, client: MlflowClient, out: Path, tmp: Path
-) -> list[str]:
-    level = float(config.ci_level)
+# --------------------------------------------------------------------------
+# Slides and models
+# --------------------------------------------------------------------------
 
+
+def named_slides(config: DictConfig) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """The test slides sorted by id and named "<patient> s<number>", and the label mapping."""
     meta = pd.read_parquet(download_artifacts(config.metadata_uri)).sort_values(
         "slide_id", ignore_index=True
     )
     meta["patient_id"] = meta["patient_id"].astype(str)
-    slides = meta["slide_id"].tolist()
-    y = meta["is_carcinoma"].to_numpy(bool)
-
-    # patients and slide names -------------------------------------------------------------------
     mapping = pd.read_csv(config.patient_label_mapping, dtype=str)
-    thesis = dict(config.thesis_from_old)
-    assert dict(zip(mapping["patient"], mapping["thesis_label"], strict=True)) == thesis
-    label_of = dict(zip(mapping["patient_id"], mapping["thesis_label"], strict=True))
-    meta["patient"] = meta["patient_id"].map(label_of)
+    old_labels = dict(zip(mapping["patient"], mapping["thesis_label"], strict=True))
+    assert old_labels == dict(config.thesis_from_old)
+    labels = mapping.set_index("patient_id")["thesis_label"]
+    meta["patient"] = meta["patient_id"].map(labels)
     assert meta["patient"].notna().all()
-    meta["slide"] = (
-        meta["patient"] + " s" + (meta.groupby("patient").cumcount() + 1).astype(str)
-    )
+    number = meta.groupby("patient").cumcount() + 1
+    meta["slide"] = meta["patient"] + " s" + number.astype(str)
+    return meta, mapping
 
-    # carcinoma share (Another pathology and Exclude ignored) ------------------------------------
-    sup, ign_dir = Path(config.supervision_dir), Path(config.ignore_dir)
-    carc, ignored, ignored_pos = [], [], []
+
+def carcinoma_share(config: DictConfig, meta: pd.DataFrame) -> pd.DataFrame:
+    """Nuclei counts per slide; Another pathology and Exclude nuclei are ignored."""
+    rows = []
     for r in meta.itertuples():
-        pos = (
-            pd.read_parquet(
-                sup / f"{r.slide_id}.parquet", columns=["id", config.label_column]
-            )
-            if r.is_carcinoma
-            else pd.DataFrame(columns=["id", config.label_column])
+        positive, ignored = set(), set()
+        if r.is_carcinoma:
+            path = Path(config.supervision_dir) / f"{r.slide_id}.parquet"
+            labels = pd.read_parquet(path, columns=["id", config.label_column])
+            positive = set(labels.loc[labels[config.label_column] == 1, "id"])
+        path = Path(config.ignore_dir) / f"{r.slide_id}.parquet"
+        if path.exists():
+            ignore = pd.read_parquet(path, columns=["id", "ignore_label"])
+            ignored = set(ignore.loc[ignore["ignore_label"] == 1, "id"])
+        assert not positive & ignored, "an ignored nucleus is labelled 1"
+        assert bool(positive) == r.is_carcinoma
+        rows.append(
+            {
+                "ignored_nuclei": len(ignored),
+                "labelled_nuclei": int(r.nuclei_count) - len(ignored),
+                "carcinoma_nuclei": len(positive),
+            }
         )
-        pos_ids = set(pos.loc[pos[config.label_column] == 1, "id"])
-        f = ign_dir / f"{r.slide_id}.parquet"
-        ign_ids = (
-            set(
-                pd.read_parquet(f, columns=["id", "ignore_label"]).query(
-                    "ignore_label == 1"
-                )["id"]
-            )
-            if f.exists()
-            else set()
-        )
-        carc.append(len(pos_ids - ign_ids))
-        ignored.append(len(ign_ids))
-        ignored_pos.append(len(pos_ids & ign_ids))
-    meta["ignored_nuclei"] = ignored
-    meta["labelled_nuclei"] = meta["nuclei_count"].astype(int) - meta["ignored_nuclei"]
-    meta["carcinoma_nuclei"] = carc
-    meta["carcinoma_share"] = meta["carcinoma_nuclei"] / meta["labelled_nuclei"]
-    assert sum(ignored_pos) == 0, "an ignored nucleus is labelled 1"
-    assert (meta.loc[meta["is_carcinoma"], "carcinoma_nuclei"] > 0).all()
+    counts = pd.DataFrame(rows)
+    counts["carcinoma_share"] = counts["carcinoma_nuclei"] / counts["labelled_nuclei"]
+    return pd.concat([meta, counts], axis=1)
 
-    # scores and thresholds ---------------------------------------------------------------------
-    models: dict[str, dict] = {}
-    nuclei_frames = []
-    for i, run in enumerate(config.eval_runs, start=1):
-        scores, nuclei = read_eval_run(
+
+class SlideModel(NamedTuple):
+    run: str
+    scores: NDArray[np.float64]  # per slide
+    threshold: float
+    logged: dict[str, float]  # the run's own slide metrics
+
+
+def nuclei_models(
+    config: DictConfig, client: MlflowClient, slides: list[str], tmp: Path
+) -> tuple[dict[str, SlideModel], list[pd.DataFrame]]:
+    """The seeds of the nuclei model, and their nucleus predictions."""
+    models, nuclei = {}, []
+    for seed, run in enumerate(config.eval_runs, start=1):
+        scores, predictions = read_eval_run(
             client, run, slides, config.predictions_artifact, tmp
         )
-        nuclei_frames.append(nuclei)
-        m = client.get_run(run).data.metrics
-        models[f"{NUCLEI} seed {i}"] = {
-            "run": run,
-            "scores": scores.reindex(slides).to_numpy(),
-            "threshold": float(m[config.threshold_metric]),
-            "logged": {
-                "AUROC": m["test_thresholded/graph_AUROC"],
-                "AUPRC": m["test_thresholded/graph_AUPRC"],
-                "recall": m["test_thresholded/graph_recall"],
-                "specificity": m["test_thresholded/graph_specificity"],
-            },
-        }
+        nuclei.append(predictions)
+        logged = client.get_run(run).data.metrics
+        models[f"{NUCLEI} seed {seed}"] = SlideModel(
+            run,
+            scores.reindex(slides).to_numpy(),
+            float(logged[config.threshold_metric]),
+            {m: logged[f"test_thresholded/graph_{m}"] for m in LOGGED},
+        )
+    return models, nuclei
+
+
+def mil_models(
+    config: DictConfig, client: MlflowClient, slides: list[str], tmp: Path
+) -> dict[str, SlideModel]:
+    """The attention-MIL models, from their stored slide predictions."""
+    models = {}
     for name, run in config.mil_runs.items():
-        j = json.loads(
-            Path(
-                client.download_artifacts(run, "tables/sl_predictions.json", str(tmp))
-            ).read_text()
+        path = client.download_artifacts(run, "tables/sl_predictions.json", str(tmp))
+        table = json.loads(Path(path).read_text())
+        if "columns" in table:
+            scores = pd.DataFrame(table["data"], columns=table["columns"])
+        else:
+            scores = pd.DataFrame(table)
+        scores = scores.set_index("slide")["sl_prediction"]
+        assert set(scores.index) == set(slides), f"{name}: slides != test slides"
+        logged = client.get_run(run).data.metrics
+        models[f"MIL {name}"] = SlideModel(
+            run,
+            scores.reindex(slides).to_numpy(np.float64),
+            float(run_config(client, run, tmp)["slide_threshold"]),
+            {m: logged[f"sl_test/{'AUC' if m == 'AUROC' else m}"] for m in LOGGED},
         )
-        sl = (
-            pd.DataFrame(j["data"], columns=j["columns"])
-            if "columns" in j
-            else pd.DataFrame(j)
-        )
-        sl = sl.set_index("slide")["sl_prediction"]
-        assert set(sl.index) == set(slides), f"{name}: slides != test slides"
-        cfg_path = client.download_artifacts(
-            run, "configs/config-resolved.yaml", str(tmp)
-        )
-        import yaml
+    return models
 
-        thr = float(yaml.safe_load(Path(cfg_path).read_text())["slide_threshold"])
-        m = client.get_run(run).data.metrics
-        models[f"MIL {name}"] = {
-            "run": run,
-            "scores": sl.reindex(slides).to_numpy(np.float64),
-            "threshold": thr,
-            "logged": {
-                "AUROC": m["sl_test/AUC"],
-                "AUPRC": m["sl_test/AUPRC"],
-                "recall": m["sl_test/recall"],
-                "specificity": m["sl_test/specificity"],
-            },
-        }
-    seeds = [k for k in models if k.startswith(NUCLEI)]
-    seed_mean = np.mean([models[k]["scores"] for k in seeds], axis=0)
 
-    # per-slide table, errors, counts -----------------------------------------------------------
+# --------------------------------------------------------------------------
+# Slide level
+# --------------------------------------------------------------------------
+
+
+def error_tables(
+    meta: pd.DataFrame, models: dict[str, SlideModel]
+) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, dict]:
+    """Scores and errors per slide, the errors, and their counts per model.
+
+    Also returns the differences to the metrics logged by each model's run (< 1e-4).
+    """
+    y = meta["is_carcinoma"].to_numpy(bool)
     table = meta[
         [
             "slide",
@@ -231,255 +230,238 @@ def compute(
             "carcinoma_share",
         ]
     ].rename(columns={"is_carcinoma": "label_carcinoma", "nuclei_count": "nuclei"})
-    error_rows, count_rows, checks_logged = [], [], {}
+    errors, counts, differences = [], [], {}
     for name, m in models.items():
-        col = name.replace(" ", "_")
-        table[f"score_{col}"] = m["scores"]
-        pred = m["scores"] >= m["threshold"]
-        err = np.where(y & ~pred, "FN", np.where(~y & pred, "FP", ""))
-        table[f"error_{col}"] = err
-        e = errors_at(y, m["scores"], m["threshold"])
-        exact = slide_metrics(y, m["scores"])
-        count_rows.append({"model": name, "threshold": m["threshold"], **e, **exact})
-        for s in np.flatnonzero(err != ""):
-            error_rows.append(
-                {
-                    "model": name,
-                    "error": err[s],
-                    "slide": table["slide"].iloc[s],
-                    "patient": table["patient"].iloc[s],
-                    "carcinoma_share": float(table["carcinoma_share"].iloc[s]),
-                    "score": float(m["scores"][s]),
-                    "threshold": m["threshold"],
-                }
-            )
-        diffs = {
-            "AUROC": abs(exact["AUROC"] - m["logged"]["AUROC"]),
-            "AUPRC": abs(exact["AUPRC"] - m["logged"]["AUPRC"]),
-            "recall": abs(e["recall"] - m["logged"]["recall"]),
-            "specificity": abs(e["specificity"] - m["logged"]["specificity"]),
-        }
-        checks_logged[name] = diffs
-        assert max(diffs.values()) < 1e-4, (name, diffs)
-    table[f"score_{NUCLEI.replace(' ', '_')}_seed_mean"] = seed_mean
-    counts = pd.DataFrame(count_rows)
-    errors = pd.DataFrame(error_rows)
+        column = name.replace(" ", "_")
+        pred = m.scores >= m.threshold
+        error = np.where(y & ~pred, "FN", np.where(~y & pred, "FP", ""))
+        table[f"score_{column}"] = m.scores
+        table[f"error_{column}"] = error
+        wrong = table.loc[error != "", ["slide", "patient", "carcinoma_share"]]
+        wrong = wrong.assign(
+            model=name,
+            error=error[error != ""],
+            score=m.scores[error != ""],
+            threshold=m.threshold,
+        )
+        errors.append(wrong)
+        values = errors_at(y, m.scores, m.threshold) | slide_metrics(y, m.scores)
+        counts.append({"model": name, "threshold": m.threshold, **values})
+        differences[name] = {k: abs(values[k] - m.logged[k]) for k in LOGGED}
+        assert max(differences[name].values()) < 1e-4, (name, differences[name])
+    columns = ["model", "error", "slide", "patient", "carcinoma_share"]
+    errors = pd.concat(errors)[[*columns, "score", "threshold"]]
+    return table, errors, pd.DataFrame(counts), differences
 
-    # carcinoma share vs score -----------------------------------------------------------------
-    small = float(config.small_share)
-    pos_idx = np.flatnonzero(y)
-    share = table["carcinoma_share"].to_numpy()
+
+def share_table(
+    models: dict[str, SlideModel], y: NDArray, share: NDArray, small: float
+) -> pd.DataFrame:
+    """Slide score against carcinoma share, and the AUROC of small and larger shares."""
+    positive, negative = np.flatnonzero(y), np.flatnonzero(~y)
     groups = {
-        f"positives share < {small:g}": pos_idx[share[pos_idx] < small],
-        f"positives share >= {small:g}": pos_idx[share[pos_idx] >= small],
+        f"positives share < {small:g}": positive[share[positive] < small],
+        f"positives share >= {small:g}": positive[share[positive] >= small],
     }
-    neg_idx = np.flatnonzero(~y)
-    share_rows = []
-    for name, scores in [
-        (f"{NUCLEI} (seed mean)", seed_mean),
-        ("MIL Virchow2", models["MIL Virchow2"]["scores"]),
-        ("MIL PGP", models["MIL PGP"]["scores"]),
-    ]:
-        r = spearmanr(share[pos_idx], scores[pos_idx])
+    rows = []
+    for name, seeds in model_seeds(models).items():
+        scores = np.mean([s.scores for s in seeds], axis=0)
+        r = spearmanr(share[positive], scores[positive])
         row = {
-            "model": name,
-            "positive_slides": len(pos_idx),
+            "model": f"{name} (seed mean)" if name == NUCLEI else name,
+            "positive_slides": len(positive),
             "spearman_rho_share_vs_score": float(r.statistic),
             "spearman_p": float(r.pvalue),
         }
-        for g, idx in groups.items():
-            sel = np.r_[idx, neg_idx]
-            if name.startswith(NUCLEI):  # mean of the per-seed AUROCs
-                auc = float(
-                    np.mean(
-                        [roc_auc_score(y[sel], models[k]["scores"][sel]) for k in seeds]
-                    )
-                )
-            else:
-                auc = float(roc_auc_score(y[sel], scores[sel]))
-            row[f"slides ({g})"] = len(idx)
-            row[f"AUROC ({g} vs all negatives)"] = auc
-        share_rows.append(row)
-    shares = pd.DataFrame(share_rows)
-
-    # patient bootstrap of the slide metrics -----------------------------------------------------
-    res_path = Path(
-        download_artifacts(
-            run_id=config.resamples_run, artifact_path=config.resamples_artifact
-        )
-    )
-    sha = hashlib.sha256(res_path.read_bytes()).hexdigest()
-    assert sha == config.resamples_sha256, "patient resamples changed"
-    r = np.load(res_path)
-    patients = [str(p) for p in r["patients"]]
-    assert sorted(patients) == sorted(meta["patient_id"].unique())
-    pidx = {p: i for i, p in enumerate(patients)}
-    weights = r["multiplicities"][:, meta["patient_id"].map(pidx).to_numpy()].astype(
-        np.float64
-    )
-    assert ((weights * y).sum(1) > 0).all() and ((weights * ~y).sum(1) > 0).all()
-    rep = {k: {m: np.empty(len(weights)) for m in METRICS} for k in models}
-    for b, w in enumerate(weights):
-        keep = w > 0
-        for k, m in models.items():
-            v = slide_metrics(y[keep], m["scores"][keep], w[keep])
-            for metric in METRICS:
-                rep[k][metric][b] = v[metric]
-    nuclei_rep = {m: np.mean([rep[k][m] for k in seeds], axis=0) for m in METRICS}
-    int_rows = []
-    for name in [NUCLEI, "MIL Virchow2", "MIL PGP"]:
-        for metric in METRICS:
-            if name == NUCLEI:
-                per_seed = [
-                    slide_metrics(y, models[k]["scores"])[metric] for k in seeds
-                ]
-                point, values = float(np.mean(per_seed)), nuclei_rep[metric]
-            else:
-                per_seed = []
-                point, values = (
-                    slide_metrics(y, models[name]["scores"])[metric],
-                    rep[name][metric],
-                )
-            lo, hi = percentile_interval(values, level)
-            int_rows.append(
-                {
-                    "model": name,
-                    "metric": f"slide {metric}",
-                    "value": point,
-                    "ci_lo": lo,
-                    "ci_hi": hi,
-                    **{f"seed_{i}": v for i, v in enumerate(per_seed, start=1)},
-                    **(
-                        {"seed_sd": float(np.std(per_seed, ddof=1))} if per_seed else {}
-                    ),
-                }
+        for group, idx in groups.items():
+            sel = np.r_[idx, negative]
+            row[f"slides ({group})"] = len(idx)
+            row[f"AUROC ({group} vs all negatives)"] = float(
+                np.mean([roc_auc_score(y[sel], s.scores[sel]) for s in seeds])
             )
-    intervals = pd.DataFrame(int_rows)
-    pd_rows = []
-    for metric in METRICS:
-        d = nuclei_rep[metric] - rep["MIL Virchow2"][metric]
-        point = float(
-            value_of(intervals, NUCLEI, f"slide {metric}")
-            - value_of(intervals, "MIL Virchow2", f"slide {metric}")
+        rows.append(row)
+    return pd.DataFrame(rows)
+
+
+def model_seeds(models: dict[str, SlideModel]) -> dict[str, list[SlideModel]]:
+    """The compared models with their seeds; the MIL models have one."""
+    seeds = [m for name, m in models.items() if name.startswith(NUCLEI)]
+    return {NUCLEI: seeds, VIRCHOW: [models[VIRCHOW]], "MIL PGP": [models["MIL PGP"]]}
+
+
+def interval_row(
+    model: str, metric: str, seeds: list[float], replicates: NDArray, level: float
+) -> dict:
+    """Seed mean and its interval; the seeds and their SD if there are several."""
+    lo, hi = percentile_interval(replicates, level)
+    row = {
+        "model": model,
+        "metric": metric,
+        "value": float(np.mean(seeds)),
+        "ci_lo": lo,
+        "ci_hi": hi,
+    }
+    if len(seeds) > 1:
+        row |= {f"seed_{i}": v for i, v in enumerate(seeds, start=1)}
+        row["seed_sd"] = float(np.std(seeds, ddof=1))
+    return row
+
+
+def slide_intervals(
+    models: dict[str, SlideModel], y: NDArray, weights: NDArray, level: float
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Slide metrics over the resampled patients, and the nuclei model minus MIL Virchow2."""
+    assert ((weights * y).sum(1) > 0).all() and ((weights * ~y).sum(1) > 0).all()
+
+    def replicate(scores: NDArray) -> pd.DataFrame:
+        return pd.DataFrame(
+            [slide_metrics(y[w > 0], scores[w > 0], w[w > 0]) for w in weights]
         )
+
+    rows, values, replicates = [], {}, {}
+    for name, seeds in model_seeds(models).items():
+        values[name] = pd.DataFrame([slide_metrics(y, s.scores) for s in seeds])
+        reps = [replicate(s.scores) for s in seeds]
+        for m in METRICS:
+            replicates[name, m] = np.mean([r[m] for r in reps], axis=0)
+            per_seed = values[name][m].tolist()
+            rows.append(
+                interval_row(name, f"slide {m}", per_seed, replicates[name, m], level)
+            )
+    paired = []
+    for m in METRICS:
+        d = replicates[NUCLEI, m] - replicates[VIRCHOW, m]
         lo, hi = percentile_interval(d, level)
-        pd_rows.append(
+        paired.append(
             {
-                "metric": f"slide {metric}",
-                "difference (nuclei model - MIL Virchow2)": point,
+                "metric": f"slide {m}",
+                f"difference ({NUCLEI} - {VIRCHOW})": float(
+                    values[NUCLEI][m].mean() - values[VIRCHOW][m].mean()
+                ),
                 "ci_lo": lo,
                 "ci_hi": hi,
                 "share_of_resamples_le_0": float((d <= 0).mean()),
-                "bootstrap_p_two_sided": float(
-                    min(1.0, 2 * min((d <= 0).mean(), (d >= 0).mean()))
-                ),
+                "bootstrap_p_two_sided": bootstrap_p(d),
             }
         )
-    paired = pd.DataFrame(pd_rows)
+    return pd.DataFrame(rows), pd.DataFrame(paired)
 
-    # nucleus AUROC of the nuclei model (Another pathology and Exclude ignored) ------------------
-    keys = nuclei_frames[0][["slide", "key"]]
-    for f in nuclei_frames[1:]:
-        assert np.array_equal(f["slide"].to_numpy(), keys["slide"].to_numpy())
-        assert np.array_equal(f["key"].to_numpy(), keys["key"].to_numpy())
-    labels = load_labels(meta, sup, config.label_column)
-    ny, unmatched = label_predictions(keys, labels, y)
-    ign = load_ignore(meta, ign_dir)
-    merged = keys.merge(
-        ign[["slide", "key", "ignore"]], on=["slide", "key"], how="left", validate="1:1"
+
+# --------------------------------------------------------------------------
+# Nucleus level
+# --------------------------------------------------------------------------
+
+
+def nucleus_intervals(
+    config: DictConfig,
+    meta: pd.DataFrame,
+    predictions: list[pd.DataFrame],
+    weights: NDArray,
+) -> tuple[pd.DataFrame, dict]:
+    """Nucleus metrics of the nuclei model; Another pathology and Exclude nuclei ignored."""
+    keys = predictions[0][["slide", "key"]]
+    for p in predictions[1:]:
+        assert p[["slide", "key"]].equals(keys), "seeds cover different nuclei"
+    labels = load_labels(meta, Path(config.supervision_dir), config.label_column)
+    y, unmatched = label_predictions(keys, labels, meta["is_carcinoma"].to_numpy(bool))
+    files = load_ignore(meta, Path(config.ignore_dir))[["slide", "key", "ignore"]]
+    merged = keys.merge(files, on=["slide", "key"], how="left", validate="1:1")
+    ignore = merged["ignore"].eq(True).to_numpy()
+    assert int(ignore.sum()) == len(files) and not y[ignore].any()
+
+    y, slide = y[~ignore], keys["slide"].to_numpy()[~ignore]
+    probs = np.stack([p["p"].to_numpy()[~ignore] for p in predictions])
+    exact = [torch_metrics(y, p) for p in probs]
+    grid = logit_grid(probs, y, exact, **config.histogram)
+    replicates = replicate_runs(probs, y, slide, weights, grid)
+    table = pd.DataFrame(
+        interval_row(
+            f"{NUCLEI} (slide-supervised)",
+            f"nucleus {m}",
+            [e[m] for e in exact],
+            replicates[m].mean(0),
+            float(config.ci_level),
+        )
+        for m in METRICS
     )
-    nign = merged["ignore"].eq(True).to_numpy()
-    assert int(nign.sum()) == len(ign) and int(ny[nign].sum()) == 0
-    keepn = ~nign
-    nslide, ny = keys["slide"].to_numpy()[keepn], ny[keepn]
-    probs = np.stack([f["p"].to_numpy()[keepn] for f in nuclei_frames])
-    del nuclei_frames, merged, labels
-    nexact = [torch_metrics(ny, p) for p in probs]
-    logits = [to_logits(p) for p in probs]
-    finite = np.concatenate([lg[np.isfinite(lg)] for lg in logits])
-    lo_l, hi_l = float(finite.min()), float(finite.max())
-    del finite
-    n_bins = int(config.histogram.n_bins)
-    while True:
-        hists, errs = [], []
-        for lg, e in zip(logits, nexact, strict=True):
-            pos_h, neg_h = slide_histograms(
-                nslide, bin_logits(lg, lo_l, hi_l, n_bins), ny, len(meta), n_bins
-            )
-            full = hist_metrics(pos_h.sum(0), neg_h.sum(0))
-            errs.append(max(abs(float(full[m]) - e[m]) for m in METRICS))
-            hists.append((pos_h, neg_h))
-        if (
-            max(errs) <= config.histogram.tolerance
-            or n_bins >= config.histogram.max_bins
-        ):
-            break
-        n_bins *= 2
-    assert max(errs) <= config.histogram.tolerance, "histogram grid too coarse"
-    nrep = {m: np.empty((len(probs), len(weights))) for m in METRICS}
-    for i, (pos_h, neg_h) in enumerate(hists):
-        for m, v in replicate_metrics(pos_h, neg_h, weights).items():
-            nrep[m][i] = v
-    del hists
-    nuc_rows = []
-    for m in METRICS:
-        per = [e[m] for e in nexact]
-        lo, hi = percentile_interval(nrep[m].mean(0), level)
-        nuc_rows.append(
-            {
-                "model": f"{NUCLEI} (slide-supervised)",
-                "metric": f"nucleus {m}",
-                "value": float(np.mean(per)),
-                "ci_lo": lo,
-                "ci_hi": hi,
-                **{f"seed_{i}": v for i, v in enumerate(per, start=1)},
-                "seed_sd": float(np.std(per, ddof=1)),
-            }
-        )
-    nucleus = pd.DataFrame(nuc_rows)
+    return table, {
+        "ignored": int(ignore.sum()),
+        "labelled": len(y),
+        "positive": int(y.sum()),
+        "carcinoma_slide_nuclei_without_supervision_row": unmatched,
+        "histogram_bins": grid.n_bins,
+        "histogram_max_abs_error": grid.max_error,
+    }
 
-    # flagged slides (private list) -------------------------------------------------------------
+
+# --------------------------------------------------------------------------
+# Main computation
+# --------------------------------------------------------------------------
+
+
+def compute(
+    config: DictConfig, client: MlflowClient, out: Path, tmp: Path
+) -> list[str]:
+    meta, mapping = named_slides(config)
+    meta = carcinoma_share(config, meta)
+    slides = meta["slide_id"].tolist()
+    y = meta["is_carcinoma"].to_numpy(bool)
+    models, predictions = nuclei_models(config, client, slides, tmp)
+    models |= mil_models(config, client, slides, tmp)
+    resamples = load_patient_resamples(
+        config.resamples_run, config.resamples_artifact, meta["patient_id"]
+    )
+    assert resamples.sha256 == config.resamples_sha256, "patient resamples changed"
+
+    table, errors, counts, differences = error_tables(meta, models)
+    table[f"score_{NUCLEI.replace(' ', '_')}_seed_mean"] = np.mean(
+        [m.scores for m in model_seeds(models)[NUCLEI]], axis=0
+    )
+    share = table["carcinoma_share"].to_numpy()
+    intervals, paired = slide_intervals(
+        models, y, resamples.weights, float(config.ci_level)
+    )
+    nucleus, nucleus_checks = nucleus_intervals(
+        config, meta, predictions, resamples.weights
+    )
+
+    # flagged slides (private list)
     flagged_ids = pd.read_csv(config.flagged_slides)["slide_id"].tolist()
     assert set(flagged_ids) <= set(slides)
     flagged = table[meta["slide_id"].isin(flagged_ids).to_numpy()].copy()
     for name, m in models.items():
-        flagged[f"threshold_{name.replace(' ', '_')}"] = m["threshold"]
+        flagged[f"threshold_{name.replace(' ', '_')}"] = m.threshold
 
-    table.to_csv(out / "slides_mmci.csv", index=False)
-    errors.to_csv(out / "errors_mmci.csv", index=False)
-    counts.to_csv(out / "error_counts_mmci.csv", index=False)
-    shares.to_csv(out / "share_analysis_mmci.csv", index=False)
-    intervals.to_csv(out / "intervals_mmci.csv", index=False)
-    paired.to_csv(out / "paired_difference_mmci.csv", index=False)
-    nucleus.to_csv(out / "nucleus_mmci.csv", index=False)
-    flagged.to_csv(out / "flagged_slides_mmci.csv", index=False)
+    for name, df in {
+        "slides": table,
+        "errors": errors,
+        "error_counts": counts,
+        "share_analysis": share_table(models, y, share, float(config.small_share)),
+        "intervals": intervals,
+        "paired_difference": paired,
+        "nucleus": nucleus,
+        "flagged_slides": flagged,
+    }.items():
+        df.to_csv(out / f"{name}_mmci.csv", index=False)
     checks = {
         "eval_runs": list(config.eval_runs),
         "mil_runs": dict(config.mil_runs),
         "slides": len(meta),
         "positive_slides": int(y.sum()),
         "negative_slides": int((~y).sum()),
-        "thresholds": {k: m["threshold"] for k, m in models.items()},
-        "recomputed_minus_logged_abs": checks_logged,
+        "thresholds": {name: m.threshold for name, m in models.items()},
+        "recomputed_minus_logged_abs": differences,
         "carcinoma_share": "carcinoma nuclei / (slide nuclei - Another pathology and Exclude nuclei)",
         "resamples": {
             "run": config.resamples_run,
-            "sha256": sha,
-            "n_resamples": len(weights),
+            "sha256": resamples.sha256,
+            "n_resamples": len(resamples.weights),
             "unit": "patient; each slide weighted by its patient's multiplicity",
         },
-        "nucleus": {
-            "ignored": int(nign.sum()),
-            "labelled": len(ny),
-            "positive": int(ny.sum()),
-            "carcinoma_slide_nuclei_without_supervision_row": unmatched,
-            "histogram_bins": n_bins,
-            "histogram_max_abs_error": float(max(errs)),
-        },
+        "nucleus": nucleus_checks,
     }
     (out / "checks.json").write_text(json.dumps(checks, indent=1, default=str))
-    private = [*mapping["patient_id"], *mapping["case_id"], *slides]
-    return private
+    return [*mapping["patient_id"], *mapping["case_id"], *slides]
 
 
 @with_cli_args(["+postprocessing=error_analysis/slides_mmci"])
@@ -488,11 +470,8 @@ def compute(
 )
 @autolog
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
-    logger.experiment.set_tag(logger.run_id, "code_commit", code_commit())
-    with TemporaryDirectory() as tmp, TemporaryDirectory() as downloads:
-        out = Path(tmp)
+    with results_folder(logger) as out, TemporaryDirectory() as downloads:
         check_private(out, compute(config, logger.experiment, out, Path(downloads)))
-        logger.log_artifacts(tmp)
         intervals = pd.read_csv(out / "intervals_mmci.csv")
     metrics = {}
     for r in intervals.itertuples():
