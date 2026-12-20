@@ -14,4 +14,3 @@ config:
   embedding_mode: efd # efd, bbox, blank
   context: ${oc.select:data.context,knn} # none, dense, knn (must match the collator's mask)
   use_rope: true
-  self_head: false # linear logit of each nucleus's input embedding added to the context logit

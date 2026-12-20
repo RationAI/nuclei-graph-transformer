@@ -4,11 +4,10 @@ A focus is a connected component of the Gleason 3-5 mask after a 50 µm closing.
 (`postprocessing.foci_training.small_foci_radboud`, stage `foci_table`) lists the carcinoma nuclei of each slide by
 their position in the id-sorted nuclei (`index`), with a 64-bit prefix of their id (`key`), their
 focus and its size in carcinoma nuclei; slides are keyed by a hash of the slide id.
-`NucleiClassificationDataset` uses it for focus-balanced seeding and the focus-size loss weight.
+`NucleiClassificationDataset` uses it for the focus-size loss weight.
 """
 
 import hashlib
-from random import choice, randrange
 from typing import NamedTuple
 
 import numpy as np
@@ -100,28 +99,3 @@ class FociTable:
         if foci is not None:
             sizes[foci.index] = foci.focus_nuclei
         return sizes
-
-    def focus_seed(
-        self,
-        slide_id: str,
-        pos_seeds: list[int],
-        ids: NDArray[np.generic] | None = None,
-    ) -> list[int]:
-        """One positive seed: a focus drawn uniformly, then a positive nucleus within it.
-
-        Only foci holding at least one of `pos_seeds` (the slide's supervised positive nuclei)
-        are drawn. Without foci, a seed uniform over `pos_seeds` (the default seeding).
-        """
-        foci = self.get(slide_id, ids)
-        if not pos_seeds:
-            return []
-        if foci is None:
-            return [choice(pos_seeds)]
-        keep = np.isin(foci.index, np.asarray(pos_seeds))
-        if not keep.any():
-            return [choice(pos_seeds)]
-        index, focus = foci.index[keep], foci.focus[keep]
-        labels = np.unique(focus)
-        drawn = labels[randrange(len(labels))]
-        members = index[focus == drawn]
-        return [int(members[randrange(len(members))])]

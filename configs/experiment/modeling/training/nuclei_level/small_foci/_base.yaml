@@ -83,6 +83,4 @@ metadata:
   hyperparams:
     train_loss: ${model.train_loss}
     focus_weight_power: ${model.focus_weight_power}
-    self_head: ${model.net.config.self_head}
-    pos_seed_mode: ${data.dataset.pos_seed_mode}
     foci: ${data.dataset.foci}

@@ -1,6 +1,6 @@
-"""Study small_foci: focus table, seeding, losses, benign-epithelium table, self head.
+"""Study small_foci: focus table, losses, benign-epithelium table.
 
-A1 seeding; A2, A3, A4, A5 and A7 losses; the A5 benign-epithelium table; the B1 self-evidence head.
+A2, A3, A4, A5 and A7 losses; the A5 benign-epithelium table.
 
 The defaults must keep the current behaviour.
 """
@@ -39,7 +39,6 @@ from nuclei_graph.meta_archs.nuclei import (
     floored_focus_weights,
     focus_weighted_bce,
 )
-from nuclei_graph.modeling.models.transformer import Transformer
 
 
 # --------------------------------------------------------------------------
@@ -184,32 +183,15 @@ def test_foci_table_sizes_and_id_check(slide: dict) -> None:
         FociTable(slide["foci"]).get("s0", slide["ids"][:-1])
 
 
-def test_focus_seed_uniform_over_foci(slide: dict) -> None:
-    table = FociTable(slide["foci"])
-    pos = np.flatnonzero(slide["labels"] == 1).tolist()
-    random.seed(0)
-    seeds = [table.focus_seed("s0", pos, slide["ids"])[0] for _ in range(4000)]
-    in_small = np.mean(slide["focus"][seeds] == 2)
-    assert abs(in_small - 0.5) < 0.03  # uniform over nuclei: 12 / 312 = 0.04
-    assert set(seeds) <= set(pos)
-    # only foci holding a supervised positive are drawn; no foci -> uniform over the seeds
-    only_big = [p for p in pos if slide["focus"][p] == 1]
-    assert all(
-        slide["focus"][table.focus_seed("s0", only_big)[0]] == 1 for _ in range(200)
-    )
-    assert table.focus_seed("other", [3, 4]) in ([3], [4])
-    assert table.focus_seed("s0", []) == []
-
-
 # --------------------------------------------------------------------------
 # Dataset and collator
 # --------------------------------------------------------------------------
 
 
 def test_default_dataset_draws_unchanged_by_foci(slide: dict) -> None:
-    """Loading the focus table (seeding by nucleus) adds labels but no random draw."""
+    """Loading the focus table adds labels but no random draw."""
     plain, with_foci = dataset(slide), dataset(slide, foci=slide["foci"])
-    assert plain.foci is None and plain.pos_seed_mode == "nucleus"
+    assert plain.foci is None
     for s in range(20):
         seed_all(s)
         a = plain[0]
@@ -222,27 +204,6 @@ def test_default_dataset_draws_unchanged_by_foci(slide: dict) -> None:
         sizes = b["labels"]["focus_nuclei"]
         assert torch.equal(sizes > 0, b["labels"]["nuclei"] == 1)
         assert set(sizes.unique().tolist()) <= {0.0, float(BIG), float(SMALL)}
-
-
-def test_focus_seeding_reaches_the_small_focus(slide: dict) -> None:
-    """Crops grown from focus seeds contain the small focus far more often."""
-    counts = {}
-    for mode in ("nucleus", "focus"):
-        ds = dataset(slide, foci=slide["foci"], pos_seed_mode=mode)
-        seed_all(0)
-        hits = 0
-        for _ in range(300):
-            sizes = ds[0]["labels"]["focus_nuclei"]
-            hits += int((sizes == SMALL).any())
-        counts[mode] = hits
-    assert counts["focus"] > 2 * counts["nucleus"] + 20, counts
-
-
-def test_focus_seed_mode_needs_foci(slide: dict) -> None:
-    with pytest.raises(AssertionError, match="focus table"):
-        dataset(slide, pos_seed_mode="focus")
-    with pytest.raises(AssertionError, match="pos_seed_mode"):
-        dataset(slide, foci=slide["foci"], pos_seed_mode="slide")
 
 
 def test_collator_packs_focus_sizes_with_labels(slide: dict) -> None:
@@ -263,8 +224,8 @@ def test_collator_packs_focus_sizes_with_labels(slide: dict) -> None:
 
 def test_eval_datasets_drop_the_focus_options() -> None:
     dm = CropDataModule.__new__(CropDataModule)
-    dm.dataset_cfg = OmegaConf.create({"foci": "x", "pos_seed_mode": "focus"})
-    assert dm.eval_dataset_overrides() == {"foci": None, "pos_seed_mode": "nucleus"}
+    dm.dataset_cfg = OmegaConf.create({"foci": "x"})
+    assert dm.eval_dataset_overrides() == {"foci": None}
     dm.dataset_cfg = OmegaConf.create({"foci": "x", "benign_epithelium": "y"})
     assert dm.eval_dataset_overrides() == {"foci": None, "benign_epithelium": None}
     dm.dataset_cfg = OmegaConf.create({})
@@ -404,74 +365,6 @@ def test_loss_defaults_unchanged() -> None:
     arch = NucleiModelMetaArch(lr=1e-4, warmup_epochs=1, net=Net())
     assert arch.train_loss == "bce"
     assert arch.focus_weight_power == 0.5
-
-
-# --------------------------------------------------------------------------
-# Self-evidence head (B1)
-# --------------------------------------------------------------------------
-
-
-def net_config(**extra) -> dict:
-    return OmegaConf.create(
-        {
-            "efd_order": 4,
-            "node_features": 19,
-            "norm_dim": 17,
-            "dim": 32,
-            "hidden_dim": 64,
-            "num_heads": 4,
-            "num_layers": 2,
-            "num_classes": 1,
-            "drop_path_rate": 0.0,
-            "embedding_mode": "efd",
-            "context": "none",  # self-only (needs the standard variant): B1 is independent of it
-            "use_rope": True,
-            "attention_variant": "standard",
-            **extra,
-        }
-    )
-
-
-def test_self_head_default_keeps_the_model() -> None:
-    torch.manual_seed(0)
-    without_key = Transformer(net_config())
-    torch.manual_seed(0)
-    default = Transformer(net_config(self_head=False))
-    assert default.self_head is None
-    a, b = without_key.state_dict(), default.state_dict()
-    assert a.keys() == b.keys()
-    assert all(torch.equal(a[k], b[k]) for k in a)
-
-
-def test_self_head_adds_a_self_logit() -> None:
-    torch.manual_seed(0)
-    base = Transformer(net_config())
-    torch.manual_seed(0)
-    model = Transformer(net_config(self_head=True))
-    sd_base, sd = base.state_dict(), model.state_dict()
-    assert set(sd) - set(sd_base) == {"self_head.weight", "self_head.bias"}
-    assert all(torch.equal(sd_base[k], sd[k]) for k in sd_base)  # created last
-
-    model.eval()
-    n, total = 10, 16
-    x = torch.randn(total, 19)
-    pos = torch.randn(total, 2)
-    seq_lens = torch.tensor([6, 4])
-    out = model(x=x, pos=pos, block_mask=None, seq_lens=seq_lens)
-    assert out["nuclei"].shape == (n, 1)
-    assert torch.allclose(out["nuclei"], out["nuclei_context"] + out["nuclei_self"])
-    h0 = model.prepare_features(x, pos, None, n, seq_lens)
-    assert torch.allclose(out["nuclei_self"], model.self_head(h0[:n]))
-    # the context logit is the base model's logit (same parameters)
-    base.eval()
-    ref = base(x=x, pos=pos, block_mask=None, seq_lens=seq_lens)
-    assert torch.allclose(ref["nuclei"], out["nuclei_context"], atol=1e-6)
-    assert "nuclei_self" not in ref
-
-    model.train()
-    model(x=x, pos=pos, block_mask=None, seq_lens=seq_lens)["nuclei"].sum().backward()
-    assert model.self_head.weight.grad is not None
-    assert model.class_head.weight.grad is not None
 
 
 # --------------------------------------------------------------------------
@@ -784,7 +677,7 @@ LOSS_KEYS = (  # the only resolved keys allowed to differ from the control (besi
     "model.focus_weight_exponent",
     "model.focus_weight_cap",
     "model.benign_epithelium_weight",
-    "data.dataset.foci",  # focus sizes only (pos_seed_mode stays nucleus)
+    "data.dataset.foci",  # focus sizes only
     "data.dataset.benign_epithelium",
     "benign_epithelium_table",
     "benign_epithelium_table_run",
@@ -831,7 +724,6 @@ def test_wave2_configs_change_only_the_loss(arm: str) -> None:
     assert changed <= set(LOSS_KEYS), changed - set(LOSS_KEYS)
     assert c["seed"] == 0 and c["monitor"] == "validation/loss"
     assert c["checkpoint_mode"] == "min"
-    assert c.get("data.dataset.pos_seed_mode", "nucleus") == "nucleus"
     if arm != "a7_focal":
         assert c["metadata.hyperparams.code_commit"] != "unknown"
 

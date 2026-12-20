@@ -154,6 +154,16 @@ CHECKED_KEYS = (
     "data.dataset.pos_seed_mode",
     "data.dataset.benign_epithelium",
 )
+# options deleted from the code after the Wave 2 runs (slide-level top-k and LSE pooling, A1 focus
+# seeding, B1 self head): absent from the committed config, a logged key passes only with its
+# default value
+REMOVED_DEFAULTS = {
+    "model.net.config.pooling": "attention",
+    "model.net.config.topk_frac": 0.01,
+    "model.net.config.topk_min": 50,
+    "model.net.config.self_head": False,
+    "data.dataset.pos_seed_mode": "nucleus",
+}
 
 
 def flat(d: dict, prefix: str = "") -> dict:
@@ -212,7 +222,14 @@ def check_arm_run(client: MlflowClient, arm: str, run_id: str) -> dict:
     expected = committed_arm_config(arm)
     keys = {k for k in set(trained) | set(expected) if k.startswith(CHECKED_KEYS)}
     differ = sorted(
-        k for k in keys if trained.get(k, "<absent>") != expected.get(k, "<absent>")
+        k
+        for k in keys
+        if trained.get(k, "<absent>") != expected.get(k, "<absent>")
+        and not (
+            k not in expected
+            and k in REMOVED_DEFAULTS
+            and trained[k] == REMOVED_DEFAULTS[k]
+        )
     )
     assert not differ, f"{arm}: trained config differs from the committed one: {differ}"
     commit = tags.get("mlflow.source.git.commit", "")

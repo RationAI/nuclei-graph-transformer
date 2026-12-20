@@ -87,9 +87,6 @@ class Outputs(TypedDict):
     graph: Tensor
     nuclei: Tensor
     attn_weights: Tensor
-    # with a self-evidence head: nuclei = nuclei_context + nuclei_self
-    nuclei_context: NotRequired[Tensor]
-    nuclei_self: NotRequired[Tensor]
 
 
 class BatchMetadata(TypedDict):

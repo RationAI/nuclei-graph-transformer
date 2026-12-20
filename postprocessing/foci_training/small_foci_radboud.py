@@ -387,9 +387,8 @@ def existing_scores(
 
 
 def study_scores(
-    config: DictConfig, name: str, data: dict, component: str | None = None
+    config: DictConfig, name: str, data: dict
 ) -> list[NDArray[np.float32]]:
-    col = "logit" if component is None else f"logit_{component}"
     out = []
     for run in config.study_models[name].training_runs:
         path = Path(config.predictions_dir) / f"{run}_{data['split']}.parquet"
@@ -400,17 +399,17 @@ def study_scores(
             continue
         df = aligned(
             data,
-            pd.read_parquet(path, columns=["slide", "key", col]),
+            pd.read_parquet(path, columns=["slide", "key", "logit"]),
             f"{name} {run[:8]}",
         )
-        out.append(df[col].to_numpy(np.float32))
+        out.append(df["logit"].to_numpy(np.float32))
     return out
 
 
 def all_scores(
     config: DictConfig, data: dict
 ) -> dict[str, tuple[str, list[NDArray[np.float32]]]]:
-    """{model: (label, logits per seed)}: the existing models, then the study's runs (and B1's components)."""
+    """{model: (label, logits per seed)}: the existing models, then the study's runs."""
     scores = {}
     for name, m in config.existing_models.items():
         scores[name] = (m.label, existing_scores(config, name, data))
@@ -419,12 +418,6 @@ def all_scores(
         if not z:
             continue
         scores[name] = (m.label, z)
-        if m.get("components"):
-            for c in ("context", "self"):
-                scores[f"{name}:{c}"] = (
-                    f"{m.label}: {c} logit",
-                    study_scores(config, name, data, c),
-                )
     return scores
 
 
@@ -709,9 +702,15 @@ def test_protocol(config: DictConfig, data: dict, models: list[str]) -> dict:
 
 
 def read_protocol(config: DictConfig, uri: str, models: list[str]) -> dict:
-    """The logged protocol, checked against the models and evaluation settings of the config."""
+    """The logged protocol, checked against the models and evaluation settings of the config.
+
+    Models in `removed_models` (arms deleted from the code after the protocol was logged) are
+    left out of the comparison.
+    """
     protocol = json.loads(Path(download_artifacts(uri)).read_text())
-    assert protocol["models"] == models, "models differ from the protocol"
+    removed = set(config.get("removed_models") or [])
+    logged = [m for m in protocol["models"] if m not in removed]
+    assert logged == models, "models differ from the protocol"
     evaluation = OmegaConf.to_container(config.evaluation, resolve=True)
     assert protocol["evaluation"] == evaluation, (
         "evaluation settings differ from the protocol"

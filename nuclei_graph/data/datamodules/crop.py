@@ -65,7 +65,6 @@ class CropDataModule(BaseDataModule):
         """
         overrides = {
             "foci": None,
-            "pos_seed_mode": "nucleus",
             "benign_epithelium": None,
         }
         return {k: v for k, v in overrides.items() if k in self.dataset_cfg}
