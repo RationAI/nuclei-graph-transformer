@@ -10,6 +10,7 @@ from nuclei_graph.callbacks.predictions import (
     CropPredictionCallback,
     NucleiPredictionCallback,
 )
+from nuclei_graph.callbacks.resumable_checkpoint import ResumableModelCheckpoint
 
 
 __all__ = [
@@ -22,4 +23,5 @@ __all__ = [
     "NucleiPredictionCallback",
     "NucleiPredictionMasksCallback",
     "ParamsEMAWeightAveraging",
+    "ResumableModelCheckpoint",
 ]

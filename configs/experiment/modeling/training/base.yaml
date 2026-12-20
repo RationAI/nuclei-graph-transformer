@@ -10,10 +10,13 @@ trainer:
   accumulate_grad_batches: 1
   gradient_clip_val: null
   callbacks:
-    - _target_: lightning.pytorch.callbacks.ModelCheckpoint
+    # the best checkpoint, plus last.ckpt every 5 epochs to resume an interrupted run
+    # (`checkpoint=` its path); last.ckpt is deleted when training ends normally
+    - _target_: nuclei_graph.callbacks.ResumableModelCheckpoint
       save_top_k: 1
       monitor: ${monitor}
       mode: ${checkpoint_mode}
+      last_every_n_epochs: 5
 
 data:
   block_size: 128
