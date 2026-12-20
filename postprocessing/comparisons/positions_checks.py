@@ -22,7 +22,7 @@ import pandas as pd
 import yaml
 from mlflow.artifacts import download_artifacts
 from mlflow.tracking import MlflowClient
-from omegaconf import DictConfig
+from omegaconf import DictConfig, ListConfig
 from rationai.mlkit import autolog, with_cli_args
 from rationai.mlkit.lightning.loggers import MLFlowLogger
 
@@ -77,7 +77,10 @@ def model_settings(run: dict) -> dict:
 
 
 def as_expected(settings: dict, expected: dict) -> bool:
-    allowed = {k: v if isinstance(v, list) else [v] for k, v in expected.items()}
+    """Whether every expected setting has its value, or one of its listed values."""
+    allowed = {
+        k: v if isinstance(v, (list, ListConfig)) else [v] for k, v in expected.items()
+    }
     return all(settings[k] in values for k, values in allowed.items())
 
 

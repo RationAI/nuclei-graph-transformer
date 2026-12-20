@@ -16,6 +16,7 @@ from postprocessing.comparisons.common import (
     pr_curve,
     table_metrics,
 )
+from postprocessing.comparisons.positions_checks import as_expected
 from postprocessing.test_results.common import checkpoint_monitors, result_columns
 
 
@@ -126,3 +127,12 @@ def test_checkpoint_monitors(as_list):
         "validation/loss"
     )
     assert checkpoint_monitors({"trainer": {"callbacks": None}}) == ""
+
+
+def test_expected_settings_may_list_values():
+    """The expected values come from a Hydra config, whose lists are no Python lists."""
+    config = OmegaConf.create({"k": 24, "attention_variant": ["standard", "vrope"]})
+    expected = {**config}
+    assert as_expected({"k": 24, "attention_variant": "vrope"}, expected)
+    assert not as_expected({"k": 24, "attention_variant": "rel_value"}, expected)
+    assert not as_expected({"k": 8, "attention_variant": "vrope"}, expected)
