@@ -1,0 +1,41 @@
+# @package _global_
+
+# Context paper, analysis A3 (postprocessing.context_paper.burden_direction): the burden direction
+# in the stored final representations h (context_probes_extract) of the source models, and the
+# effect of removing it on M1-M5. Data, foci, the 200 um neighbour sums and the metrics as P1.
+#
+#   uv run python -m postprocessing.context_paper.burden_direction
+
+defaults:
+  - /postprocessing/context_paper/local_prior_posthoc
+  - _self_
+
+probes_dir: ${project_path}/evaluation/radboud_test/context_probes
+
+burden:
+  device: cuda
+  cache_dir: ${project_path}/evaluation/radboud_test/burden_direction/models # results per model
+  alphas: [1.0e-4, 1.0e-3, 1.0e-2, 1.0e-1, 1.0] # ridge penalty per nucleus, chosen by 5-fold slide CV
+  erase_k: [1, 2, 4, 8]
+  random_seed: 20261220 # the random directions removed as the control
+  r2_sample_seed: 20261220
+  r2_test_nuclei: 2000000 # per class: test nuclei for the R² of the within-class ridge
+  chunk: 1000000
+  models:
+    - {configuration: shape, seed: 1, eval_run: a5ee0cd9d08f4e3e92e5e55d71a1d9a7}
+    - {configuration: shape, seed: 2, eval_run: 98fc505c09ed41348e5b5b200afd465c}
+    - {configuration: shape, seed: 3, eval_run: 777fb4134250483bab02ba57ce484ea4}
+    - {configuration: texture, seed: 1, eval_run: 750915eae4e54d9493667ab27a1c5398}
+    - {configuration: texture, seed: 2, eval_run: c34590a148594bb08814b4f7220bebbe}
+    - {configuration: texture, seed: 3, eval_run: 06b0580706da4afdb7641cb3a18eff77}
+    - {configuration: position, seed: 1, eval_run: 1f5e2e4ae47f4c21af954e62352a2eff}
+    - {configuration: position, seed: 2, eval_run: da7333771a3e46ec9f719da2b3f31061}
+    - {configuration: position, seed: 3, eval_run: d0311fe0668c4591b9727ed2a5bb14d4}
+    # control without context (context_probes_extract model_set=context only=[self])
+    - {configuration: self, seed: 1, eval_run: 24ef0778c482421ea1776caa0051bf35}
+    - {configuration: self, seed: 2, eval_run: 683bc01ddab944919dbc1f53317da338}
+    - {configuration: self, seed: 3, eval_run: eaa33dc4279f4c53a001a4754ef144d5}
+
+metadata:
+  run_name: "context paper A3: burden direction in h (PANDA Radboud)"
+  description: "Within-class ridge from h to the carcinoma share within 200 um; M1-M5 after removing 1-8 burden directions vs random ones."
