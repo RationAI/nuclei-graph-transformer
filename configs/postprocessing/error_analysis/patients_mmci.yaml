@@ -1,0 +1,96 @@
+# @package _global_
+
+# Per-patient results and errors of the nucleus-level shape model (Shape + RoVE + k-NN, k = 44,
+# agreement supervision, 3 seeds) on the MMCI TL test set (postprocessing.error_analysis.patients_mmci).
+# Final rule: Another pathology and Exclude nuclei ignored at test, matching the tile level. Stored test
+# predictions; the validation predictions behind the thresholds are made here once and cached.
+# Variant: patients_mmci/another_negative (both labelled 0). Replaces the runs d73e1fe0 (recall-0.90
+# threshold), fa827d68 (Youden threshold) and the per-patient tables that used them.
+
+defaults:
+  - /data/sources/prostate_cancer_mmci_tl
+  - _self_
+
+logger:
+  tracking_uri: ${mlflow_sensitive_uri}
+dataset_label: MMCI TL
+
+# tab:res-nucleus MMCI run of the same rule (test_results/mmci.py): labels, predictions, per-patient
+# table and bootstrap replicates are the reference here. The run is a child of it.
+results_run: e86822433e4e4e33a07fc6d5ee522bbf # tab:res-nucleus MMCI, Another pathology and Exclude ignored
+
+# Test rule (as test_results/mmci.py): both ignored (final), Another pathology only, or none
+ignore_another_pathology: true
+ignore_exclude: true
+test_ignore_dir: ${dataset.paths.supervision.another_exclude}
+
+metadata_uri: ${dataset.mlflow_uris.metadata.test}
+local_project_path: ${remote_project_path} # the slide tables hold the paths of this cluster
+supervision_dir: ${dataset.paths.supervision.annotation}
+another_pathology_dir: ${dataset.paths.supervision.another_pathology} # the pipeline's Another pathology files
+label_column: annot_label
+predictions_artifact: predictions
+test_cache_dir: ${project_path}/evaluation/mmci_test/predictions # cache of test_results/mmci.py
+patient_label_mapping: ${project_path}/results/mmci_tl_per_patient/patient_label_mapping.csv
+
+# Thresholds on the seed-mean score of the validation nuclei (the fixed split of the training slides),
+# Another pathology ignored as in training, also when the test rule differs: the highest score with
+# recall >= target, and the Youden threshold (max TPR - FPR).
+target_recall: 0.90
+expected_thresholds: # those of the thesis (GPU predictions), must be reproduced; null for other predictions
+  recall90: 0.4199611743291219
+  youden: 0.22132409363985062
+
+# No run stores validation predictions: they are predicted here (pre-fix block mask and TF32 matmuls,
+# as the stored GPU test predictions), and so is the whole test set, to measure the reproduction.
+# <inference_cache_dir>/<device>/<training run>_{validation,test}.parquet; private, never logged.
+inference_cache_dir: ${project_path}/evaluation/mmci_inference_predictions
+inference:
+  device: cuda # cpu works too (~10x slower; scores differ from GPU by mean |dp| ~ 0.001)
+  threads: 20
+  block_mask_fix_commit: 752565f2978de772d4bd27a29823a3f6b1753a84 # the mask of its parent commit is used
+
+# Calibrated AUPRC (Siblini et al., IDA 2020, arXiv 1909.02827): precision with the patient's prevalence
+# re-weighted to the reference prevalence pi0; "pooled" = the pooled test prevalence
+pi0: [pooled, 0.5]
+calibration_check_tolerance: 1.0e-6 # c = 1 must give the torchmetrics AUPRC
+# AUPRC / AUROC vs the results run's tables (torchmetrics float32: a few ulps, ~1e-7); counts must be equal
+agreement_tolerance: 1.0e-6
+
+quantiles: [0.05, 0.25, 0.5, 0.75, 0.95]
+
+# A patient against the others (per seed, then mean); the calibrated AUPRC is that of the first pi0
+diagnostics:
+  clearly_below_margin: 0.10 # calibrated AUPRC below the others' median by more
+  fn_median_margin: 0.05 # carcinoma median below the others' by more -> tendency to false negatives
+  fp_share_factor: 2.0 # benign share above the others' 99th percentile > factor x 1% -> false positives
+
+# Thesis labels P1-P10, ordered by the share of carcinoma nuclei (prevalence); old -> thesis
+thesis_from_old:
+  P1: P1
+  P2: P3
+  P3: P2
+  P4: P6
+  P5: P4
+  P6: P5
+  P7: P9
+  P8: P7
+  P9: P10
+  P10: P8
+
+# Patient resamples of the tile-level bootstrap, as run 19c2ef40 (real patient ids: referenced, never logged)
+resamples_run: e97db5a51cf4470e8febbf6805938894
+resamples_artifact: bootstrap_resamples.npz
+resamples_seed: 20261114
+ci_level: 0.95
+replicate_tolerance: 1.0e-12
+
+metadata:
+  run_name: "Per-patient analysis: shape, k-NN + rotated values (MMCI test)"
+  description: >-
+    Per patient (thesis labels P1-P10) on the MMCI TL test set, Another pathology and Exclude nuclei
+    ignored at test (final rule, matching the tile level); training unchanged. Seed-mean of per-seed
+    AUPRC, calibrated AUPRC (pi0 = pooled prevalence and 0.5) and AUROC; recall / FPR / TP / FP / FN at
+    the recall-0.90 and Youden thresholds of the validation nuclei; score quantiles; false-negative and
+    false-positive tendency of each patient against the others. Stored test predictions, patient
+    resamples of run e97db5a5.

@@ -9,7 +9,7 @@ Labels and ignored nuclei are those of `source_run`, whose AUROC must be reprodu
 
 Logs `per_seed.csv`, `summary.csv` and `checks.json` (aggregates only).
 
-    python -m postprocessing.error_analysis.attention_localization_mmci
+    python -m postprocessing.error_analysis.attention_mmci
 """
 
 import json
@@ -316,7 +316,7 @@ def compute(config: DictConfig, client: MlflowClient, out: Path) -> list[str]:
     return [*mapping["patient_id"], *mapping["case_id"], *slides]
 
 
-@with_cli_args(["+postprocessing=error_analysis/attention_localization_mmci"])
+@with_cli_args(["+postprocessing=error_analysis/attention_mmci"])
 @hydra.main(
     config_path="../../configs", config_name="postprocessing", version_base=None
 )

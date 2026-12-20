@@ -10,7 +10,7 @@ Stages: the zone analysis by default; `lowgrade_job` writes the prediction job o
 slides (not part of any split); `followup` adds a stricter threshold and detection by lesion size.
 Slides are named by subcategory and index; the mapping stays in `private_dir`.
 
-    python -m postprocessing.error_analysis.icaird_zone_inspection ['stages=[followup]']
+    python -m postprocessing.error_analysis.zones_icaird ['stages=[followup]']
 """
 
 import hashlib
@@ -1020,7 +1020,7 @@ def followup(config: DictConfig, out: Path) -> dict[str, float]:
     }
 
 
-@with_cli_args(["+postprocessing=error_analysis/icaird_zone_inspection"])
+@with_cli_args(["+postprocessing=error_analysis/zones_icaird"])
 @hydra.main(
     config_path="../../configs", config_name="postprocessing", version_base=None
 )

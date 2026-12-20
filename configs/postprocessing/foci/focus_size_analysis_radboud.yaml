@@ -24,7 +24,7 @@ models:
     label: Shape, k-NN, rotated values (main)
     short: Shape k-NN
     eval_runs: [a5ee0cd9d08f4e3e92e5e55d71a1d9a7, 98fc505c09ed41348e5b5b200afd465c, 777fb4134250483bab02ba57ce484ea4]
-    thesis_threshold: 0.40 # thesis figure (slide_error_analysis_radboud: 0.4021)
+    thesis_threshold: 0.40 # thesis figure (slides_radboud: 0.4021)
   shape_self:
     label: Shape, self-only
     short: Shape self

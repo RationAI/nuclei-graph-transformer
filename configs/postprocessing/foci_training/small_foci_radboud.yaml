@@ -87,7 +87,7 @@ evaluation:
   area_bins_mm2: [0.0, 0.001, 0.003, 0.01, 0.03, 0.1, 0.3, 1.0, 3.0, 10.0, 1000.0] # closed area, as 7287d498
   small_bins: 2 # the two smallest bins
   distance_bands_um: [[0, 50], [50, 100], [100, 200]] # benign nuclei outside the nearest focus
-  pi0: 0.385 # calibrated AUPRC (Siblini et al. 2020), as Appendix F / slide_error_analysis_radboud
+  pi0: 0.385 # calibrated AUPRC (Siblini et al. 2020), as Appendix F / slides_radboud
   low_prevalence: 0.05
   min_carcinoma_nuclei: 50
   # Extra analyses (step 1 a-c, fixed 2026-12-05 before the test set is used)

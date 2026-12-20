@@ -1,7 +1,7 @@
 # @package _global_
 
 # Does the attention of the slide-supervised nuclei model (Shape + RoVE + k-NN, k = 44, full slides,
-# 3 seeds) localize carcinoma on the MMCI TL test set? (postprocessing.error_analysis.attention_localization_mmci)
+# 3 seeds) localize carcinoma on the MMCI TL test set? (postprocessing.error_analysis.attention_mmci)
 # Stored predictions only; labels and ignored nuclei as in run cd46b68f (code 304fe81f).
 
 defaults:

@@ -636,7 +636,7 @@ def compute(
     return checks, allowed
 
 
-@with_cli_args(["+postprocessing=error_analysis/slide_error_analysis_radboud"])
+@with_cli_args(["+postprocessing=error_analysis/slides_radboud"])
 @hydra.main(
     config_path="../../configs", config_name="postprocessing", version_base=None
 )

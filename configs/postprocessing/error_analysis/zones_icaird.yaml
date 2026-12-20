@@ -1,6 +1,6 @@
 # @package _global_
 
-# Where does the iCAIRD nucleus model call carcinoma? (postprocessing.error_analysis.icaird_zone_inspection)
+# Where does the iCAIRD nucleus model call carcinoma? (postprocessing.error_analysis.zones_icaird)
 # Shape + RoVE + k-NN (k = 24), seed mean of three seeds, on the 60 re-annotated positive test slides
 # (zones), the 185 negative test slides and the low-grade test slides; distance curve against the
 # PANDA Radboud test set. Stored test predictions; no training. Low grade needs a GPU inference

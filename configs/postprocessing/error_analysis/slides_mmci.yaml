@@ -2,7 +2,7 @@
 
 # Slide-level error analysis of the slide-supervised nuclei model (Shape + RoVE + k-NN, k = 44, full
 # slides, sparse supervision, 3 seeds) on the MMCI TL test set, next to the classic attention-MIL
-# baselines (postprocessing.error_analysis.slide_error_analysis_mmci). Stored predictions only.
+# baselines (postprocessing.error_analysis.slides_mmci). Stored predictions only.
 
 defaults:
   - /data/sources/prostate_cancer_mmci_tl

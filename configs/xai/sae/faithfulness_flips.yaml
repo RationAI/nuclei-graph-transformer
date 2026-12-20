@@ -19,7 +19,7 @@ variants:
     model: ${sae_dir}/pca_k16.pt
     codes: null
 
-# Youden threshold of the seed-mean validation probability (postprocessing.error_analysis.slide_error_analysis_radboud)
+# Youden threshold of the seed-mean validation probability (postprocessing.error_analysis.slides_radboud)
 youden_thresholds: ${mlflow_project_pc}/e7239802a918472a8c24dac5bd143b2c/artifacts/thresholds.json
 
 flip_margin: 1.0 # as xai.sae.refit_magnitudes: flips also among |z - t| < flip_margin (logits)

@@ -482,7 +482,7 @@ def compute(
     return private
 
 
-@with_cli_args(["+postprocessing=error_analysis/slide_error_analysis_mmci"])
+@with_cli_args(["+postprocessing=error_analysis/slides_mmci"])
 @hydra.main(
     config_path="../../configs", config_name="postprocessing", version_base=None
 )

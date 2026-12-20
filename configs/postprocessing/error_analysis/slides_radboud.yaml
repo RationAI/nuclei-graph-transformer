@@ -1,7 +1,7 @@
 # @package _global_
 
 # Per-slide error analysis of the nucleus-level shape model on PANDA Radboud test
-# (postprocessing.error_analysis.slide_error_analysis_radboud): does the score shift with the amount of carcinoma
+# (postprocessing.error_analysis.slides_radboud): does the score shift with the amount of carcinoma
 # seen per patient on MMCI also appear per slide on Radboud, and within grade groups?
 # Model, test predictions and labels of run 6aa01c04 (tab:res-nucleus Radboud row, experiment 37):
 # shape embedding (efd), rotated values, k-NN attention, k = 24, three seeds.

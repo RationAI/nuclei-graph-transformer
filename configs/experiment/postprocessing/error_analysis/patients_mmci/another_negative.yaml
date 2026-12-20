@@ -13,5 +13,6 @@ metadata:
     Per patient (thesis labels P1-P10) on the MMCI TL test set with Another pathology nuclei labelled
     negative at test and Exclude negative (labels of run 19c2ef40); training unchanged. Seed-mean of
     per-seed AUPRC, calibrated AUPRC (pi0 = pooled prevalence and 0.5) and AUROC; recall / FPR / TP / FP / FN
-    at the Youden threshold of run fa827d68; score quantiles; Another-pathology hard negatives. Stored
-    predictions; thresholds of runs d73e1fe0 / fa827d68; patient resamples of run e97db5a5.
+    at the recall-0.90 and Youden thresholds of the validation nuclei; score quantiles; false-negative and
+    false-positive tendency of each patient against the others; Another-pathology hard negatives. Stored
+    test predictions, patient resamples of run e97db5a5.
