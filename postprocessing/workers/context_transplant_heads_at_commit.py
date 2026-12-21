@@ -35,12 +35,17 @@ class HeadRunner(Runner):
             model.net.final_norm.register_forward_hook(
                 lambda _mod, _inp, out, m=m: self.captured.__setitem__(m, out.detach())
             )
-            with np.load(run["heads"]) as z:
-                names = [str(n) for n in z["names"]]
-                sel = [names.index(h) for h in job["heads"]]
-                w = torch.as_tensor(z["weight"][sel], device=self.device).double()
-                b = torch.as_tensor(z["bias"][sel], device=self.device).double()
-            assert w.shape[1] == model.net.class_head.in_features
+            d = model.net.class_head.in_features
+            if job["heads"]:
+                with np.load(run["heads"]) as z:
+                    names = [str(n) for n in z["names"]]
+                    sel = [names.index(h) for h in job["heads"]]
+                    w = torch.as_tensor(z["weight"][sel], device=self.device).double()
+                    b = torch.as_tensor(z["bias"][sel], device=self.device).double()
+            else:  # a model without stored heads is read by its own head only
+                w = torch.zeros((0, d), dtype=torch.double, device=self.device)
+                b = torch.zeros(0, dtype=torch.double, device=self.device)
+            assert w.shape[1] == d
             self.heads.append((w, b))
 
     def head_logits(self, s: dict, idx):

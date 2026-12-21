@@ -341,8 +341,10 @@ def stage_build(config: DictConfig) -> None:
     print(f"build: {secs:.0f} s")
 
 
-def predict_job(config: DictConfig, runs: pd.DataFrame, out: Path) -> dict:
-    """The job of the prediction workers for the models `runs`."""
+def predict_job(
+    config: DictConfig, runs: pd.DataFrame, out: Path, heads: bool = True
+) -> dict:
+    """The job of the prediction workers for the models `runs` (`heads`: also the stored heads)."""
     ct = config.ct
     data, _ = rf.test_data(config)
     return {
@@ -359,7 +361,7 @@ def predict_job(config: DictConfig, runs: pd.DataFrame, out: Path) -> dict:
             }
             for r in runs.itertuples()
         ],
-        "heads": [str(h) for h in config.sweep.heads],
+        "heads": [str(h) for h in config.sweep.heads] if heads else [],
         "feature_check": ct_mod.feature_check_file(config, data),
         "out_dir": str(out),
         **ct_mod.dataset_params(config),
@@ -386,10 +388,19 @@ def stage_predict(config: DictConfig) -> None:
 
 
 def stage_predict_comparisons(config: DictConfig) -> None:
-    """The stored crops predicted by the other models, each with the code of its commit."""
+    """The stored crops predicted by the other models, each with the code of its commit.
+
+    The burden-balanced heads exist for the models of `balanced_head` only; the other models are
+    read by their own head.
+    """
     for name, runs in comparison_runs(config).items():
         for commit, group in runs.groupby("commit", sort=True):
-            job = predict_job(config, group, comparison_dir(config, name, str(commit)))
+            heads = all(
+                th_mod.heads_file(config, r).exists() for r in group["eval_run"]
+            )
+            job = predict_job(
+                config, group, comparison_dir(config, name, str(commit)), heads
+            )
             secs = ct_mod.run_shards(
                 config,
                 str(commit),
@@ -897,14 +908,33 @@ def figure(
     plt.close(fig)
 
 
+# One hue per model next to the proposed model's blue, per figure of the comparisons
+# (`sweep.comparisons.<name>.figure`). Each set is checked as a categorical palette on white; the
+# markers differ as well, so a model is never told by its hue alone. A further comparison needs
+# its own checked hue.
+MODEL_STYLES = {
+    "tokens": [("#c2477a", "s")],
+    "attention": [
+        ("#f47230", "s"),
+        ("#00b894", "^"),
+        ("#f2a600", "D"),
+        ("#ee7fac", "v"),
+    ],
+}
+
+
 def models_figure(
     config: DictConfig,
     scores: pd.DataFrame,
     others: pd.DataFrame,
     reference: pd.DataFrame,
     path: Path,
+    kind: str = "tokens",
 ) -> None:
-    """Recall of the piece nuclei in benign tissue everywhere, by piece size, one line per model."""
+    """Recall of the piece nuclei in benign tissue everywhere, by piece size, one line per model.
+
+    The comparisons of the figure `kind`; the reference without context is drawn with the tokens.
+    """
     import matplotlib
 
     matplotlib.use("Agg")
@@ -922,14 +952,19 @@ def models_figure(
         return table[keep].sort_values("piece_nuclei")
 
     main = benign_everywhere(scores[scores["head"] == "model"])
-    # one hue per model; blue, magenta and the reference's green are checked as a categorical
-    # palette, so a further comparison needs its own checked hue
-    palette = ["#c2477a"]
-    groups = list(others.groupby("model", sort=False))
-    assert len(groups) <= len(palette), "no checked hue for a further model"
+    styles = MODEL_STYLES[kind]
+    titles = [
+        str(c.title)
+        for c in config.sweep.comparisons.values()
+        if str(c.get("figure", "tokens")) == kind
+    ]
+    groups = [(t, others[others["model"] == t]) for t in titles]
+    assert len(groups) <= len(styles), "no checked hue for a further model"
     series = [("shape tokens with context (proposed)", main, "#257de0", "o", "-")]
-    for colour, (title, g) in zip(palette, groups, strict=False):
-        series.append((str(title), benign_everywhere(g), colour, "s", "-"))
+    for (colour, marker), (title, g) in zip(styles, groups, strict=False):
+        series.append((title, benign_everywhere(g), colour, marker, "-"))
+    if kind != "tokens":
+        reference = reference.iloc[:0]
     fig, ax = plt.subplots(figsize=(6.4, 4.3))
     for label, g, colour, marker, style in series:
         ax.fill_between(
@@ -987,15 +1022,16 @@ def models_figure(
         ax.spines[side].set_visible(False)
     for side in ("left", "bottom"):
         ax.spines[side].set_color(grid)
+    # fixed axes: a tight layout would shrink them under a longer legend, into the axis title
+    fig.subplots_adjust(left=0.12, right=0.98, top=0.92, bottom=0.24)
     ax.legend(
         loc="upper center",
-        bbox_to_anchor=(0.5, -0.24),
+        bbox_to_anchor=(0.5, -0.27),
         ncol=1,
         frameon=False,
         fontsize=8.5,
         labelcolor=ink,
     )
-    fig.tight_layout()
     fig.savefig(path, dpi=200, facecolor="white", bbox_inches="tight")
     plt.close(fig)
 
@@ -1081,6 +1117,18 @@ def stage_analyze(config: DictConfig, out: Path) -> None:
         others.to_csv(out / "comparison_recall_by_size.csv", index=False)
         others_crit.to_csv(out / "comparison_critical_size.csv", index=False)
         models_figure(config, scores, others, reference, out / "recall_by_model.png")
+        kinds = {
+            str(c.get("figure", "tokens")) for c in config.sweep.comparisons.values()
+        }
+        if "attention" in kinds:
+            models_figure(
+                config,
+                scores,
+                others,
+                reference,
+                out / "recall_by_attention.png",
+                kind="attention",
+            )
 
     info = json.loads((units_dir / "units.json").read_text())
     for name in ("timing_build", "timing_predict"):

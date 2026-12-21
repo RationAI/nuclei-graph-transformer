@@ -55,6 +55,35 @@ sweep:
       eval_runs: [1f5e2e4ae47f4c21af954e62352a2eff, da7333771a3e46ec9f719da2b3f31061, d0311fe0668c4591b9727ed2a5bb14d4]
       commits: ["a2f10781", "96860cec", "96860cec"]
       thresholds: [-0.06169869005680084, -0.07104439288377762, -0.06976094096899033]
+    # Attention variants of the shape model (thesis, positions in the attention). The proposed
+    # model attends densely inside 128-nucleus blocks, so k = 24 only selects the block pairs
+    # (about 810 nuclei per layer); relative-position values gather the exact 24 nearest
+    # neighbours. Its seed 1 (4dda120e) has no verified validation predictions and is left out,
+    # as in the coupling table. These models have no burden-balanced heads.
+    relpos_knn:
+      figure: attention # recall_by_attention.png
+      title: shape, exact 24 neighbours (relative-position values, two seeds)
+      eval_runs: [e72e2d6e84074c2ebc78f50caba82dcf, 27960cda928943eb95256d6f5b40844f]
+      commits: ["96860cec", "96860cec"]
+      thresholds: [-0.49019354581832886, -0.5090769529342651]
+    rope_knn:
+      figure: attention # recall_by_attention.png
+      title: shape, positions in the attention weights only (RoPE)
+      eval_runs: [76fc240c8da748ae8f96dc95991950ab, d4b470306d134c2f9af7f61098f84e87, ba19f8dff0474f87ab94fb0b23051e44]
+      commits: ["f5492f3a", "96860cec", "96860cec"]
+      thresholds: [-0.25786471366882324, -0.2457648068666458, -0.2101830542087555]
+    nopos_knn:
+      figure: attention # recall_by_attention.png
+      title: shape, no positions in the attention
+      eval_runs: [28cfe9796d924a3ca31a3922947aca05, be5e23d0adad4c0b8f1e77da8057a7ba, 8eef7874b48c4051aaa86b7b6be4c50f]
+      commits: ["96860cec", "96860cec", "a2f10781"]
+      thresholds: [0.0844997689127922, 0.08499298989772797, 0.14188943803310394]
+    dense_nopos:
+      figure: attention # recall_by_attention.png
+      title: shape, dense attention without positions
+      eval_runs: [9363c68f37da442f89c940d80efa49d5, df298e11a4c543dbaf57a378baab98e6, ba58d016ece74741a93b409d49526e5a]
+      commits: ["b4379405", "b4379405", "b4379405"]
+      thresholds: [0.1630113124847412, 0.20525015890598297, 0.25006306171417236]
 
 metadata:
   run_name: "context paper: size sweep of tumour pieces in benign surroundings (PANDA Radboud)"
@@ -80,4 +109,7 @@ metadata:
     model in benign surroundings finds at least as many piece nuclei as the reference.
     Comparison: the position-only model (blank tokens, k-NN, three seeds) predicts the same
     crops; seed-mean logits at the seed mean of its validation thresholds with the proposed
-    model's false-positive rate over all benign nuclei.
+    model's false-positive rate over all benign nuclei. The attention variants of the shape
+    model read the same crops in the same way: relative-position values on the exact 24 nearest
+    neighbours (two seeds), positions in the attention weights only, no positions, and dense
+    attention without positions.
