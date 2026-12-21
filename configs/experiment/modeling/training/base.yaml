@@ -2,6 +2,7 @@
 
 mode: fit
 checkpoint: null # set to resume training from a checkpoint
+init_checkpoint: null # set to start a new training from the weights of a checkpoint (path or MLflow URI)
 
 monitor: ???
 checkpoint_mode: ???

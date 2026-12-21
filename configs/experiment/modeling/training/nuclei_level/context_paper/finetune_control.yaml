@@ -1,0 +1,19 @@
+# @package _global_
+# Context paper: the control of `context_swap_finetune`: the same checkpoint and schedule, no swap.
+
+defaults:
+  - /experiment/modeling/training/nuclei_level/context_paper/context_swap_finetune
+  - _self_
+
+data:
+  dataset:
+    context_swap: null
+
+logger:
+  tags:
+    intervention: finetune_control
+
+metadata:
+  run_name: "context paper: fine-tuning control (no swap)"
+  hyperparams:
+    context_swap: null

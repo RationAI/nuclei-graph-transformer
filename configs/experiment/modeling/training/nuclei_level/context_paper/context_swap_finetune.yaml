@@ -1,0 +1,27 @@
+# @package _global_
+# Context paper: context-swap training started from the weights of a trained model (a quicker
+# screen than training from scratch): a fifth of the schedule at a third of the learning rate.
+# Compare with `finetune_control` (the same schedule without the swap) from the same checkpoint.
+#   init_checkpoint=<best checkpoint of a small_foci/control run>
+
+defaults:
+  - /experiment/modeling/training/nuclei_level/context_paper/context_swap
+  - _self_
+
+init_checkpoint: ???
+
+trainer:
+  max_epochs: 60
+
+model:
+  lr: 3e-5
+  warmup_epochs: 2
+
+logger:
+  tags:
+    intervention: context_swap_finetune
+
+metadata:
+  run_name: "context paper: context-swap fine-tuning"
+  hyperparams:
+    init_checkpoint: ${init_checkpoint}

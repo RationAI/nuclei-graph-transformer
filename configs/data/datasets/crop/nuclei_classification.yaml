@@ -6,3 +6,4 @@ embedding_mode: ???
 patch_size: null
 patches_path: null # preprocessing/nuclei/patches.py output, read instead of the WSI when embedding_mode=bbox
 foci: null # focus table (nuclei_graph.data.foci): focus sizes of the nuclei
+context_swap: null # nuclei_graph.data.context_swap.ContextSwap: pieces of other slides pasted into the training crops

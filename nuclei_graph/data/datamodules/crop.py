@@ -61,11 +61,12 @@ class CropDataModule(BaseDataModule):
     def eval_dataset_overrides(self) -> dict[str, float | None]:
         """Disables the training-only options for evaluation.
 
-        Foci and benign-epithelium flags.
+        Foci, benign-epithelium flags and the context swap.
         """
         overrides = {
             "foci": None,
             "benign_epithelium": None,
+            "context_swap": None,
         }
         return {k: v for k, v in overrides.items() if k in self.dataset_cfg}
 

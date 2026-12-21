@@ -1,0 +1,44 @@
+# @package _global_
+# Context paper, candidate fix for the trunk: context-swap training. The main model's configuration
+# as `small_foci/control` with one change: each training crop receives 1-3 pieces of other slides
+# (`nuclei_graph.data.context_swap`; about 4 % of the training nuclei). A piece is grown from a
+# carcinoma or a benign-epithelium seed (equal odds), cut after 5-256 nuclei of that class
+# (log-uniform) and placed on a carcinoma or a benign nucleus of the crop (equal odds, drawn
+# independently of the piece), so the label of a pasted nucleus cannot be read from its
+# surroundings. Loss, sampler, crops, epochs and the checkpoint rule are the control's.
+# Motivation: tumour pieces placed in benign tissue are lost by the trained models and no linear
+# readout recovers them (MLflow f5d513a1, 91e0e430).
+
+defaults:
+  - /experiment/modeling/training/nuclei_level/small_foci/_base
+  - _self_
+
+# seeds of the benign pieces: the benign-epithelium table of small_foci A5 (flags only; the loss
+# does not use them here, model.benign_epithelium_weight stays 1)
+benign_epithelium_table_run: 0605705066084e7ab9e2e2dc18c8367b
+benign_epithelium_table: ${mlflow_project_pc}/${benign_epithelium_table_run}/artifacts/benign_table/radboud_train_benign_epithelium.parquet
+
+data:
+  dataset:
+    benign_epithelium: ${benign_epithelium_table}
+    context_swap:
+      _target_: nuclei_graph.data.context_swap.ContextSwap
+      prob: 1.0
+      max_pieces: 3
+      piece_nuclei_min: 5
+      piece_nuclei_max: 256
+      carcinoma_prob: 0.5
+      site_carcinoma_prob: 0.5
+      clear_factor: 1.0
+      rotate: true
+
+logger:
+  tags:
+    study: context_paper
+    intervention: context_swap
+
+metadata:
+  run_name: "context paper: context-swap training"
+  hyperparams:
+    context_swap: ${data.dataset.context_swap}
+    benign_epithelium_table_run: ${benign_epithelium_table_run}
