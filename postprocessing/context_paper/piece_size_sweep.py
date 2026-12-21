@@ -834,6 +834,99 @@ def group_tables(
     return pd.DataFrame(recall), pd.DataFrame(rank)
 
 
+GROUP_CONTRASTS = (  # (group, minus group, what the difference isolates)
+    ("only model", "neither", "model's reference without the proposed one's"),
+    ("both", "only proposed", "model's reference beside the proposed one's"),
+    ("only proposed", "neither", "proposed reference without the model's"),
+    ("both", "only model", "proposed reference beside the model's"),
+)
+
+
+def group_sums(p: pd.DataFrame, S: int) -> dict[str, dict[str, NDArray]]:
+    """Per group (and all nuclei): per-slide sums of nuclei, hits, margins and shifts."""
+    out = {}
+    for group, q in [*p.groupby("group"), ("all nuclei", p)]:
+        row = q["row"].to_numpy()
+        out[str(group)] = {
+            "n": np.bincount(row, minlength=S).astype(float),
+            **{
+                c: np.bincount(row, weights=q[c].to_numpy(np.float64), minlength=S)
+                for c in ("hit", "margin", "shift")
+            },
+        }
+    return out
+
+
+def group_comparison(
+    config: DictConfig,
+    pts: dict[str, tuple[pd.DataFrame, float]],
+    units: pd.DataFrame,
+    own: pd.DataFrame,
+    W: NDArray,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Both models on the same groups of `own_token_groups`, over the same slide resamples.
+
+    `pts`: "model" and "proposed" -> (piece table, threshold); `own` has the groups "both",
+    "only model", "only proposed" and "neither". Per condition, size and group: recall, mean
+    margin over the threshold and mean logit change against the own surroundings of each
+    model, and model minus proposed. Second table: per model, recall differences between
+    groups (`GROUP_CONTRASTS`). Surroundings: all replaced and own.
+    """
+    level, S = float(config.rf.ci_level), W.shape[1]
+    sums = {}
+    for key, (pt, t) in pts.items():
+        p = pt.merge(units[["unit", "m"]], on="unit", validate="m:1")
+        p = p.merge(own, on="gid", validate="m:1")
+        p = p[[radius_label(config, R) in ("own", "all") for R in p["R_um"]]]
+        p = p.assign(
+            hit=(p["z_model"] >= t).astype(float),
+            margin=p["z_model"] - t,
+            shift=p["z_model"] - p["z_model_unmod"],
+        )
+        for (cond, m), g in p.groupby(["condition", "m"]):
+            sums[key, cond, m] = group_sums(g, S)
+    paired, contrasts = [], []
+    for (key, cond, m), by in sums.items():
+        base = {"condition": cond, "piece_nuclei": m}
+        for a, b, what in GROUP_CONTRASTS:
+            if a not in by or b not in by:
+                continue
+            ra_b, rb_b = ((W @ by[g]["hit"]) / (W @ by[g]["n"]) for g in (a, b))
+            lo, hi = percentile_interval(ra_b - rb_b, level)
+            contrasts.append(
+                {
+                    "model": key,
+                    **base,
+                    "contrast": f"{a} minus {b}",
+                    "isolates": what,
+                    "difference": by[a]["hit"].sum() / by[a]["n"].sum()
+                    - by[b]["hit"].sum() / by[b]["n"].sum(),
+                    "difference_lo": lo,
+                    "difference_hi": hi,
+                }
+            )
+        if key != "model":
+            continue
+        other = sums["proposed", cond, m]
+        for group, s in by.items():
+            o = other[group]
+            row = {**base, "group": group, "nuclei": int(s["n"].sum())}
+            for c in ("hit", "margin", "shift"):
+                name = "recall" if c == "hit" else c
+                v, v0 = s[c].sum() / s["n"].sum(), o[c].sum() / o["n"].sum()
+                d = (W @ s[c]) / (W @ s["n"]) - (W @ o[c]) / (W @ o["n"])
+                lo, hi = percentile_interval(d, level)
+                row |= {
+                    f"{name}_model": v,
+                    f"{name}_proposed": v0,
+                    f"{name}_difference": v - v0,
+                    f"{name}_difference_lo": lo,
+                    f"{name}_difference_hi": hi,
+                }
+            paired.append(row)
+    return pd.DataFrame(paired), pd.DataFrame(contrasts)
+
+
 def piece_table(
     config: DictConfig,
     logits: pd.DataFrame,
@@ -867,13 +960,15 @@ def comparison_tables(
     piece table `pt`, `threshold`, `curves` and the `reference` values and resamples). A
     comparison with a `reference` (the same tokens without context, as `sweep.reference`)
     also gets the reference's recall, its passing size and the recall by which of the two
-    references recognises a nucleus; with a `logit_tolerance` the critical sizes at the
-    threshold moved by that much either way. Tables: recall, critical, reference, passing,
-    paired, groups, rank, tolerance.
+    references recognises a nucleus, for both models on the same groups; with a
+    `logit_tolerance` the critical sizes at the threshold moved by that much either way.
+    Tables: recall, critical, reference, passing, paired, groups, rank, tolerance,
+    group_pairs, group_contrasts.
     """
     n = int(config.ct.shards_cpu)
     scores, crit, refs, passing, checks = [], [], [], [], {}
     paired_rows, groups, rank, tolerance = [], [], [], []
+    group_pairs, group_contrasts = [], []
     for name, runs in comparison_runs(config).items():
         z = None
         for commit in sorted(set(runs["commit"])):
@@ -910,6 +1005,26 @@ def comparison_tables(
             by_group, by_rank = group_tables(config, both, units, own, W)
             groups.append(by_group.assign(comparison=title))
             rank.append(by_rank.assign(comparison=title))
+            names = {
+                "both": "both",
+                "neither": "neither",
+                f"only {ref.title}": "only model",
+                f"only {config.sweep.reference.title}": "only proposed",
+            }
+            pair = {
+                "model": (pt, variants["model"]),
+                "proposed": (proposed["pt"], proposed["threshold"]),
+            }
+            g_pair, g_con = group_comparison(
+                config, pair, units, own.assign(group=own["group"].map(names)), W
+            )
+            group_pairs.append(g_pair.assign(comparison=title))
+            group_contrasts.append(
+                g_con.assign(
+                    model=g_con["model"].map({"model": title, "proposed": PROPOSED}),
+                    comparison=title,
+                )
+            )
             tables += [
                 (table, refs),
                 (passing_rows(config, curves, rec, reps), passing),
@@ -947,6 +1062,8 @@ def comparison_tables(
         "groups": groups,
         "rank": rank,
         "tolerance": tolerance,
+        "group_pairs": group_pairs,
+        "group_contrasts": group_contrasts,
     }
     tables = {
         k: pd.concat(v, ignore_index=True) if v else pd.DataFrame()
@@ -1381,6 +1498,8 @@ def stage_analyze(config: DictConfig, out: Path) -> None:
             "groups": "comparison_recall_by_own_tokens.csv",
             "rank": "comparison_own_token_rank_correlation.csv",
             "tolerance": "comparison_critical_size_threshold_shift.csv",
+            "group_pairs": "comparison_own_token_groups_paired.csv",
+            "group_contrasts": "comparison_own_token_group_contrasts.csv",
         }
         for key, file in extra.items():
             if len(comparisons[key]):

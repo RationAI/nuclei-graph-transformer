@@ -135,4 +135,7 @@ metadata:
     a reference, of the loss against the tokens alone and the passing size). For the texture
     model the piece nuclei are also grouped by which of the two models without context
     recognises them (seed-mean margin over the thresholds not negative), with recall per
-    group and Spearman's rho between the logit with context and the own reference's margin.
+    group and Spearman's rho between the logit with context and the own reference's margin;
+    both models with context are compared on the same groups (recall, mean margin over the
+    threshold, mean logit change against the own surroundings, paired over the resamples),
+    and the recall of each model is compared between groups.

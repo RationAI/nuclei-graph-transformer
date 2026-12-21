@@ -186,3 +186,43 @@ def test_token_groups_split_by_both_references() -> None:
     b = np.array([0.3, -0.1, 0.2, -0.5])
     groups = ps.token_group(a, b, "outlines", "texture")
     assert groups.tolist() == ["both", "only outlines", "only texture", "neither"]
+
+
+def test_group_comparison_pairs_models_on_the_same_groups() -> None:
+    config = OmegaConf.create(
+        {"rf": {"ci_level": 0.5}, "sweep": {"all_radius_um": 100000}}
+    )
+    units = pd.DataFrame({"unit": [0], "m": [5]})
+    own = pd.DataFrame(
+        {
+            "gid": [0, 1, 2, 3],
+            "group": ["both", "only model", "only proposed", "neither"],
+        }
+    )
+    base = pd.DataFrame(
+        {
+            "unit": 0,
+            "gid": [0, 1, 2, 3],
+            "row": [0, 0, 1, 1],
+            "condition": "T2",
+            "R_um": 100000.0,
+        }
+    )
+    pts = {
+        "model": (base.assign(z_model=[1.0, 1.0, -1.0, -1.0], z_model_unmod=2.0), 0.0),
+        "proposed": (
+            base.assign(z_model=[1.0, -1.0, 1.0, -1.0], z_model_unmod=1.0),
+            0.0,
+        ),
+    }
+    weights = np.array([[1.0, 1.0], [2.0, 1.0]])
+    paired, contrasts = ps.group_comparison(config, pts, units, own, weights)
+    row = paired.set_index("group").loc["only model"]
+    assert row["recall_model"] == 1.0 and row["recall_proposed"] == 0.0
+    # shifts: model 1 - 2 = -1, proposed -1 - 1 = -2
+    assert row["margin_difference"] == 2.0 and row["shift_difference"] == 1.0
+    assert paired.set_index("group").loc["all nuclei", "recall_difference"] == 0.0
+    c = contrasts.set_index(["model", "contrast"])["difference"]
+    assert c["model", "only model minus neither"] == 1.0
+    assert c["proposed", "only proposed minus neither"] == 1.0
+    assert c["model", "only proposed minus neither"] == 0.0
