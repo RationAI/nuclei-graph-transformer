@@ -287,3 +287,22 @@ def test_local_auroc_of_targets_against_benign_nuclei_near(
     near = th.local_auroc(None, logits, meta, ["a", "b"]).set_index("head")
     assert near.loc["a", "auroc"] == 1.0 and near.loc["b", "auroc"] == 0.5
     assert near.loc["a", "benign_nuclei_near"] == 2
+
+
+def test_out_of_fold_probe_auroc() -> None:
+    import postprocessing.context_paper.transplant_heads as th
+
+    rng = np.random.default_rng(7)
+    n = 3000
+    pos = rng.random(n) < 0.3
+    fold = rng.integers(0, 5, n)
+    x = rng.normal(size=(n, 8))
+    x[:, 0] += 3.0 * pos  # one informative direction
+    xt = torch.as_tensor(x)
+    rows = np.arange(n)
+    assert th.out_of_fold_auroc(xt, pos, fold, rows, rows, 1e-4) > 0.95
+    noise = torch.as_tensor(rng.normal(size=(n, 8)))
+    assert abs(th.out_of_fold_auroc(noise, pos, fold, rows, rows, 1e-4) - 0.5) < 0.06
+    # transfer: fitted on the first half, scored on the second half of the other folds
+    a, b = rows[: n // 2], rows[n // 2 :]
+    assert th.out_of_fold_auroc(xt, pos, fold, a, b, 1e-4) > 0.95

@@ -3,7 +3,9 @@
 The crops of `context_transplant` are predicted as in its mode `predict`; the output of the final
 norm (the input of the classification head) is also read by the stored linear heads of
 `balanced_head`. One output per build shard: the model's logit and the logit of every head, per
-seed, of the target nuclei and those within `spill_um`.
+seed, of the target nuclei and those within `spill_um`. With `store_h` in the job, only the crops
+of the listed (target, condition, R) are predicted and the representations of those nuclei are
+kept instead (float16, one array per build shard).
 """
 
 import argparse
@@ -25,6 +27,8 @@ class HeadRunner(Runner):
 
         super().__init__(job, slides)
         self.captured: dict[int, object] = {}
+        self.keep_h = bool(job.get("store_h"))
+        self.h: dict[int, object] = {}  # per model: h of the last crop, in `idx` order
         self.heads = []
         self.max_diff = [0.0 for _ in self.models]
         for m, (model, run) in enumerate(zip(self.models, job["runs"], strict=True)):
@@ -63,6 +67,9 @@ class HeadRunner(Runner):
                 heads = (h.double() @ w.T + b).T.float()
             z[m, where] = out.cpu().numpy()
             zh[m][:, where] = heads.cpu().numpy()
+            if self.keep_h:
+                self.h[m] = np.empty((n, h.shape[1]), np.float16)
+                self.h[m][where] = h.half().cpu().numpy()
         return z, zh
 
 
@@ -84,6 +91,7 @@ def run(job: dict, slides, shard: int) -> None:
         assert np.array_equal(f, ref["feat"]), "EFD features differ from the cache"
     out = Path(job["out_dir"])
     names = [r["name"] for r in job["runs"]]
+    store = {(t, c, float(r)) for t, c, r in job.get("store_h") or []}
     for j in range(int(job["build_shards"])):
         if j % job["n_shards"] != shard:
             continue
@@ -93,6 +101,10 @@ def run(job: dict, slides, shard: int) -> None:
         meta = pd.read_parquet(build / f"crops_{j}.parquet")
         if job.get("crop_ids") is not None:
             meta = meta[meta["crop_id"].isin(job["crop_ids"])]
+        if store:
+            kinds = zip(meta["target"], meta["condition"], meta["R_um"], strict=True)
+            meta = meta[[(t, c, float(r)) in store for t, c, r in kinds]]
+        h_rows = []
         with np.load(build / f"members_{j}.npz") as z:
             mem = {k: z[k] for k in ("gid", "src", "role")}
         rows = []
@@ -106,6 +118,10 @@ def run(job: dict, slides, shard: int) -> None:
             s = {"centroids": xy, "features": np.asarray(a["feat"][gid])}
             keep = role > 0
             z, zh = runner.head_logits(s, np.arange(len(gid)))
+            if store:
+                h_rows.append(
+                    np.stack([runner.h[m][keep] for m in range(len(names))], 1)
+                )
             cols = {}
             for m, name in enumerate(names):
                 cols[name] = z[m][keep]
@@ -131,6 +147,8 @@ def run(job: dict, slides, shard: int) -> None:
                 }
             )
         )
+        if store:  # rows as the parquet's; (nuclei, models, d)
+            np.save(out / f"h_{j}.npy", np.concatenate(h_rows))
         tmp = done.with_suffix(".tmp.parquet")
         pd.concat(rows, ignore_index=True).to_parquet(tmp)
         tmp.rename(done)

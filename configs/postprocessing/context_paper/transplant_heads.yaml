@@ -32,6 +32,32 @@ th:
   threshold: all_benign # each head at the original head's validation FPR over all benign nuclei
   identity_tolerance: 1.0e-2 # new forward pass against the stored transplant logits
 
+  # stages h, probe: linear probes on the representations of a few sets of crops
+  probe:
+    out: probe_h # under the transplant run's folder
+    sets: # target (F small focus, P tumour piece), condition, R
+      - {target: F, condition: none, R_um: 0}
+      - {target: P, condition: none, R_um: 0}
+      - {target: F, condition: S1, R_um: 200}
+      - {target: F, condition: S1, R_um: 450}
+      - {target: P, condition: T2, R_um: 200}
+      - {target: P, condition: T2, R_um: 450}
+      - {target: F, condition: T1, R_um: 450}
+      - {target: P, condition: S2, R_um: 450}
+    transfer: # [train, test]
+      - [{target: F, condition: none, R_um: 0}, {target: P, condition: T2, R_um: 450}]
+      - [{target: F, condition: none, R_um: 0}, {target: F, condition: S1, R_um: 450}]
+      - [{target: P, condition: none, R_um: 0}, {target: P, condition: T2, R_um: 450}]
+      - [{target: P, condition: T2, R_um: 450}, {target: F, condition: none, R_um: 0}]
+      - [{target: P, condition: T2, R_um: 450}, {target: F, condition: S1, R_um: 450}]
+      - [{target: F, condition: S1, R_um: 450}, {target: P, condition: T2, R_um: 450}]
+    seam: # host target nuclei against carcinoma donor nuclei near them
+      - {target: P, condition: S2, R_um: 450}
+      - {target: F, condition: T1, R_um: 450}
+    folds: 5 # by the slide of the target
+    seed: 20261221
+    l2: 1.0e-4 # on standardised h
+
 metadata:
   run_name: "context paper: context transplants under the burden-balanced heads (PANDA Radboud)"
   description: >-

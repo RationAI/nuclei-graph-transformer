@@ -10,7 +10,9 @@ benign nuclei; intervals come from the same slide resamples, also for the differ
 original head. A table without thresholds gives the AUROC of the target nuclei against the benign
 nuclei next to them.
 
-Stages: predict (GPU, per-nucleus logits on disk), analyze (tables to MLflow).
+Stages: predict (GPU, per-nucleus logits on disk), analyze (tables to MLflow); h and probe keep
+the representations of a few conditions and ask whether any linear readout of them separates the
+target from the benign nuclei next to it.
 
     python -m postprocessing.context_paper.transplant_heads
 """
@@ -21,6 +23,7 @@ from pathlib import Path
 import hydra
 import numpy as np
 import pandas as pd
+import torch
 from numpy.typing import NDArray
 from omegaconf import DictConfig
 from rationai.mlkit import autolog, with_cli_args
@@ -30,6 +33,7 @@ import postprocessing.foci.receptive_field_radboud as rf
 import postprocessing.transplants.context_transplant as ct_mod
 import postprocessing.transplants.context_transplant_analysis as cta
 from postprocessing.common import results_folder
+from postprocessing.context_paper.balanced_head import fit_linear
 from postprocessing.context_paper.local_prior_posthoc import auroc
 from postprocessing.privacy import check_private
 from postprocessing.stats import percentile_interval
@@ -55,14 +59,25 @@ def heads_file(config: DictConfig, eval_run: str) -> Path:
     return Path(config.th.heads_dir) / f"{eval_run}.npz"
 
 
+def probe_dir(config: DictConfig) -> Path:
+    return ct_mod.run_dir(config, str(config.th.probe.out))
+
+
+def probe_sets(config: DictConfig) -> list:
+    """The (target, condition, R) sets whose representations are kept for the probes."""
+    return list(config.th.probe.sets)
+
+
 # --------------------------------------------------------------------------
 # predict
 # --------------------------------------------------------------------------
 
 
-def stage_predict(config: DictConfig) -> None:
+def stage_predict(config: DictConfig, store_h: bool = False) -> None:
+    """Head logits of every crop; with `store_h`, the h of the probe's conditions instead."""
     ct = config.ct
     data, _ = rf.test_data(config)
+    out = probe_dir(config) if store_h else out_dir(config)
     job = {
         "slides": ct_mod.slides_table(config, data),
         "arrays": str(ct_mod.arrays_dir(config)),
@@ -79,18 +94,22 @@ def stage_predict(config: DictConfig) -> None:
         ],
         "heads": [str(h) for h in config.th.heads],
         "feature_check": ct_mod.feature_check_file(config, data),
-        "out_dir": str(out_dir(config)),
+        "out_dir": str(out),
         **ct_mod.dataset_params(config),
     }
+    if store_h:
+        job["store_h"] = [
+            [c.target, c.condition, float(c.R_um)] for c in probe_sets(config)
+        ]
     secs = ct_mod.run_shards(
         config,
         str(ct.commit),
         job,
-        "predict_heads",
+        "predict_h" if store_h else "predict_heads",
         int(ct.shards_gpu),
         worker="context_transplant_heads_at_commit",
     )
-    (out_dir(config) / "timing.json").write_text(json.dumps({"predict_s": secs}))
+    (out / "timing.json").write_text(json.dumps({"predict_s": secs}))
     print(f"predict: {secs:.0f} s")
 
 
@@ -357,6 +376,127 @@ def stage_analyze(config: DictConfig, out: Path) -> None:
     )
 
 
+# --------------------------------------------------------------------------
+# probes on the representations of the transplanted crops
+# --------------------------------------------------------------------------
+
+
+def probe_data(config: DictConfig) -> tuple[pd.DataFrame, NDArray]:
+    """The kept nuclei (targets and those within `spill_um`) with labels and folds, and their h."""
+    pr = config.th.probe
+    d = probe_dir(config)
+    shards = range(int(config.ct.shards_cpu))
+    rows = pd.concat(
+        [pd.read_parquet(d / f"heads_{j}.parquet", columns=KEYS) for j in shards],
+        ignore_index=True,
+    )
+    h = np.concatenate([np.load(d / f"h_{j}.npy") for j in shards])
+    assert len(h) == len(rows), "h rows"
+    meta = cta.load_crops(config)[["crop_id", "target", "condition", "R_um", "row"]]
+    rows = rows.merge(meta, on="crop_id", validate="m:1")
+    rows["y"] = np.asarray(ct_mod.load_array(config, "y")[rows["gid"].to_numpy()])
+    folds = np.random.default_rng(int(pr.seed)).permutation(int(rows["row"].max()) + 1)
+    rows["fold"] = folds[rows["row"].to_numpy()] % int(
+        pr.folds
+    )  # by the target's slide
+    return rows, h
+
+
+def fit_probe(x: torch.Tensor, pos: torch.Tensor, l2: float) -> tuple:
+    """Class-balanced logistic probe on standardised h: (mean, SD, weights, bias)."""
+    mu, sd = x.mean(0), x.std(0).clamp_min(1e-8)
+    w = torch.where(pos, 0.5 / pos.sum(), 0.5 / (~pos).sum())
+    beta, bias = fit_linear((x - mu) / sd, pos.double(), w, l2)
+    return mu, sd, beta, bias
+
+
+def out_of_fold_auroc(
+    x: torch.Tensor,
+    pos: NDArray,
+    fold: NDArray,
+    train: NDArray,
+    test: NDArray,
+    l2: float,
+) -> float:
+    """AUROC on rows `test` of probes fitted on rows `train` of the other folds' slides."""
+    score = np.full(len(test), np.nan)
+    for f in np.unique(fold):
+        a, b = train[fold[train] != f], test[fold[test] == f]
+        mu, sd, beta, bias = fit_probe(
+            x[a], torch.as_tensor(pos[a], device=x.device), l2
+        )
+        score[fold[test] == f] = (((x[b] - mu) / sd) @ beta + bias).cpu().numpy()
+    return auroc(score[pos[test]], score[~pos[test]])
+
+
+def stage_probe(config: DictConfig, out: Path) -> None:
+    """Whether a linear readout of h separates the target from the benign nuclei next to it.
+
+    Per seed, probes are fitted on the slides of four folds and scored on the fifth, on the same
+    set (cross-validated) or on another set (transfer; the same folds). The seam control asks
+    for the piece against carcinoma donor nuclei instead: host against donor, the same class.
+    """
+    pr = config.th.probe
+    rows, h = probe_data(config)
+    key = lambda c: (str(c.target), str(c.condition), float(c.R_um))
+    name = {"F": "small focus", "P": "tumour piece"}
+    label = lambda k: f"{name[k[0]]} {k[1]} {k[2]:g}"
+    in_set = lambda k: (
+        (rows["target"] == k[0]) & (rows["condition"] == k[1]) & (rows["R_um"] == k[2])
+    ).to_numpy()
+    target = (rows["role"] == 1).to_numpy()
+    benign, donor_carcinoma = (
+        ((rows["role"] > 1) & (rows["y"] == 0)).to_numpy(),
+        ((rows["role"] == 2) & (rows["y"] == 1)).to_numpy(),
+    )
+    sets = [key(c) for c in probe_sets(config)]
+    tasks = [("cross-validated", k, k, benign) for k in sets]
+    tasks += [("transfer", key(a), key(b), benign) for a, b in pr.transfer]
+    tasks += [
+        ("seam control: host against carcinoma donor", key(c), key(c), donor_carcinoma)
+        for c in pr.seam
+    ]
+    fold = rows["fold"].to_numpy()
+    per_seed = []
+    for m in range(h.shape[1]):
+        x = torch.as_tensor(
+            h[:, m].astype(np.float32), device=str(config.inference.device)
+        ).double()
+        for kind, train, test, negatives in tasks:
+            use = target | negatives
+            itr, ite = (
+                np.flatnonzero(in_set(train) & use),
+                np.flatnonzero(in_set(test) & use),
+            )
+            per_seed.append(
+                {
+                    "seed": m,
+                    "kind": kind,
+                    "train": label(train),
+                    "test": label(test),
+                    "target_nuclei": int(target[ite].sum()),
+                    "other_nuclei": int((~target[ite]).sum()),
+                    "auroc": out_of_fold_auroc(x, target, fold, itr, ite, float(pr.l2)),
+                }
+            )
+        del x
+    per_seed = pd.DataFrame(per_seed)
+    per_seed.to_csv(out / "probe_per_seed.csv", index=False)
+    summary = (
+        per_seed.groupby(["kind", "train", "test"], sort=False)
+        .agg(
+            auroc_mean=("auroc", "mean"),
+            auroc_std=("auroc", "std"),
+            target_nuclei=("target_nuclei", "first"),
+            other_nuclei=("other_nuclei", "first"),
+        )
+        .reset_index()
+    )
+    summary.to_csv(out / "probe.csv", index=False)
+    pd.set_option("display.width", 250)
+    print(summary.round(4).to_string())
+
+
 @with_cli_args(["+postprocessing=context_paper/transplant_heads"])
 @hydra.main(
     config_path="../../configs", config_name="postprocessing", version_base=None
@@ -366,10 +506,10 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
     with results_folder(logger) as out:
         for stage in config.stages:
             print(f"== {stage}", flush=True)
-            if stage == "predict":
-                stage_predict(config)
+            if stage in ("predict", "h"):
+                stage_predict(config, store_h=stage == "h")
             else:
-                stage_analyze(config, out)
+                {"analyze": stage_analyze, "probe": stage_probe}[stage](config, out)
         check_private(out, run_ids=ct_mod.run_ids(config))
 
 
