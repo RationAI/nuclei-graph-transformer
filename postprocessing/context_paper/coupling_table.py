@@ -7,7 +7,8 @@ within r, and the partial correlation given log focus area), with intervals and 
 differences between configurations from the canonical slide resamples.
 
 M1 and M5 take their thresholds from validation predictions and stay empty for the runs that
-have none stored.
+have none stored. Next to M1, the same detection rates are given at the threshold matched on all
+benign nuclei, with isolated small foci apart.
 
     python -m postprocessing.context_paper.coupling_table
 """
@@ -87,32 +88,84 @@ def validation_logits(
 # --------------------------------------------------------------------------
 
 
-def baseline_fpr(config: DictConfig, val: dict) -> float:
-    """Benign-epithelium FPR of the baseline at its validation Youden thresholds, seed mean."""
+def baseline_fpr(config: DictConfig, val: dict) -> tuple[float, float]:
+    """FPR of the baseline at its validation Youden thresholds, seed mean.
+
+    Over benign epithelium (the target of M1) and over all benign nuclei.
+    """
     y, be = val["data"]["y"], val["g"]["benign_epi"]
     rates = []
     for run in config.coupling.configurations[config.coupling.baseline].eval_runs:
         z = validation_logits(config, val["data"], run)
         assert z is not None, f"baseline {run[:8]}: no validation predictions"
-        rates.append(float((z[be] >= youden_threshold(y, z)[0]).mean()))
-    return float(np.mean(rates))
+        hit = z >= youden_threshold(y, z)[0]
+        rates.append((float(hit[be].mean()), float(hit[y == 0].mean())))
+    epi, benign = np.mean(rates, axis=0)
+    return float(epi), float(benign)
+
+
+def matched_on_all_benign(config: DictConfig, z: NDArray, test: dict, t: float) -> dict:
+    """Detection at the threshold `t` matched on all benign nuclei, and the isolated small foci.
+
+    Isolated = small-focus nuclei with a carcinoma share of the other nuclei within the prior
+    radius below `coupling.isolated_share`. The AUROCs need no threshold.
+    """
+    y, g = test["data"]["y"], test["g"]
+    small, be = g["small"], g["benign_epi"]
+    share = np.nan_to_num(g["share"], nan=0.0)
+    isolated = small & (share < float(config.coupling.isolated_share))
+    hit = z >= t
+    return {
+        "sens_small_at_benign": float(hit[small].mean()),
+        "sens_isolated_at_benign": float(hit[isolated].mean()),
+        "sens_other_carcinoma_at_benign": float(hit[(y == 1) & ~small].mean()),
+        "benign_fpr_at_benign": float(hit[y == 0].mean()),
+        "benign_epi_fpr_at_benign": float(hit[be].mean()),
+        "auroc_small_vs_all_benign": lp.auroc(z[small], z[y == 0]),
+        "auroc_isolated_vs_all_benign": lp.auroc(z[isolated], z[y == 0]),
+        "auroc_isolated_vs_benign_epi": lp.auroc(z[isolated], z[be]),
+        "isolated_nuclei": int(isolated.sum()),
+    }
+
+
+THRESHOLDED = (
+    "sens_small_at_benign",
+    "sens_isolated_at_benign",
+    "sens_other_carcinoma_at_benign",
+    "benign_fpr_at_benign",
+    "benign_epi_fpr_at_benign",
+)
+EXTRA = (
+    *THRESHOLDED,
+    "auroc_small_vs_all_benign",
+    "auroc_isolated_vs_all_benign",
+    "auroc_isolated_vs_benign_epi",
+)
 
 
 def metric_rows(
-    config: DictConfig, val: dict, test: dict, logits: dict, target: float
+    config: DictConfig,
+    val: dict,
+    test: dict,
+    logits: dict,
+    targets: tuple[float, float],
 ) -> pd.DataFrame:
     y, be = val["data"]["y"], val["g"]["benign_epi"]
+    target, target_all = targets
     rows = []
     for name, c in config.coupling.configurations.items():
         for seed, run in enumerate(c.eval_runs, start=1):
             zv = validation_logits(config, val["data"], run)
-            t_m1 = t_y = np.nan
+            t_m1 = t_y = t_all = np.nan
             if zv is not None:
                 t_y = youden_threshold(y, zv)[0]
                 t_m1 = lp.threshold_at_fpr(zv[be], target)
-            m = lp.metrics(logits[name][seed - 1], test["data"], test["g"], t_m1, t_y)
+                t_all = lp.threshold_at_fpr(zv[y == 0], target_all)
+            z = logits[name][seed - 1]
+            m = lp.metrics(z, test["data"], test["g"], t_m1, t_y)
+            m |= matched_on_all_benign(config, z, test, t_all)
             if zv is None:
-                m["M1"] = m["M5"] = np.nan
+                m |= dict.fromkeys(("M1", "M5", *THRESHOLDED), np.nan)
             rows.append(
                 {
                     "configuration": name,
@@ -281,7 +334,7 @@ def summarize(
     config: DictConfig, per_seed: pd.DataFrame, curve: pd.DataFrame
 ) -> pd.DataFrame:
     """Per configuration: seed mean and SD of M1-M5, and the partial coupling of carcinoma nuclei."""
-    cols = list(lp.METRICS)
+    cols = [*lp.METRICS, *EXTRA]
     stats = per_seed.groupby("configuration", sort=False)[cols].agg(["mean", "std"])
     stats.columns = ["_".join(c) for c in stats.columns]
     stats["seeds_with_thresholds"] = per_seed.groupby("configuration", sort=False)[
@@ -307,9 +360,12 @@ def stage_analyze(config: DictConfig, out: Path) -> None:
         name: [test_logits(config, test["data"], run) for run in c.eval_runs]
         for name, c in config.coupling.configurations.items()
     }
-    target = baseline_fpr(config, val)
-    print(f"== M1-M5 (baseline benign-epithelium FPR {target:.4f})", flush=True)
-    per_seed = metric_rows(config, val, test, logits, target)
+    target, target_all = baseline_fpr(config, val)
+    print(
+        f"== M1-M5 (baseline FPR: benign epithelium {target:.4f}, all benign {target_all:.4f})",
+        flush=True,
+    )
+    per_seed = metric_rows(config, val, test, logits, (target, target_all))
     per_seed.to_csv(out / "metrics_per_seed.csv", index=False)
     print("== coupling", flush=True)
     subs, check = subsets(config, test)
@@ -323,6 +379,8 @@ def stage_analyze(config: DictConfig, out: Path) -> None:
             {
                 "coupling": OmegaConf.to_container(config.coupling, resolve=True),
                 "baseline_benign_epithelium_fpr_validation": target,
+                "baseline_all_benign_fpr_validation": target_all,
+                "at_benign": "sensitivities and FPRs on test at the validation threshold giving the baseline's FPR over all benign nuclei; isolated = small-focus nuclei with a carcinoma share of the other nuclei within the prior radius below coupling.isolated_share",
                 "M1": "small-focus sensitivity on test at the validation threshold giving the baseline's benign-epithelium FPR (the baseline at its validation Youden thresholds, seed mean)",
                 "M3": "Spearman of the logit with the carcinoma share of the other nuclei within 200 um, within class; partial given log10 focus area for carcinoma nuclei",
                 "M5": "benign-epithelium FPR on test at the run's validation Youden threshold",
@@ -336,7 +394,14 @@ def stage_analyze(config: DictConfig, out: Path) -> None:
         )
     )
     pd.set_option("display.width", 250)
-    print(summary.round(3).to_string())
+    first = [
+        "configuration",
+        *(f"{c}_{k}" for c in lp.METRICS for k in ("mean", "std")),
+    ]
+    print(summary[[*first, "seeds_with_thresholds"]].round(3).to_string())
+    print(
+        summary[["configuration", *(f"{c}_mean" for c in EXTRA)]].round(3).to_string()
+    )
     at = (
         tables["coupling_differences"]["radius"]
         == f"{float(config.prior.radius_um):g} um"

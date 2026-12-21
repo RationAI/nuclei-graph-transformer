@@ -15,6 +15,7 @@ probes_dir: ${project_path}/evaluation/radboud_test/context_probes
 
 coupling:
   baseline: shape_knn # M1: its benign-epithelium FPR at the validation Youden thresholds
+  isolated_share: 0.1 # isolated small foci: carcinoma share of the other nuclei within 200 um below this
   # Re-predicted at another commit than its evaluation: on 24 test slides the mean |dp| against
   # the stored predictions is 6e-3 (1e-4 for the other runs), so its M1 and M5 are left out.
   unverified_validation: [4dda120e5f154736866cb6c7d8cbf5b6] # relative positions, seed 1

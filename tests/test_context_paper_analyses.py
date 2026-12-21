@@ -306,3 +306,24 @@ def test_out_of_fold_probe_auroc() -> None:
     # transfer: fitted on the first half, scored on the second half of the other folds
     a, b = rows[: n // 2], rows[n // 2 :]
     assert th.out_of_fold_auroc(xt, pos, fold, a, b, 1e-4) > 0.95
+
+
+def test_detection_matched_on_all_benign_nuclei() -> None:
+    # carcinoma: two isolated small-focus nuclei, two other small-focus, two inside larger foci
+    y = np.array([1, 1, 1, 1, 1, 1, 0, 0, 0, 0])
+    small = np.array([1, 1, 1, 1, 0, 0, 0, 0, 0, 0], bool)
+    share = np.array([0.0, 0.05, 0.4, 0.5, 0.9, 0.9, 0.0, 0.0, 0.3, np.nan])
+    benign_epi = np.array([0, 0, 0, 0, 0, 0, 1, 1, 0, 0], bool)
+    z = np.array([-1.0, 1.0, 2.0, 3.0, 4.0, 5.0, -2.0, 0.5, -3.0, -4.0])
+    test = {
+        "data": {"y": y},
+        "g": {"small": small, "benign_epi": benign_epi, "share": share},
+    }
+    config = OmegaConf.create({"coupling": {"isolated_share": 0.1}})
+    m = ct.matched_on_all_benign(config, z, test, 0.0)
+    assert m["isolated_nuclei"] == 2
+    assert m["sens_small_at_benign"] == 0.75 and m["sens_isolated_at_benign"] == 0.5
+    assert m["sens_other_carcinoma_at_benign"] == 1.0
+    assert m["benign_fpr_at_benign"] == 0.25 and m["benign_epi_fpr_at_benign"] == 0.5
+    assert m["auroc_isolated_vs_all_benign"] == pytest.approx(7 / 8)
+    assert set(ct.EXTRA) <= set(m)
