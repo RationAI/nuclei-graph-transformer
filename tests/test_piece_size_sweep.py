@@ -139,3 +139,50 @@ def test_comparison_models_are_listed_per_seed() -> None:
         )
         == {}
     )
+
+
+def test_paired_differences_use_the_same_resamples() -> None:
+    config = OmegaConf.create(
+        {
+            "rf": {"ci_level": 0.5},
+            "sweep": {
+                "sizes": [10, 100],
+                "core": 5,
+                "recall_levels": [0.5],
+                "all_radius_um": 100000,
+            },
+        }
+    )
+    key, s2 = ("model", "piece", "T2", 450.0), ("model", "piece", "S2", 450.0)
+    # recall 0.25 -> 0.75 crosses 0.5 at the geometric mean, 0.0 -> 1.0 also
+    base = {
+        key: (np.array([0.25, 0.75]), np.array([[0.25, 0.75], [0.0, 1.0]])),
+        s2: (np.array([1.0, 1.0]), np.ones((2, 2))),
+    }
+    # the other model reaches 0.5 only at the largest size
+    other = {
+        key: (np.array([0.0, 0.5]), np.array([[0.0, 0.5], [0.0, 0.5]])),
+        s2: (np.array([1.0, 1.0]), np.ones((2, 2))),
+    }
+    refs = (np.array([0.6, 0.6]), np.full((2, 2), 0.6))
+    d = ps.paired_differences(config, other, base, refs, refs)
+    crit = d[(d["quantity"] == "critical size") & (d["condition"] == "T2")].iloc[0]
+    assert np.isclose(crit["proposed"], np.sqrt(1000.0))
+    assert np.isclose(crit["difference"], 100 - np.sqrt(1000.0))
+    assert np.isclose(crit["ratio"], 100 / np.sqrt(1000.0))
+    rec = d[(d["quantity"] == "recall") & (d["condition"] == "T2")]
+    np.testing.assert_allclose(rec["difference"], [-0.25, -0.25])
+    gap = d[d["quantity"] == "donor gap"]
+    np.testing.assert_allclose(gap["difference"], [0.25, 0.25])
+    loss = d[d["quantity"] == "loss against the tokens alone"]
+    np.testing.assert_allclose(loss["difference"], [0.25, 0.25])
+    # the other model never reaches the reference, so no passing size
+    passing = d[d["quantity"] == "passing size"].iloc[0]
+    assert np.isinf(passing["value"]) and passing["resamples_compared"] == 0.0
+
+
+def test_token_groups_split_by_both_references() -> None:
+    a = np.array([0.1, 0.0, -0.2, -0.1])
+    b = np.array([0.3, -0.1, 0.2, -0.5])
+    groups = ps.token_group(a, b, "outlines", "texture")
+    assert groups.tolist() == ["both", "only outlines", "only texture", "neither"]

@@ -12,7 +12,8 @@ donor tissue (T2) or by tumour donor tissue (S2, the control of the operation), 
 read every crop. The foci of the test slides by size are the observational counterpart, and a
 model without context is the reference: it scores a nucleus the same in any surroundings. Other
 models (`sweep.comparisons`, e.g. position only) read the same crops at the same false-positive
-rate.
+rate; each is compared with the proposed model over the same slide resamples, and a model with
+its own no-context reference also by which nuclei the tokens alone recognise.
 
 Stages: units, build, predict and predict_comparisons (GPU; crops and logits on disk), analyze
 (tables, figures).
@@ -40,7 +41,7 @@ from postprocessing.common import results_folder
 from postprocessing.context_paper.local_prior_posthoc import auroc
 from postprocessing.foci.foci_radboud import stored_scores
 from postprocessing.privacy import check_private
-from postprocessing.stats import percentile_interval
+from postprocessing.stats import percentile_interval, spearman
 
 
 CONDITIONS = ("T2", "S2")  # benign donor, carcinoma donor (as the transplants)
@@ -649,18 +650,188 @@ def passing_rows(
     return pd.DataFrame(rows)
 
 
-def reference_tables(
-    config: DictConfig, data: dict, members: pd.DataFrame, W: NDArray, curves: dict
-) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Recall of the piece nuclei by the model without context, and where the model passes it.
+def paired_differences(
+    config: DictConfig,
+    curves: dict,
+    base: dict,
+    refs: tuple[NDArray, NDArray] | None = None,
+    base_refs: tuple[NDArray, NDArray] | None = None,
+) -> pd.DataFrame:
+    """A model minus the proposed model on the same pieces, over the same slide resamples.
 
-    The passing size is the piece size from which the model in benign surroundings finds at
-    least as many piece nuclei as the reference (`reference_recall`).
+    Critical size (difference and ratio, over the resamples in which both cross), recall and
+    the donor gap (S2 - T2) per size. With the no-context references of both (values,
+    resamples) also what context takes from the tokens alone in benign surroundings
+    (reference - recall) and the passing size.
     """
-    table, rec, reps = reference_recall(
-        config, data, members, W, config.sweep.reference
+    level, ms = float(config.rf.ci_level), sizes(config)
+    target = float(config.sweep.recall_levels[0])
+    rows = []
+
+    def add(
+        key: tuple, quantity: str, m: float, a: float, b: float, d: NDArray
+    ) -> dict:
+        ok = np.isfinite(d)
+        lo, hi = crossing_interval(d[ok], level) if ok.any() else (np.nan, np.nan)
+        rows.append(
+            {
+                "nuclei_set": key[1],
+                "condition": key[2],
+                "surroundings_replaced": radius_label(config, key[3]),
+                "quantity": quantity,
+                "piece_nuclei": m,
+                "proposed": a,
+                "value": b,
+                "difference": b - a,
+                "difference_lo": lo,
+                "difference_hi": hi,
+                "resamples_compared": float(ok.mean()),
+            }
+        )
+        return rows[-1]
+
+    def crossings(reps: NDArray, at: float) -> NDArray:
+        return np.array([crossing_size(ms, r, at) for r in reps])
+
+    for key, (r, b) in curves.items():
+        r0, b0 = base[key]
+        c0, c = crossings(b0, target), crossings(b, target)
+        with np.errstate(invalid="ignore"):
+            d, q = c - c0, c / c0
+        row = add(
+            key,
+            "critical size",
+            np.nan,
+            crossing_size(ms, r0, target),
+            crossing_size(ms, r, target),
+            d,
+        )
+        ok = np.isfinite(d)
+        if ok.any():
+            row["ratio"] = row["value"] / row["proposed"]
+            row["ratio_lo"], row["ratio_hi"] = crossing_interval(q[ok], level)
+        for j, m in enumerate(ms):
+            add(key, "recall", m, r0[j], r[j], b[:, j] - b0[:, j])
+        if key[2] != "T2":
+            continue
+        s2 = (key[0], key[1], "S2", key[3])
+        g0, g = base[s2][0] - r0, curves[s2][0] - r
+        gb = (curves[s2][1] - b) - (base[s2][1] - b0)
+        for j, m in enumerate(ms):
+            add((*key[:2], "S2 - T2", key[3]), "donor gap", m, g0[j], g[j], gb[:, j])
+        if refs is None or base_refs is None or key[1] != "piece":
+            continue
+        (f, fb), (f0, fb0) = refs, base_refs
+        for j, m in enumerate(ms):
+            add(
+                key,
+                "loss against the tokens alone",
+                m,
+                f0[j] - r0[j],
+                f[j] - r[j],
+                (fb[:, j] - b[:, j]) - (fb0[:, j] - b0[:, j]),
+            )
+        add(
+            key,
+            "passing size",
+            np.nan,
+            crossing_size(ms, r0 - f0, 0.0),
+            crossing_size(ms, r - f, 0.0),
+            crossings(b - fb, 0.0) - crossings(b0 - fb0, 0.0),
+        )
+    return pd.DataFrame(rows)
+
+
+def own_token_groups(
+    config: DictConfig, data: dict, members: pd.DataFrame, refs: dict[str, DictConfig]
+) -> pd.DataFrame:
+    """Piece nuclei by which of two models without context recognises them.
+
+    A reference recognises a nucleus when its margin over the seeds' thresholds, averaged
+    over the seeds, is not negative. Per nucleus: the margin of each reference (`own_<key>`)
+    and the group (both, only one of them, neither).
+    """
+    gid = np.unique(members["gid"].to_numpy())
+    own = pd.DataFrame({"gid": gid})
+    for key, ref in refs.items():
+        scores = stored_scores(config, data, list(ref.eval_runs))
+        own[f"own_{key}"] = np.mean(
+            [
+                np.asarray(z[gid], np.float64) - float(t)
+                for z, t in zip(scores, ref.thresholds, strict=True)
+            ],
+            0,
+        )
+    (a, ra), (b, rb) = refs.items()
+    own["group"] = token_group(
+        own[f"own_{a}"].to_numpy(), own[f"own_{b}"].to_numpy(), ra.title, rb.title
     )
-    return table, passing_rows(config, curves, rec, reps)
+    return own
+
+
+def token_group(a: NDArray, b: NDArray, title_a: str, title_b: str) -> NDArray:
+    return np.select(
+        [(a >= 0) & (b >= 0), a >= 0, b >= 0],
+        ["both", f"only {title_a}", f"only {title_b}"],
+        "neither",
+    )
+
+
+def group_tables(
+    config: DictConfig,
+    pts: dict[str, tuple[pd.DataFrame, float, str]],
+    units: pd.DataFrame,
+    own: pd.DataFrame,
+    W: NDArray,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Recall per group of `own_token_groups`, and how far the score follows the own tokens.
+
+    `pts`: model title -> (piece table, threshold, key of its own reference). Surroundings:
+    own and all replaced. The second table is Spearman's rho between the logit with context
+    and the margin of the model's own reference, over the piece nuclei of a size.
+    """
+    level = float(config.rf.ci_level)
+    recall, rank = [], []
+    for title, (pt, t, key) in pts.items():
+        p = pt.merge(units[["unit", "m"]], on="unit", validate="m:1")
+        p = p.merge(own, on="gid", validate="m:1")
+        p["hit"] = (p["z_model"] >= t).astype(float)
+        p["where"] = [radius_label(config, R) for R in p["R_um"]]
+        p = p[p["where"].isin(["own", "all"])]
+        for (cond, where, m), g in p.groupby(["condition", "where", "m"]):
+            base = {
+                "model": title,
+                "condition": cond,
+                "surroundings_replaced": where,
+                "piece_nuclei": m,
+            }
+            for group, q in [*g.groupby("group"), ("all nuclei", g)]:
+                row = q["row"].to_numpy()
+                h = np.bincount(row, weights=q["hit"].to_numpy(), minlength=W.shape[1])
+                n = np.bincount(row, minlength=W.shape[1]).astype(float)
+                reps = (W @ h) / np.maximum(W @ n, 1e-9)
+                lo, hi = percentile_interval(reps[(W @ n) > 0], level)
+                recall.append(
+                    {
+                        **base,
+                        "group": group,
+                        "recall": h.sum() / n.sum(),
+                        "recall_lo": lo,
+                        "recall_hi": hi,
+                        "nuclei": len(q),
+                        "slides": int((n > 0).sum()),
+                    }
+                )
+            rank.append(
+                {
+                    **base,
+                    "spearman_logit_vs_own_tokens": spearman(
+                        g[f"own_{key}"].to_numpy(), g["z_model"].to_numpy()
+                    ),
+                    "nuclei": len(g),
+                }
+            )
+    return pd.DataFrame(recall), pd.DataFrame(rank)
 
 
 def piece_table(
@@ -686,17 +857,23 @@ def comparison_tables(
     units: pd.DataFrame,
     members: pd.DataFrame,
     W: NDArray,
+    proposed: dict,
 ) -> tuple[dict[str, pd.DataFrame], dict]:
     """Recall by size and critical sizes of the other models that read the crops.
 
     Seed-mean logits of the model's own head at the seed mean of its thresholds: each seed's
     validation threshold with the proposed model's false-positive rate over all benign nuclei.
-    A comparison with a `reference` (the same tokens without context, as `sweep.reference`)
-    also gets the reference's recall and its passing size. Tables: recall, critical,
-    reference, passing.
+    Every model is compared with the proposed one over the same resamples (`proposed`: its
+    piece table `pt`, `threshold`, `curves` and the `reference` values and resamples). A
+    comparison with a `reference` (the same tokens without context, as `sweep.reference`)
+    also gets the reference's recall, its passing size and the recall by which of the two
+    references recognises a nucleus; with a `logit_tolerance` the critical sizes at the
+    threshold moved by that much either way. Tables: recall, critical, reference, passing,
+    paired, groups, rank, tolerance.
     """
     n = int(config.ct.shards_cpu)
     scores, crit, refs, passing, checks = [], [], [], [], {}
+    paired_rows, groups, rank, tolerance = [], [], [], []
     for name, runs in comparison_runs(config).items():
         z = None
         for commit in sorted(set(runs["commit"])):
@@ -716,12 +893,37 @@ def comparison_tables(
         title = str(config.sweep.comparisons[name].title)
         tables = [(s, scores), (c, crit)]
         ref = config.sweep.comparisons[name].get("reference")
+        own_refs = None
         if ref is not None:
             table, rec, reps = reference_recall(config, data, members, W, ref)
+            own_refs = (rec, reps)
+            own = own_token_groups(
+                config,
+                data,
+                members,
+                {"model": ref, "proposed": config.sweep.reference},
+            )
+            both = {
+                title: (pt, variants["model"], "model"),
+                PROPOSED: (proposed["pt"], proposed["threshold"], "proposed"),
+            }
+            by_group, by_rank = group_tables(config, both, units, own, W)
+            groups.append(by_group.assign(comparison=title))
+            rank.append(by_rank.assign(comparison=title))
             tables += [
                 (table, refs),
                 (passing_rows(config, curves, rec, reps), passing),
             ]
+        diff = paired_differences(
+            config, curves, proposed["curves"], own_refs, proposed["reference"]
+        )
+        tables.append((diff, paired_rows))
+        shift = config.sweep.comparisons[name].get("logit_tolerance")
+        for d in [] if shift is None else [-float(shift), float(shift)]:
+            moved = {"model": variants["model"] + d}
+            moved_crit = recall_tables(config, pt, units, W, moved)[1]
+            moved_crit.insert(1, "threshold_shift", d)
+            tables.append((moved_crit, tolerance))
         for table, rows in tables:
             table = table.drop(columns="head", errors="ignore")
             table.insert(0, "model", title)
@@ -736,7 +938,16 @@ def comparison_tables(
                 if f"original@{m}" in z
             },
         }
-    parts = {"recall": scores, "critical": crit, "reference": refs, "passing": passing}
+    parts = {
+        "recall": scores,
+        "critical": crit,
+        "reference": refs,
+        "passing": passing,
+        "paired": paired_rows,
+        "groups": groups,
+        "rank": rank,
+        "tolerance": tolerance,
+    }
     tables = {
         k: pd.concat(v, ignore_index=True) if v else pd.DataFrame()
         for k, v in parts.items()
@@ -1136,7 +1347,8 @@ def stage_analyze(config: DictConfig, out: Path) -> None:
     scores, crit, curves = recall_tables(config, pt, units, W, variants)
     scores.to_csv(out / "recall_by_size.csv", index=False)
     crit.to_csv(out / "critical_size.csv", index=False)
-    reference, passing = reference_tables(config, data, members, W, curves)
+    reference, rec, reps = reference_recall(config, data, members, W, sw.reference)
+    passing = passing_rows(config, curves, rec, reps)
     reference.to_csv(out / "reference_by_size.csv", index=False)
     passing.to_csv(out / "reference_passing_size.csv", index=False)
     near_table(config, logits, meta, units, variants).to_csv(
@@ -1147,8 +1359,14 @@ def stage_analyze(config: DictConfig, out: Path) -> None:
     natural = natural_foci(config, data, W, variants["model"])
     natural.to_csv(out / "natural_foci_by_size.csv", index=False)
     figure(config, scores, natural, reference, out / "recall_by_size.png")
+    proposed = {
+        "pt": pt,
+        "threshold": variants["model"],
+        "curves": {k: v for k, v in curves.items() if k[0] == "model"},
+        "reference": (rec, reps),
+    }
     comparisons, checks["comparisons"] = comparison_tables(
-        config, data, meta, units, members, W
+        config, data, meta, units, members, W, proposed
     )
     others = comparisons["recall"]
     if len(others):
@@ -1156,6 +1374,17 @@ def stage_analyze(config: DictConfig, out: Path) -> None:
         comparisons["critical"].to_csv(
             out / "comparison_critical_size.csv", index=False
         )
+        comparisons["paired"].to_csv(
+            out / "comparison_paired_differences.csv", index=False
+        )
+        extra = {
+            "groups": "comparison_recall_by_own_tokens.csv",
+            "rank": "comparison_own_token_rank_correlation.csv",
+            "tolerance": "comparison_critical_size_threshold_shift.csv",
+        }
+        for key, file in extra.items():
+            if len(comparisons[key]):
+                comparisons[key].to_csv(out / file, index=False)
         references = [reference.assign(model=PROPOSED)]
         if len(comparisons["reference"]):
             comparisons["reference"].to_csv(

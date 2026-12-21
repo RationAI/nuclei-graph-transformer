@@ -62,6 +62,10 @@ sweep:
       eval_runs: [750915eae4e54d9493667ab27a1c5398, c34590a148594bb08814b4f7220bebbe, 06b0580706da4afdb7641cb3a18eff77]
       commits: ["b4379405", "0a54d195", "0a54d195"]
       thresholds: [-0.9353018999099731, -0.9183859825134276, -1.1245636940002439]
+      # Re-predicted on the pod these models differ from their stored test predictions by a
+      # mean absolute logit of 0.11 to 0.14; the critical sizes are also given at the
+      # threshold moved by this much either way.
+      logit_tolerance: 0.14
       reference: # the same tokens without context, read as `sweep.reference`
         title: texture tokens without context
         eval_runs: [6ab750115ce64417b5b96f73add2e3b2, 1807361872dc4973852eddcb366f0631, 56b80c8abbe545d3a1dcca1cfeddd6b8]
@@ -126,4 +130,9 @@ metadata:
     shape reference. The attention variants of the shape
     model read the same crops in the same way: relative-position values on the exact 24 nearest
     neighbours (two seeds), positions in the attention weights only, no positions, and dense
-    attention without positions.
+    attention without positions. Every comparison is set against the proposed model over the
+    same slide resamples (paired differences of the critical size, recall, donor gap and, with
+    a reference, of the loss against the tokens alone and the passing size). For the texture
+    model the piece nuclei are also grouped by which of the two models without context
+    recognises them (seed-mean margin over the thresholds not negative), with recall per
+    group and Spearman's rho between the logit with context and the own reference's margin.
