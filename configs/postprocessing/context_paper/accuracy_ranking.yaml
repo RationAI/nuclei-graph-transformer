@@ -1,0 +1,32 @@
+# @package _global_
+
+# Context paper (postprocessing.context_paper.accuracy_ranking): standard test accuracy of the
+# size-sweep models next to their critical size, and the ranking of piece nuclei within crops,
+# texture model against the proposed model. Reads the sweep's crops, logits and logged tables.
+#
+#   uv run python -m postprocessing.context_paper.accuracy_ranking
+
+defaults:
+  - /postprocessing/context_paper/piece_size_sweep
+  - _self_
+
+accuracy_ranking:
+  proposed_title: "proposed (outlines, k-NN, rotated values)"
+  sweep_run: 204f49353f4040c39891612828fa09ae # logged size sweep: critical sizes and recall by size
+  gap_size: 160 # piece nuclei at which the donor gap (tumour minus benign surroundings) is read
+  ranking_model: texture_knn # a comparison of the sweep with its own reference without context
+  # groups by which tokens recognise a nucleus without context: "model token" = the reference of
+  # ranking_model (texture), "proposed token" = sweep.reference (outlines)
+  contrasts:
+    - {title: "texture evidence, outlines silent", above: only model token, below: neither}
+    - {title: "texture evidence, outlines recognise", above: both, below: only proposed token}
+    - {title: "outline evidence, texture silent", above: only proposed token, below: neither}
+    - {title: "outline evidence, texture recognises", above: both, below: only model token}
+
+metadata:
+  run_name: "context paper: test accuracy beside critical size, and ranking within pieces (PANDA Radboud)"
+  description: >-
+    POST HOC (no training; stored predictions and the size sweep's crops and logits, MLflow
+    204f4935). AUROC, AUPRC, recall and benign false-positive rate of every size-sweep model on
+    the test nuclei next to its critical size and donor gap; within-crop AUC of piece nuclei by
+    own-token group for the texture model and the proposed model on the same pairs.

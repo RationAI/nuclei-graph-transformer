@@ -1,0 +1,34 @@
+# @package _global_
+
+# Context paper (postprocessing.context_paper.negative_split): the pooled test AUROC of each
+# configuration split into carcinoma against benign epithelium and carcinoma against all other
+# negatives, and the gain of each step split the same way. Configurations and stored predictions
+# as the coupling table.
+#
+#   uv run python -m postprocessing.context_paper.negative_split
+
+defaults:
+  - /postprocessing/context_paper/coupling_table
+  - _self_
+
+negative_split:
+  epithelium_class: 2 # vertex class of benign epithelium in the geometry cache (carcinoma: 3 and above)
+  # test counts of the thesis epithelium analysis (results_epithelium); the split must match them
+  expected_counts: mlflow-artifacts:/37/0b24e5db2f6e42d3b9c797af2b83a3de/artifacts/counts.csv
+  configurations: [position_knn, shape_knn, texture_knn, shape_self, texture_self]
+  # [from, to]: seed pairs by the order of eval_runs
+  steps:
+    - [position_knn, shape_knn]
+    - [shape_knn, texture_knn]
+    - [position_knn, texture_knn]
+    - [shape_self, shape_knn]
+    - [texture_self, texture_knn]
+    - [shape_self, texture_self]
+
+metadata:
+  run_name: "context paper: pooled AUROC split by negative population (PANDA Radboud)"
+  description: >-
+    POST HOC (no training; stored test predictions). Pooled carcinoma AUROC of five
+    configurations (position only, shape and texture with k-NN context, shape and texture
+    self-only; three seeds) split into AUROC against benign epithelium and against all other
+    negatives, with the gain of each step split the same way.
