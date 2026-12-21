@@ -1,13 +1,16 @@
 # @package _global_
 # Context paper, candidate fix for the trunk: context-swap training. The main model's configuration
 # as `small_foci/control` with one change: each training crop receives 1-3 pieces of other slides
-# (`nuclei_graph.data.context_swap`; about 4 % of the training nuclei). A piece is grown from a
-# carcinoma or a benign-epithelium seed (equal odds), cut after 5-256 nuclei of that class
+# (`nuclei_graph.data.context_swap`; about 10 % of the training nuclei). A piece is grown from a
+# carcinoma or a benign-epithelium seed (equal odds), cut after 5-640 nuclei of that class
 # (log-uniform) and placed on a carcinoma or a benign nucleus of the crop (equal odds, drawn
 # independently of the piece), so the label of a pasted nucleus cannot be read from its
 # surroundings. Loss, sampler, crops, epochs and the checkpoint rule are the control's.
 # Motivation: tumour pieces placed in benign tissue are lost by the trained models and no linear
-# readout recovers them (MLflow f5d513a1, 91e0e430).
+# readout recovers them (MLflow f5d513a1, 91e0e430). The size range follows the size sweep
+# (MLflow db08aeeb): with benign tissue around them, half of the nuclei of a piece are found
+# only at about 160 nuclei and a sixth is still missed at 640. On 160 training slides, 3 in 10
+# carcinoma pieces land in a crop without carcinoma and 1 in 4 holds 160 or more nuclei.
 
 defaults:
   - /experiment/modeling/training/nuclei_level/small_foci/_base
@@ -26,7 +29,7 @@ data:
       prob: 1.0
       max_pieces: 3
       piece_nuclei_min: 5
-      piece_nuclei_max: 256
+      piece_nuclei_max: 640
       carcinoma_prob: 0.5
       site_carcinoma_prob: 0.5
       clear_factor: 1.0

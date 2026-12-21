@@ -494,7 +494,7 @@ def test_context_swap_arm_changes_only_the_swap() -> None:
     ), keys
     assert arm["model"]["train_loss"] == "bce" and arm["init_checkpoint"] is None
     swap = instantiate(arm["data"]["dataset"]["context_swap"])
-    assert swap == ContextSwap(prob=1.0, max_pieces=3, piece_nuclei_max=256)
+    assert swap == ContextSwap(prob=1.0, max_pieces=3, piece_nuclei_max=640)
 
     tuned = resolved("context_paper/context_swap_finetune", "init_checkpoint=x.ckpt")
     assert changed(arm, tuned) == {
