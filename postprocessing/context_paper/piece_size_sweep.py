@@ -10,9 +10,12 @@ donor tissue (T2) or by tumour donor tissue (S2, the control of the operation), 
 450 um or the whole slide, with the workers and rules of
 `postprocessing.transplants.context_transplant`. The model's head and the burden-balanced heads
 read every crop. The foci of the test slides by size are the observational counterpart, and a
-model without context is the reference: it scores a nucleus the same in any surroundings.
+model without context is the reference: it scores a nucleus the same in any surroundings. Other
+models (`sweep.comparisons`, e.g. position only) read the same crops at the same false-positive
+rate.
 
-Stages: units, build, predict (GPU; crops and logits on disk), analyze (tables, figure).
+Stages: units, build, predict and predict_comparisons (GPU; crops and logits on disk), analyze
+(tables, figures).
 
     python -m postprocessing.context_paper.piece_size_sweep
 """
@@ -72,6 +75,34 @@ def radius_label(config: DictConfig, R: float) -> str:
 # --------------------------------------------------------------------------
 # units
 # --------------------------------------------------------------------------
+
+
+def comparison_runs(config: DictConfig) -> dict[str, pd.DataFrame]:
+    """The other models that read the crops: per seed its run, commit, files and threshold.
+
+    Checkpoints and configurations are those of `context_probes_extract`; the commit is the one
+    of the run's evaluation. The thresholds are logits.
+    """
+    root = Path(config.ct.context_models_dir)
+    out = {}
+    for name, c in (config.sweep.get("comparisons") or {}).items():
+        assert len(c.eval_runs) == len(c.commits) == len(c.thresholds), name
+        out[str(name)] = pd.DataFrame(
+            {
+                "seed": range(1, len(c.eval_runs) + 1),
+                "name": [f"{name}_{i}" for i in range(1, len(c.eval_runs) + 1)],
+                "eval_run": [str(r) for r in c.eval_runs],
+                "commit": [str(v) for v in c.commits],
+                "checkpoint": [str(root / r / "checkpoint.ckpt") for r in c.eval_runs],
+                "config": [str(root / r / "config.yaml") for r in c.eval_runs],
+                "threshold": [float(v) for v in c.thresholds],
+            }
+        )
+    return out
+
+
+def comparison_dir(config: DictConfig, name: str, commit: str) -> Path:
+    return sweep_dir(config, f"predictions_{name}_{commit}")
 
 
 def draw_candidates(
@@ -310,11 +341,11 @@ def stage_build(config: DictConfig) -> None:
     print(f"build: {secs:.0f} s")
 
 
-def stage_predict(config: DictConfig) -> None:
+def predict_job(config: DictConfig, runs: pd.DataFrame, out: Path) -> dict:
+    """The job of the prediction workers for the models `runs`."""
     ct = config.ct
     data, _ = rf.test_data(config)
-    out = sweep_dir(config, "predictions")
-    job = {
+    return {
         "slides": ct_mod.slides_table(config, data),
         "arrays": str(ct_mod.arrays_dir(config)),
         "build_dir": str(sweep_dir(config, "build")),
@@ -326,13 +357,20 @@ def stage_predict(config: DictConfig) -> None:
                 "name": r.name,
                 "heads": str(th_mod.heads_file(config, r.eval_run)),
             }
-            for r in th_mod.main_models(config).itertuples()
+            for r in runs.itertuples()
         ],
         "heads": [str(h) for h in config.sweep.heads],
         "feature_check": ct_mod.feature_check_file(config, data),
         "out_dir": str(out),
         **ct_mod.dataset_params(config),
     }
+
+
+def stage_predict(config: DictConfig) -> None:
+    ct = config.ct
+    job = predict_job(
+        config, th_mod.main_models(config), sweep_dir(config, "predictions")
+    )
     secs = ct_mod.run_shards(
         config,
         str(ct.commit),
@@ -345,6 +383,22 @@ def stage_predict(config: DictConfig) -> None:
         json.dumps({"predict_s": secs})
     )
     print(f"predict: {secs:.0f} s")
+
+
+def stage_predict_comparisons(config: DictConfig) -> None:
+    """The stored crops predicted by the other models, each with the code of its commit."""
+    for name, runs in comparison_runs(config).items():
+        for commit, group in runs.groupby("commit", sort=True):
+            job = predict_job(config, group, comparison_dir(config, name, str(commit)))
+            secs = ct_mod.run_shards(
+                config,
+                str(commit),
+                job,
+                f"sweep_predict_{name}_{commit}",
+                int(config.ct.shards_gpu),
+                worker="context_transplant_heads_at_commit",
+            )
+            print(f"predict {name} at {commit}: {secs:.0f} s")
 
 
 # --------------------------------------------------------------------------
@@ -577,6 +631,75 @@ def reference_tables(
     return table, pd.DataFrame(rows)
 
 
+def piece_table(
+    config: DictConfig,
+    logits: pd.DataFrame,
+    meta: pd.DataFrame,
+    units: pd.DataFrame,
+    members: pd.DataFrame,
+) -> tuple[pd.DataFrame, int]:
+    """`paired` with the seed of every unit and the flag of the seed's core nuclei."""
+    pt, unpaired = paired(logits, meta)
+    pt = pt.merge(units[["unit", "seed_index"]], on="unit", validate="m:1")
+    core = members.loc[members["rank"] < int(config.sweep.core), ["seed_index", "gid"]]
+    core = pd.MultiIndex.from_frame(core)
+    pt["core"] = pd.MultiIndex.from_frame(pt[["seed_index", "gid"]]).isin(core)
+    return pt, unpaired
+
+
+def comparison_tables(
+    config: DictConfig,
+    meta: pd.DataFrame,
+    units: pd.DataFrame,
+    members: pd.DataFrame,
+    W: NDArray,
+) -> tuple[pd.DataFrame, pd.DataFrame, dict]:
+    """Recall by size and critical sizes of the other models that read the crops.
+
+    Seed-mean logits of the model's own head at the seed mean of its thresholds: each seed's
+    validation threshold with the proposed model's false-positive rate over all benign nuclei.
+    """
+    n = int(config.ct.shards_cpu)
+    scores, crit, checks = [], [], {}
+    for name, runs in comparison_runs(config).items():
+        z = None
+        for commit in sorted(set(runs["commit"])):
+            d = comparison_dir(config, name, commit)
+            part = pd.concat(
+                [pd.read_parquet(d / f"heads_{j}.parquet") for j in range(n)],
+                ignore_index=True,
+            )
+            z = part if z is None else z.merge(part, on=th_mod.KEYS, validate="1:1")
+        assert z is not None and not z.duplicated(th_mod.KEYS).any()
+        names = list(runs["name"])
+        logits = z[th_mod.KEYS].copy()
+        logits["z_model"] = z[names].to_numpy(np.float64).mean(1)
+        variants = {"model": float(runs["threshold"].mean())}
+        pt, unpaired = piece_table(config, logits, meta, units, members)
+        s, c, _ = recall_tables(config, pt, units, W, variants)
+        title = str(config.sweep.comparisons[name].title)
+        for table, rows in ((s, scores), (c, crit)):
+            table = table.drop(columns="head")
+            table.insert(0, "model", title)
+            rows.append(table)
+        checks[name] = {
+            "nuclei_rows": len(logits),
+            "piece_nuclei_rows_outside_the_unmodified_crop": unpaired,
+            "threshold_seed_mean": variants["model"],
+            "max_abs_dlogit_original_head_vs_model": {
+                m: float((z[f"original@{m}"] - z[m]).abs().max())
+                for m in names
+                if f"original@{m}" in z
+            },
+        }
+    empty = pd.DataFrame()
+    return (
+        pd.concat(scores, ignore_index=True) if scores else empty,
+        pd.concat(crit, ignore_index=True) if crit else empty,
+        checks,
+    )
+
+
 def near_table(
     config: DictConfig,
     logits: pd.DataFrame,
@@ -774,6 +897,109 @@ def figure(
     plt.close(fig)
 
 
+def models_figure(
+    config: DictConfig,
+    scores: pd.DataFrame,
+    others: pd.DataFrame,
+    reference: pd.DataFrame,
+    path: Path,
+) -> None:
+    """Recall of the piece nuclei in benign tissue everywhere, by piece size, one line per model."""
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    ms = sizes(config)
+    ink, muted, grid = "#191919", "#666666", "#e4e4e4"
+
+    def benign_everywhere(table: pd.DataFrame) -> pd.DataFrame:
+        keep = (
+            (table["nuclei_set"] == "piece")
+            & (table["condition"] == "T2")
+            & (table["surroundings_replaced"] == "all")
+        )
+        return table[keep].sort_values("piece_nuclei")
+
+    main = benign_everywhere(scores[scores["head"] == "model"])
+    # one hue per model; blue, magenta and the reference's green are checked as a categorical
+    # palette, so a further comparison needs its own checked hue
+    palette = ["#c2477a"]
+    groups = list(others.groupby("model", sort=False))
+    assert len(groups) <= len(palette), "no checked hue for a further model"
+    series = [("shape tokens with context (proposed)", main, "#257de0", "o", "-")]
+    for colour, (title, g) in zip(palette, groups, strict=False):
+        series.append((str(title), benign_everywhere(g), colour, "s", "-"))
+    fig, ax = plt.subplots(figsize=(6.4, 4.3))
+    for label, g, colour, marker, style in series:
+        ax.fill_between(
+            g["piece_nuclei"],
+            g["recall_lo"],
+            g["recall_hi"],
+            color=colour,
+            alpha=0.15,
+            lw=0,
+        )
+        ax.plot(
+            g["piece_nuclei"],
+            g["recall"],
+            color=colour,
+            marker=marker,
+            ms=6,
+            mec="white",
+            mew=1.2,
+            lw=2,
+            ls=style,
+            solid_capstyle="round",
+            label=label,
+        )
+    if len(reference):
+        ax.plot(
+            reference["piece_nuclei"],
+            reference["recall"],
+            color="#00b894",
+            marker="^",
+            ms=6,
+            mec="white",
+            mew=1.2,
+            lw=2,
+            ls=(0, (1, 1.5)),
+            label=str(reference["reference"].iloc[0]),
+        )
+    ax.axhline(0.5, color=muted, lw=0.8, ls=(0, (4, 3)))
+    ax.set_xscale("log")
+    ax.set_xticks(ms)
+    ax.set_xticklabels([f"{m:,}" for m in ms], rotation=45, ha="right")
+    ax.minorticks_off()
+    ax.set_ylim(0, 1.02)
+    ax.set_xlabel("carcinoma nuclei in the piece", color=ink)
+    ax.set_ylabel("share of piece nuclei found", color=ink)
+    ax.set_title(
+        "Tumour pieces with benign tissue everywhere else",
+        fontsize=10.5,
+        color=ink,
+        loc="left",
+    )
+    ax.grid(axis="y", color=grid, lw=0.8)
+    ax.set_axisbelow(True)
+    ax.tick_params(colors=muted, labelsize=8.5, length=3)
+    for side in ("top", "right"):
+        ax.spines[side].set_visible(False)
+    for side in ("left", "bottom"):
+        ax.spines[side].set_color(grid)
+    ax.legend(
+        loc="upper center",
+        bbox_to_anchor=(0.5, -0.24),
+        ncol=1,
+        frameon=False,
+        fontsize=8.5,
+        labelcolor=ink,
+    )
+    fig.tight_layout()
+    fig.savefig(path, dpi=200, facecolor="white", bbox_inches="tight")
+    plt.close(fig)
+
+
 def paired(logits: pd.DataFrame, meta: pd.DataFrame) -> tuple[pd.DataFrame, int]:
     """Piece nuclei of every crop with their logits in the unmodified crop of the same unit.
 
@@ -830,12 +1056,8 @@ def stage_analyze(config: DictConfig, out: Path) -> None:
     }
     logits = logits.drop(columns=drop)
 
-    pt, unpaired = paired(logits, meta)
+    pt, unpaired = piece_table(config, logits, meta, units, members)
     checks["piece_nuclei_rows_outside_the_unmodified_crop"] = unpaired
-    pt = pt.merge(units[["unit", "seed_index"]], on="unit", validate="m:1")
-    core = members.loc[members["rank"] < int(sw.core), ["seed_index", "gid"]]
-    core = pd.MultiIndex.from_frame(core)
-    pt["core"] = pd.MultiIndex.from_frame(pt[["seed_index", "gid"]]).isin(core)
     checks["core_nuclei_per_crop"] = float(pt.groupby("crop_id")["core"].sum().mean())
 
     scores, crit, curves = recall_tables(config, pt, units, W, variants)
@@ -852,6 +1074,13 @@ def stage_analyze(config: DictConfig, out: Path) -> None:
     natural = natural_foci(config, data, W, variants["model"])
     natural.to_csv(out / "natural_foci_by_size.csv", index=False)
     figure(config, scores, natural, reference, out / "recall_by_size.png")
+    others, others_crit, checks["comparisons"] = comparison_tables(
+        config, meta, units, members, W
+    )
+    if len(others):
+        others.to_csv(out / "comparison_recall_by_size.csv", index=False)
+        others_crit.to_csv(out / "comparison_critical_size.csv", index=False)
+        models_figure(config, scores, others, reference, out / "recall_by_model.png")
 
     info = json.loads((units_dir / "units.json").read_text())
     for name in ("timing_build", "timing_predict"):
@@ -871,9 +1100,27 @@ def stage_analyze(config: DictConfig, out: Path) -> None:
     print(reference.round(3).to_string())
     print(passing.round(1).to_string())
     print(natural.round(3).to_string())
+    if len(others):
+        t2 = others[(others["nuclei_set"] == "piece") & (others["condition"] == "T2")]
+        print(
+            t2.pivot_table(
+                index=["model", "surroundings_replaced"],
+                columns="piece_nuclei",
+                values="recall",
+                sort=False,
+            )
+            .round(3)
+            .to_string()
+        )
+        print(others_crit[others_crit["condition"] == "T2"].round(1).to_string())
 
 
-STAGES = {"units": stage_units, "build": stage_build, "predict": stage_predict}
+STAGES = {
+    "units": stage_units,
+    "build": stage_build,
+    "predict": stage_predict,
+    "predict_comparisons": stage_predict_comparisons,
+}
 
 
 @with_cli_args(["+postprocessing=context_paper/piece_size_sweep"])

@@ -49,7 +49,8 @@ class Runner:
             assert {k: c["data"][k] for k in DATA_KEYS} == {k: d[k] for k in DATA_KEYS}
             same = {k: v for k, v in c["data"]["dataset"].items() if k != "_target_"}
             assert same == {k: v for k, v in d["dataset"].items() if k != "_target_"}
-        assert d["dataset"]["embedding_mode"] == "efd", "EFD features only"
+        # a blank-token model ignores the features, so it is given the EFD features as they are
+        assert d["dataset"]["embedding_mode"] in ("efd", "blank"), "EFD or blank tokens"
         self.models = []
         for r, cfg in zip(job["runs"], cfgs, strict=True):
             model = instantiate(cfg["model"])
@@ -57,7 +58,7 @@ class Runner:
             model.load_state_dict(state["state_dict"])
             self.models.append(model.eval().to(self.device))
         kw = {
-            "embedding_mode": d["dataset"]["embedding_mode"],
+            "embedding_mode": "efd",
             "alpha": float(job["alpha"]),
             "efd_order": d["dataset"]["efd_order"],
         }

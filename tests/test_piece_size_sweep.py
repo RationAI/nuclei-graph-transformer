@@ -105,3 +105,37 @@ def test_prefix_recall_counts_the_first_nuclei_of_every_seed() -> None:
     # the model passes a flat reference of 0.6 between the sizes, linearly in log size
     passing = ps.crossing_size([2, 4], rec - 0.6, 0.0)
     assert np.isclose(passing, 2 * 2 ** (0.1 / 0.25))
+
+
+def test_comparison_models_are_listed_per_seed() -> None:
+    config = OmegaConf.create(
+        {
+            "ct": {"context_models_dir": "/models"},
+            "sweep": {
+                "comparisons": {
+                    "position_knn": {
+                        "title": "position only",
+                        "eval_runs": ["aa", "bb", "cc"],
+                        "commits": ["c1", "c2", "c2"],
+                        "thresholds": [-0.1, 0.0, 0.1],
+                    }
+                }
+            },
+        }
+    )
+    runs = ps.comparison_runs(config)["position_knn"]
+    assert list(runs["name"]) == ["position_knn_1", "position_knn_2", "position_knn_3"]
+    assert list(runs["checkpoint"])[1] == "/models/bb/checkpoint.ckpt"
+    assert list(runs["config"])[2] == "/models/cc/config.yaml"
+    assert runs.groupby("commit")["seed"].apply(list).to_dict() == {
+        "c1": [1],
+        "c2": [2, 3],
+    }
+    assert np.isclose(runs["threshold"].mean(), 0.0)
+    # without the option there is nothing to compare
+    assert (
+        ps.comparison_runs(
+            OmegaConf.create({"ct": {"context_models_dir": "/m"}, "sweep": {}})
+        )
+        == {}
+    )

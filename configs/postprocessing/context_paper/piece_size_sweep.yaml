@@ -14,7 +14,7 @@ defaults:
   - /postprocessing/context_paper/transplant_heads
   - _self_
 
-stages: [units, build, predict, analyze]
+stages: [units, build, predict, predict_comparisons, analyze]
 
 sweep:
   out: size_sweep # under ct.out_dir
@@ -45,6 +45,17 @@ sweep:
     eval_runs: [24ef0778c482421ea1776caa0051bf35, 683bc01ddab944919dbc1f53317da338, eaa33dc4279f4c53a001a4754ef144d5]
     thresholds: [0.2166103720664978, 0.2257260382175445, 0.2304878681898117]
 
+  # Other models read on the same crops (their own head, seed-mean logits). Thresholds (logits):
+  # each seed's validation threshold with the proposed model's validation false-positive rate
+  # over all benign nuclei, as for `reference`. Checkpoints: ct.context_models_dir; commits: those
+  # of the runs' evaluation (context_probes_extract.yaml). Blank tokens ignore the features.
+  comparisons:
+    position_knn:
+      title: position only (blank tokens) with context
+      eval_runs: [1f5e2e4ae47f4c21af954e62352a2eff, da7333771a3e46ec9f719da2b3f31061, d0311fe0668c4591b9727ed2a5bb14d4]
+      commits: ["a2f10781", "96860cec", "96860cec"]
+      thresholds: [-0.06169869005680084, -0.07104439288377762, -0.06976094096899033]
+
 metadata:
   run_name: "context paper: size sweep of tumour pieces in benign surroundings (PANDA Radboud)"
   description: >-
@@ -67,3 +78,6 @@ metadata:
     nuclei, each seed at its validation threshold with the proposed model's false-positive
     rate over all benign nuclei. The passing size is the piece size from which the proposed
     model in benign surroundings finds at least as many piece nuclei as the reference.
+    Comparison: the position-only model (blank tokens, k-NN, three seeds) predicts the same
+    crops; seed-mean logits at the seed mean of its validation thresholds with the proposed
+    model's false-positive rate over all benign nuclei.
