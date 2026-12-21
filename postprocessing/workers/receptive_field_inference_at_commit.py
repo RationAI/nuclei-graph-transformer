@@ -49,8 +49,11 @@ class Runner:
             assert {k: c["data"][k] for k in DATA_KEYS} == {k: d[k] for k in DATA_KEYS}
             same = {k: v for k, v in c["data"]["dataset"].items() if k != "_target_"}
             assert same == {k: v for k, v in d["dataset"].items() if k != "_target_"}
-        # a blank-token model ignores the features, so it is given the EFD features as they are
-        assert d["dataset"]["embedding_mode"] in ("efd", "blank"), "EFD or blank tokens"
+        # a blank-token model ignores the features, so it is given the EFD features as they are;
+        # a texture model reads stored patches and orientation features given in `batch`
+        mode = d["dataset"]["embedding_mode"]
+        assert mode in ("efd", "blank", "bbox"), "EFD, blank or texture tokens"
+        self.bbox = mode == "bbox"
         self.models = []
         for r, cfg in zip(job["runs"], cfgs, strict=True):
             model = instantiate(cfg["model"])
@@ -58,10 +61,12 @@ class Runner:
             model.load_state_dict(state["state_dict"])
             self.models.append(model.eval().to(self.device))
         kw = {
-            "embedding_mode": "efd",
+            "embedding_mode": "bbox" if self.bbox else "efd",
             "alpha": float(job["alpha"]),
             "efd_order": d["dataset"]["efd_order"],
         }
+        if self.bbox:
+            kw |= {k: d["dataset"][k] for k in ("patch_size", "patches_path")}
         accepted = inspect.signature(PredictionDataset).parameters
         self.ds = PredictionDataset(
             slides, **{k: v for k, v in kw.items() if k in accepted}
@@ -92,7 +97,10 @@ class Runner:
         }
 
     def batch(self, s: dict, idx) -> tuple[dict, object]:
-        """One sample of nuclei `idx` (as PredictionDataset) collated; the collated order of `idx`."""
+        """One sample of nuclei `idx` (as PredictionDataset) collated; the collated order of `idx`.
+
+        With `bboxes` in `s` (texture tokens), the patches of the nuclei are passed as well.
+        """
         import numpy as np
         import torch
 
@@ -100,10 +108,13 @@ class Runner:
 
         pos = s["centroids"][idx]
         pos_centered = (pos - pos.mean(axis=0)).astype(np.float32)
+        bboxes = s.get("bboxes")
+        if bboxes is not None:
+            bboxes = bboxes[torch.as_tensor(np.asarray(idx))]
         sample = Sample(
             {
                 "features": torch.as_tensor(s["features"][idx], dtype=torch.float32),
-                "bboxes": None,
+                "bboxes": bboxes,
                 "labels": {"nuclei": None, "graph": None},
                 "pos": torch.as_tensor(pos_centered, dtype=torch.float32),
                 "sup_mask": torch.ones(len(idx), dtype=torch.bool),

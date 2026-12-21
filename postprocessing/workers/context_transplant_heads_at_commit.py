@@ -5,7 +5,8 @@ norm (the input of the classification head) is also read by the stored linear he
 `balanced_head`. One output per build shard: the model's logit and the logit of every head, per
 seed, of the target nuclei and those within `spill_um`. With `store_h` in the job, only the crops
 of the listed (target, condition, R) are predicted and the representations of those nuclei are
-kept instead (float16, one array per build shard).
+kept instead (float16, one array per build shard). Texture models read the stored patches of the
+crop's nuclei, host and donor alike.
 """
 
 import argparse
@@ -15,7 +16,51 @@ import time
 from pathlib import Path
 
 from context_transplant_at_commit import arrays
-from receptive_field_inference_at_commit import Runner
+from receptive_field_inference_at_commit import Runner, nucleus_keys
+
+
+class Patches:
+    """Stored patches of nuclei given by their row in the split's arrays (texture tokens).
+
+    The arrays hold each slide's nuclei in `get_nuclei` order, which the patches are stored for;
+    the nucleus keys of a slide are compared with the arrays' once. The patches are read with the
+    commit's reader.
+    """
+
+    def __init__(self, runner: Runner, slides, a: dict) -> None:
+        import inspect
+
+        import numpy as np
+
+        self.ds = runner.ds
+        reader = inspect.signature(self.ds.read_nuclei_bboxes).parameters
+        assert list(reader)[-1] == "n_nuclei", "the reader checks ids: give it the ids"
+        self.slides = slides.set_index("row")
+        self.starts = np.asarray(a["starts"])
+        self.key = a["key"]
+        self.checked: set[int] = set()
+
+    def read(self, gid):
+        import numpy as np
+        import torch
+
+        rows = np.searchsorted(self.starts, gid, side="right") - 1
+        out = None
+        for row in np.unique(rows):
+            lo, hi = int(self.starts[row]), int(self.starts[row + 1])
+            slide = self.slides.loc[int(row)]
+            if row not in self.checked:
+                ids = self.ds.get_nuclei(slide.slide_nuclei_path)["id"].to_numpy()
+                assert np.array_equal(nucleus_keys(ids), self.key[lo:hi]), (
+                    slide.slide_id
+                )
+                self.checked.add(row)
+            m = rows == row
+            p = self.ds.read_nuclei_bboxes(slide.slide_id, gid[m] - lo, hi - lo)
+            if out is None:
+                out = torch.empty((len(gid), *p.shape[1:]), dtype=p.dtype)
+            out[torch.as_tensor(m)] = p
+        return out
 
 
 class HeadRunner(Runner):
@@ -84,16 +129,19 @@ def run(job: dict, slides, shard: int) -> None:
     import pandas as pd
     from tqdm import tqdm
 
-    a = arrays(job, ("xy", "feat"))
+    a = arrays(job, ("xy", "feat", "key", "starts"))
     build = Path(job["build_dir"])
     runner = HeadRunner(job, slides)
+    patches = Patches(runner, slides, a) if runner.bbox else None
     check = job.get("feature_check")
     if check:  # the cached features = this commit's features of the same polygons
         ref = np.load(check)
-        f = runner.ds.get_efd_features(
-            ref["polygons"], float(ref["mpp_x"]), float(ref["mpp_y"])
-        )
+        mpp = float(ref["mpp_x"]), float(ref["mpp_y"])
+        f = runner.ds.get_efd_features(ref["polygons"], *mpp)
         assert np.array_equal(f, ref["feat"]), "EFD features differ from the cache"
+        if runner.bbox:  # a texture token's features: the last two EFD features
+            f = runner.ds.get_orientation_features(ref["polygons"], *mpp)
+            assert np.array_equal(f, ref["feat"][:, -2:]), "orientation features"
     out = Path(job["out_dir"])
     names = [r["name"] for r in job["runs"]]
     store = {(t, c, float(r)) for t, c, r in job.get("store_h") or []}
@@ -121,6 +169,9 @@ def run(job: dict, slides, shard: int) -> None:
             # float32 as PredictionDataset.get_centroids (the host rows are exactly its values)
             xy = (np.asarray(a["xy"][gid]) + src[:, None] * offset).astype(np.float32)
             s = {"centroids": xy, "features": np.asarray(a["feat"][gid])}
+            if patches is not None:
+                s["features"] = s["features"][:, -2:]
+                s["bboxes"] = patches.read(gid)
             keep = role > 0
             z, zh = runner.head_logits(s, np.arange(len(gid)))
             if store:

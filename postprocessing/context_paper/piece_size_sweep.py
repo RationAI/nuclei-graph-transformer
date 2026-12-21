@@ -589,18 +589,17 @@ def prefix_recall(
     return np.array(rec), np.stack(reps, 1)
 
 
-def reference_tables(
-    config: DictConfig, data: dict, members: pd.DataFrame, W: NDArray, curves: dict
-) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Recall of the piece nuclei by the model without context, and where the model passes it.
+def reference_recall(
+    config: DictConfig, data: dict, members: pd.DataFrame, W: NDArray, ref: DictConfig
+) -> tuple[pd.DataFrame, NDArray, NDArray]:
+    """Recall of the piece nuclei by a model without context: table, values and resamples.
 
     The reference scores a nucleus from its own token, so its stored test predictions of the
     piece nuclei hold for every size and every surrounding. Each of its seeds is read at its
-    validation threshold with the model's false-positive rate over all benign nuclei; values
-    and resamples are seed means. The passing size is the piece size from which the model in
-    benign surroundings finds at least as many piece nuclei as the reference.
+    validation threshold with the proposed model's false-positive rate over all benign nuclei;
+    values and resamples are seed means.
     """
-    ref, level, ms = config.sweep.reference, float(config.rf.ci_level), sizes(config)
+    level, ms = float(config.rf.ci_level), sizes(config)
     runs, thresholds = list(ref.eval_runs), [float(t) for t in ref.thresholds]
     assert len(runs) == len(thresholds)
     gid, rank = members["gid"].to_numpy(), members["rank"].to_numpy()
@@ -623,6 +622,14 @@ def reference_tables(
             "nuclei": [int((rank < m).sum()) for m in ms],
         }
     )
+    return table, rec, reps
+
+
+def passing_rows(
+    config: DictConfig, curves: dict, rec: NDArray, reps: NDArray
+) -> pd.DataFrame:
+    """The piece size from which a model in benign surroundings finds as much as its reference."""
+    level, ms = float(config.rf.ci_level), sizes(config)
     rows = []
     for (head, nuclei, cond, R), (r, b) in curves.items():
         if nuclei != "piece" or cond != "T2":
@@ -639,7 +646,21 @@ def reference_tables(
                 "reference_recall_smallest": rec[0],
             }
         )
-    return table, pd.DataFrame(rows)
+    return pd.DataFrame(rows)
+
+
+def reference_tables(
+    config: DictConfig, data: dict, members: pd.DataFrame, W: NDArray, curves: dict
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Recall of the piece nuclei by the model without context, and where the model passes it.
+
+    The passing size is the piece size from which the model in benign surroundings finds at
+    least as many piece nuclei as the reference (`reference_recall`).
+    """
+    table, rec, reps = reference_recall(
+        config, data, members, W, config.sweep.reference
+    )
+    return table, passing_rows(config, curves, rec, reps)
 
 
 def piece_table(
@@ -660,18 +681,22 @@ def piece_table(
 
 def comparison_tables(
     config: DictConfig,
+    data: dict,
     meta: pd.DataFrame,
     units: pd.DataFrame,
     members: pd.DataFrame,
     W: NDArray,
-) -> tuple[pd.DataFrame, pd.DataFrame, dict]:
+) -> tuple[dict[str, pd.DataFrame], dict]:
     """Recall by size and critical sizes of the other models that read the crops.
 
     Seed-mean logits of the model's own head at the seed mean of its thresholds: each seed's
     validation threshold with the proposed model's false-positive rate over all benign nuclei.
+    A comparison with a `reference` (the same tokens without context, as `sweep.reference`)
+    also gets the reference's recall and its passing size. Tables: recall, critical,
+    reference, passing.
     """
     n = int(config.ct.shards_cpu)
-    scores, crit, checks = [], [], {}
+    scores, crit, refs, passing, checks = [], [], [], [], {}
     for name, runs in comparison_runs(config).items():
         z = None
         for commit in sorted(set(runs["commit"])):
@@ -687,10 +712,18 @@ def comparison_tables(
         logits["z_model"] = z[names].to_numpy(np.float64).mean(1)
         variants = {"model": float(runs["threshold"].mean())}
         pt, unpaired = piece_table(config, logits, meta, units, members)
-        s, c, _ = recall_tables(config, pt, units, W, variants)
+        s, c, curves = recall_tables(config, pt, units, W, variants)
         title = str(config.sweep.comparisons[name].title)
-        for table, rows in ((s, scores), (c, crit)):
-            table = table.drop(columns="head")
+        tables = [(s, scores), (c, crit)]
+        ref = config.sweep.comparisons[name].get("reference")
+        if ref is not None:
+            table, rec, reps = reference_recall(config, data, members, W, ref)
+            tables += [
+                (table, refs),
+                (passing_rows(config, curves, rec, reps), passing),
+            ]
+        for table, rows in tables:
+            table = table.drop(columns="head", errors="ignore")
             table.insert(0, "model", title)
             rows.append(table)
         checks[name] = {
@@ -703,12 +736,12 @@ def comparison_tables(
                 if f"original@{m}" in z
             },
         }
-    empty = pd.DataFrame()
-    return (
-        pd.concat(scores, ignore_index=True) if scores else empty,
-        pd.concat(crit, ignore_index=True) if crit else empty,
-        checks,
-    )
+    parts = {"recall": scores, "critical": crit, "reference": refs, "passing": passing}
+    tables = {
+        k: pd.concat(v, ignore_index=True) if v else pd.DataFrame()
+        for k, v in parts.items()
+    }
+    return tables, checks
 
 
 def near_table(
@@ -908,12 +941,14 @@ def figure(
     plt.close(fig)
 
 
+PROPOSED = "shape tokens with context (proposed)"
+
 # One hue per model next to the proposed model's blue, per figure of the comparisons
 # (`sweep.comparisons.<name>.figure`). Each set is checked as a categorical palette on white; the
 # markers differ as well, so a model is never told by its hue alone. A further comparison needs
-# its own checked hue.
+# its own checked hue. A model's reference without context shares its hue and is dotted.
 MODEL_STYLES = {
-    "tokens": [("#c2477a", "s")],
+    "tokens": [("#c2477a", "s"), ("#f47230", "D")],
     "attention": [
         ("#f47230", "s"),
         ("#00b894", "^"),
@@ -960,11 +995,12 @@ def models_figure(
     ]
     groups = [(t, others[others["model"] == t]) for t in titles]
     assert len(groups) <= len(styles), "no checked hue for a further model"
-    series = [("shape tokens with context (proposed)", main, "#257de0", "o", "-")]
+    series = [(PROPOSED, main, "#257de0", "o", "-")]
     for (colour, marker), (title, g) in zip(styles, groups, strict=False):
         series.append((title, benign_everywhere(g), colour, marker, "-"))
     if kind != "tokens":
         reference = reference.iloc[:0]
+    hues = {label: colour for label, _, colour, _, _ in series}
     fig, ax = plt.subplots(figsize=(6.4, 4.3))
     for label, g, colour, marker, style in series:
         ax.fill_between(
@@ -988,18 +1024,19 @@ def models_figure(
             solid_capstyle="round",
             label=label,
         )
-    if len(reference):
+    # a reference (the same tokens without context) is dotted, in the hue of its model
+    for model, g in reference.groupby("model", sort=False):
         ax.plot(
-            reference["piece_nuclei"],
-            reference["recall"],
-            color="#00b894",
+            g["piece_nuclei"],
+            g["recall"],
+            color=hues[str(model)],
             marker="^",
-            ms=6,
+            ms=5,
             mec="white",
-            mew=1.2,
+            mew=1.0,
             lw=2,
             ls=(0, (1, 1.5)),
-            label=str(reference["reference"].iloc[0]),
+            label=str(g["reference"].iloc[0]),
         )
     ax.axhline(0.5, color=muted, lw=0.8, ls=(0, (4, 3)))
     ax.set_xscale("log")
@@ -1110,12 +1147,25 @@ def stage_analyze(config: DictConfig, out: Path) -> None:
     natural = natural_foci(config, data, W, variants["model"])
     natural.to_csv(out / "natural_foci_by_size.csv", index=False)
     figure(config, scores, natural, reference, out / "recall_by_size.png")
-    others, others_crit, checks["comparisons"] = comparison_tables(
-        config, meta, units, members, W
+    comparisons, checks["comparisons"] = comparison_tables(
+        config, data, meta, units, members, W
     )
+    others = comparisons["recall"]
     if len(others):
         others.to_csv(out / "comparison_recall_by_size.csv", index=False)
-        others_crit.to_csv(out / "comparison_critical_size.csv", index=False)
+        comparisons["critical"].to_csv(
+            out / "comparison_critical_size.csv", index=False
+        )
+        references = [reference.assign(model=PROPOSED)]
+        if len(comparisons["reference"]):
+            comparisons["reference"].to_csv(
+                out / "comparison_reference_by_size.csv", index=False
+            )
+            comparisons["passing"].to_csv(
+                out / "comparison_passing_size.csv", index=False
+            )
+            references.append(comparisons["reference"])
+        reference = pd.concat(references, ignore_index=True)
         models_figure(config, scores, others, reference, out / "recall_by_model.png")
         kinds = {
             str(c.get("figure", "tokens")) for c in config.sweep.comparisons.values()
@@ -1160,7 +1210,8 @@ def stage_analyze(config: DictConfig, out: Path) -> None:
             .round(3)
             .to_string()
         )
-        print(others_crit[others_crit["condition"] == "T2"].round(1).to_string())
+        critical = comparisons["critical"]
+        print(critical[critical["condition"] == "T2"].round(1).to_string())
 
 
 STAGES = {

@@ -55,6 +55,17 @@ sweep:
       eval_runs: [1f5e2e4ae47f4c21af954e62352a2eff, da7333771a3e46ec9f719da2b3f31061, d0311fe0668c4591b9727ed2a5bb14d4]
       commits: ["a2f10781", "96860cec", "96860cec"]
       thresholds: [-0.06169869005680084, -0.07104439288377762, -0.06976094096899033]
+    # Texture tokens (stained interior, k-NN): the stored patches of the crop's nuclei, host and
+    # donor alike, with the code of the runs' evaluation.
+    texture_knn:
+      title: texture tokens with context
+      eval_runs: [750915eae4e54d9493667ab27a1c5398, c34590a148594bb08814b4f7220bebbe, 06b0580706da4afdb7641cb3a18eff77]
+      commits: ["b4379405", "0a54d195", "0a54d195"]
+      thresholds: [-0.9353018999099731, -0.9183859825134276, -1.1245636940002439]
+      reference: # the same tokens without context, read as `sweep.reference`
+        title: texture tokens without context
+        eval_runs: [6ab750115ce64417b5b96f73add2e3b2, 1807361872dc4973852eddcb366f0631, 56b80c8abbe545d3a1dcca1cfeddd6b8]
+        thresholds: [0.3016693890094757, 0.4222079813480377, 0.3698041439056396]
     # Attention variants of the shape model (thesis, positions in the attention). The proposed
     # model attends densely inside 128-nucleus blocks, so k = 24 only selects the block pairs
     # (about 810 nuclei per layer); relative-position values gather the exact 24 nearest
@@ -109,7 +120,10 @@ metadata:
     model in benign surroundings finds at least as many piece nuclei as the reference.
     Comparison: the position-only model (blank tokens, k-NN, three seeds) predicts the same
     crops; seed-mean logits at the seed mean of its validation thresholds with the proposed
-    model's false-positive rate over all benign nuclei. The attention variants of the shape
+    model's false-positive rate over all benign nuclei. The texture model (stained interior,
+    k-NN, three seeds) reads the same crops in the same way, with the stored patches of every
+    nucleus, host and donor; its reference is the texture model without context, read as the
+    shape reference. The attention variants of the shape
     model read the same crops in the same way: relative-position values on the exact 24 nearest
     neighbours (two seeds), positions in the attention weights only, no positions, and dense
     attention without positions.
