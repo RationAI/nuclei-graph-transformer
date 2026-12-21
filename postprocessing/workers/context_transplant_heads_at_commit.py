@@ -1,0 +1,166 @@
+"""Worker of `postprocessing.context_paper.transplant_heads`, run on a worktree of the evaluation commit.
+
+The crops of `context_transplant` are predicted as in its mode `predict`; the output of the final
+norm (the input of the classification head) is also read by the stored linear heads of
+`balanced_head`. One output per build shard: the model's logit and the logit of every head, per
+seed, of the target nuclei and those within `spill_um`.
+"""
+
+import argparse
+import json
+import sys
+import time
+from pathlib import Path
+
+from context_transplant_at_commit import arrays
+from receptive_field_inference_at_commit import Runner
+
+
+class HeadRunner(Runner):
+    """Runner that also applies linear heads (weight and bias on the raw h) to the final norm."""
+
+    def __init__(self, job: dict, slides) -> None:
+        import numpy as np
+        import torch
+
+        super().__init__(job, slides)
+        self.captured: dict[int, object] = {}
+        self.heads = []
+        self.max_diff = [0.0 for _ in self.models]
+        for m, (model, run) in enumerate(zip(self.models, job["runs"], strict=True)):
+            model.net.final_norm.register_forward_hook(
+                lambda _mod, _inp, out, m=m: self.captured.__setitem__(m, out.detach())
+            )
+            with np.load(run["heads"]) as z:
+                names = [str(n) for n in z["names"]]
+                sel = [names.index(h) for h in job["heads"]]
+                w = torch.as_tensor(z["weight"][sel], device=self.device).double()
+                b = torch.as_tensor(z["bias"][sel], device=self.device).double()
+            assert w.shape[1] == model.net.class_head.in_features
+            self.heads.append((w, b))
+
+    def head_logits(self, s: dict, idx):
+        """Model logits (models, n) and head logits (models, heads, n) of `idx`, in `idx` order."""
+        import numpy as np
+        import pandas as pd
+        import torch
+
+        batch, order = self.batch(s, idx)
+        inputs = self.inputs(batch)
+        where = pd.Index(idx).get_indexer(order)
+        n = len(idx)
+        z = np.empty((len(self.models), n), np.float32)
+        zh = np.empty((len(self.models), len(self.heads[0][1]), n), np.float32)
+        for m, model in enumerate(self.models):
+            with torch.inference_mode():
+                out = model(inputs)["nuclei"].squeeze(-1).float().ravel()
+                assert len(out) == n
+                h = self.captured.pop(m)
+                h = h.reshape(-1, h.shape[-1])[:n]
+                own = model.net.class_head(h).squeeze(-1).float()
+                self.max_diff[m] = max(self.max_diff[m], float((own - out).abs().max()))
+                w, b = self.heads[m]
+                heads = (h.double() @ w.T + b).T.float()
+            z[m, where] = out.cpu().numpy()
+            zh[m][:, where] = heads.cpu().numpy()
+        return z, zh
+
+
+def run(job: dict, slides, shard: int) -> None:
+    """Build shards j with j % n_shards == shard; one output per build shard."""
+    import numpy as np
+    import pandas as pd
+    from tqdm import tqdm
+
+    a = arrays(job, ("xy", "feat"))
+    build = Path(job["build_dir"])
+    runner = HeadRunner(job, slides)
+    check = job.get("feature_check")
+    if check:  # the cached features = this commit's features of the same polygons
+        ref = np.load(check)
+        f = runner.ds.get_efd_features(
+            ref["polygons"], float(ref["mpp_x"]), float(ref["mpp_y"])
+        )
+        assert np.array_equal(f, ref["feat"]), "EFD features differ from the cache"
+    out = Path(job["out_dir"])
+    names = [r["name"] for r in job["runs"]]
+    for j in range(int(job["build_shards"])):
+        if j % job["n_shards"] != shard:
+            continue
+        done = out / f"heads_{j}.parquet"
+        if done.exists():
+            continue
+        meta = pd.read_parquet(build / f"crops_{j}.parquet")
+        if job.get("crop_ids") is not None:
+            meta = meta[meta["crop_id"].isin(job["crop_ids"])]
+        with np.load(build / f"members_{j}.npz") as z:
+            mem = {k: z[k] for k in ("gid", "src", "role")}
+        rows = []
+        t0 = time.time()
+        for c in tqdm(meta.itertuples(), total=len(meta), desc=f"heads {j}"):
+            sl = slice(int(c.start), int(c.start) + int(c.length))
+            gid, src, role = mem["gid"][sl], mem["src"][sl], mem["role"][sl]
+            offset = np.array([c.offset_x, c.offset_y])
+            # float32 as PredictionDataset.get_centroids (the host rows are exactly its values)
+            xy = (np.asarray(a["xy"][gid]) + src[:, None] * offset).astype(np.float32)
+            s = {"centroids": xy, "features": np.asarray(a["feat"][gid])}
+            keep = role > 0
+            z, zh = runner.head_logits(s, np.arange(len(gid)))
+            cols = {}
+            for m, name in enumerate(names):
+                cols[name] = z[m][keep]
+                for i, head in enumerate(job["heads"]):
+                    cols[f"{head}@{name}"] = zh[m, i][keep]
+            rows.append(
+                pd.DataFrame(
+                    {
+                        "crop_id": np.full(int(keep.sum()), int(c.crop_id), np.int64),
+                        "gid": gid[keep],
+                        "src": src[keep],
+                        "role": role[keep],
+                        **cols,
+                    }
+                )
+            )
+        (out / f"check_{j}.json").write_text(
+            json.dumps(
+                {
+                    "class_head_max_abs_diff": dict(
+                        zip(names, runner.max_diff, strict=True)
+                    )
+                }
+            )
+        )
+        tmp = done.with_suffix(".tmp.parquet")
+        pd.concat(rows, ignore_index=True).to_parquet(tmp)
+        tmp.rename(done)
+        print(f"heads build shard {j}: {time.time() - t0:.0f} s", file=sys.stderr)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--job", required=True)
+    parser.add_argument("--code-root", required=True)
+    parser.add_argument("--shard", type=int, default=0)
+    parser.add_argument("--n-shards", type=int, default=1)
+    args = parser.parse_args()
+
+    import pandas as pd
+    import torch
+
+    import nuclei_graph
+
+    root = Path(args.code_root).resolve()
+    assert Path(nuclei_graph.__file__).resolve().is_relative_to(root), (
+        f"nuclei_graph imported from {nuclei_graph.__file__}, not {root}"
+    )
+    job = json.loads(Path(args.job).read_text())
+    job["n_shards"] = args.n_shards
+    torch.set_float32_matmul_precision("high")
+    slides = pd.read_parquet(job["slides"]).reset_index(drop=True)
+    run(job, slides, args.shard)
+    print(f"nuclei_graph from {Path(nuclei_graph.__file__).parent}", file=sys.stderr)
+
+
+if __name__ == "__main__":
+    main()

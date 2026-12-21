@@ -12,7 +12,9 @@ defaults:
   - _self_
 
 balanced:
+  stage: analyze # heads: only fit and store the heads of the models that have none
   cache_dir: ${project_path}/evaluation/radboud_test/balanced_head/models # results per model
+  heads_dir: ${project_path}/evaluation/radboud_test/balanced_head/heads # linear heads on raw h
   split_seed: 20261220 # validation slides into the fit part and the threshold part
   held_share: 0.3 # share of the validation slides kept for the thresholds and the model choice
   share_edges: # carcinoma share of the other nuclei within the radius

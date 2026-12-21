@@ -1,4 +1,4 @@
-"""Context paper A1, A3 and the balanced head: coupling tables, burden directions, strata."""
+"""Context paper A1, A3, the balanced head and its transplant test: tables, directions, strata."""
 
 import numpy as np
 import pandas as pd
@@ -196,3 +196,94 @@ def test_head_summary_is_the_difference_to_the_original_head() -> None:
     assert out.loc[("shape", "linear_strata"), "delta_M1"] == pytest.approx(
         expected.mean()
     )
+
+
+def test_stored_heads_reproduce_the_standardised_logits(tmp_path) -> None:
+    g = torch.Generator().manual_seed(5)
+    h = torch.randn(50, 6, generator=g).double()
+    mu, sd = h.mean(0), h.std(0)
+    beta, bias = torch.randn(6, generator=g).double(), torch.tensor([0.3]).double()
+    w0, b0 = torch.randn(6, generator=g).double(), torch.tensor(-0.2).double()
+    heads = {
+        "original": {"beta": w0, "bias": b0, "raw": True},
+        "linear_share": {"beta": beta, "bias": bias},
+        "mlp_strata": {"net": None},
+    }
+    th = {n: {"youden": 0.1, "m1": 0.2, "all_benign": 0.3} for n in heads}
+    config = OmegaConf.create({"balanced": {"heads_dir": str(tmp_path)}})
+    bh.save_heads(config, "run", {"heads": heads, "norm": (mu, sd), "thresholds": th})
+    with np.load(bh.heads_path(config, "run")) as z:
+        assert list(z["names"]) == ["original", "linear_share"]  # linear heads only
+        logits = h.numpy() @ z["weight"].T + z["bias"]
+        assert np.allclose(z["all_benign"], 0.3)
+    assert np.allclose(logits[:, 0], (h @ w0 + b0).numpy())
+    assert np.allclose(logits[:, 1], (((h - mu) / sd) @ beta + bias).numpy())
+
+
+def test_transplant_summaries_per_head() -> None:
+    import postprocessing.context_paper.transplant_heads as th
+
+    rows = []
+    for unit in range(4):  # four foci (F) and pieces (P), three target nuclei each
+        for tgt, conds in th.CONDITIONS.items():
+            for cond in conds:
+                for gid in range(3):
+                    # head a: every piece nucleus is lost under T2; head b keeps unit 0 and 1
+                    lost = tgt == "P" and cond == "T2"
+                    rows.append(
+                        {
+                            "unit": unit,
+                            "target": tgt,
+                            "condition": cond,
+                            "R_um": 0.0 if cond == "none" else 25.0,
+                            "row": unit % 2,
+                            "gid": gid,
+                            "z_a": -1.0 if lost else 1.0,
+                            "z_b": -1.0 if lost and unit > 1 else 1.0,
+                            "z_a_unmod": 1.0,
+                            "z_b_unmod": 1.0,
+                        }
+                    )
+    pt = pd.DataFrame(rows)
+    config = OmegaConf.create({"rf": {"ci_level": 0.95}, "ct": {"radii_um": [25]}})
+    once = np.ones((1, 2))
+    scores, summ = th.summaries(config, pt, once, {"a": 0.0, "b": 0.0})
+    rec = scores.set_index(["head", "target", "condition"])["recall"]
+    assert rec[("a", "tumour piece", "T2")] == 0.0
+    assert rec[("b", "tumour piece", "T2")] == 0.5
+    assert rec[("a", "small focus", "T1")] == 1.0
+    diffs = th.head_differences(config, summ, ["a", "b"], "a")
+    d = diffs.set_index(["target", "condition"])
+    assert d.loc[("tumour piece", "T2"), "recall_diff"] == 0.5
+    assert d.loc[("tumour piece", "T2"), "drecall_diff"] == 0.5
+    assert d.loc[("small focus", "none"), "recall_diff"] == 0.0
+    effects = th.content_effects(config, summ, ["a", "b"]).set_index(
+        ["head", "contrast"]
+    )
+    assert effects.loc[("a", "T2 - S2"), "drecall"] == -1.0
+    assert effects.loc[("b", "T2 - S2"), "drecall"] == -0.5
+
+
+def test_local_auroc_of_targets_against_benign_nuclei_near(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import postprocessing.context_paper.transplant_heads as th
+
+    # gid = row; nuclei 0-1 targets, 2-3 benign near, 4 carcinoma near (not a negative)
+    y = np.array([1, 1, 0, 0, 1])
+    monkeypatch.setattr(th.ct_mod, "load_array", lambda _config, _name: y)
+    logits = pd.DataFrame(
+        {
+            "crop_id": 0,
+            "gid": np.arange(5),
+            "role": [1, 1, 2, 3, 2],
+            "z_a": [2.0, 1.0, 0.0, -1.0, -5.0],  # both targets above both benign nuclei
+            "z_b": [2.0, -2.0, 0.0, -1.0, 9.0],  # one target below both
+        }
+    )
+    meta = pd.DataFrame(
+        {"crop_id": [0], "target": ["P"], "condition": ["T2"], "R_um": [450.0]}
+    )
+    near = th.local_auroc(None, logits, meta, ["a", "b"]).set_index("head")
+    assert near.loc["a", "auroc"] == 1.0 and near.loc["b", "auroc"] == 0.5
+    assert near.loc["a", "benign_nuclei_near"] == 2

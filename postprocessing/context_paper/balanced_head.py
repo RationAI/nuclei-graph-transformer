@@ -7,7 +7,8 @@ apart from the other benign nuclei), next to refits balanced over the classes, o
 bins alone and over the epithelium split alone, a small MLP with the stratum weights, and a head
 fitted only to separate small-focus nuclei from benign epithelium (the linear ceiling of M2).
 Heads are fitted on part of the validation slides, the thresholds come from the other part, and
-M1-M5 are computed on every test nucleus.
+M1-M5 are computed on every test nucleus. The linear heads are stored (`balanced.heads_dir`);
+`balanced.stage=heads` only fits and stores them.
 
     python -m postprocessing.context_paper.balanced_head
 """
@@ -173,27 +174,45 @@ def all_logits(h: NDArray, heads: dict, norm: tuple, device: str, chunk: int) ->
     return out
 
 
-def run_model(config: DictConfig, model: DictConfig, val: dict, test: dict) -> dict:
+def heads_path(config: DictConfig, eval_run: str) -> Path:
+    return Path(config.balanced.heads_dir) / f"{eval_run}.npz"
+
+
+def save_heads(config: DictConfig, eval_run: str, f: dict) -> None:
+    """The linear heads as weight and bias on the raw h, with their validation thresholds."""
+    mu, sd = f["norm"]
+    names = [n for n, hd in f["heads"].items() if "net" not in hd]
+    weight, bias = [], []
+    for n in names:
+        hd = f["heads"][n]
+        w = hd["beta"] if hd.get("raw") else hd["beta"] / sd
+        b = hd["bias"] if hd.get("raw") else hd["bias"] - (mu * w).sum()
+        weight.append(w.cpu().numpy())
+        bias.append(float(b))
+    path = heads_path(config, eval_run)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    np.savez(
+        path,
+        names=np.array(names),
+        weight=np.stack(weight),
+        bias=np.array(bias),
+        **{
+            k: np.array([f["thresholds"][n][k] for n in names])
+            for k in ("youden", "m1", "all_benign")
+        },
+    )
+
+
+def fit_heads(config: DictConfig, model: DictConfig, val: dict) -> dict:
+    """The heads fitted on the fit part of the validation slides, with their thresholds."""
     cfg = config.balanced
     device = str(config.burden.device)
-    probes = Path(config.probes_dir)
     vrows = pd.read_parquet(
-        probes / "sample_validation.parquet", columns=["slide", "key"]
+        Path(config.probes_dir) / "sample_validation.parquet", columns=["slide", "key"]
     )
     vi = bd.row_index(config, val["data"], "validation", vrows)
-    trows = pd.read_parquet(
-        probes / "outputs" / f"{model.eval_run}_test_all.parquet",
-        columns=["slide", "key"],
-    )
-    ti = bd.row_index(config, test["data"], "test", trows)
-    assert np.array_equal(np.sort(ti), np.arange(len(test["data"]["y"]))), (
-        "test rows: every nucleus once"
-    )
-    order = np.argsort(ti)
-
     hv = np.load(bd.h_path(config, model.eval_run, "validation"), mmap_mode="r")
-    ht = np.load(bd.h_path(config, model.eval_run, "test_all"), mmap_mode="r")
-    assert len(hv) == len(vi) and len(ht) == len(ti), "h rows"
+    assert len(hv) == len(vi), "h rows"
     yv = val["data"]["y"][vi]
     gv = {k: v[vi] for k, v in val["g"].items()}
     slide_v = val["data"]["slide"][vi]
@@ -265,9 +284,7 @@ def run_model(config: DictConfig, model: DictConfig, val: dict, test: dict) -> d
     del xv, xs, fit, held
     torch.cuda.empty_cache()
 
-    chunk = int(config.burden.chunk)
-    zval = all_logits(hv, heads, (mu, sd), device, chunk)
-    ztest = all_logits(ht, heads, (mu, sd), device, chunk)
+    zval = all_logits(hv, heads, (mu, sd), device, int(config.burden.chunk))
 
     # thresholds on the held-out validation slides; M1 at the original head's FPR there
     be_h = gv["benign_epi"] & held_m
@@ -275,6 +292,54 @@ def run_model(config: DictConfig, model: DictConfig, val: dict, test: dict) -> d
     target = float((zval["original"][be_h] >= t0).mean())
     ben_h = (yv == 0) & held_m
     target_all = float((zval["original"][ben_h] >= t0).mean())  # over all benign nuclei
+    thresholds = {
+        name: {
+            "youden": float(youden_threshold(yv[held_m], z[held_m])[0]),
+            "m1": float(lp.threshold_at_fpr(z[be_h], target)),
+            "all_benign": float(lp.threshold_at_fpr(z[ben_h], target_all)),
+        }
+        for name, z in zval.items()
+    }
+    counts = {
+        "fit_nuclei": int(fit_m.sum()),
+        "held_nuclei": int(held_m.sum()),
+        "fit_small_focus_nuclei": int((gv["small"] & fit_m).sum()),
+        "held_small_focus_nuclei": int((gv["small"] & held_m).sum()),
+        "fit_benign_epithelium": int((gv["benign_epi"] & fit_m).sum()),
+        "strata": len(np.unique(stratum)),
+        "m1_target_fpr": target,
+        "benign_target_fpr": target_all,
+    }
+    out = {
+        "heads": heads,
+        "norm": (mu, sd),
+        "fits": fits,
+        "thresholds": thresholds,
+        "counts": counts,
+    }
+    save_heads(config, str(model.eval_run), out)
+    return out
+
+
+def run_model(config: DictConfig, model: DictConfig, val: dict, test: dict) -> dict:
+    cfg = config.balanced
+    f = fit_heads(config, model, val)
+    heads, th = f["heads"], f["thresholds"]
+    trows = pd.read_parquet(
+        Path(config.probes_dir) / "outputs" / f"{model.eval_run}_test_all.parquet",
+        columns=["slide", "key"],
+    )
+    ti = bd.row_index(config, test["data"], "test", trows)
+    assert np.array_equal(np.sort(ti), np.arange(len(test["data"]["y"]))), (
+        "test rows: every nucleus once"
+    )
+    order = np.argsort(ti)
+    ht = np.load(bd.h_path(config, model.eval_run, "test_all"), mmap_mode="r")
+    assert len(ht) == len(ti), "h rows"
+    ztest = all_logits(
+        ht, heads, f["norm"], str(config.burden.device), int(config.burden.chunk)
+    )
+
     yt, gt = test["data"]["y"], test["g"]
     small_t, be_t = gt["small"], gt["benign_epi"]
     share_t = np.nan_to_num(gt["share"], nan=0.0)
@@ -282,9 +347,7 @@ def run_model(config: DictConfig, model: DictConfig, val: dict, test: dict) -> d
     iso = np.digitize(share_t, list(cfg.small_share_edges))
     rows, by_share, by_stratum = [], [], []
     for name in heads:
-        t_y, _ = youden_threshold(yv[held_m], zval[name][held_m])
-        t_m1 = lp.threshold_at_fpr(zval[name][be_h], target)
-        t_all = lp.threshold_at_fpr(zval[name][ben_h], target_all)
+        t_y, t_m1, t_all = (th[name][k] for k in ("youden", "m1", "all_benign"))
         z = ztest[name][order]
         hit, hit_all = z >= t_m1, z >= t_all
         other_c, other_b = (yt == 1) & ~small_t, (yt == 0) & ~be_t
@@ -328,22 +391,12 @@ def run_model(config: DictConfig, model: DictConfig, val: dict, test: dict) -> d
                     "rate_at_youden": float((z[sel] >= t_y).mean()),
                 }
             )
-    counts = {
-        "fit_nuclei": int(fit_m.sum()),
-        "held_nuclei": int(held_m.sum()),
-        "fit_small_focus_nuclei": int((gv["small"] & fit_m).sum()),
-        "held_small_focus_nuclei": int((gv["small"] & held_m).sum()),
-        "fit_benign_epithelium": int((gv["benign_epi"] & fit_m).sum()),
-        "strata": len(np.unique(stratum)),
-        "m1_target_fpr": target,
-        "benign_target_fpr": target_all,
-    }
     return {
         "metrics": pd.DataFrame(rows),
-        "fits": pd.DataFrame(fits),
+        "fits": pd.DataFrame(f["fits"]),
         "small_by_share": pd.DataFrame(by_share),
         "by_stratum": pd.DataFrame(by_stratum),
-        "counts": counts,
+        "counts": f["counts"],
     }
 
 
@@ -496,6 +549,51 @@ def stage_analyze(config: DictConfig, out: Path) -> None:
     print(summary.round(4).to_string())
 
 
+def stage_heads(config: DictConfig, out: Path) -> None:
+    """Fits and stores the heads of the models that have none; the tables are not redone."""
+    val = bd.split_inputs(config, "validation")
+    rows = []
+    for model in config.balanced.models:
+        tag = {"configuration": model.configuration, "seed": int(model.seed)}
+        print(f"== {model.configuration} {model.seed}", flush=True)
+        if not heads_path(config, model.eval_run).exists():
+            f = fit_heads(config, model, val)
+            cached = Path(config.balanced.cache_dir) / f"{model.eval_run}.json"
+            if cached.exists():  # the same fit as the one behind the stored tables
+                old = pd.DataFrame(json.loads(cached.read_text())["fits"])
+                new = pd.DataFrame(f["fits"])
+                assert list(old["head"]) == list(new["head"])
+                diff = float((old["held_loss"] - new["held_loss"]).abs().max())
+                assert diff < 1e-6, f"refit differs from the stored fit: {diff}"
+        with np.load(heads_path(config, model.eval_run)) as z:
+            w = z["weight"]
+            w0 = w[list(z["names"]).index("original")]
+            for i, name in enumerate(z["names"]):
+                rows.append(
+                    {
+                        **tag,
+                        "head": str(name),
+                        "cosine_with_original": float(
+                            w[i] @ w0 / np.linalg.norm(w[i]) / np.linalg.norm(w0)
+                        ),
+                        "weight_norm": float(np.linalg.norm(w[i])),
+                        **{
+                            f"threshold_{k}": float(z[k][i])
+                            for k in ("youden", "m1", "all_benign")
+                        },
+                    }
+                )
+    heads = pd.DataFrame(rows)
+    heads.to_csv(out / "heads.csv", index=False)
+    print(
+        heads.groupby(["configuration", "head"], sort=False)
+        .mean(numeric_only=True)
+        .drop(columns="seed")
+        .round(4)
+        .to_string()
+    )
+
+
 @with_cli_args(["+postprocessing=context_paper/balanced_head"])
 @hydra.main(
     config_path="../../configs", config_name="postprocessing", version_base=None
@@ -503,8 +601,9 @@ def stage_analyze(config: DictConfig, out: Path) -> None:
 @autolog
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
     with results_folder(logger) as out:
-        (out / "analyze").mkdir()
-        stage_analyze(config, out / "analyze")
+        stage = str(config.balanced.stage)
+        (out / stage).mkdir()
+        {"analyze": stage_analyze, "heads": stage_heads}[stage](config, out / stage)
         check_private(out, run_ids={str(m.eval_run) for m in config.balanced.models})
 
 

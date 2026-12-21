@@ -1,0 +1,44 @@
+# @package _global_
+
+# Context paper (postprocessing.context_paper.transplant_heads): the context transplants of
+# postprocessing.transplants.context_transplant (MLflow d15c9a9e) read by the burden-balanced
+# heads of postprocessing.context_paper.balanced_head. The stored crops are predicted again with
+# the proposed model; units, donors, crops, resamples and the model's thresholds are unchanged.
+#
+#   uv run python -m postprocessing.context_paper.transplant_heads
+
+defaults:
+  - /postprocessing/transplants/context_transplant
+  - _self_
+
+stages: [predict, analyze]
+
+th:
+  heads_dir: ${project_path}/evaluation/radboud_test/balanced_head/heads # balanced_head, per eval run
+  out: predictions_heads # under the transplant run's folder
+  # original = the model's own head; class = refit with the classes balanced (control);
+  # share_t = class x carcinoma-share strata, tempered (1 = fully balanced); strata = with benign
+  # epithelium apart; epithelium = benign epithelium apart only
+  heads:
+    - original
+    - linear_class
+    - linear_share_0.25
+    - linear_share_0.5
+    - linear_share_0.75
+    - linear_share
+    - linear_strata_0.5
+    - linear_strata
+    - linear_epithelium
+  threshold: all_benign # each head at the original head's validation FPR over all benign nuclei
+  identity_tolerance: 1.0e-2 # new forward pass against the stored transplant logits
+
+metadata:
+  run_name: "context paper: context transplants under the burden-balanced heads (PANDA Radboud)"
+  description: >-
+    POST HOC. The stored crops of the context-transplant analysis (run d15c9a9e: small foci and
+    size-matched tumour pieces with the nuclei within R replaced by donor tissue) predicted again
+    with the proposed model's three seeds; the input of the classification head is also read by
+    the linear heads refitted on validation representations with the carcinoma share within
+    200 um balanced (run a3b1b149). Logits averaged over seeds; recall at the seed-mean threshold
+    of each head, matched on held-out validation slides to the original head's false-positive
+    rate over all benign nuclei; 95 % intervals from the canonical stratified slide resamples.
