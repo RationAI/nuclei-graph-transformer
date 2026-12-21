@@ -78,7 +78,8 @@ def split_gain(
 
 def counts_check(config: DictConfig, pops: dict[str, NDArray]) -> dict:
     s = config.negative_split
-    expected = pd.read_csv(download_artifacts(str(s.expected_counts)))
+    uri = f"mlflow-artifacts:/37/{s.counts_run}/artifacts/counts.csv"
+    expected = pd.read_csv(download_artifacts(uri))
     expected = expected.set_index("split").loc["test"]
     out = {
         "nuclei": len(pops["carcinoma"]),
@@ -174,7 +175,7 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
         runs = {
             r for n in config.negative_split.configurations for r in confs[n].eval_runs
         }
-        check_private(out, run_ids=runs)
+        check_private(out, run_ids=runs | {str(config.negative_split.counts_run)})
 
 
 if __name__ == "__main__":

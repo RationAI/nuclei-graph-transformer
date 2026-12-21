@@ -13,8 +13,8 @@ defaults:
 
 negative_split:
   epithelium_class: 2 # vertex class of benign epithelium in the geometry cache (carcinoma: 3 and above)
-  # test counts of the thesis epithelium analysis (results_epithelium); the split must match them
-  expected_counts: mlflow-artifacts:/37/0b24e5db2f6e42d3b9c797af2b83a3de/artifacts/counts.csv
+  # run of the thesis epithelium analysis (results_epithelium) whose test counts the split must match
+  counts_run: 0b24e5db2f6e42d3b9c797af2b83a3de
   configurations: [position_knn, shape_knn, texture_knn, shape_self, texture_self]
   # [from, to]: seed pairs by the order of eval_runs
   steps:

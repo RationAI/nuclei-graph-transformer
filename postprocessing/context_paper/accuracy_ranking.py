@@ -268,7 +268,7 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
     with results_folder(logger) as out:
         stage_analyze(config, out)
         runs = {r for v in models(config).values() for r in v[0]}
-        check_private(out, run_ids=runs)
+        check_private(out, run_ids=runs | {str(config.accuracy_ranking.sweep_run)})
 
 
 if __name__ == "__main__":
