@@ -84,8 +84,10 @@ model_sets:
     - {configuration: rope, seed: 2, eval_run: d4b470306d134c2f9af7f61098f84e87, commit: "96860cec"}
     - {configuration: rope, seed: 3, eval_run: ba19f8dff0474f87ab94fb0b23051e44, commit: "96860cec"}
     # its evaluation config was overwritten by a metrics step: the training config (no context
-    # option yet, k-NN) with the training run's only checkpoint
-    - {configuration: relpos, seed: 1, eval_run: 4dda120e5f154736866cb6c7d8cbf5b6, commit: "3150af5d", training_config: true, checkpoint: checkpoints/epoch=215-step=47088/checkpoint.ckpt}
+    # option yet, k-NN) with the training run's only checkpoint. Run at the commit of seeds 2 and
+    # 3 with their context, because the mask class of its own commit (3150af5d) fails with the
+    # installed torch.
+    - {configuration: relpos, seed: 1, eval_run: 4dda120e5f154736866cb6c7d8cbf5b6, commit: "96860cec", training_config: true, checkpoint: checkpoints/epoch=215-step=47088/checkpoint.ckpt, context: knn}
     - {configuration: relpos, seed: 2, eval_run: e72e2d6e84074c2ebc78f50caba82dcf, commit: "96860cec"}
     - {configuration: relpos, seed: 3, eval_run: 27960cda928943eb95256d6f5b40844f, commit: "96860cec"}
 

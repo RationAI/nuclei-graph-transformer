@@ -62,9 +62,15 @@ def test_logits(config: DictConfig, data: dict, eval_run: str) -> NDArray[np.flo
 def validation_logits(
     config: DictConfig, data: dict, eval_run: str
 ) -> NDArray[np.float32] | None:
-    """Validation predictions of the run's checkpoint (context_probes_extract); None if not stored."""
+    """Validation predictions of the run's checkpoint (context_probes_extract).
+
+    None if they are not stored, or if the run is listed as not reproducing its stored test
+    predictions (`coupling.unverified_validation`).
+    """
     probes = Path(config.probes_dir)
     path = probes / "outputs" / f"{eval_run}_validation.parquet"
+    if eval_run in config.coupling.get("unverified_validation", []):
+        return None
     if not (path.exists() and path.with_name(f"{path.stem}_h.json").exists()):
         return None
     df = pd.read_parquet(path, columns=["slide", "key", "p"])
