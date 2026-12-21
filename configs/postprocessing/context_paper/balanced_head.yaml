@@ -1,0 +1,38 @@
+# @package _global_
+
+# Context paper (postprocessing.context_paper.balanced_head): the classification head refitted
+# on the stored final representations h with the loss balanced over class x share strata, to see
+# whether h already holds what small foci need. Data, foci, the 200 um neighbour sums and the
+# metrics as P1; the stored h and the models as A3.
+#
+#   uv run python -m postprocessing.context_paper.balanced_head
+
+defaults:
+  - /postprocessing/context_paper/burden_direction
+  - _self_
+
+balanced:
+  cache_dir: ${project_path}/evaluation/radboud_test/balanced_head/models # results per model
+  split_seed: 20261220 # validation slides into the fit part and the threshold part
+  held_share: 0.3 # share of the validation slides kept for the thresholds and the model choice
+  share_edges: # carcinoma share of the other nuclei within the radius
+    carcinoma: [0.05, 0.2, 0.5]
+    benign: [1.0e-9, 0.05, 0.2] # first stratum: no carcinoma within the radius
+  small_share_edges: [0.1, 0.3] # test small-focus nuclei by the share around them
+  temper: [0.25, 0.5, 0.75] # weights between class-balanced (0) and stratum-balanced (1)
+  l2: [1.0e-6, 1.0e-4, 1.0e-2] # on standardised h, chosen on the held-out slides
+  mlp: {hidden: 512, epochs: 8, batch: 8192, lr: 1.0e-3, weight_decay: 1.0e-4}
+  models:
+    - {configuration: shape, seed: 1, eval_run: a5ee0cd9d08f4e3e92e5e55d71a1d9a7}
+    - {configuration: shape, seed: 2, eval_run: 98fc505c09ed41348e5b5b200afd465c}
+    - {configuration: shape, seed: 3, eval_run: 777fb4134250483bab02ba57ce484ea4}
+    - {configuration: texture, seed: 1, eval_run: 750915eae4e54d9493667ab27a1c5398}
+    - {configuration: texture, seed: 2, eval_run: c34590a148594bb08814b4f7220bebbe}
+    - {configuration: texture, seed: 3, eval_run: 06b0580706da4afdb7641cb3a18eff77}
+    - {configuration: position, seed: 1, eval_run: 1f5e2e4ae47f4c21af954e62352a2eff}
+    - {configuration: position, seed: 2, eval_run: da7333771a3e46ec9f719da2b3f31061}
+    - {configuration: position, seed: 3, eval_run: d0311fe0668c4591b9727ed2a5bb14d4}
+
+metadata:
+  run_name: "context paper: stratum-balanced head on h (PANDA Radboud)"
+  description: "Logistic and MLP heads refitted on the stored h with class x share strata balanced; M1-M5 against the model's own head."

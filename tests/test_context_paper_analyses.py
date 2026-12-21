@@ -1,4 +1,4 @@
-"""Context paper A1 and A3: the coupling tables and the burden directions."""
+"""Context paper A1, A3 and the balanced head: coupling tables, burden directions, strata."""
 
 import numpy as np
 import pandas as pd
@@ -7,6 +7,7 @@ import torch
 from omegaconf import OmegaConf
 from scipy.stats import rankdata, spearmanr
 
+import postprocessing.context_paper.balanced_head as bh
 import postprocessing.context_paper.burden_direction as bd
 import postprocessing.context_paper.coupling_table as ct
 import postprocessing.context_paper.local_prior_posthoc as lp
@@ -129,4 +130,69 @@ def test_burden_summary_is_the_difference_to_no_removal() -> None:
     assert out.loc[("shape", "burden_k1"), "delta_M2"] == pytest.approx(expected.mean())
     assert out.loc[("shape", "burden_k1"), "M2_std"] == pytest.approx(
         pick("burden_k1")["M2"].std()
+    )
+
+
+def test_strata_and_balanced_weights() -> None:
+    edges = OmegaConf.create(
+        {"carcinoma": [0.05, 0.2, 0.5], "benign": [1e-9, 0.05, 0.2]}
+    )
+    y = np.array([0, 0, 0, 0, 0, 1, 1, 1, 1])
+    share = np.array([0.0, np.nan, 0.01, 0.3, 0.3, 0.01, 0.1, 0.3, 0.9])
+    epi = np.array([0, 0, 0, 0, 1, 0, 0, 0, 0], bool)
+    st = bh.strata(y, share, epi, edges)
+    assert st.tolist() == [
+        0,
+        0,
+        1,
+        3,
+        7,
+        8,
+        9,
+        10,
+        11,
+    ]  # no neighbours counts as share 0
+    w = bh.balanced_weights(y, st)
+    assert w.sum() == pytest.approx(1)
+    assert w[y == 0].sum() == pytest.approx(0.5)
+    by_stratum = pd.Series(w).groupby(st).sum()
+    assert np.allclose(by_stratum.loc[[0, 1, 3, 7]], 0.5 / 4)
+    assert np.allclose(by_stratum.loc[[8, 9, 10, 11]], 0.5 / 4)
+
+
+def test_weighted_logistic_head_follows_the_weights() -> None:
+    g = torch.Generator().manual_seed(3)
+    n = 4000
+    y = (torch.rand(n, generator=g) < 0.5).double()
+    x = torch.stack(
+        [y + 0.5 * torch.randn(n, generator=g), torch.randn(n, generator=g)], 1
+    ).double()
+    w = torch.full((n,), 1 / n, dtype=torch.float64)
+    beta, bias = bh.fit_linear(x, y, w, 1e-6)
+    assert beta[0] > 5 * beta[1].abs()
+    acc = (((x @ beta + bias) > 0).double() == y).double().mean()
+    assert acc > 0.8
+    # positives weighted up move the boundary toward the negatives
+    _, bias_up = bh.fit_linear(x, y, torch.where(y == 1, 10 * w, w), 1e-6)
+    assert bias_up > bias
+
+
+def test_head_summary_is_the_difference_to_the_original_head() -> None:
+    rng = np.random.default_rng(4)
+    rows = [
+        {"configuration": c, "seed": s, "head": h}
+        | {m: rng.random() for m in lp.METRICS}
+        for c in ("shape", "texture")
+        for s in (1, 2, 3)
+        for h in ("original", "linear_strata")
+    ]
+    mets = pd.DataFrame(rows)
+    out = bh.summarize(mets).set_index(["configuration", "head"])
+    assert np.allclose(out.xs("original", level="head").filter(like="delta_"), 0)
+    pick = lambda h: mets[(mets.configuration == "shape") & (mets["head"] == h)]
+    expected = (
+        pick("linear_strata")["M1"].to_numpy() - pick("original")["M1"].to_numpy()
+    )
+    assert out.loc[("shape", "linear_strata"), "delta_M1"] == pytest.approx(
+        expected.mean()
     )
