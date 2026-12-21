@@ -1,0 +1,93 @@
+"""The size sweep of tumour pieces: seed choice, pairing and the critical size."""
+
+import numpy as np
+import pandas as pd
+from omegaconf import OmegaConf
+
+import postprocessing.context_paper.piece_size_sweep as ps
+
+
+def test_candidates_are_drawn_per_slide_from_the_pool() -> None:
+    slide = np.repeat([0, 1, 2, 3], 50)
+    eligible = np.r_[np.arange(0, 50), np.arange(100, 103), np.arange(150, 200)]
+    cand = ps.draw_candidates(eligible, slide, 5, np.random.default_rng(0))
+    assert cand.groupby("piece_row").size().to_dict() == {0: 5, 2: 3, 3: 5}
+    assert set(cand["piece_seed"]) <= set(eligible)
+    assert (slide[cand["piece_seed"]] == cand["piece_row"]).all()
+    assert cand["seed_id"].tolist() == list(range(13))
+    assert not cand["piece_seed"].duplicated().any()
+
+
+def test_seeds_reach_the_largest_size_and_stay_apart() -> None:
+    xy = np.array([[0, 0], [100, 0], [900, 0], [0, 600], [0, 0], [5000, 0]], float)
+    cand = pd.DataFrame(
+        {
+            "seed_id": range(6),
+            "piece_row": [0, 0, 0, 0, 1, 1],
+            "draw": [0, 1, 2, 3, 0, 1],
+            "piece_seed": range(6),
+            "carcinoma": [1500, 2000, 1300, 1300, 900, -1],
+        }
+    )
+    seeds = ps.accept_seeds(cand, xy, 1280, 2, 500.0)
+    # slide 0: the second candidate is too close to the first, the fourth is over the quota;
+    # slide 1: one growth is too small, the other did not start at its seed
+    assert seeds["seed_id"].tolist() == [0, 2]
+    assert seeds["seed_index"].tolist() == [0, 1]
+    assert ps.accept_seeds(cand, xy, 1280, 3, 500.0)["seed_id"].tolist() == [0, 2, 3]
+
+
+def test_critical_size_interpolates_in_log_size() -> None:
+    ms = [5, 10, 20, 40]
+    assert ps.crossing_size(ms, [0.6, 0.7, 0.8, 0.9], 0.5) == 5.0
+    assert ps.crossing_size(ms, [0.1, 0.2, 0.3, 0.4], 0.5) == float("inf")
+    assert np.isclose(ps.crossing_size(ms, [0.1, 0.3, 0.7, 0.9], 0.5), np.sqrt(200))
+    assert np.isclose(ps.crossing_size(ms, [0.1, 0.5, 0.4, 0.9], 0.5), 10.0)
+    lo, hi = ps.crossing_interval([8.0] * 90 + [float("inf")] * 10, 0.95)
+    assert lo == 8.0 and hi == float("inf")
+    assert ps.crossing_interval([8.0] * 99 + [float("inf")], 0.95) == (8.0, 8.0)
+
+
+def test_size_bins_centre_on_the_sweep_sizes() -> None:
+    edges = ps.size_bins([5, 10, 20])
+    assert edges[0] == 5 and np.isinf(edges[-1]) and len(edges) == 5
+    b = np.searchsorted(edges, [4, 5, 7, 8, 14, 15, 28, 29], side="right") - 1
+    assert b.tolist() == [-1, 0, 0, 1, 1, 2, 2, 3]
+
+
+def test_radius_labels() -> None:
+    config = OmegaConf.create({"sweep": {"all_radius_um": 1.0e6, "radii_um": [200]}})
+    assert [ps.radius_label(config, r) for r in (0.0, 200.0, 1.0e6)] == [
+        "own",
+        "200 um",
+        "all",
+    ]
+    assert ps.radii(config) == [200.0, 1.0e6]
+
+
+def test_piece_nuclei_pair_with_their_unmodified_crop() -> None:
+    meta = pd.DataFrame(
+        {
+            "crop_id": [50, 51, 150],
+            "unit": [0, 0, 1],
+            "target": "P",
+            "row": [3, 3, 4],
+            "condition": ["none", "T2", "none"],
+            "R_um": [0.0, 450.0, 0.0],
+        }
+    )
+    logits = pd.DataFrame(
+        {
+            "crop_id": [50, 50, 50, 51, 51, 51, 150],
+            "gid": [7, 8, 9, 7, 8, 10, 7],
+            "src": 0,
+            "role": [1, 1, 2, 1, 1, 1, 1],
+            "z_model": [1.0, 2.0, 9.0, -1.0, -2.0, -3.0, 5.0],
+        }
+    )
+    pt, unpaired = ps.paired(logits, meta)
+    assert unpaired == 1  # nucleus 10 is not in the unmodified crop of its unit
+    t2 = pt[pt["condition"] == "T2"].sort_values("gid")
+    assert t2["z_model"].tolist() == [-1.0, -2.0]
+    assert t2["z_model_unmod"].tolist() == [1.0, 2.0]
+    assert pt.loc[pt["unit"] == 1, "z_model_unmod"].tolist() == [5.0]

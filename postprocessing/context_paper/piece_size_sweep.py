@@ -1,0 +1,795 @@
+# ruff: noqa: N803  (W and R as in the transplant analysis)
+"""Size sweep of tumour pieces in benign surroundings (context paper).
+
+How many carcinoma nuclei must a piece of tumour hold before the proposed model finds it without
+tumour around it? The seeds are those of the context transplants (carcinoma, at least 90 %
+carcinoma within 450 um). One crop growth per seed gives nested pieces (the first m carcinoma
+nuclei), so within a seed only the size changes; donors are shared by the sizes of a seed. Every
+piece is predicted in its own surroundings and with the other nuclei within R replaced by benign
+donor tissue (T2) or by tumour donor tissue (S2, the control of the operation), R = 200 um,
+450 um or the whole slide, with the workers and rules of
+`postprocessing.transplants.context_transplant`. The model's head and the burden-balanced heads
+read every crop. The foci of the test slides by size are the observational counterpart.
+
+Stages: units, build, predict (GPU; crops and logits on disk), analyze (tables, figure).
+
+    python -m postprocessing.context_paper.piece_size_sweep
+"""
+
+import json
+from pathlib import Path
+
+import hydra
+import numpy as np
+import pandas as pd
+from numpy.typing import NDArray
+from omegaconf import DictConfig
+from rationai.mlkit import autolog, with_cli_args
+from rationai.mlkit.lightning.loggers import MLFlowLogger
+from tqdm import tqdm
+
+import postprocessing.context_paper.transplant_heads as th_mod
+import postprocessing.foci.receptive_field_radboud as rf
+import postprocessing.transplants.context_transplant as ct_mod
+import postprocessing.transplants.context_transplant_analysis as cta
+from postprocessing.common import results_folder
+from postprocessing.context_paper.local_prior_posthoc import auroc
+from postprocessing.foci.foci_radboud import stored_scores
+from postprocessing.privacy import check_private
+from postprocessing.stats import percentile_interval
+
+
+CONDITIONS = ("T2", "S2")  # benign donor, carcinoma donor (as the transplants)
+DONOR_KIND = {"T2": "benign", "S2": "carcinoma"}
+TARGET = 1  # member role of the workers
+
+
+def sweep_dir(config: DictConfig, *parts: str) -> Path:
+    return ct_mod.base_dir(config, str(config.sweep.out), *parts)
+
+
+def sizes(config: DictConfig) -> list[int]:
+    out = [int(m) for m in config.sweep.sizes]
+    assert out == sorted(set(out)) and out[0] >= int(config.sweep.core)
+    return out
+
+
+def radii(config: DictConfig) -> list[float]:
+    """The finite radii, then the radius that stands for the whole slide."""
+    return [float(r) for r in config.sweep.radii_um] + [
+        float(config.sweep.all_radius_um)
+    ]
+
+
+def radius_label(config: DictConfig, R: float) -> str:
+    if R == 0:
+        return "own"
+    whole = float(config.sweep.all_radius_um) <= R
+    return "all" if whole else f"{R:g} um"
+
+
+# --------------------------------------------------------------------------
+# units
+# --------------------------------------------------------------------------
+
+
+def draw_candidates(
+    eligible: NDArray, slide: NDArray, per_slide: int, rng: np.random.Generator
+) -> pd.DataFrame:
+    """Up to `per_slide` random eligible nuclei of every slide of the pool, in drawn order."""
+    rows = []
+    for s in np.unique(slide[eligible]):
+        pool = eligible[slide[eligible] == s]
+        for k, c in enumerate(rng.permutation(pool)[:per_slide]):
+            rows.append({"piece_row": int(s), "draw": k, "piece_seed": int(c)})
+    out = pd.DataFrame(rows)
+    out.insert(0, "seed_id", np.arange(len(out)))
+    return out
+
+
+def accept_seeds(
+    cand: pd.DataFrame, xy: NDArray, max_size: int, per_slide: int, apart: float
+) -> pd.DataFrame:
+    """The seeds kept among the candidates, at most `per_slide` on a slide.
+
+    In drawn order: a candidate is kept when its growth holds `max_size` carcinoma nuclei and
+    its seed lies at least `apart` from the seeds already kept on the slide.
+    """
+    keep = []
+    for _, g in cand.sort_values(["piece_row", "draw"]).groupby("piece_row"):
+        kept: list[int] = []
+        for c in g.itertuples():
+            if c.carcinoma < max_size or len(kept) == per_slide:
+                continue
+            d = np.linalg.norm(xy[kept] - xy[c.piece_seed], axis=1)
+            if (d >= apart).all():
+                kept.append(int(c.piece_seed))
+                keep.append(int(c.seed_id))
+    out = cand[cand["seed_id"].isin(keep)].reset_index(drop=True)
+    out.insert(0, "seed_index", np.arange(len(out)))
+    return out
+
+
+def stage_units(config: DictConfig) -> None:
+    ct, sw = config.ct, config.sweep
+    out = sweep_dir(config, "units")
+    assert not (out / "units.parquet").exists(), f"{out}: units exist"
+    data, _ = rf.test_data(config)
+    y = ct_mod.load_array(config, "y", mmap=False)
+    slide = ct_mod.load_array(config, "slide", mmap=False)
+    cls = ct_mod.load_array(config, "cls", mmap=False)
+    xy = ct_mod.load_array(config, "xy", mmap=False)
+    share = ct_mod.load_array(
+        config, f"share_{float(ct.piece_seed_radius_um):g}", mmap=False
+    )
+    ms = sizes(config)
+
+    # candidate seeds: the transplants' rule, spread over the slides of the pool
+    eligible = np.flatnonzero((y == 1) & (share >= float(ct.piece_seed_share)))
+    rng = np.random.default_rng(int(sw.seeds.candidates))
+    cand = draw_candidates(eligible, slide, int(sw.candidates_per_slide), rng)
+    cand.to_parquet(out / "candidates.parquet", index=False)
+    nested = sweep_dir(config, "units", "nested")
+    for f in nested.glob("*.parquet"):
+        f.unlink()
+    job = {
+        "slides": ct_mod.slides_table(config, data),
+        "arrays": str(ct_mod.arrays_dir(config)),
+        "candidates": str(out / "candidates.parquet"),
+        "max_size": ms[-1],
+        "grow_size": int(sw.grow_size),
+        "out_dir": str(nested),
+        **ct_mod.dataset_params(config),
+    }
+    ct_mod.run_shards(
+        config,
+        str(ct.commit),
+        job,
+        "sweep_nested",
+        int(ct.shards_cpu),
+        worker="piece_size_sweep_at_commit",
+    )
+    grown = pd.concat(
+        [pd.read_parquet(f) for f in sorted(nested.glob("nested_meta_*.parquet"))]
+    )
+    cand = cand.merge(grown, on="seed_id", validate="1:1")
+    seeds = accept_seeds(
+        cand, xy, ms[-1], int(sw.seeds_per_slide), float(sw.min_seed_distance_um)
+    )
+    members = pd.concat(
+        [pd.read_parquet(f) for f in sorted(nested.glob("nested_[0-9]*.parquet"))]
+    )
+    members = members.merge(seeds[["seed_id", "seed_index"]], on="seed_id")
+    members = members.sort_values(["seed_index", "rank"], ignore_index=True)
+    assert len(members) == len(seeds) * ms[-1] and (y[members["gid"]] == 1).all()
+
+    # units: one per seed and size; target = the first m carcinoma nuclei of the growth
+    units, tmembers = [], []
+    r_largest = np.empty(len(seeds))
+    for s in seeds.itertuples():
+        gids = members.loc[members["seed_index"] == s.seed_index, "gid"].to_numpy()
+        assert gids[0] == s.piece_seed and (slide[gids] == s.piece_row).all()
+        for j, m in enumerate(ms):
+            g = gids[:m]
+            c = xy[g].mean(0)
+            d = np.linalg.norm(xy[g] - c, axis=1)
+            unit = int(s.seed_index) * len(ms) + j
+            units.append(
+                {
+                    "unit": unit,
+                    "target": "P",
+                    "seed_index": int(s.seed_index),
+                    "row": int(s.piece_row),
+                    "seed": int(g[np.argmin(d)]),  # crop seed: nearest the centroid
+                    "m": m,
+                    "r_target_um": float(d.max()),
+                }
+            )
+            tmembers.append(pd.DataFrame({"unit": unit, "target": "P", "gid": g}))
+            r_largest[s.seed_index] = float(d.max())
+    units = pd.DataFrame(units)
+    tmembers = pd.concat(tmembers, ignore_index=True)
+
+    # donors: one benign and one carcinoma donor per seed, for all its sizes
+    shares = ct_mod.Shares(config)
+    finite = [float(r) for r in sw.radii_um]
+    negative = ~data["slides"]["is_carcinoma"].to_numpy(bool)
+    pools = {
+        "carcinoma": np.flatnonzero(
+            (y == 1) & (share >= float(ct.donor_prefilter_share))
+        ),
+        "benign": np.flatnonzero(
+            (cls == int(ct.benign_donor_class)) & negative[slide] & (y == 0)
+        ),
+    }
+    label = {"carcinoma": 1, "benign": 0}
+    per_seed = []
+    for s in tqdm(seeds.itertuples(), total=len(seeds), desc="donors"):
+        for code, cond in enumerate(CONDITIONS):
+            kind = DONOR_KIND[cond]
+            d = ct_mod.pick_donor(
+                shares,
+                pools[kind],
+                slide,
+                int(s.piece_row),
+                [R + r_largest[s.seed_index] for R in finite],
+                label[kind],
+                float(ct.donor_share),
+                np.random.default_rng([int(sw.seeds.donors), int(s.seed_id), code]),
+                int(ct.donor_max_draws),
+            )
+            per_seed.append(
+                {
+                    "seed_index": int(s.seed_index),
+                    "condition": cond,
+                    "kind": kind,
+                    "donor_gid": d["donor_gid"],
+                    "donor_row": int(slide[d["donor_gid"]]),
+                    "draws": d["draws"],
+                    "fallback": d["fallback"],
+                    **{
+                        f"share_R{R:g}": v
+                        for R, v in zip(finite, d["shares"], strict=True)
+                    },
+                }
+            )
+    per_seed = pd.DataFrame(per_seed)
+    donors = units[["unit", "target", "seed_index"]].merge(per_seed, on="seed_index")
+    order = donors["condition"].map({c: i for i, c in enumerate(CONDITIONS)})
+    donors = donors.assign(order=order).sort_values(["unit", "order"])
+    donors = donors.drop(columns="order").reset_index(drop=True)
+    host = donors.merge(units[["unit", "row"]], on="unit")
+    assert len(donors) == 2 * len(units) and (host["donor_row"] != host["row"]).all()
+
+    seeds.to_parquet(out / "seeds.parquet", index=False)
+    members.to_parquet(out / "members.parquet", index=False)
+    tmembers.to_parquet(out / "target_members.parquet", index=False)
+    donors.to_parquet(out / "donors.parquet", index=False)
+    units.to_parquet(out / "units.parquet", index=False)
+    info = {
+        "seed_pool": len(eligible),
+        "seed_pool_slides": int(np.unique(slide[eligible]).size),
+        "candidates": len(cand),
+        "candidates_grown_from_seed": int((cand["carcinoma"] >= 0).sum()),
+        "candidates_reaching_size": {
+            str(m): int((cand["carcinoma"] >= m).sum()) for m in ms
+        },
+        "seeds": len(seeds),
+        "seed_slides": int(seeds["piece_row"].nunique()),
+        "units": len(units),
+        "piece_radius_um_median_by_size": {
+            str(m): float(v)
+            for m, v in units.groupby("m")["r_target_um"].median().items()
+        },
+        "grown_nuclei_median_by_size": {
+            str(m): float(members.loc[members["rank"] == m - 1, "prefix"].median())
+            for m in ms
+        },
+        "donor_pools": {k: len(v) for k, v in pools.items()},
+        "donor_fallbacks": per_seed.groupby("condition")["fallback"].sum().to_dict(),
+        "donor_draws_median": per_seed.groupby("condition")["draws"].median().to_dict(),
+        "donor_share_min": {
+            cond: {f"{R:g}": float(g[f"share_R{R:g}"].min()) for R in finite}
+            for cond, g in per_seed.groupby("condition")
+        },
+    }
+    (out / "units.json").write_text(json.dumps(info, indent=1, default=int))
+    print(json.dumps(info, indent=1, default=int))
+
+
+# --------------------------------------------------------------------------
+# build and predict
+# --------------------------------------------------------------------------
+
+
+def stage_build(config: DictConfig) -> None:
+    ct = config.ct
+    units_dir = sweep_dir(config, "units")
+    out = sweep_dir(config, "build")
+    assert not any(out.glob("crops_*.parquet")), f"{out}: crops exist"
+    data, _ = rf.test_data(config)
+    job = {
+        "mode": "build",
+        "slides": ct_mod.slides_table(config, data),
+        "arrays": str(ct_mod.arrays_dir(config)),
+        "targets": str(units_dir / "units.parquet"),
+        "target_members": str(units_dir / "target_members.parquet"),
+        "donors": str(units_dir / "donors.parquet"),
+        "radii_um": radii(config),
+        "crop_size": int(ct.crop_size),
+        "spill_um": float(ct.spill_um),
+        "d_min_factor": float(ct.d_min_factor),
+        "out_dir": str(out),
+        **ct_mod.dataset_params(config),
+    }
+    secs = ct_mod.run_shards(
+        config, str(ct.commit), job, "sweep_build", int(ct.shards_cpu)
+    )
+    (sweep_dir(config) / "timing_build.json").write_text(json.dumps({"build_s": secs}))
+    print(f"build: {secs:.0f} s")
+
+
+def stage_predict(config: DictConfig) -> None:
+    ct = config.ct
+    data, _ = rf.test_data(config)
+    out = sweep_dir(config, "predictions")
+    job = {
+        "slides": ct_mod.slides_table(config, data),
+        "arrays": str(ct_mod.arrays_dir(config)),
+        "build_dir": str(sweep_dir(config, "build")),
+        "build_shards": int(ct.shards_cpu),
+        "runs": [
+            {
+                "checkpoint": r.checkpoint,
+                "config": r.config,
+                "name": r.name,
+                "heads": str(th_mod.heads_file(config, r.eval_run)),
+            }
+            for r in th_mod.main_models(config).itertuples()
+        ],
+        "heads": [str(h) for h in config.sweep.heads],
+        "feature_check": ct_mod.feature_check_file(config, data),
+        "out_dir": str(out),
+        **ct_mod.dataset_params(config),
+    }
+    secs = ct_mod.run_shards(
+        config,
+        str(ct.commit),
+        job,
+        "sweep_predict",
+        int(ct.shards_gpu),
+        worker="context_transplant_heads_at_commit",
+    )
+    (sweep_dir(config) / "timing_predict.json").write_text(
+        json.dumps({"predict_s": secs})
+    )
+    print(f"predict: {secs:.0f} s")
+
+
+# --------------------------------------------------------------------------
+# analyze
+# --------------------------------------------------------------------------
+
+
+def crossing_size(ms: list[int], recall: NDArray, level: float) -> float:
+    """The size at which recall first reaches `level`, linear in log size between the sizes.
+
+    The smallest size if recall is already there, infinity if no size reaches it.
+    """
+    r = np.asarray(recall, float)
+    above = np.flatnonzero(r >= level)
+    if len(above) == 0:
+        return float("inf")
+    i = int(above[0])
+    if i == 0:
+        return float(ms[0])
+    t = (level - r[i - 1]) / (r[i] - r[i - 1])
+    return float(np.exp(np.log(ms[i - 1]) + t * (np.log(ms[i]) - np.log(ms[i - 1]))))
+
+
+def crossing_interval(reps: NDArray, level: float) -> tuple[float, float]:
+    """Percentile interval of crossing sizes; a bound is infinite when that many resamples never cross."""
+    tail = (1 - level) / 2
+    lo, hi = np.quantile(np.asarray(reps, float), [tail, 1 - tail], method="nearest")
+    return float(lo), float(hi)
+
+
+def load_sweep(config: DictConfig) -> tuple[pd.DataFrame, pd.DataFrame]:
+    n = int(config.ct.shards_cpu)
+    b, p = sweep_dir(config, "build"), sweep_dir(config, "predictions")
+    meta = pd.concat(
+        [pd.read_parquet(b / f"crops_{j}.parquet") for j in range(n)], ignore_index=True
+    )
+    z = pd.concat(
+        [pd.read_parquet(p / f"heads_{j}.parquet") for j in range(n)], ignore_index=True
+    )
+    assert meta["crop_id"].is_unique and not z.duplicated(th_mod.KEYS).any()
+    return meta, z
+
+
+def composition(config: DictConfig, meta: pd.DataFrame) -> pd.DataFrame:
+    """Per crop: the carcinoma share among its nuclei outside the piece."""
+    y = ct_mod.load_array(config, "y", mmap=False)
+    b = sweep_dir(config, "build")
+    rows = []
+    for j in range(int(config.ct.shards_cpu)):
+        crops = pd.read_parquet(b / f"crops_{j}.parquet")
+        with np.load(b / f"members_{j}.npz") as z:
+            gid, role = z["gid"], z["role"]
+        other = role != TARGET
+        start = crops["start"].to_numpy()
+        car = np.add.reduceat(((y[gid] == 1) & other).astype(np.int64), start)
+        n = np.add.reduceat(other.astype(np.int64), start)
+        rows.append(
+            pd.DataFrame(
+                {
+                    "crop_id": crops["crop_id"],
+                    "others": n,
+                    "others_carcinoma_share": car / np.maximum(n, 1),
+                }
+            )
+        )
+    out = meta.merge(pd.concat(rows), on="crop_id", validate="1:1")
+    assert len(out) == len(meta)
+    return out
+
+
+def composition_table(
+    config: DictConfig, comp: pd.DataFrame, units: pd.DataFrame
+) -> pd.DataFrame:
+    c = comp.merge(units[["unit", "m"]], on="unit", validate="m:1")
+    rows = []
+    for (cond, R, m), g in c.groupby(["condition", "R_um", "m"]):
+        rows.append(
+            {
+                "condition": cond,
+                "surroundings_replaced": radius_label(config, R),
+                "piece_nuclei": m,
+                "crops": len(g),
+                "crop_nuclei_median": float(g["n_crop"].median()),
+                "crop_radius_um_median": float(g["crop_radius_um"].median()),
+                "piece_nuclei_in_crop_share": float(
+                    g["targets_in_crop"].sum() / g["n_target"].sum()
+                ),
+                "inserted_in_crop_median": float(g["n_inserted_in_crop"].median()),
+                "others_carcinoma_share_median": float(
+                    g["others_carcinoma_share"].median()
+                ),
+                "others_carcinoma_share_mean": float(
+                    g["others_carcinoma_share"].mean()
+                ),
+            }
+        )
+    return pd.DataFrame(rows)
+
+
+def recall_tables(
+    config: DictConfig,
+    pt: pd.DataFrame,
+    units: pd.DataFrame,
+    W: NDArray,
+    variants: dict[str, float],
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Recall and median logit per head, nuclei set, condition, radius and size; critical sizes."""
+    level = float(config.rf.ci_level)
+    targets = [float(v) for v in config.sweep.recall_levels]
+    ms = sizes(config)
+    rows, crit = [], []
+    for head, t in variants.items():
+        for nuclei, sub in (("piece", pt), ("core", pt[pt["core"]])):
+            st = cta.target_stats(sub, head, t)
+            st = st.merge(units[["unit", "m"]], on="unit", validate="m:1")
+            for (cond, R), g in st.groupby(["condition", "R_um"]):
+                summ = [cta.Summ(g[g["m"] == m], W) for m in ms]
+                for m, s in zip(ms, summ, strict=True):
+                    r = cta.row_of(head, "P", cond, R, s, level)
+                    r.pop("target")
+                    rows.append(
+                        {
+                            "head": r.pop("model"),
+                            "nuclei_set": nuclei,
+                            "surroundings_replaced": radius_label(config, R),
+                            "piece_nuclei": m,
+                            "threshold": t,
+                            **r,
+                        }
+                    )
+                reps = np.stack([s.rec_b for s in summ], 1)
+                for target in targets:
+                    lo, hi = crossing_interval(
+                        [crossing_size(ms, r, target) for r in reps], level
+                    )
+                    crit.append(
+                        {
+                            "head": head,
+                            "nuclei_set": nuclei,
+                            "condition": cond,
+                            "surroundings_replaced": radius_label(config, R),
+                            "recall_level": target,
+                            "critical_size": crossing_size(
+                                ms, [s.rec for s in summ], target
+                            ),
+                            "critical_size_lo": lo,
+                            "critical_size_hi": hi,
+                            "recall_smallest": summ[0].rec,
+                            "recall_largest": summ[-1].rec,
+                        }
+                    )
+    return pd.DataFrame(rows), pd.DataFrame(crit)
+
+
+def near_table(
+    config: DictConfig,
+    logits: pd.DataFrame,
+    meta: pd.DataFrame,
+    units: pd.DataFrame,
+    variants: dict[str, float],
+) -> pd.DataFrame:
+    """Piece nuclei against the benign nuclei within `spill_um` of them: AUROC and their false-positive rate."""
+    y = np.asarray(ct_mod.load_array(config, "y")[logits["gid"].to_numpy()])
+    t = logits.assign(y=y).merge(
+        meta[["crop_id", "unit", "condition", "R_um"]], on="crop_id", validate="m:1"
+    )
+    t = t.merge(units[["unit", "m"]], on="unit", validate="m:1")
+    rows = []
+    for (cond, R, m), g in t.groupby(["condition", "R_um", "m"]):
+        pos, neg = g[g["role"] == TARGET], g[(g["role"] > TARGET) & (g["y"] == 0)]
+        for head, thr in variants.items():
+            zp, zn = pos[f"z_{head}"].to_numpy(), neg[f"z_{head}"].to_numpy()
+            rows.append(
+                {
+                    "head": head,
+                    "condition": cond,
+                    "surroundings_replaced": radius_label(config, R),
+                    "piece_nuclei": m,
+                    "piece_nuclei_total": len(pos),
+                    "benign_nuclei_near": len(neg),
+                    "auroc": auroc(zp, zn) if len(neg) else np.nan,
+                    "benign_near_fpr": float((zn >= thr).mean())
+                    if len(neg)
+                    else np.nan,
+                }
+            )
+    return pd.DataFrame(rows)
+
+
+def size_bins(ms: list[int]) -> NDArray[np.float64]:
+    """Bin edges at the geometric means of neighbouring sizes; open above the largest."""
+    mid = np.sqrt(np.asarray(ms[:-1], float) * np.asarray(ms[1:], float))
+    return np.r_[ms[0], mid, np.sqrt(ms[-1] * ms[-1] * ms[-1] / ms[-2]), np.inf]
+
+
+def natural_foci(
+    config: DictConfig, data: dict, W: NDArray, threshold: float
+) -> pd.DataFrame:
+    """Recall of the test slides' own foci by their number of carcinoma nuclei (stored predictions)."""
+    level = float(config.rf.ci_level)
+    ms = sizes(config)
+    y, slide, focus = data["y"], data["slide"], data["focus"]
+    assert np.array_equal(ct_mod.load_array(config, "key"), data["key"])
+    car = np.flatnonzero(y == 1)
+    gid = slide[car].astype(np.int64) * 10_000_000 + focus[car]
+    _, inv, cnt = np.unique(gid, return_inverse=True, return_counts=True)
+    size = cnt[inv]
+    runs = list(config.ct.models.main.eval_runs)
+    z = np.mean(np.stack(stored_scores(config, data, runs)).astype(np.float64), 0)[car]
+    share = np.asarray(ct_mod.load_array(config, "share_200"))[car]
+    edges = size_bins(ms)
+    b = np.searchsorted(edges, size, side="right") - 1
+    n_s = W.shape[1]
+    rows = []
+    for i in range(len(edges) - 1):
+        sel = b == i
+        if not sel.any():
+            continue
+        hit = np.bincount(slide[car][sel], weights=z[sel] >= threshold, minlength=n_s)
+        n = np.bincount(slide[car][sel], minlength=n_s).astype(float)
+        lo, hi = percentile_interval((W @ hit) / (W @ n), level)
+        rows.append(
+            {
+                "focus_nuclei_from": int(np.ceil(edges[i])),
+                "focus_nuclei_below": edges[i + 1],
+                "sweep_size": ms[i] if i < len(ms) else np.nan,
+                "foci": int(np.unique(gid[sel]).size),
+                "slides": int((n > 0).sum()),
+                "nuclei": int(sel.sum()),
+                "recall": float(hit.sum() / n.sum()),
+                "recall_lo": lo,
+                "recall_hi": hi,
+                "carcinoma_share_200um_median": float(np.nanmedian(share[sel])),
+            }
+        )
+    return pd.DataFrame(rows)
+
+
+def figure(
+    config: DictConfig, scores: pd.DataFrame, natural: pd.DataFrame, path: Path
+) -> None:
+    """Recall of the piece nuclei by piece size, one panel per head."""
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    ms = sizes(config)
+    ink, muted, grid = "#191919", "#666666", "#e4e4e4"
+    # benign donor: one hue, darker with the replaced radius; the two references in gray
+    lines = [
+        ("none", "own", "own surroundings", "#4d4d4d", "o", "-"),
+        ("S2", "all", "tumour donor everywhere (control)", "#9c9c9c", "s", "-"),
+        ("T2", "200 um", "benign donor within 200 µm", "#84b9f3", "o", "-"),
+        ("T2", "450 um", "benign donor within 450 µm", "#257de0", "o", "-"),
+        ("T2", "all", "benign donor everywhere", "#0e3d7e", "o", "-"),
+    ]
+    heads = list(dict.fromkeys(scores["head"]))
+    titles = {str(t.head): str(t.title) for t in config.sweep.head_titles}
+    fig, axes = plt.subplots(
+        1, len(heads), figsize=(4.3 * len(heads), 4.1), sharey=True, squeeze=False
+    )
+    for ax, head in zip(axes[0], heads, strict=True):
+        sub = scores[(scores["head"] == head) & (scores["nuclei_set"] == "piece")]
+        for cond, rad, lab, colour, marker, style in lines:
+            g = sub[
+                (sub["condition"] == cond) & (sub["surroundings_replaced"] == rad)
+            ].sort_values("piece_nuclei")
+            ax.fill_between(
+                g["piece_nuclei"],
+                g["recall_lo"],
+                g["recall_hi"],
+                color=colour,
+                alpha=0.15,
+                lw=0,
+            )
+            ax.plot(
+                g["piece_nuclei"],
+                g["recall"],
+                color=colour,
+                marker=marker,
+                ms=6,
+                mec="white",
+                mew=1.2,
+                lw=2,
+                ls=style,
+                solid_capstyle="round",
+                label=lab,
+            )
+        if head == heads[0] and len(natural):
+            nat = natural.dropna(subset=["sweep_size"])
+            ax.plot(
+                nat["sweep_size"],
+                nat["recall"],
+                color="#f47230",
+                marker="D",
+                ms=6,
+                mec="white",
+                mew=1.2,
+                lw=2,
+                ls=(0, (4, 2)),
+                label="foci of the test slides as they are, by size",
+            )
+        ax.set_xscale("log")
+        ax.set_xticks(ms)
+        ax.set_xticklabels([f"{m:,}" for m in ms], rotation=45, ha="right")
+        ax.minorticks_off()
+        ax.set_ylim(0, 1.02)
+        ax.set_xlabel("carcinoma nuclei in the piece", color=ink)
+        ax.set_title(titles.get(head, head), fontsize=10.5, color=ink)
+        ax.grid(axis="y", color=grid, lw=0.8)
+        ax.set_axisbelow(True)
+        ax.tick_params(colors=muted, labelsize=8.5, length=3)
+        for side in ("top", "right"):
+            ax.spines[side].set_visible(False)
+        for side in ("left", "bottom"):
+            ax.spines[side].set_color(grid)
+    axes[0][0].set_ylabel("share of piece nuclei found", color=ink)
+    handles, labels = axes[0][0].get_legend_handles_labels()
+    fig.legend(
+        handles,
+        labels,
+        loc="lower center",
+        ncol=3,
+        frameon=False,
+        fontsize=8.5,
+        labelcolor=ink,
+        bbox_to_anchor=(0.5, 0.0),
+    )
+    fig.tight_layout(rect=(0, 0.13, 1, 1))
+    fig.savefig(path, dpi=200, facecolor="white")
+    plt.close(fig)
+
+
+def paired(logits: pd.DataFrame, meta: pd.DataFrame) -> tuple[pd.DataFrame, int]:
+    """Piece nuclei of every crop with their logits in the unmodified crop of the same unit.
+
+    As the transplant analysis; a piece nucleus outside the unmodified crop is left out and
+    counted.
+    """
+    t = logits[logits["role"] == TARGET].merge(
+        meta[["crop_id", "unit", "target", "row", "condition", "R_um"]],
+        on="crop_id",
+        validate="m:1",
+    )
+    cols = [c for c in t.columns if c.startswith("z_")]
+    base = t.loc[t["condition"] == "none", ["unit", "gid", *cols]]
+    base = base.rename(columns={c: f"{c}_unmod" for c in cols})
+    out = t.merge(base, on=["unit", "gid"], validate="m:1")
+    return out, len(t) - len(out)
+
+
+def stage_analyze(config: DictConfig, out: Path) -> None:
+    sw = config.sweep
+    heads = [str(h) for h in sw.heads]
+    data, ix = rf.test_data(config)
+    W = rf.resample_weights(config, data, ix)
+    models = th_mod.main_models(config)
+    names = list(models["name"])
+    units_dir = sweep_dir(config, "units")
+    units = pd.read_parquet(units_dir / "units.parquet")
+    members = pd.read_parquet(units_dir / "members.parquet")
+    meta, z = load_sweep(config)
+    assert set(meta["unit"]) == set(units["unit"])
+
+    thr = th_mod.head_thresholds(config, models)
+    thr = thr[thr["head"].isin(heads)]
+    thr.to_csv(out / "thresholds.csv", index=False)
+    mean_thr = thr.groupby("head")[str(config.th.threshold)].mean()
+    # seed-mean logits; "model" = the model's own head at the transplant analysis' thresholds
+    logits = z[th_mod.KEYS].copy()
+    logits["z_model"] = z[names].to_numpy(np.float64).mean(1)
+    for head in heads:
+        cols = [f"{head}@{n}" for n in names]
+        logits[f"z_{head}"] = z[cols].to_numpy(np.float64).mean(1)
+    variants = {"model": float(np.mean(rf.thresholds(config)))}
+    variants |= {head: float(mean_thr[head]) for head in heads if head != "original"}
+    drop = [f"z_{h}" for h in heads if f"z_{h}" not in {f"z_{v}" for v in variants}]
+    checks = {
+        "nuclei_rows": len(logits),
+        "max_abs_dlogit_original_head_vs_model": {
+            n: float((z[f"original@{n}"] - z[n]).abs().max())
+            for n in names
+            if f"original@{n}" in z
+        },
+        "thresholds_seed_mean": variants,
+        "threshold_kind": {"model": "youden", "heads": str(config.th.threshold)},
+    }
+    logits = logits.drop(columns=drop)
+
+    pt, unpaired = paired(logits, meta)
+    checks["piece_nuclei_rows_outside_the_unmodified_crop"] = unpaired
+    pt = pt.merge(units[["unit", "seed_index"]], on="unit", validate="m:1")
+    core = members.loc[members["rank"] < int(sw.core), ["seed_index", "gid"]]
+    core = pd.MultiIndex.from_frame(core)
+    pt["core"] = pd.MultiIndex.from_frame(pt[["seed_index", "gid"]]).isin(core)
+    checks["core_nuclei_per_crop"] = float(pt.groupby("crop_id")["core"].sum().mean())
+
+    scores, crit = recall_tables(config, pt, units, W, variants)
+    scores.to_csv(out / "recall_by_size.csv", index=False)
+    crit.to_csv(out / "critical_size.csv", index=False)
+    near_table(config, logits, meta, units, variants).to_csv(
+        out / "near_by_size.csv", index=False
+    )
+    comp = composition_table(config, composition(config, meta), units)
+    comp.to_csv(out / "crop_composition.csv", index=False)
+    natural = natural_foci(config, data, W, variants["model"])
+    natural.to_csv(out / "natural_foci_by_size.csv", index=False)
+    figure(config, scores, natural, out / "recall_by_size.png")
+
+    info = json.loads((units_dir / "units.json").read_text())
+    for name in ("timing_build", "timing_predict"):
+        f = sweep_dir(config) / f"{name}.json"
+        info |= json.loads(f.read_text()) if f.exists() else {}
+    checks["units"] = info
+    (out / "checks.json").write_text(json.dumps(checks, indent=1))
+    pd.set_option("display.width", 250)
+    wide = scores[scores["nuclei_set"] == "piece"].pivot_table(
+        index=["head", "condition", "surroundings_replaced"],
+        columns="piece_nuclei",
+        values="recall",
+        sort=False,
+    )
+    print(wide.round(3).to_string())
+    print(crit.round(1).to_string())
+    print(natural.round(3).to_string())
+
+
+STAGES = {"units": stage_units, "build": stage_build, "predict": stage_predict}
+
+
+@with_cli_args(["+postprocessing=context_paper/piece_size_sweep"])
+@hydra.main(
+    config_path="../../configs", config_name="postprocessing", version_base=None
+)
+@autolog
+def main(config: DictConfig, logger: MLFlowLogger) -> None:
+    with results_folder(logger) as out:
+        for stage in config.stages:
+            print(f"== {stage}", flush=True)
+            if stage in STAGES:
+                STAGES[stage](config)
+            else:
+                stage_analyze(config, out)
+        check_private(out, run_ids=ct_mod.run_ids(config))
+
+
+if __name__ == "__main__":
+    main()

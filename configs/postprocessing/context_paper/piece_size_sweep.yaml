@@ -1,0 +1,55 @@
+# @package _global_
+
+# Context paper (postprocessing.context_paper.piece_size_sweep): how many carcinoma nuclei a piece
+# of tumour must hold before the proposed model finds it without tumour around it. Nested tumour
+# pieces of the context transplants' seeds (postprocessing.transplants.context_transplant, MLflow
+# d15c9a9e), in their own surroundings and with benign or tumour donor tissue around them, read by
+# the model's head and the burden-balanced heads (postprocessing.context_paper.balanced_head).
+# Workers, donor rules, crop size, thresholds and resamples are those of the transplants; the
+# crops are new and kept in their own folder.
+#
+#   uv run python -m postprocessing.context_paper.piece_size_sweep
+
+defaults:
+  - /postprocessing/context_paper/transplant_heads
+  - _self_
+
+stages: [units, build, predict, analyze]
+
+sweep:
+  out: size_sweep # under ct.out_dir
+  sizes: [5, 10, 20, 40, 80, 160, 320, 640, 1280] # carcinoma nuclei of the nested pieces
+  core: 5 # the nuclei every size of a seed shares (its smallest piece)
+  grow_size: 8192 # one crop growth per seed; seeds whose growth holds fewer carcinoma nuclei than the largest size are left out
+  candidates_per_slide: 20 # random nuclei of the seed pool per slide, tried in drawn order
+  seeds_per_slide: 3
+  min_seed_distance_um: 500 # between the seeds of a slide
+  radii_um: [200, 450] # the other nuclei within R of the piece are replaced (as the transplants)
+  all_radius_um: 1.0e+6 # "all": every other nucleus of the slide is replaced, the crop is piece + donor
+  seeds:
+    candidates: 20261221
+    donors: 20261222
+  heads: [original, linear_share_0.5, linear_share] # original: identity check of the forward pass
+  head_titles:
+    - {head: model, title: "the model's own head"}
+    - {head: linear_share_0.5, title: "half-balanced head"}
+    - {head: linear_share, title: "fully balanced head"}
+  recall_levels: [0.5, 0.9] # critical size: the piece size at which recall reaches the level
+
+metadata:
+  run_name: "context paper: size sweep of tumour pieces in benign surroundings (PANDA Radboud)"
+  description: >-
+    POST HOC (no training; existing checkpoints, labels and inference code). Tumour seeds as the
+    context transplants (carcinoma, >= 90 % carcinoma among the other nuclei within 450 um), up
+    to three per test slide of the pool, at least 500 um apart. One training crop growth per seed;
+    the piece of m nuclei is the first m carcinoma nuclei of the growth (m = 5 ... 1,280), so the
+    pieces of a seed are nested and share their donors. Each piece is predicted in a
+    4,096-nucleus crop in its own surroundings and with the other nuclei within R of it (200 um,
+    450 um, or the whole slide) replaced by translated donor tissue of another slide: benign
+    epithelium of a negative slide (T2) or tumour (S2, the control of the operation), donor
+    nuclei closer than 0.8 x the median nearest-neighbour distance to a piece nucleus skipped.
+    Logits averaged over the proposed model's three seeds; recall at the seed-mean validation
+    Youden threshold (model) and, for the burden-balanced heads, at the threshold matched on
+    held-out validation slides to the model's false-positive rate over all benign nuclei.
+    Intervals from the canonical stratified slide resamples (the slides of the pieces). The
+    foci of the test slides by number of nuclei come from the stored test predictions.
