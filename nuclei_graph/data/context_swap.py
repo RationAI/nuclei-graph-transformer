@@ -5,8 +5,8 @@ nucleus of a drawn class (carcinoma or benign; benign epithelium where the datas
 and cut after a drawn number of nuclei of that class. It is placed on a nucleus of the crop whose
 class is drawn independently, and the crop's nuclei too close to its nuclei are removed. Pasted
 nuclei keep their own labels, so the label of a pasted nucleus cannot be read from its
-surroundings. The pieces can be limited to the labels that are most certain: carcinoma seeds in
-large foci and benign pieces from slides without carcinoma.
+surroundings. The pieces can be kept away from the labels that are least certain: carcinoma seeds
+only in foci above a size, and benign pieces only from slides without carcinoma.
 
 `NucleiClassificationDataset` applies it to training crops (`context_swap`); the default is off.
 A piece is taken from the slide of the dataset's previous crop where that slide has a seed of the
@@ -31,7 +31,8 @@ class ContextSwap:
         piece_nuclei_min, piece_nuclei_max: Nuclei of the drawn class in a piece (log-uniform).
         carcinoma_prob: Probability that a piece is grown from a carcinoma seed.
         carcinoma_min_focus_nuclei: A carcinoma seed lies in a focus of at least this many
-            carcinoma nuclei (needs the dataset's focus table; 0 = any carcinoma nucleus).
+            carcinoma nuclei, and its piece holds no more carcinoma nuclei than that focus (needs
+            the dataset's focus table; 0 = any carcinoma nucleus and no such cap).
         benign_negative_slides: Benign pieces are grown only on slides without carcinoma.
         site_carcinoma_prob: Probability that a piece is placed on a carcinoma nucleus of the
             crop (on any nucleus if the crop has none of the drawn class).

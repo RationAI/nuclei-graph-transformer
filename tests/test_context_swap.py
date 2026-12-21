@@ -372,7 +372,7 @@ def foci_table(data: dict, tmp_path: Path) -> str:
     return str(path)
 
 
-def test_pieces_are_limited_to_the_certain_labels(data: dict, tmp_path: Path) -> None:
+def test_pieces_avoid_the_least_certain_labels(data: dict, tmp_path: Path) -> None:
     foci = foci_table(data, tmp_path)
     # per carcinoma slide: a focus of about 80 nuclei and one of about 380
     swap = ContextSwap(
@@ -395,6 +395,27 @@ def test_pieces_are_limited_to_the_certain_labels(data: dict, tmp_path: Path) ->
             else:
                 assert p.slide == 2 and (p.labels == 0).all()
     assert min(seen.values()) > 20
+    # a piece holds no more carcinoma nuclei than the focus of its seed
+    capped = ContextSwap(
+        prob=1.0,
+        max_pieces=3,
+        piece_nuclei_min=200,
+        piece_nuclei_max=300,
+        carcinoma_min_focus_nuclei=50,
+    )
+    ds = dataset(data, foci=foci, context_swap=capped)
+    rec = Recorder(ds)
+    sizes = []
+    for i in range(60):
+        seed_all(i)
+        ds[i % 3]
+        for p in rec.pieces:
+            if p.carcinoma:
+                sizes.append((int(p.focus_nuclei[0]), int((p.labels == 1).sum())))
+    assert all(n <= focus for focus, n in sizes)
+    # the small focus gives pieces of its own size, the large one whole pieces
+    assert any(n == focus < 150 for focus, n in sizes)
+    assert sum(n >= 200 for _, n in sizes) > 20
     # no slide holds a focus above the limit: carcinoma pieces are left out
     never = ContextSwap(prob=1.0, carcinoma_min_focus_nuclei=10_000)
     ds = dataset(data, foci=foci, context_swap=never)
@@ -561,7 +582,7 @@ def test_context_swap_arm_changes_only_the_swap() -> None:
         prob=1.0,
         max_pieces=3,
         piece_nuclei_max=640,
-        carcinoma_min_focus_nuclei=640,
+        carcinoma_min_focus_nuclei=50,
         benign_negative_slides=True,
     )
 

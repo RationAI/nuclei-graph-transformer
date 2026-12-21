@@ -11,9 +11,10 @@
 # (MLflow db08aeeb): with benign tissue around them, half of the nuclei of a piece are found
 # only at about 160 nuclei and a sixth is still missed at 640. On 160 training slides, 3 in 10
 # carcinoma pieces land in a crop without carcinoma and 1 in 4 holds 160 or more nuclei.
-# The pieces carry only the labels that are most certain, since the automatic masks of PANDA
-# make tiny foci unreliable: carcinoma seeds lie in foci of at least 640 carcinoma nuclei and
-# benign pieces come from slides without carcinoma.
+# The pieces stay away from the labels that are least certain. The automatic masks of PANDA make
+# foci of a few nuclei unreliable (the small foci of the test set hold 5 to 43 carcinoma nuclei,
+# median 8), so carcinoma seeds lie in foci of at least 50 carcinoma nuclei, a piece is no larger
+# than the focus of its seed, and benign pieces come from slides without carcinoma.
 
 defaults:
   - /experiment/modeling/training/nuclei_level/small_foci/_base
@@ -35,7 +36,7 @@ data:
       piece_nuclei_min: 5
       piece_nuclei_max: 640
       carcinoma_prob: 0.5
-      carcinoma_min_focus_nuclei: 640
+      carcinoma_min_focus_nuclei: 50
       benign_negative_slides: true
       site_carcinoma_prob: 0.5
       clear_factor: 1.0

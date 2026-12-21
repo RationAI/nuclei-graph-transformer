@@ -95,6 +95,9 @@ class NucleiClassificationDataset(BaseCropDataset):
     ) -> Piece | None:
         """A piece of the slide with `size` nuclei of the class (None if it has no seed).
 
+        With `carcinoma_min_focus_nuclei`, a carcinoma piece has at most the nuclei of the
+        focus of its seed.
+
         `nuclei` are the slide's nuclei if they are already read.
         """
         assert self.context_swap is not None
@@ -130,6 +133,9 @@ class NucleiClassificationDataset(BaseCropDataset):
         if len(seeds) == 0:
             return None
         seed = int(seeds[np.random.randint(len(seeds))])
+        if carcinoma and swap.carcinoma_min_focus_nuclei > 0:
+            assert focus_nuclei is not None
+            size = min(size, int(focus_nuclei[seed]))  # no larger than its focus
 
         centroids = self.get_centroids(nuclei, slide.mpp_x, slide.mpp_y)
         grow = min(n, max(swap.grow_min, swap.grow_factor * size))
