@@ -9,7 +9,8 @@ piece is predicted in its own surroundings and with the other nuclei within R re
 donor tissue (T2) or by tumour donor tissue (S2, the control of the operation), R = 200 um,
 450 um or the whole slide, with the workers and rules of
 `postprocessing.transplants.context_transplant`. The model's head and the burden-balanced heads
-read every crop. The foci of the test slides by size are the observational counterpart.
+read every crop. The foci of the test slides by size are the observational counterpart, and a
+model without context is the reference: it scores a nucleus the same in any surroundings.
 
 Stages: units, build, predict (GPU; crops and logits on disk), analyze (tables, figure).
 
@@ -449,12 +450,15 @@ def recall_tables(
     units: pd.DataFrame,
     W: NDArray,
     variants: dict[str, float],
-) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Recall and median logit per head, nuclei set, condition, radius and size; critical sizes."""
+) -> tuple[pd.DataFrame, pd.DataFrame, dict]:
+    """Recall and median logit per head, nuclei set, condition, radius and size; critical sizes.
+
+    Also the recall curves over the sizes, (head, nuclei set, condition, R) -> (values, resamples).
+    """
     level = float(config.rf.ci_level)
     targets = [float(v) for v in config.sweep.recall_levels]
     ms = sizes(config)
-    rows, crit = [], []
+    rows, crit, curves = [], [], {}
     for head, t in variants.items():
         for nuclei, sub in (("piece", pt), ("core", pt[pt["core"]])):
             st = cta.target_stats(sub, head, t)
@@ -475,6 +479,10 @@ def recall_tables(
                         }
                     )
                 reps = np.stack([s.rec_b for s in summ], 1)
+                curves[head, nuclei, cond, float(R)] = (
+                    np.array([s.rec for s in summ]),
+                    reps,
+                )
                 for target in targets:
                     lo, hi = crossing_interval(
                         [crossing_size(ms, r, target) for r in reps], level
@@ -495,7 +503,78 @@ def recall_tables(
                             "recall_largest": summ[-1].rec,
                         }
                     )
-    return pd.DataFrame(rows), pd.DataFrame(crit)
+    return pd.DataFrame(rows), pd.DataFrame(crit), curves
+
+
+def prefix_recall(
+    hit: NDArray, slide: NDArray, rank: NDArray, ms: list[int], W: NDArray
+) -> tuple[NDArray, NDArray]:
+    """Share of hits among the first m nuclei of every seed, per size: values and resamples.
+
+    `hit`, `slide` and `rank` (the position of a nucleus in the growth of its seed) are per
+    piece nucleus of the largest size; `W` holds the slide weights of the resamples.
+    """
+    rec, reps = [], []
+    for m in ms:
+        sel = rank < m
+        h = np.bincount(slide[sel], weights=hit[sel], minlength=W.shape[1])
+        n = np.bincount(slide[sel], minlength=W.shape[1]).astype(float)
+        rec.append(h.sum() / n.sum())
+        reps.append((W @ h) / (W @ n))
+    return np.array(rec), np.stack(reps, 1)
+
+
+def reference_tables(
+    config: DictConfig, data: dict, members: pd.DataFrame, W: NDArray, curves: dict
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Recall of the piece nuclei by the model without context, and where the model passes it.
+
+    The reference scores a nucleus from its own token, so its stored test predictions of the
+    piece nuclei hold for every size and every surrounding. Each of its seeds is read at its
+    validation threshold with the model's false-positive rate over all benign nuclei; values
+    and resamples are seed means. The passing size is the piece size from which the model in
+    benign surroundings finds at least as many piece nuclei as the reference.
+    """
+    ref, level, ms = config.sweep.reference, float(config.rf.ci_level), sizes(config)
+    runs, thresholds = list(ref.eval_runs), [float(t) for t in ref.thresholds]
+    assert len(runs) == len(thresholds)
+    gid, rank = members["gid"].to_numpy(), members["rank"].to_numpy()
+    slide = data["slide"][gid].astype(np.int64)
+    per_seed = [
+        prefix_recall(z[gid] >= t, slide, rank, ms, W)
+        for z, t in zip(stored_scores(config, data, runs), thresholds, strict=True)
+    ]
+    rec = np.mean([r for r, _ in per_seed], 0)
+    reps = np.mean([b for _, b in per_seed], 0)
+    bounds = [percentile_interval(reps[:, j], level) for j in range(len(ms))]
+    table = pd.DataFrame(
+        {
+            "reference": str(ref.title),
+            "piece_nuclei": ms,
+            "recall": rec,
+            "recall_lo": [lo for lo, _ in bounds],
+            "recall_hi": [hi for _, hi in bounds],
+            "recall_seed_sd": np.std([r for r, _ in per_seed], 0, ddof=1),
+            "nuclei": [int((rank < m).sum()) for m in ms],
+        }
+    )
+    rows = []
+    for (head, nuclei, cond, R), (r, b) in curves.items():
+        if nuclei != "piece" or cond != "T2":
+            continue
+        lo, hi = crossing_interval([crossing_size(ms, d, 0.0) for d in b - reps], level)
+        rows.append(
+            {
+                "head": head,
+                "surroundings_replaced": radius_label(config, R),
+                "passing_size": crossing_size(ms, r - rec, 0.0),
+                "passing_size_lo": lo,
+                "passing_size_hi": hi,
+                "recall_smallest": r[0],
+                "reference_recall_smallest": rec[0],
+            }
+        )
+    return table, pd.DataFrame(rows)
 
 
 def near_table(
@@ -583,7 +662,11 @@ def natural_foci(
 
 
 def figure(
-    config: DictConfig, scores: pd.DataFrame, natural: pd.DataFrame, path: Path
+    config: DictConfig,
+    scores: pd.DataFrame,
+    natural: pd.DataFrame,
+    reference: pd.DataFrame,
+    path: Path,
 ) -> None:
     """Recall of the piece nuclei by piece size, one panel per head."""
     import matplotlib
@@ -646,6 +729,19 @@ def figure(
                 lw=2,
                 ls=(0, (4, 2)),
                 label="foci of the test slides as they are, by size",
+            )
+        if head == heads[0] and len(reference):
+            ax.plot(
+                reference["piece_nuclei"],
+                reference["recall"],
+                color="#00b894",
+                marker="^",
+                ms=6,
+                mec="white",
+                mew=1.2,
+                lw=2,
+                ls=(0, (1, 1.5)),
+                label=f"{reference['reference'].iloc[0]}, any surroundings",
             )
         ax.set_xscale("log")
         ax.set_xticks(ms)
@@ -742,9 +838,12 @@ def stage_analyze(config: DictConfig, out: Path) -> None:
     pt["core"] = pd.MultiIndex.from_frame(pt[["seed_index", "gid"]]).isin(core)
     checks["core_nuclei_per_crop"] = float(pt.groupby("crop_id")["core"].sum().mean())
 
-    scores, crit = recall_tables(config, pt, units, W, variants)
+    scores, crit, curves = recall_tables(config, pt, units, W, variants)
     scores.to_csv(out / "recall_by_size.csv", index=False)
     crit.to_csv(out / "critical_size.csv", index=False)
+    reference, passing = reference_tables(config, data, members, W, curves)
+    reference.to_csv(out / "reference_by_size.csv", index=False)
+    passing.to_csv(out / "reference_passing_size.csv", index=False)
     near_table(config, logits, meta, units, variants).to_csv(
         out / "near_by_size.csv", index=False
     )
@@ -752,7 +851,7 @@ def stage_analyze(config: DictConfig, out: Path) -> None:
     comp.to_csv(out / "crop_composition.csv", index=False)
     natural = natural_foci(config, data, W, variants["model"])
     natural.to_csv(out / "natural_foci_by_size.csv", index=False)
-    figure(config, scores, natural, out / "recall_by_size.png")
+    figure(config, scores, natural, reference, out / "recall_by_size.png")
 
     info = json.loads((units_dir / "units.json").read_text())
     for name in ("timing_build", "timing_predict"):
@@ -769,6 +868,8 @@ def stage_analyze(config: DictConfig, out: Path) -> None:
     )
     print(wide.round(3).to_string())
     print(crit.round(1).to_string())
+    print(reference.round(3).to_string())
+    print(passing.round(1).to_string())
     print(natural.round(3).to_string())
 
 

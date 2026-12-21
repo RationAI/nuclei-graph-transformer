@@ -172,6 +172,7 @@ def metric_rows(
                     "seed": seed,
                     "eval_run": run,
                     "validation_predictions": zv is not None,
+                    "threshold_at_benign": t_all,
                     **m,
                 }
             )

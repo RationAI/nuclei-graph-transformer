@@ -91,3 +91,17 @@ def test_piece_nuclei_pair_with_their_unmodified_crop() -> None:
     assert t2["z_model"].tolist() == [-1.0, -2.0]
     assert t2["z_model_unmod"].tolist() == [1.0, 2.0]
     assert pt.loc[pt["unit"] == 1, "z_model_unmod"].tolist() == [5.0]
+
+
+def test_prefix_recall_counts_the_first_nuclei_of_every_seed() -> None:
+    # two seeds on two slides, four nuclei each; the first seed is found from its third nucleus
+    hit = np.array([0, 0, 1, 1, 1, 1, 1, 1], bool)
+    slide = np.array([0, 0, 0, 0, 1, 1, 1, 1])
+    rank = np.array([0, 1, 2, 3, 0, 1, 2, 3])
+    weights = np.array([[1.0, 1.0], [2.0, 0.0], [0.0, 2.0]])
+    rec, reps = ps.prefix_recall(hit, slide, rank, [2, 4], weights)
+    np.testing.assert_allclose(rec, [0.5, 0.75])
+    np.testing.assert_allclose(reps, [[0.5, 0.75], [0.0, 0.5], [1.0, 1.0]])
+    # the model passes a flat reference of 0.6 between the sizes, linearly in log size
+    passing = ps.crossing_size([2, 4], rec - 0.6, 0.0)
+    assert np.isclose(passing, 2 * 2 ** (0.1 / 0.25))

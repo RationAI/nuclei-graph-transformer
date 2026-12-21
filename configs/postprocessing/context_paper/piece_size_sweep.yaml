@@ -35,6 +35,15 @@ sweep:
     - {head: linear_share_0.5, title: "half-balanced head"}
     - {head: linear_share, title: "fully balanced head"}
   recall_levels: [0.5, 0.9] # critical size: the piece size at which recall reaches the level
+  # A model without context (self-only attention: a per-nucleus MLP) scores a nucleus the same in
+  # any surroundings, so its stored test predictions of the piece nuclei are its recall at every
+  # size and radius. Thresholds: each seed's validation threshold with the proposed model's
+  # validation false-positive rate over all benign nuclei (0.1364), computed as `at_benign` of
+  # postprocessing.context_paper.coupling_table (its column threshold_at_benign).
+  reference:
+    title: shape tokens without context
+    eval_runs: [24ef0778c482421ea1776caa0051bf35, 683bc01ddab944919dbc1f53317da338, eaa33dc4279f4c53a001a4754ef144d5]
+    thresholds: [0.2166103720664978, 0.2257260382175445, 0.2304878681898117]
 
 metadata:
   run_name: "context paper: size sweep of tumour pieces in benign surroundings (PANDA Radboud)"
@@ -53,3 +62,8 @@ metadata:
     held-out validation slides to the model's false-positive rate over all benign nuclei.
     Intervals from the canonical stratified slide resamples (the slides of the pieces). The
     foci of the test slides by number of nuclei come from the stored test predictions.
+    Reference: the shape model without context (self-only attention, three seeds), whose score
+    of a nucleus does not depend on the surroundings; its stored test predictions of the piece
+    nuclei, each seed at its validation threshold with the proposed model's false-positive
+    rate over all benign nuclei. The passing size is the piece size from which the proposed
+    model in benign surroundings finds at least as many piece nuclei as the reference.
