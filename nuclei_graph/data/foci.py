@@ -90,6 +90,14 @@ class FociTable:
             self._checked.add(k)
         return foci
 
+    def largest_focus(self, slide_id: str) -> int:
+        """Carcinoma nuclei of the slide's largest focus (0 if the table has no carcinoma for it)."""
+        k = slide_key(slide_id)
+        if k not in self.slides:
+            return 0
+        s, e, _, _ = self.slides[k]
+        return int(self.focus_nuclei[s:e].max())
+
     def focus_sizes(
         self, slide_id: str, n: int, ids: NDArray[np.generic] | None = None
     ) -> NDArray[np.float32]:

@@ -5,7 +5,8 @@ nucleus of a drawn class (carcinoma or benign; benign epithelium where the datas
 and cut after a drawn number of nuclei of that class. It is placed on a nucleus of the crop whose
 class is drawn independently, and the crop's nuclei too close to its nuclei are removed. Pasted
 nuclei keep their own labels, so the label of a pasted nucleus cannot be read from its
-surroundings.
+surroundings. The pieces can be limited to the labels that are most certain: carcinoma seeds in
+large foci and benign pieces from slides without carcinoma.
 
 `NucleiClassificationDataset` applies it to training crops (`context_swap`); the default is off.
 A piece is taken from the slide of the dataset's previous crop where that slide has a seed of the
@@ -29,6 +30,9 @@ class ContextSwap:
         max_pieces: A crop that receives pieces gets 1 to `max_pieces` of them (uniform).
         piece_nuclei_min, piece_nuclei_max: Nuclei of the drawn class in a piece (log-uniform).
         carcinoma_prob: Probability that a piece is grown from a carcinoma seed.
+        carcinoma_min_focus_nuclei: A carcinoma seed lies in a focus of at least this many
+            carcinoma nuclei (needs the dataset's focus table; 0 = any carcinoma nucleus).
+        benign_negative_slides: Benign pieces are grown only on slides without carcinoma.
         site_carcinoma_prob: Probability that a piece is placed on a carcinoma nucleus of the
             crop (on any nucleus if the crop has none of the drawn class).
         clear_factor: The crop's nuclei closer to a nucleus of a piece than this times the
@@ -44,6 +48,8 @@ class ContextSwap:
     piece_nuclei_min: int = 5
     piece_nuclei_max: int = 256
     carcinoma_prob: float = 0.5
+    carcinoma_min_focus_nuclei: int = 0
+    benign_negative_slides: bool = False
     site_carcinoma_prob: float = 0.5
     clear_factor: float = 1.0
     rotate: bool = True
@@ -55,6 +61,7 @@ class ContextSwap:
         assert 0.0 <= self.prob <= 1.0 and self.max_pieces >= 1
         assert 1 <= self.piece_nuclei_min <= self.piece_nuclei_max
         assert 0.0 <= self.carcinoma_prob <= 1.0
+        assert self.carcinoma_min_focus_nuclei >= 0
         assert 0.0 <= self.site_carcinoma_prob <= 1.0
         assert self.clear_factor > 0.0 and self.grow_factor >= 1
 

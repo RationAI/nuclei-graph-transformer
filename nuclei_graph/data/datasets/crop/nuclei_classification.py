@@ -35,6 +35,7 @@ class NucleiClassificationDataset(BaseCropDataset):
             (`nuclei_graph.data.context_swap`; training crops only). With `benign_epithelium`,
             benign pieces are grown from benign-epithelium nuclei, otherwise from any negative
             nucleus. Pasted nuclei keep the labels, focus sizes and flags of their own slide.
+            Its `carcinoma_min_focus_nuclei` needs `foci`.
     """
 
     def __init__(
@@ -57,9 +58,24 @@ class NucleiClassificationDataset(BaseCropDataset):
             assert self.embedding_mode != "bbox" or self.patches_path is not None, (
                 "context_swap with embedding_mode='bbox' needs patches_path"
             )
-            self.carcinoma_slides = np.flatnonzero(
-                self.metadata["is_carcinoma"].to_numpy(bool)
-            )
+            swap = self.context_swap
+            carcinoma = self.metadata["is_carcinoma"].to_numpy(bool)
+            large = np.ones(len(carcinoma), bool)
+            if swap.carcinoma_min_focus_nuclei > 0:
+                assert self.foci is not None, (
+                    "context_swap.carcinoma_min_focus_nuclei needs foci"
+                )
+                largest = [
+                    self.foci.largest_focus(s) for s in self.metadata["slide_id"]
+                ]
+                large = np.array(largest) >= swap.carcinoma_min_focus_nuclei
+            # the slides that can give a piece, by the class of its seed (True: carcinoma)
+            self.donors = {
+                True: carcinoma & large,
+                False: ~carcinoma
+                if swap.benign_negative_slides
+                else ~np.zeros_like(carcinoma),
+            }
         # the slide (metadata row, nuclei) of the previous crop: the first donor of the next
         self.previous: tuple[int, pd.DataFrame] | None = None
 
@@ -82,11 +98,17 @@ class NucleiClassificationDataset(BaseCropDataset):
         `nuclei` are the slide's nuclei if they are already read.
         """
         assert self.context_swap is not None
+        swap = self.context_swap
         slide = self.metadata.iloc[slide_idx]
         if nuclei is None:
             nuclei = self.get_nuclei(slide.slide_nuclei_path, self.nuclei_columns)
         ids = nuclei["id"].to_numpy()
         n = len(nuclei)
+        focus_nuclei = (
+            self.foci.focus_sizes(slide.slide_id, n, ids)
+            if self.foci is not None
+            else None
+        )
         sup = self.get_nuclei_sup(slide.slide_id, ids)
         targets = sup.get_targets(n).numpy()
         sup_mask = sup.get_sup_mask(n).numpy()
@@ -102,12 +124,14 @@ class NucleiClassificationDataset(BaseCropDataset):
         else:
             is_class = (targets == 0) & sup_mask
         seeds = np.flatnonzero(is_class)
+        if carcinoma and swap.carcinoma_min_focus_nuclei > 0:
+            assert focus_nuclei is not None
+            seeds = seeds[focus_nuclei[seeds] >= swap.carcinoma_min_focus_nuclei]
         if len(seeds) == 0:
             return None
         seed = int(seeds[np.random.randint(len(seeds))])
 
         centroids = self.get_centroids(nuclei, slide.mpp_x, slide.mpp_y)
-        swap = self.context_swap
         grow = min(n, max(swap.grow_min, swap.grow_factor * size))
         index = cut_piece(
             self.get_crop_indices(centroids, [seed], grow), is_class, size
@@ -127,9 +151,7 @@ class NucleiClassificationDataset(BaseCropDataset):
             polygons=polygons.astype(np.float32),
             labels=targets[index],
             sup_mask=sup_mask[index],
-            focus_nuclei=self.foci.focus_sizes(slide.slide_id, n, ids)[index]
-            if self.foci is not None
-            else None,
+            focus_nuclei=focus_nuclei[index] if focus_nuclei is not None else None,
             benign_epithelium=benign[index] if benign is not None else None,
             carcinoma=carcinoma,
         )
@@ -138,18 +160,20 @@ class NucleiClassificationDataset(BaseCropDataset):
         """A piece of a drawn class and size from another slide (None if none was found).
 
         The slide of the previous crop is tried first, since its nuclei are in memory (in
-        training, the previous crop of the same loader worker); if it is the same slide or has
-        no seed of the class, slides are drawn.
+        training, the previous crop of the same loader worker); if it is the same slide, cannot
+        give the class or has no seed of it, slides are drawn.
         """
         assert self.context_swap is not None
         swap = self.context_swap
         carcinoma = bool(np.random.rand() < swap.carcinoma_prob)
         size = swap.draw_size()
-        if self.previous is not None and self.previous[0] != host_idx:
-            piece = self.grow_piece(self.previous[0], carcinoma, size, self.previous[1])
+        allowed = self.donors[carcinoma]
+        previous = self.previous
+        if previous is not None and previous[0] != host_idx and allowed[previous[0]]:
+            piece = self.grow_piece(previous[0], carcinoma, size, previous[1])
             if piece is not None:
                 return piece
-        donors = self.carcinoma_slides if carcinoma else np.arange(len(self.metadata))
+        donors = np.flatnonzero(allowed)
         donors = donors[donors != host_idx]
         for _ in range(swap.donor_draws if len(donors) > 0 else 0):
             donor = int(donors[np.random.randint(len(donors))])

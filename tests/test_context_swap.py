@@ -29,6 +29,7 @@ from nuclei_graph.data.datamodules.crop import CropDataModule
 from nuclei_graph.data.datasets.crop.nuclei_classification import (
     NucleiClassificationDataset,
 )
+from nuclei_graph.data.foci import nucleus_keys, slide_key
 from nuclei_graph.data.supervision import (
     AnnotationNucleiSupervision,
     DatasetSupervision,
@@ -344,6 +345,68 @@ def test_pieces_come_from_the_previous_slide_when_it_has_a_seed(data: dict) -> N
     assert rec.pieces and all(p.slide != 0 for p in rec.pieces)
 
 
+def foci_table(data: dict, tmp_path: Path) -> str:
+    """Focus table of the synthetic slides: a focus of the top five rows and one of the rest."""
+    rows = []
+    for name, table in data["slides"].items():
+        index = np.flatnonzero(table["labels"] == 1)
+        if len(index) == 0:
+            continue
+        ids = pd.read_parquet(tmp_path / f"{name}.parquet", columns=["id"])["id"]
+        focus = (table["xy"][index, 1] >= 90.0).astype(np.int32)
+        sizes = np.bincount(focus)[focus]
+        rows.append(
+            pd.DataFrame(
+                {
+                    "slide_key": np.uint64(slide_key(name)),
+                    "slide_nuclei": len(ids),
+                    "index": index.astype(np.int32),
+                    "key": nucleus_keys(ids.to_numpy()[index]),
+                    "focus": focus,
+                    "focus_nuclei": sizes.astype(np.int32),
+                }
+            )
+        )
+    path = tmp_path / "foci.parquet"
+    pd.concat(rows, ignore_index=True).to_parquet(path)
+    return str(path)
+
+
+def test_pieces_are_limited_to_the_certain_labels(data: dict, tmp_path: Path) -> None:
+    foci = foci_table(data, tmp_path)
+    # per carcinoma slide: a focus of about 80 nuclei and one of about 380
+    swap = ContextSwap(
+        prob=1.0,
+        max_pieces=3,
+        piece_nuclei_max=12,
+        carcinoma_min_focus_nuclei=150,
+        benign_negative_slides=True,
+    )
+    ds = dataset(data, foci=foci, context_swap=swap)
+    rec = Recorder(ds)
+    seen = {True: 0, False: 0}
+    for i in range(60):
+        seed_all(i)
+        ds[i % 2]  # the carcinoma slides as hosts
+        for p in rec.pieces:
+            seen[p.carcinoma] += 1
+            if p.carcinoma:  # the seed is the first nucleus of the growth
+                assert p.slide in (0, 1) and p.focus_nuclei[0] > 150
+            else:
+                assert p.slide == 2 and (p.labels == 0).all()
+    assert min(seen.values()) > 20
+    # no slide holds a focus above the limit: carcinoma pieces are left out
+    never = ContextSwap(prob=1.0, carcinoma_min_focus_nuclei=10_000)
+    ds = dataset(data, foci=foci, context_swap=never)
+    rec = Recorder(ds)
+    for i in range(10):
+        seed_all(i)
+        ds[i % 3]
+        assert not any(p.carcinoma for p in rec.pieces)
+    with pytest.raises(AssertionError, match="needs foci"):
+        dataset(data, context_swap=never)
+
+
 def test_swapped_crops_pass_the_augmentations_and_the_collator(data: dict) -> None:
     from nuclei_graph.data.augmentations import Compose, FieldRotation
 
@@ -489,12 +552,18 @@ def test_context_swap_arm_changes_only_the_swap() -> None:
     keys = changed(control, arm)
     assert keys and all(
         k.startswith(("data.dataset.context_swap", "benign_epithelium_table"))
-        or k == "data.dataset.benign_epithelium"
+        or k in ("data.dataset.benign_epithelium", "data.dataset.foci")
         for k in keys
     ), keys
     assert arm["model"]["train_loss"] == "bce" and arm["init_checkpoint"] is None
     swap = instantiate(arm["data"]["dataset"]["context_swap"])
-    assert swap == ContextSwap(prob=1.0, max_pieces=3, piece_nuclei_max=640)
+    assert swap == ContextSwap(
+        prob=1.0,
+        max_pieces=3,
+        piece_nuclei_max=640,
+        carcinoma_min_focus_nuclei=640,
+        benign_negative_slides=True,
+    )
 
     tuned = resolved("context_paper/context_swap_finetune", "init_checkpoint=x.ckpt")
     assert changed(arm, tuned) == {
