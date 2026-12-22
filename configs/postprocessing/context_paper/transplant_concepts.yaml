@@ -1,0 +1,112 @@
+# @package _global_
+
+# Context paper (postprocessing.context_paper.transplant_concepts): the concepts of the proposed
+# model read on the target nuclei of the context transplants. No training and no forward pass:
+# the stored representations of the transplanted crops (stage h of transplant_heads, run
+# 91e0e430) are encoded with each seed's concept autoencoder and read by its frozen head.
+# Definitions and criteria below were fixed before any result.
+#
+#   uv run python -m postprocessing.context_paper.transplant_concepts
+
+defaults:
+  - /postprocessing/context_paper/transplant_heads
+  - _self_
+
+stages: [analyze]
+
+# the analysed model and its autoencoder, as postprocessing.concepts.logit_gap_concepts
+gap:
+  out_dir: ${project_path}/evaluation/radboud_test/logit_gap_concepts # cache/validation.npz
+  model_run: c8f268536be8416f9fe395eea95c458e
+  sae_training_run: 4cf1db8f2cff4fef844426e57a387b99
+  refit_run: 6532785defde40c7a9669fa4ff6c5774
+  xai_dir: ${project_path}/xai/${gap.model_run}
+  activations: ${gap.xai_dir}/activations
+  head: ${gap.xai_dir}/activations/head.npz
+  sae_model: ${gap.xai_dir}/sae/sae_k16_seed1_l13.pt
+  codes: ${gap.xai_dir}/concepts/k16_seed1/codes_test.npy
+  refit_codes: ${gap.xai_dir}/concepts/k16_seed1/refit_nnls/codes_refit_test.npy
+  refit_validation_codes: ${gap.xai_dir}/concepts/k16_seed1/refit_nnls/codes_refit_validation.npy
+  importance: ${mlflow_project_pc}/${gap.refit_run}/artifacts/importance.csv
+  deck_key: ${gap.xai_dir}/session/key.csv
+  concepts: [G, B, H, A, F, E, D, C] # tab:res-concepts order
+  negative: [G, B, H, F, D]
+  positive: [A, E, C]
+  stable_indices: [0, 1, 2, 3, 4, 6, 8, 12]
+  matmul_precision: high
+  encode_batch: 262144
+  kkt_tol: 1.0e-9 # as xai.sae.refit_magnitudes
+
+tc:
+  # model seeds in the order of ct.models.main (main_0, main_1, main_2); the other seeds'
+  # autoencoders, heads and concept matching are those of postprocessing.concepts.logit_gap_seeds
+  seeds_cache: ${gap.out_dir}/cache/seeds
+  matching: ${tc.seeds_cache}/cross_model_seed1/matching.csv
+  # the same table as logged by the recurrence analysis (run fa32960b)
+  matching_logged: ${gap.out_dir}/cache/cross_model_seed1/fa32960b/cross_model_seed1/matching.csv
+  models:
+    - {name: 5401eebe, role: other, run: 5401eebe1212414d99b19e903a22db31}
+    - {name: 084da1a0, role: other, run: 084da1a0f82748049381c84d87b74462}
+    - {name: c8f26853, role: analysed, run: "${gap.model_run}"}
+  sae_file: sae_k16_seed1_l13.pt
+  recurring: [G, B, A, E, D] # matched in both other models (tab:res-model-seeds)
+  robust: [A, B, G] # the three concepts that recur across seeds and dictionary sizes
+  # analysed model: NNLS-refitted magnitudes (primary) and the L1 magnitudes; other seeds: L1
+  version_note: >-
+    Fixed before the results: the analysed model with both versions, the other two seeds with
+    l1. Added after the first run, as a sensitivity: the same refit for the other two seeds
+    (no stored refitted codes exist to check it against; the routine is checked on the
+    analysed model). The reconstructed logit of the other seeds is thresholded at the model's
+    threshold.
+  # [name, target, [condition, R], minus [condition, R]], paired on the same target nuclei
+  contrasts:
+    - {name: benign - tumour surroundings, kind: main, target: P, a: [T2, 450], b: [S2, 450]}
+    - {name: tumour surroundings - unmodified, kind: control, target: P, a: [S2, 450], b: [none, 0]}
+    - {name: benign surroundings - unmodified, kind: total, target: P, a: [T2, 450], b: [none, 0]}
+    - {name: benign surroundings 200 - unmodified, kind: dose, target: P, a: [T2, 200], b: [none, 0]}
+    # small foci (secondary). S1 is no test of the operation: the native surroundings of small
+    # foci are not benign (decision of 2026-12-11); the test of the operation is S2 above
+    - {name: tumour - benign surroundings, kind: mirror, target: F, a: [T1, 450], b: [S1, 450]}
+    - {name: benign surroundings - unmodified, kind: mirror benign donor, target: F, a: [S1, 450], b: [none, 0]}
+    - {name: tumour surroundings - unmodified, kind: mirror tumour donor, target: F, a: [T1, 450], b: [none, 0]}
+  # concepts by the source that moves them most in the intervention grid (run 8e5e7bdd, random
+  # active nuclei): the larger of |neighbours spread|, |neighbours compressed| against
+  # |own contour -> circle|
+  grid:
+    neighbours: [A, B, E, F, G, H]
+    own_outline: [C, D]
+  # stated before any result
+  predictions:
+    - >-
+      Benign against tumour surroundings (T2 - S2 at 450 um, the same piece nuclei): the
+      reconstructed logit carries the drop; concept A falls, concepts G and B rise; the concepts
+      the grid ties to the nucleus's own outline (C, D) change little.
+    - >-
+      Control (S2 at 450 um - unmodified): the concept contributions stay nearly unchanged.
+  criteria:
+    reproduced_min_share: 0.8 # of the paired mean logit difference carried by the reconstructed logit
+    reproduced_max_recall_gap: 0.10 # |drop in recall of the concept version - the model's|
+    robust_min_share: 0.5 # of the paired mean logit difference carried by A, B, G together
+    control_max_ratio: 0.2 # |change in the control| / |change in the main contrast|, per robust concept
+  check_rows: 262144 # test nuclei on which the encoding and the refit are checked against the stored codes
+  check_tolerance: 1.0e-3
+  check_max_share: 1.0e-4 # of the checked rows may differ by more
+  logit_tolerance: 1.0e-2 # class head on the stored (float16) h against the stored logits
+  # runs named in the logged files: the transplants, their representations, the intervention grid
+  source_runs: [d15c9a9e0e404f50b2ff24889332d3f7, 91e0e430f1ee4019892abb0c8d5918b4, 8e5e7bddb56f426ab4cc3a19d3a89ae7]
+
+metadata:
+  run_name: "context paper: concepts on the context transplants (PANDA Radboud)"
+  description: >-
+    POST HOC (no training, no forward pass of the model). The stored final representations of
+    the target nuclei of the context transplants (run d15c9a9e; representations from run
+    91e0e430: unmodified crops, tumour pieces with benign (T2) or carcinoma (S2) donor tissue,
+    small foci with carcinoma (T1) or benign (S1) donor tissue) are encoded with the concept
+    autoencoder of each of the three seeds of the proposed model (k = 16, L1, SAE seed 1) and
+    read by the frozen head. Analysed model c8f26853: NNLS-refitted magnitudes (primary) and
+    the L1 magnitudes; the other two seeds: L1 (and the same refit, added after the first run
+    as a sensitivity), concepts mapped to A-H by the recurrence analysis. Recall of the
+    reconstructed logit per set; exact decomposition of the paired mean
+    logit difference between conditions into concepts A-H, the pooled other concepts and the
+    residual; 95 % intervals from the canonical stratified slide resamples. Predictions and
+    criteria in tc.predictions and tc.criteria were fixed before any result.
