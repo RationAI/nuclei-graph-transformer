@@ -17,6 +17,8 @@ stages: [analyze]
 
 ut:
   cache_dir: ${project_path}/evaluation/radboud_test/untouched_concepts/cache # codes of the other seeds
+  # stored representations of the other two seeds: <training run>/activations/test/{h,logits}.npy
+  seed_activations: ${gap.out_dir}/seed_activations
 
   # surroundings of a nucleus: the carcinoma share among the other nuclei within r um (itself
   # excluded, every nucleus of the slide counted; the arrays of the transplant analysis).
@@ -66,8 +68,9 @@ ut:
   exchange:
     run: 37a916ab18ca4c38b6f5a1bcf014a865
     levels: ${mlflow_project_pc}/${ut.exchange.run}/artifacts/concept_levels.csv
-    high: {target: tumour piece, condition: S2, R_um: 450}
-    low: {target: tumour piece, condition: T2, R_um: 450}
+    sets: ${mlflow_project_pc}/${ut.exchange.run}/artifacts/sets.csv # recall of the analysed model per set
+    high: {target: P, condition: S2, R_um: 450}
+    low: {target: P, condition: T2, R_um: 450}
     untouched_pieces: {target: P, condition: none, R_um: 0}
     untouched_foci: {target: F, condition: none, R_um: 0}
 
@@ -103,6 +106,13 @@ ut:
     disagreement: >-
       mean surroundings share of the nuclei only the model without context finds - that of the
       nuclei both find: interval below zero (analysed model's call with context)
+  # ADDED AFTER THE FIRST RESULTS (2026-12-22), descriptive, no criterion: the primary
+  # population split by the Gleason pattern of the nucleus
+  patterns: [3, 4, 5]
+  patterns_note: >-
+    Growth pattern and surroundings share go together (dense tumour has a high share), so the
+    primary population is also split by the Gleason pattern of the nucleus (class of the label
+    mask by the vertex rule). This split was not planned before the results.
   # runs named in the logged files
   source_runs: [37a916ab18ca4c38b6f5a1bcf014a865, d15c9a9e0e404f50b2ff24889332d3f7, 91e0e430f1ee4019892abb0c8d5918b4]
 
@@ -120,5 +130,6 @@ metadata:
     standardised over them; and the nuclei by the calls of the model with and the model without
     context, each at its validation Youden threshold. 95 % intervals from the canonical
     stratified slide resamples. Predictions and criteria in ut.predictions and ut.criteria were
-    fixed before any result. Observational: agreement with the exchange (run 37a916ab) is
-    consistent with its mechanism and does not prove it.
+    fixed before any result; the split of the primary population by Gleason pattern was added
+    after the first results and is descriptive. Observational: agreement with the exchange
+    (run 37a916ab) is consistent with its mechanism and does not prove it.
