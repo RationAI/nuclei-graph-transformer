@@ -161,6 +161,19 @@ ea:
     A difference counts as above or below zero when its 95 % interval excludes zero. A
     prediction about a matrix is judged on the cells that are not sparse.
 
+  # ADDED AFTER THE FIRST RESULTS (2026-12-22), a sensitivity without a prediction: the AUROC of
+  # the same-bin pairs of the primary pair with narrower bins of equal width (scores binned at
+  # quantiles inside each bin)
+  narrow_bins: [10, 20, 50, 100]
+  narrow_score_bins: 1024
+  narrow_note: >-
+    With ten bins the surroundings share itself still separates carcinoma from benign
+    epithelium inside a bin (column `surroundings share as the score`), so part of a model's
+    same-bin AUROC can come from the share that is left inside the bin. The same-bin AUROC is
+    therefore repeated with narrower bins; with narrow enough bins the share alone falls to
+    0.5 and what a model keeps does not come from the share within this radius. Not planned
+    before the results.
+
   # reference tables and runs named in the logged files
   reference_run: 521991352a334e37b95ceac59cd63ced # untouched_concepts: calls by surroundings bin
   reference_table: ${mlflow_project_pc}/${ea.reference_run}/artifacts/by_surroundings.csv
