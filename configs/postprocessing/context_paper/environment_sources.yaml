@@ -38,6 +38,9 @@ ea:
 es:
   # ---- definitions ---------------------------------------------------------------------------
   order: [position_context, outline_context, texture_context, outline_self, texture_self]
+  # the order stated in hypotheses.order, best first; the models of run c82a7f81
+  expected_order: [texture_context, outline_context, position_context, texture_self, outline_self]
+  shared_models: [outline_context, texture_context, outline_self, texture_self]
   # Two evaluations of the same pair of populations.
   #   pooled: every carcinoma nucleus against every benign nucleus (the usual AUROC).
   #   same surroundings: only pairs whose two nuclei lie in the same surroundings bin (carcinoma
@@ -86,6 +89,9 @@ es:
   # offsets (benign bin - carcinoma bin) at which the surroundings contradict the labels
   # strongly; in run c82a7f81 the models with context ranked worse than those without from +4
   contradict_offset: 4
+  # an offset is judged only if at most this share of its pairs lies in sparse cells
+  # (ea.min_group_nuclei, ea.min_group_slides); the other offsets are listed without a verdict
+  contradict_max_sparse_share: 0.5
 
   # ---- stated before any result of this analysis -------------------------------------------------
   # Known beforehand: the pooled AUROC of the position-only model inside epithelium in the
