@@ -1,0 +1,188 @@
+# @package _global_
+
+# Context paper (postprocessing.context_paper.environment_auroc): nuclei or tissue environments.
+# What a nucleus-level AUROC rewards when every carcinoma nucleus is compared with every benign
+# nucleus, and how the models with and without context compare once the pairs are split by the
+# carcinoma share of the surroundings of the two nuclei. No training and no forward pass: stored
+# test predictions of four configurations (outline and texture tokens, with and without
+# context) and the carcinoma shares of the transplant analysis. Definitions, predictions and
+# readings below were fixed before any result of this analysis.
+#
+#   uv run python -m postprocessing.context_paper.environment_auroc
+
+defaults:
+  - /postprocessing/context_paper/untouched_concepts
+  - _self_
+
+stages: [analyze]
+
+ea:
+  # ---- models -------------------------------------------------------------------------------
+  # Four configurations, three seeds each (evaluation runs with the stored test predictions).
+  # Score: the seed-mean probability (as in the disagreement sets of the thesis); each seed
+  # alone as a sensitivity. Threshold: the configuration's validation Youden threshold of the
+  # seed-mean probability (run 79bfa6dd, thresholds.json), a fixed number in every resample.
+  thresholds: ${mlflow_project_pc}/79bfa6dda2f141f08cd663aec912534f/artifacts/thresholds.json
+  regimes: [outlines, texture] # the model with context is compared with the one without, per regime
+  models:
+    outline_context:
+      label: outlines, with context
+      regime: outlines
+      context: true
+      threshold_key: shape_knn
+      eval_runs: ${ct.models.main.eval_runs}
+    outline_self:
+      label: outlines, without context
+      regime: outlines
+      context: false
+      threshold_key: shape_self
+      eval_runs: ${ct.models.self.eval_runs}
+    texture_context:
+      label: texture, with context
+      regime: texture
+      context: true
+      threshold_key: texture_knn
+      eval_runs: [750915eae4e54d9493667ab27a1c5398, c34590a148594bb08814b4f7220bebbe, 06b0580706da4afdb7641cb3a18eff77]
+    texture_self:
+      label: texture, without context
+      regime: texture
+      context: false
+      threshold_key: texture_self
+      eval_runs: [6ab750115ce64417b5b96f73add2e3b2, 1807361872dc4973852eddcb366f0631, 56b80c8abbe545d3a1dcca1cfeddd6b8]
+  # the thresholds of the groups run (f666d5c2) are those of the same seed means
+  groups_names: {outline_context: shape_knn, outline_self: self, texture_context: texture_knn}
+  threshold_tolerance: 1.0e-6
+
+  # ---- nuclei -------------------------------------------------------------------------------
+  # Surroundings of a nucleus (its environment): the carcinoma share among the other nuclei
+  # within r um, from the labels, as in untouched_concepts (ut.radius_um 450 primary, 200
+  # secondary; the ten bins ut.bins). Nuclei without another nucleus within r are left out and
+  # counted. Three groups for the coarse matrix: low < 0.3, medium 0.3 to 0.7, high >= 0.7.
+  coarse:
+    low: [0, 1, 2]
+    medium: [3, 4, 5, 6]
+    high: [7, 8, 9]
+  # pairs of populations (names as untouched_concepts; `all carcinoma` = every nucleus with
+  # label 1, `all other nuclei` = every nucleus with label 0). The first pair is primary:
+  # benign epithelium is the negative population in which the nucleus itself has to decide.
+  pairs:
+    - {positives: carcinoma outside small foci, negatives: benign epithelium, role: primary}
+    - {positives: carcinoma outside small foci, negatives: stroma, role: secondary}
+    - {positives: carcinoma outside small foci, negatives: all other nuclei, role: secondary}
+    - {positives: all carcinoma, negatives: benign epithelium, role: sensitivity}
+    - {positives: carcinoma in larger foci, negatives: benign epithelium, role: sensitivity}
+  # a cell of a matrix is read only if each of its two groups holds this many nuclei from this
+  # many slides; the other cells are kept in the tables and marked sparse
+  min_group_nuclei: 1000
+  min_group_slides: 20
+
+  # ---- the six analyses ----------------------------------------------------------------------
+  # (1) Operating points. Share called carcinoma at the model's own validation threshold, per
+  #     population and surroundings bin: recall for carcinoma, false-positive rate for the
+  #     benign populations, and their difference inside a bin (recall - false-positive rate).
+  # (2) AUROC inside a surroundings bin: carcinoma nuclei against the benign nuclei of the same
+  #     bin (the diagonal of the matrix in 3).
+  # (3) AUROC matrix across surroundings bins (the xAUC of Kallus and Zhou 2019): entry (i, j) =
+  #     P(score of a carcinoma nucleus of bin i > score of a benign nucleus of bin j)
+  #     + 1/2 P(equal scores). Ten bins and the three coarse groups.
+  # (4) Recall at a common false-positive rate over the whole negative population (one
+  #     threshold per model for all surroundings): per bin and overall, with the
+  #     false-positive rate that this threshold gives in each bin.
+  # (5) Recall at a common false-positive rate inside each surroundings bin (one threshold per
+  #     model and bin).
+  #     Targets of 4 and 5: the rate of the regime's model with context at its own validation
+  #     threshold (so that model keeps its operating point and the model without context is
+  #     matched to it), and the fixed rates below. A matched threshold is found on the test
+  #     nuclei, anew in every resample; the ROC curve is linear inside a score bin.
+  # (6) What the pooled AUROC is made of. Pooled AUROC = sum over cells of
+  #     (share of all pairs in the cell) x (AUROC of the cell). Cells are grouped by the
+  #     relation of the two bins: same bin; carcinoma nucleus in the higher bin (the
+  #     surroundings agree with the labels); carcinoma nucleus in the lower bin (the
+  #     surroundings contradict the labels); and by the offset bin(benign) - bin(carcinoma).
+  #     Reference without any model: a rule that knows only the bin (cell AUROC 1, 1/2, 0), and
+  #     the surroundings share itself as the score.
+  fpr_targets: [0.05, 0.10, 0.20]
+  # scores are binned at pooled quantiles of all test nuclei (the validation threshold is an
+  # edge, so the calls are exact); the point values are checked against the exact AUROC
+  score_bins: 4096
+  auroc_tolerance: 1.0e-3
+  # every difference is the model with context minus the model without, in the same regime, on
+  # the same nuclei and the same slide resamples (bootstrap.resamples, 95 % percentile interval)
+
+  # ---- stated before any result of this analysis ------------------------------------------------
+  # Known beforehand (runs 52199135 and 204f4935, and unlogged checks of 2026-12-22): the
+  # pooled AUROCs of the four models; recall and false-positive rate by surroundings bin at the
+  # validation thresholds for the two outline models; the rule that knows only the bin (0.990
+  # for the primary pair at 450 um). Not known: any AUROC inside or across bins, any recall at
+  # a matched false-positive rate, and the texture models by surroundings on untouched tissue.
+  predictions:
+    inside: >-
+      Inside a surroundings bin the model with context ranks carcinoma above benign epithelium
+      more often than the model without context (the difference of the AUROC of the same-bin
+      pairs is above zero, interval included), in both regimes.
+    agree: >-
+      On pairs where the carcinoma nucleus lies in the higher bin the model with context has
+      the higher AUROC.
+    contradict: >-
+      On pairs where the carcinoma nucleus lies in the lower bin the model with context has the
+      lower AUROC, the more so the further apart the two bins are; for carcinoma in low against
+      benign epithelium in high surroundings it is below 0.5, while the model without context
+      stays near its same-bin value.
+    weight: >-
+      Nearly all of the difference between the pooled AUROCs of the two models comes from the
+      pairs where the carcinoma nucleus lies in the higher bin, because nearly all pairs are of
+      that kind.
+    matched: >-
+      At a common false-positive rate inside a bin the model with context finds at least as
+      many carcinoma nuclei as the model without context in every bin, the lowest included. The
+      lower recall in tumour-poor surroundings at the validation thresholds then belongs to the
+      operating point and not to the ranking inside the environment.
+  readings:
+    - >-
+      `inside` holds: inside an environment of 450 um the model with context separates the
+      classes better at every operating point, so it loses no information there. It does not
+      show that the gain comes from the nucleus: the bin fixes the share within 450 um, not the
+      gland the nucleus lies in.
+    - >-
+      `inside` fails (interval includes zero or lies below): the gain of the pooled AUROC from
+      context is a gain in telling environments apart only.
+    - >-
+      `contradict` holds together with `agree`: the scores of the model with context are less
+      comparable across environments than those of the model without, and the pooled AUROC
+      hides it because such pairs are a small share of all pairs. `contradict` fails: no sign
+      of that in the ranking, and the reversal seen at the thresholds is one of level only.
+    - >-
+      None of these outcomes decides whether following the surroundings is a bias or a sound
+      use of how common carcinoma is nearby: the labels follow the surroundings, and only the
+      exchange separates the two. The cells where the surroundings contradict the labels hold
+      few nuclei, whose labels are the least reliable (region masks); they are read as
+      suggestive.
+  decision_rule: >-
+    A difference counts as above or below zero when its 95 % interval excludes zero. A
+    prediction about a matrix is judged on the cells that are not sparse.
+
+  # reference tables and runs named in the logged files
+  reference_run: 521991352a334e37b95ceac59cd63ced # untouched_concepts: calls by surroundings bin
+  reference_table: ${mlflow_project_pc}/${ea.reference_run}/artifacts/by_surroundings.csv
+  source_runs: [79bfa6dda2f141f08cd663aec912534f, 521991352a334e37b95ceac59cd63ced, 204f49353f4040c39891612828fa09ae]
+
+metadata:
+  run_name: "context paper: nuclei or tissue environments, AUROC across surroundings (PANDA Radboud)"
+  description: >-
+    POST HOC (no training, no forward pass of the model). PANDA Radboud test, untouched slides,
+    stored test predictions of four configurations (outline and texture tokens, each with and
+    without context; seed-mean probability of three seeds, each seed alone as a sensitivity).
+    Every nucleus has an environment: the carcinoma share among the other nuclei within 450 um
+    (200 um secondary) in ten bins, from the labels. Six analyses per configuration: (1) recall
+    and false-positive rate by bin at the validation Youden threshold; (2) AUROC inside a bin;
+    (3) the AUROC matrix across bins, entry (i, j) = P(a carcinoma nucleus of bin i scores above
+    a benign nucleus of bin j); (4) recall at a common false-positive rate over the whole
+    negative population; (5) recall at a common false-positive rate inside each bin; (6) the
+    pooled AUROC as the sum of the cells weighted by their share of all pairs, grouped by
+    whether the surroundings agree with or contradict the labels, with the rule that knows only
+    the bin as a reference. Primary pair: carcinoma outside small foci against benign
+    epithelium. Differences are the model with context minus the model without, paired on
+    nuclei and on the canonical stratified slide resamples (95 % intervals). Predictions and
+    readings in ea.predictions and ea.readings were fixed before any result of this analysis.
+    Observational: the labels follow the surroundings, so these tables do not decide whether
+    following the surroundings is a bias.
