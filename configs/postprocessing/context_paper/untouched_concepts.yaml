@@ -1,0 +1,124 @@
+# @package _global_
+
+# Context paper (postprocessing.context_paper.untouched_concepts): the concepts of the proposed
+# model on untouched test slides, read against the natural surroundings of each nucleus and
+# against the calls of the model trained without context. No training and no forward pass:
+# stored concept codes, stored representations, stored test predictions and the carcinoma
+# shares of the transplant analysis. Definitions, predictions and criteria below were fixed
+# before any result.
+#
+#   uv run python -m postprocessing.context_paper.untouched_concepts
+
+defaults:
+  - /postprocessing/context_paper/transplant_concepts
+  - _self_
+
+stages: [analyze]
+
+ut:
+  cache_dir: ${project_path}/evaluation/radboud_test/untouched_concepts/cache # codes of the other seeds
+
+  # surroundings of a nucleus: the carcinoma share among the other nuclei within r um (itself
+  # excluded, every nucleus of the slide counted; the arrays of the transplant analysis).
+  # Nuclei without another nucleus within r are left out.
+  radius_um: 450 # primary: the radius of the main contrast of the exchange
+  radii_um: [450, 200]
+  bins: ${ct.o_bins} # [lo, hi), the last bin closed
+  # the two conditions of the exchange on tumour pieces at 450 um: the pieces were taken where
+  # >= 90 % of the nuclei within 450 um are carcinoma (high), and with benign donor tissue
+  # nearly all carcinoma left within 450 um is the piece's own 5 to 43 nuclei (low)
+  low_bin: 0 # [0.0, 0.1)
+  high_bin: 9 # [0.9, 1.0]
+
+  # populations (foci as the thesis: 50 um closing, binned from 5 carcinoma nuclei)
+  #   primary      carcinoma nuclei outside small foci: binned focus, closed area >= 0.003 mm2
+  #   large foci   the primary nuclei in foci of at least `large_focus_nuclei` carcinoma nuclei
+  #   small foci   closed area < 0.003 mm2 (labels doubtful, never part of a criterion)
+  #   unbinned     foci of fewer than 5 carcinoma nuclei (labels doubtful, never part of a criterion)
+  #   benign epithelium, stroma: label 0, vertex-rule class 2 and 1 (secondary, descriptive)
+  large_focus_nuclei: 50
+
+  # concept state: active = magnitude > 0. Primary: the analysed model with the NNLS-refitted
+  # magnitudes (stored codes); sensitivity: its encoder (l1) codes, and the other two seeds
+  # with their own autoencoder (refit as in transplant_concepts, and l1), concepts mapped to
+  # A-H by the recurrence analysis.
+  concepts: [A, B] # in the summary and the criteria (the two that carry the exchange); all 16 in the tables
+
+  # evidence from the nucleus itself: the seed-mean probability of the three models trained
+  # without context (ct.models.self, stored test predictions); quantile strata on the primary
+  # population. The edges are those of the point estimate in every resample.
+  own_strata: 5
+  min_cell_nuclei: 100 # a standardised value needs every stratum cell to hold this many nuclei
+
+  # calls. With context: the analysed model's stored logit at its validation Youden threshold
+  # (rf.thresholds, third seed; the concepts are its own) and, as the thesis's disagreement
+  # sets, the seed-mean probability of the three seeds at its validation Youden threshold.
+  # Without context: the seed-mean probability of the self-only models at its threshold.
+  groups_metrics: ${mlflow_project_pc}/${ct.groups_run}/artifacts/metrics.csv # reproduced overall
+  call_tolerance: 1.0e-3 # share of nuclei whose call from the stored representations differs from the stored prediction's
+
+  # how well one number per nucleus tells whether a concept is active (AUROC over the primary
+  # population; histograms of this many bins over [0, 1])
+  auroc_bins: 1000
+
+  # the exchange (run 37a916ab): active share of the analysed model's concepts on the tumour
+  # pieces with carcinoma (S2) and with benign (T2) donor tissue within 450 um, and untouched
+  exchange:
+    run: 37a916ab18ca4c38b6f5a1bcf014a865
+    levels: ${mlflow_project_pc}/${ut.exchange.run}/artifacts/concept_levels.csv
+    high: {target: tumour piece, condition: S2, R_um: 450}
+    low: {target: tumour piece, condition: T2, R_um: 450}
+    untouched_pieces: {target: P, condition: none, R_um: 0}
+    untouched_foci: {target: F, condition: none, R_um: 0}
+
+  # stated before any result
+  predictions:
+    - >-
+      If concept A follows the natural surroundings as it follows the exchanged ones: among the
+      carcinoma nuclei outside small foci, the share with A active rises with the carcinoma
+      share of the surroundings within 450 um, from a minority in the lowest bin to nearly all
+      nuclei in the highest; concept B runs the other way.
+    - >-
+      The rise is still there among nuclei with the same evidence from the nucleus itself
+      (strata of the score of the models trained without context).
+    - >-
+      The retrained models agree: in the lowest bin the model with context finds fewer of these
+      nuclei than the model without context and in the highest bin more, and the nuclei that
+      only the model without context finds lie in surroundings with less carcinoma than the
+      nuclei both models find.
+    - >-
+      If the switch belongs to pasted tissue: on untouched slides the share with A active does
+      not depend on the surroundings.
+  # each on the primary population at 450 um, analysed model, refit; `high - low` is the
+  # difference between the highest and the lowest bin; an interval is the 95 % interval of the
+  # slide resamples
+  criteria:
+    direction: A active, high - low > 0 with the interval above zero
+    size_min_ratio: 0.5 # (A active, high - low) / the same difference in the exchange (S2 - T2)
+    own_evidence_min_ratio: 0.5 # (standardised over the own-evidence strata) / (unstandardised); and
+    # the difference above zero, interval included, standardised and within every stratum
+    models: >-
+      recall with context - recall without context: interval below zero in the lowest bin and
+      above zero in the highest (seed-mean calls)
+    disagreement: >-
+      mean surroundings share of the nuclei only the model without context finds - that of the
+      nuclei both find: interval below zero (analysed model's call with context)
+  # runs named in the logged files
+  source_runs: [37a916ab18ca4c38b6f5a1bcf014a865, d15c9a9e0e404f50b2ff24889332d3f7, 91e0e430f1ee4019892abb0c8d5918b4]
+
+metadata:
+  run_name: "context paper: concepts on untouched tissue by natural surroundings (PANDA Radboud)"
+  description: >-
+    POST HOC (no training, no forward pass of the model). PANDA Radboud test, untouched slides.
+    The concepts of the proposed model (analysed model c8f26853, autoencoder k = 16, L1, SAE
+    seed 1, NNLS-refitted magnitudes; the other two seeds with their own autoencoder as a
+    sensitivity) are read on every test nucleus against the carcinoma share among the other
+    nuclei within 450 um (200 um secondary), in the ten bins of the transplant analysis. Primary
+    population: carcinoma nuclei outside small foci. Three readings: the share of nuclei with a
+    concept active by the surroundings; the same within quantile strata of the evidence from
+    the nucleus itself (seed-mean probability of the models trained without context) and
+    standardised over them; and the nuclei by the calls of the model with and the model without
+    context, each at its validation Youden threshold. 95 % intervals from the canonical
+    stratified slide resamples. Predictions and criteria in ut.predictions and ut.criteria were
+    fixed before any result. Observational: agreement with the exchange (run 37a916ab) is
+    consistent with its mechanism and does not prove it.
