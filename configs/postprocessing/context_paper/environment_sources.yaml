@@ -1,0 +1,170 @@
+# @package _global_
+
+# Context paper (postprocessing.context_paper.environment_sources): information sources under
+# matched environments. Adds the position-only model (every nucleus receives the same learned
+# token, so the model sees how the nuclei are arranged and nothing of a nucleus itself) to the
+# environment AUROC analysis, and asks whether the value of a source of information (positions,
+# outlines, texture) reads differently when a carcinoma and a benign nucleus are compared in
+# the same surroundings instead of over all pairs. No training and no forward pass: stored test
+# predictions, and the nuclei, surroundings bins, validation thresholds, score binning and
+# slide resamples of environment_auroc (run c82a7f81). Definitions, hypotheses and readings
+# below were fixed before any result of this analysis.
+#
+#   uv run python -m postprocessing.context_paper.environment_sources
+
+defaults:
+  - /postprocessing/context_paper/environment_auroc
+  - _self_
+
+stages: [analyze]
+
+ea:
+  # the four configurations of environment_auroc and the position-only model (thesis
+  # configuration position_knn: k-NN attention with rotated values, three seeds)
+  models:
+    position_context:
+      label: positions only, with context
+      regime: positions
+      context: true
+      threshold_key: blank_knn
+      eval_runs: [1f5e2e4ae47f4c21af954e62352a2eff, da7333771a3e46ec9f719da2b3f31061, d0311fe0668c4591b9727ed2a5bb14d4]
+  groups_names: {position_context: position_knn}
+  # benign epithelium is the negative population; the second pair repeats the analysis with
+  # the carcinoma of larger foci only
+  pairs:
+    - {positives: carcinoma outside small foci, negatives: benign epithelium, role: primary}
+    - {positives: carcinoma in larger foci, negatives: benign epithelium, role: sensitivity}
+
+es:
+  # ---- definitions ---------------------------------------------------------------------------
+  order: [position_context, outline_context, texture_context, outline_self, texture_self]
+  # Two evaluations of the same pair of populations.
+  #   pooled: every carcinoma nucleus against every benign nucleus (the usual AUROC).
+  #   same surroundings: only pairs whose two nuclei lie in the same surroundings bin (carcinoma
+  #     share among the other nuclei within r um, bins of equal width). 100 bins are primary,
+  #     because with ten bins the share itself still separates the classes inside a bin (0.688
+  #     against 0.515 with 100 bins, run c82a7f81); ten bins are reported next to them.
+  bins: [10, 20, 50, 100]
+  primary_bins: 100
+  # Two scales, because a pooled AUROC near 1 compresses differences between models.
+  #   AUROC: the value itself.
+  #   d': sqrt(2) * probit(AUROC), the distance between two normal score distributions of equal
+  #     spread that gives this AUROC.
+  scales: [AUROC, "d'"]
+  # Advantage of model a over model b: value(a) - value(b) on a scale. Change of an advantage:
+  # advantage in the same surroundings - pooled advantage. Every difference is paired on the
+  # nuclei and on the slide resamples (95 % percentile interval).
+  contrasts:
+    - name: outlines over positions
+      a: outline_context
+      b: position_context
+      role: primary
+    - name: texture over positions
+      a: texture_context
+      b: position_context
+      role: secondary
+    - name: positions over outlines alone
+      a: position_context
+      b: outline_self
+      role: secondary
+    - name: positions over texture alone
+      a: position_context
+      b: texture_self
+      role: secondary
+    - name: texture over outlines (with context)
+      a: texture_context
+      b: outline_context
+      role: exploratory
+    - name: texture over outlines (without context)
+      a: texture_self
+      b: outline_self
+      role: exploratory
+  # Operating points. Every model is also read at the false-positive rate of the reference
+  # model at its validation threshold (one threshold for all benign epithelium, and one inside
+  # each bin) and at the fixed rates ea.fpr_targets; the reference model keeps its own point.
+  reference_model: outline_context
+  # offsets (benign bin - carcinoma bin) at which the surroundings contradict the labels
+  # strongly; in run c82a7f81 the models with context ranked worse than those without from +4
+  contradict_offset: 4
+
+  # ---- stated before any result of this analysis -------------------------------------------------
+  # Known beforehand: the pooled AUROC of the position-only model inside epithelium in the
+  # thesis (0.937, mean of the seeds, all carcinoma; 0.940 outlines, 0.976 texture) and its
+  # overall recall and specificity (groups run f666d5c2); every number of run c82a7f81 for the
+  # other four models. Not known: any AUROC of the position-only model by surroundings, inside
+  # a bin or at a matched false-positive rate, and any interval of a difference between two
+  # representations.
+  hypotheses:
+    same: >-
+      In the same surroundings (100 bins, 450 um, primary pair) the outline model with context
+      ranks carcinoma above benign epithelium more often than the position-only model: the
+      difference of the same-bin AUROCs is above zero.
+    change: >-
+      That advantage is larger than the pooled advantage of the outline model over the
+      position-only model: the change of the advantage is above zero on both scales (AUROC and
+      d').
+    order: >-
+      In the same surroundings the position-only model still ranks better than each of the two
+      models without context (outlines alone, texture alone), as it does pooled, so the order
+      of the five models is the same under both evaluations: texture with context, outlines
+      with context, positions only, texture alone, outlines alone.
+    contradict: >-
+      Secondary. On pairs where the benign nucleus lies four or more bins above the carcinoma
+      nucleus the position-only model does not rank better than the outline model with context
+      (the interval of outlines minus positions is not below zero).
+    radius: >-
+      Secondary. `same` and `change` also hold with surroundings within 200 um.
+    foci: >-
+      Secondary. `same` and `change` also hold with the carcinoma of larger foci as positives.
+  guess: >-
+    Not a criterion: the same-bin AUROC of the position-only model (100 bins, 450 um, primary
+    pair) lies between 0.64 and 0.70, below the outline model with context (0.729).
+  not_predictions: >-
+    Texture over outlines, with and without context: the point values of the pooled and the
+    same-bin advantage were seen before (run c82a7f81: +0.029 pooled and +0.090 in the same
+    bin with context, +0.066 and +0.041 without; on d' +0.558 and +0.428, +0.254 and +0.148).
+    Only their paired intervals are new, so they are reported as exploratory.
+  readings:
+    - >-
+      `same` and `change` hold: the pooled comparison inside epithelium understates what the
+      outlines add among nuclei in the same surroundings, and the thesis reading that the
+      outlines add little inside epithelium holds for the pooled comparison only. What this
+      supports is that the estimated value of a representation depends on the evaluation. It
+      supports a change of model selection only if `order` fails.
+    - >-
+      `same` fails (interval includes zero or lies below): what the models with context gain
+      inside an environment comes from the arrangement of the nuclei, and the outlines add
+      little under either evaluation.
+    - >-
+      `order` fails: an order of two models reverses between the two evaluations. Read as
+      exploratory until repeated.
+    - >-
+      Limits whatever the outcome. A bin fixes the carcinoma share within r, not the
+      surroundings at a finer scale, so the position-only model can still read the local
+      arrangement of tumor inside a bin (the 200 um bins show how much). Observational: the
+      labels follow the surroundings and come from region masks. One cohort, one model family.
+  decision_rule: >-
+    A difference counts as above or below zero when its 95 % interval excludes zero. An order
+    of two models counts as reversed when their pooled difference and their same-bin difference
+    both exclude zero and have opposite signs.
+
+  # the tables of run c82a7f81 that the four shared models must reproduce
+  first_run: c82a7f81b10d4047a7da6e3c1722f27a
+  first_run_uri: ${mlflow_project_pc}/${es.first_run}/artifacts
+  reproduce_tolerance: 1.0e-9
+  source_runs: [c82a7f81b10d4047a7da6e3c1722f27a, f666d5c2a59f4947ad43f2cfddaee407]
+
+metadata:
+  run_name: "context paper: information sources in the same surroundings, position-only model (PANDA Radboud)"
+  description: >-
+    POST HOC (no training, no forward pass of the model). PANDA Radboud test, untouched slides,
+    stored test predictions of five configurations: positions only, outline tokens and texture
+    tokens with context, outline and texture tokens without context (seed-mean probability of
+    three seeds). Same nuclei, surroundings bins (carcinoma share among the other nuclei within
+    450 um, 200 um secondary), validation thresholds and slide resamples as run c82a7f81. For
+    every model: pooled AUROC of carcinoma against benign epithelium, the AUROC of the pairs in
+    the same surroundings bin (10 to 100 bins), the AUROC matrix across bins, and recall at
+    common false-positive rates. For every two representations: the paired difference under
+    both evaluations and the change of that difference between them, on the AUROC scale and on
+    d' = sqrt(2) probit(AUROC). Hypotheses and readings in es.hypotheses and es.readings were
+    fixed before any result of this analysis. Observational.
