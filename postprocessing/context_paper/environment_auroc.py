@@ -596,17 +596,65 @@ def seed_rows(config: DictConfig, nuc: dict, pops: dict, models: dict) -> list[d
     return rows
 
 
+def same_bin_vectors(
+    nuc: dict,
+    pops: dict,
+    W: NDArray,
+    r: float,
+    n_bins: int,
+    pair: dict,
+    scores: dict[str, NDArray],
+    nq: int,
+) -> dict[str, dict[str, NDArray]]:
+    """Per score: the AUROC of the pairs in the same surroundings bin and their pair share.
+
+    `n_bins` bins of equal width. Only nuclei of the same bin are compared, so the scores are
+    binned at quantiles inside each surroundings bin. Vectors: the test set, then the resamples.
+    """
+    slide, n_s = nuc["slide"], W.shape[1]
+    share = nuc["share"][r].astype(np.float64)
+    group = cta.bin_of(share, list(np.linspace(0.0, 1.0, n_bins + 1)))
+    sides, totals = [], []
+    for name in (pair["positives"], pair["negatives"]):
+        idx = np.flatnonzero(pops[name] & (group >= 0))
+        idx = idx[np.argsort(group[idx], kind="stable")]
+        sides.append((idx, np.searchsorted(group[idx], np.arange(n_bins + 1))))
+        count = np.bincount(slide[idx], minlength=n_s).astype(np.float64)
+        totals.append(np.r_[count.sum(), W @ count])
+    total = totals[0] * totals[1]
+    vectors = {}
+    for label, score in scores.items():
+        U, pairs = np.zeros(len(total)), np.zeros(len(total))
+        for g in range(n_bins):
+            ids = [idx[b[g] : b[g + 1]] for idx, b in sides]
+            if min(map(len, ids)) == 0:
+                continue
+            both = np.concatenate([score[i] for i in ids])
+            edges = np.unique(np.quantile(both, np.arange(1, nq) / nq))
+            nb = len(edges) + 1
+            X = []
+            for i in ids:
+                sb = np.searchsorted(edges, score[i], side="right")
+                H = np.bincount(slide[i] * nb + sb, minlength=n_s * nb)
+                H = H.astype(np.float64).reshape(n_s, nb)
+                X.append(np.concatenate([H.sum(0, keepdims=True), W @ H]))
+            U += (X[0] * (np.cumsum(X[1], -1) - 0.5 * X[1])).sum(-1)
+            pairs += X[0].sum(-1) * X[1].sum(-1)
+        with np.errstate(invalid="ignore", divide="ignore"):
+            vectors[label] = {
+                SAME_BIN_AUROC: U / pairs,
+                PAIR_SHARE: pairs / total,
+            }
+    return vectors
+
+
 def narrow_rows(
     config: DictConfig, nuc: dict, pops: dict, W: NDArray, models: dict
 ) -> list[dict]:
-    """ADDED AFTER THE FIRST RESULTS: the same-bin AUROC of the primary pair with narrower bins.
-
-    Only nuclei of the same bin are compared, so the scores are binned at quantiles inside
-    each surroundings bin.
-    """
+    """ADDED AFTER THE FIRST RESULTS: the same-bin AUROC of the primary pair with narrower bins."""
     ea, level = config.ea, float(config.rf.ci_level)
     pair = OmegaConf.to_container(ea.pairs[0], resolve=True)
-    slide, n_s, nq = nuc["slide"], W.shape[1], int(ea.narrow_score_bins)
+    nq = int(ea.narrow_score_bins)
     rows = []
     for r in map(float, config.ut.radii_um):
         share = nuc["share"][r].astype(np.float64)
@@ -614,38 +662,7 @@ def narrow_rows(
         regime_of = {m["label"]: m["regime"] for m in models.values()}
         regime_of[SHARE_SCORE] = "none"
         for n_bins in map(int, ea.narrow_bins):
-            group = cta.bin_of(share, list(np.linspace(0.0, 1.0, n_bins + 1)))
-            sides, totals = [], []
-            for name in (pair["positives"], pair["negatives"]):
-                idx = np.flatnonzero(pops[name] & (group >= 0))
-                idx = idx[np.argsort(group[idx], kind="stable")]
-                sides.append((idx, np.searchsorted(group[idx], np.arange(n_bins + 1))))
-                count = np.bincount(slide[idx], minlength=n_s).astype(np.float64)
-                totals.append(np.r_[count.sum(), W @ count])
-            total = totals[0] * totals[1]
-            vectors = {}
-            for label, score in scores.items():
-                U, pairs = np.zeros(len(total)), np.zeros(len(total))
-                for g in range(n_bins):
-                    ids = [idx[b[g] : b[g + 1]] for idx, b in sides]
-                    if min(map(len, ids)) == 0:
-                        continue
-                    both = np.concatenate([score[i] for i in ids])
-                    edges = np.unique(np.quantile(both, np.arange(1, nq) / nq))
-                    nb = len(edges) + 1
-                    X = []
-                    for i in ids:
-                        sb = np.searchsorted(edges, score[i], side="right")
-                        H = np.bincount(slide[i] * nb + sb, minlength=n_s * nb)
-                        H = H.astype(np.float64).reshape(n_s, nb)
-                        X.append(np.concatenate([H.sum(0, keepdims=True), W @ H]))
-                    U += (X[0] * (np.cumsum(X[1], -1) - 0.5 * X[1])).sum(-1)
-                    pairs += X[0].sum(-1) * X[1].sum(-1)
-                with np.errstate(invalid="ignore", divide="ignore"):
-                    vectors[label] = {
-                        SAME_BIN_AUROC: U / pairs,
-                        PAIR_SHARE: pairs / total,
-                    }
+            vectors = same_bin_vectors(nuc, pops, W, r, n_bins, pair, scores, nq)
             for regime in ea.regimes:
                 ctx, alone, d = regime_labels(config, regime)
                 diff = vectors[ctx][SAME_BIN_AUROC] - vectors[alone][SAME_BIN_AUROC]
