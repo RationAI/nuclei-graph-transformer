@@ -1,0 +1,23 @@
+# @package _global_
+# Context paper, second cohort: test predictions of a `mmci_rpv` training run. As `mmci_rove`
+# with the two values of the exact-neighbor model, which the prediction has to repeat: a model
+# trained with 24 exact neighbors and evaluated with another k runs without an error.
+
+defaults:
+  - /experiment/modeling/prediction/nuclei_level/context_paper/mmci_rove
+  - _self_
+
+data:
+  k: 24
+
+model:
+  net:
+    config:
+      attention_variant: rel_value
+
+logger:
+  tags:
+    intervention: mmci_rpv
+
+metadata:
+  run_name: "context paper, MMCI: test predictions, outlines + RPV (exact 24 neighbors)"

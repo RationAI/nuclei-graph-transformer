@@ -1,0 +1,41 @@
+# @package _global_
+# Context paper, second cohort: test predictions of a `mmci_rove` training run (the MMCI test
+# slides, per-nucleus predictions stored in the run as the thesis evaluation runs). The model
+# values are pinned here because nuclei_level/prostate_cancer_mmci_tl.yaml is a working file.
+#   uv run -m nuclei_graph '~experiment/modeling/training' \
+#     +experiment/modeling/prediction=nuclei_level/context_paper/mmci_rove \
+#     'checkpoint="mlflow-artifacts:/97/<training run>/artifacts/checkpoints/<epoch=E-step=S>/checkpoint.ckpt"' \
+#     mlflow_parent_run_id=<training run>
+# The checkpoint folder holds equals signs, so the value needs both pairs of quotes. The viewer
+# masks of the prediction can be skipped with '~trainer.callbacks.nuclei_masks'; the per-patient
+# comparison (postprocessing.context_paper.mmci_attention_patients) reads the predictions only.
+
+defaults:
+  - /experiment/modeling/prediction/nuclei_level/prostate_cancer_mmci_tl
+  - _self_
+
+data:
+  k: 44
+  context: knn
+  dataset:
+    efd_order: 16
+    embedding_mode: efd
+
+model:
+  net:
+    config:
+      dim: 256
+      hidden_dim: 1024
+      num_heads: 8
+      num_layers: 8
+      drop_path_rate: 0.15
+      use_rope: true
+      attention_variant: vrope
+
+logger:
+  tags:
+    study: context_paper
+    intervention: mmci_rove
+
+metadata:
+  run_name: "context paper, MMCI: test predictions, outlines + RoVE + k-NN Attn (k=44)"

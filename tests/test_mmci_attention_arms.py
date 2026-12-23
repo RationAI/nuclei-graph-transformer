@@ -10,7 +10,14 @@ from nuclei_graph.data.datamodules.collator import GraphCollator
 from nuclei_graph.modeling.layers.attention import RelativePositionValueAttention
 
 
-def resolved(arm: str) -> dict:
+TRAINING_RUN = "0123456789abcdef" * 2
+CHECKPOINT = (
+    f"mlflow-artifacts:/97/{TRAINING_RUN}/artifacts/checkpoints/"
+    "epoch=281-step=12690/checkpoint.ckpt"
+)
+
+
+def composed(*overrides: str) -> dict:
     from hydra import compose, initialize_config_dir
 
     import nuclei_graph.__main__  # noqa: F401  (resolvers)
@@ -18,14 +25,26 @@ def resolved(arm: str) -> dict:
     with initialize_config_dir(
         str(Path(__file__).parents[1] / "configs"), version_base=None, job_name="ml"
     ):
-        c = compose(
-            "ml",
-            overrides=[
-                f"experiment/modeling/training=nuclei_level/context_paper/{arm}",
-                "seed=0",
-            ],
-        )
+        c = compose("ml", overrides=list(overrides))
     return OmegaConf.to_container(c, resolve=True)  # type: ignore[return-value]
+
+
+def resolved(arm: str) -> dict:
+    return composed(
+        f"experiment/modeling/training=nuclei_level/context_paper/{arm}", "seed=0"
+    )
+
+
+def resolved_prediction(arm: str) -> dict:
+    """The test predictions of a training run, with the overrides of its command line."""
+    return composed(
+        "~experiment/modeling/training",
+        f"+experiment/modeling/prediction=nuclei_level/context_paper/{arm}",
+        # the checkpoint folder holds equals signs: the value has to be quoted
+        f'checkpoint="{CHECKPOINT}"',
+        f"mlflow_parent_run_id={TRAINING_RUN}",
+        "~trainer.callbacks.nuclei_masks",
+    )
 
 
 def flat(d: dict, prefix: str = "") -> dict:
@@ -103,6 +122,34 @@ def test_mmci_rpv_changes_only_the_attention_and_its_k() -> None:
     assert rpv["metadata.hyperparams.k"] == 24
     assert rpv["metadata.hyperparams.attention_variant"] == "rel_value"
     assert rpv["metadata.run_name"] != rove["metadata.run_name"]
+
+
+def test_prediction_repeats_the_model_of_its_training_arm() -> None:
+    for arm in ("mmci_rove", "mmci_rpv"):
+        train, pred = flat(resolved(arm)), flat(resolved_prediction(arm))
+        repeated = [k for k in train if k.startswith("model.net.")] + [
+            "data.k",
+            "data.context",
+            "data.block_size",
+            "data.dataset.efd_order",
+            "data.dataset.embedding_mode",
+        ]
+        assert len(repeated) > 15
+        assert {k: pred.get(k) for k in repeated} == {k: train[k] for k in repeated}
+        assert (pred["mode"], pred["data.batch_size"]) == ("predict", 1)
+        assert pred["checkpoint"] == CHECKPOINT
+        assert pred["mlflow_parent_run_id"] == TRAINING_RUN
+        # every nucleus of the test slides; labels and ignored nuclei come with the comparison
+        assert pred["data.metadata.predict"] == train["data.metadata.test"]
+        assert pred["data.supervision.eval_strategy.ignore_dir"] is None
+        callbacks = {
+            k.split(".")[2] for k in pred if k.startswith("trainer.callbacks.")
+        }
+        assert callbacks == {"parent_run_tag", "predictions"}
+        assert (
+            pred["trainer.callbacks.predictions.mlflow_artifact_path"] == "predictions"
+        )
+        assert pred["logger.tags.intervention"] == arm
 
 
 def strip_of_nuclei(n: int, node_features: int) -> dict:

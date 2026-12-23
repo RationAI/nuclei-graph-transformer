@@ -1,0 +1,176 @@
+# @package _global_
+
+# Context paper, second cohort (postprocessing.context_paper.mmci_attention_patients): on the
+# MMCI test set, does the model with the exact-neighbor attention (RPV, training config
+# context_paper/mmci_rpv) keep the pooled accuracy of the model with the proposed attention
+# (RoVE) while its scores move less with the amount of carcinoma of a patient? On PANDA Radboud
+# it does (MLflow ca50e226 on the public server). Stored test predictions of three seeds per
+# model; no training and no forward pass. Runs on the cluster of the MMCI data and logs to its
+# MLflow; the outputs name patients only by the thesis labels P1-P10.
+#
+# The definitions and the decision rule below were committed on 2026-12-23, before any result
+# of an RPV model on MMCI existed. Change them only before the compared runs are evaluated.
+#
+# Against the thesis runs:
+#   uv run -m postprocessing.context_paper.mmci_attention_patients \
+#     'models.compared.eval_runs=[<run>,<run>,<run>]'
+# Against the retrained reference (training config context_paper/mmci_rove), add:
+#     'models.reference.eval_runs=[<run>,<run>,<run>]' models.reference.retrained=true
+# Both read the models at the same pooled false-positive rate, that of the thesis model.
+
+defaults:
+  - /data/sources/prostate_cancer_mmci_tl
+  - _self_
+
+logger:
+  tracking_uri: ${mlflow_sensitive_uri}
+
+dataset_label: MMCI TL
+metadata_uri: ${dataset.mlflow_uris.metadata.test} # slide_id, patient_id, is_carcinoma
+supervision_dir: ${dataset.paths.supervision.annotation}
+label_column: annot_label
+# Final MMCI rule of the thesis (test_results/mmci.py): Another pathology and Exclude nuclei are
+# left out of the test labels.
+test_ignore_dir: ${dataset.paths.supervision.another_exclude}
+predictions_artifact: predictions
+cache_dir: ${project_path}/evaluation/mmci_test/predictions # per run id, shared with test_results/mmci.py
+# Real ids -> thesis labels P1-P10 (ranked by the share of carcinoma nuclei); private, read only
+patient_label_mapping: ${project_path}/results/mmci_tl_per_patient/patient_label_mapping.csv
+
+# ---- the thesis model ---------------------------------------------------------------------------
+# Its evaluation runs (tab:res-nucleus MMCI row, MLflow e8682243) are read in every run of this
+# analysis, for two purposes. (1) They set the operating point: the pooled false-positive rate
+# at the validation Youden threshold of the seed-mean score (0.22 in the thesis;
+# error_analysis/patients_mmci.py). (2) They must reproduce the thesis before anything is
+# compared: the nucleus counts of every patient exactly, and recall, false-positive rate (at
+# that threshold) and AUROC inside the patient (mean of the seeds) of the per-patient table
+# (tab:app-nucleus-per-patient) within the rounding of the printed values, and the pooled AUPRC
+# and AUROC. This checks predictions, labels, ignored nuclei, patient labels and the
+# threshold convention at once.
+thesis:
+  eval_runs:
+    - 69d2eaeeacaa4942b074edf2bea5d3fd
+    - 778e0c2b4daf457a9cea637b7c6d70ca
+    - bfea483039a04d53b2b6020b4edd80b0
+  validation_threshold: 0.22132409363985062
+  pooled: {AUPRC: 0.901, AUROC: 0.963}
+  pooled_tolerance: 0.001
+  patients:
+    P1: {labeled_nuclei: 1576250, carcinoma_nuclei: 978890, auroc_inside: 0.919, recall: 0.972, false_positive_rate: 0.335}
+    P2: {labeled_nuclei: 546074, carcinoma_nuclei: 301983, auroc_inside: 0.860, recall: 0.822, false_positive_rate: 0.272}
+    P3: {labeled_nuclei: 677334, carcinoma_nuclei: 297711, auroc_inside: 0.924, recall: 0.964, false_positive_rate: 0.266}
+    P4: {labeled_nuclei: 567453, carcinoma_nuclei: 56880, auroc_inside: 0.945, recall: 0.705, false_positive_rate: 0.042}
+    P5: {labeled_nuclei: 682046, carcinoma_nuclei: 56180, auroc_inside: 0.954, recall: 0.746, false_positive_rate: 0.031}
+    P6: {labeled_nuclei: 834289, carcinoma_nuclei: 61288, auroc_inside: 0.934, recall: 0.602, false_positive_rate: 0.036}
+    P7: {labeled_nuclei: 231142, carcinoma_nuclei: 2454, auroc_inside: 0.884, recall: 0.241, false_positive_rate: 0.002}
+    P8: {labeled_nuclei: 262846, carcinoma_nuclei: 1932, auroc_inside: 0.865, recall: 0.241, false_positive_rate: 0.002}
+    P9: {labeled_nuclei: 604314, carcinoma_nuclei: 3266, auroc_inside: 0.933, recall: 0.424, false_positive_rate: 0.007}
+    P10: {labeled_nuclei: 398375, carcinoma_nuclei: 2103, auroc_inside: 0.981, recall: 0.749, false_positive_rate: 0.010}
+  patient_tolerance: 0.0006 # three printed decimals
+
+# ---- models -------------------------------------------------------------------------------------
+# The score of a model is the mean of the probabilities of its seeds (as the thresholds of the
+# thesis). Evaluation runs hold the per-nucleus test predictions; the training run of each is
+# its parent. The settings of every training run, and of every evaluation run that kept its
+# config, must equal `expected`. A retrained model must be evaluated at the checkpoint of the
+# best validation epoch of its own training run.
+models:
+  reference:
+    label: RoVE (proposed, blocks linked by 44 neighbors)
+    # the thesis runs: trained before the block-mask fix, Exclude nuclei labelled 0 in training
+    eval_runs: ${thesis.eval_runs}
+    retrained: false # true for evaluation runs of context_paper/mmci_rove training runs
+    expected:
+      embedding_mode: efd
+      context: knn
+      k: "44"
+      use_rope: "True"
+      attention_variant: vrope
+  compared:
+    label: RPV (exact 24 neighbors)
+    eval_runs: ???
+    retrained: true
+    expected:
+      embedding_mode: efd
+      context: knn
+      k: "24"
+      use_rope: "True"
+      attention_variant: rel_value
+expected_supervision: agreement # training and validation of every training run
+
+# ---- patients -----------------------------------------------------------------------------------
+# Groups of the thesis (sec:res-nucleus-level-eval): extensive carcinoma (P1-P3, 44 to 62 % of
+# the labeled nuclei) and little carcinoma (P4-P10, 0.5 to 10 %).
+groups:
+  little: [P4, P5, P6, P7, P8, P9, P10]
+  extensive: [P1, P2, P3]
+
+# ---- operating point ----------------------------------------------------------------------------
+# Both models are read at the same pooled false-positive rate over the labeled benign nuclei of
+# the test set: a model's threshold is the (1 - rate) quantile of its benign scores, and a
+# nucleus is called when its score is at least the threshold. The rate is that of the thesis
+# model at its validation threshold (the operating point of the thesis table), unless
+# common_rate gives one. The thresholds are set on the test nuclei, so this is an operating
+# point for comparing models and not a rule that could have been chosen beforehand.
+operating_point:
+  common_rate: null
+  # the same comparison at other pooled rates (reported, not part of the rule)
+  rates: [0.01, 0.02, 0.05, 0.10, 0.20]
+# For the logits (median per patient and class). Logits of separately trained models have no
+# common scale: they are given per model, and the gap between the patient groups in units of
+# the model's class separation (the mean over the patients of median carcinoma logit - median
+# benign logit).
+probability_clip: 1.0e-6
+
+# ---- decision rule ------------------------------------------------------------------------------
+# What was said to decide before the runs (2026-12-23): the same pooled accuracy and clearly
+# higher recall in the patients with little carcinoma. As numbers:
+#   same accuracy: the pooled AUROC of the two models (mean of the seeds) differs by at most
+#     `auroc_margin`, in either direction;
+#   clearly higher recall: at the common pooled false-positive rate, over the patients of
+#     `group` (P4-P10), all three of
+#     1. the mean over these patients of the recall of the compared model minus that of the
+#        reference (seed-mean scores) is at least `min_recall_gain`,
+#     2. the patient-bootstrap interval of that mean gain lies above zero,
+#     3. every compared seed lies above every reference seed in the mean recall of these
+#        patients, each seed at its own threshold for the common rate. If the designs did not
+#        differ, this would happen in 1 of 20 orders of three and three seeds.
+# Outcomes: "holds" (both), "does not hold" (same accuracy, recall not clearly higher), "no
+# decision" (the pooled accuracy differs, so the recall at an equal pooled rate also reflects
+# the overall accuracy). The number of patients with a gain is reported and not part of the
+# rule.
+# Where `min_recall_gain` comes from: this script was tried on the Radboud test predictions
+# with the slides grouped into ten pseudo-patients of the MMCI kind (seven below 20 % carcinoma,
+# three above 50 %; not logged, 2026-12-23). There RPV against RoVE gives +0.002 pooled AUROC
+# and a mean gain of 6.0 points [2.7, 9.1] in the seven, positive in all six pairs of seeds
+# (the +16 points known from MLflow ca50e226 are a median over slides with 1 to 5 % carcinoma,
+# another reading). The rule asks for half of that gain. With the same slides grouped at
+# random twenty times the gain is 3.8 to 4.9 points and the rule holds seventeen times.
+rule:
+  fixed_on: "2026-12-23"
+  group: little
+  auroc_margin: 0.01
+  min_recall_gain: 0.03
+
+# ---- uncertainty --------------------------------------------------------------------------------
+# Patient resamples of the tile-level bootstrap of the thesis (B = 2,000), reused unchanged.
+# They hold real patient ids, so they are referenced by run and never logged again. In every
+# resample the thresholds stay those of the whole test set. With seven patients in a group a
+# percentile interval tends to be too narrow, which is why the rule does not rest on it alone.
+resamples_run: e97db5a51cf4470e8febbf6805938894
+resamples_artifact: bootstrap_resamples.npz
+resamples_seed: 20261114
+ci_level: 0.95
+histogram: # pooled AUPRC and AUROC replicates (postprocessing.stats.logit_grid)
+  n_bins: 100000
+  max_bins: 400000
+  tolerance: 1.0e-4
+block_mask_fix_date: "2026-10-30"
+
+metadata:
+  run_name: "context paper, MMCI per patient: RPV against RoVE at the same pooled false-positive rate"
+  description: >-
+    Per patient (thesis labels P1-P10) on the MMCI TL test set, Another pathology and Exclude
+    nuclei ignored: recall, false-positive rate, AUROC inside the patient and median logits of two
+    models at the same pooled false-positive rate, their differences, and the decision rule fixed
+    on 2026-12-23. Stored test predictions of three seeds per model.
