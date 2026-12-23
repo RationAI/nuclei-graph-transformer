@@ -132,7 +132,12 @@ sweep:
       eval_runs: [0f54c6ee793745e89bda7459cb3940e8, ec2baca777da468aaa31418151e0fbdf]
       commits: ["81280196", "81280196"]
       thresholds: [-0.5358939170837402, -0.524803876876831]
-    # order_16: added when its validation predictions are done
+    order_16:
+      figure: ladder # no figure yet: drawn when the ladder is complete
+      title: outline order 16 with context, trained again (control of the ladder)
+      eval_runs: [1fcc9be8d4af49ddaa2bd366241a0080, cb9c115ad08b49a28395f05901ff4e41, 046350870ebb44b988326b2b9a65cb87]
+      commits: ["8aabc982", "81280196", "81280196"]
+      thresholds: [-0.2863702178001404, -0.3649367988109588, -0.4289852082729339]
 
 metadata:
   run_name: "context paper: size sweep of tumour pieces in benign surroundings (PANDA Radboud)"
