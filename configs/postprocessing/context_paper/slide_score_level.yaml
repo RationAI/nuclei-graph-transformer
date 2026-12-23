@@ -1,0 +1,384 @@
+# @package _global_
+
+# Context paper (postprocessing.context_paper.slide_score_level): the level of the scores
+# across slides. Four questions about the models with context. (1) Do their scores lie lower
+# in slides with little carcinoma, for carcinoma and for benign epithelium alike, so that one
+# threshold for all slides gives unequal recall although the nuclei are ranked well inside each
+# slide? (2) How much of that difference between slides is left among nuclei with the same
+# local surroundings, and are the two classes left with the same shift? (3) Does what is left
+# depend on the attention of the model (exact 24 neighbors, block attention with and without
+# positions, dense attention)? (4) Secondary: does it shrink when the tissue between 450 and
+# 1,600 um is matched as well? No training and no forward pass: stored test predictions of the
+# five configurations of environment_sources and of four attention variants of the outline
+# model, with the nuclei, validation thresholds and slide resamples of environment_sources.
+#
+# EXPLORATORY, and not a test of predictions: this analysis records four unlogged checks of
+# 2026-12-22 and 2026-12-23 whose results were known when this file was committed (sl.known).
+# The predictions written before the two checks of 2026-12-23 are in sl.predictions; their
+# outcomes were known too, and the run judges them by the rules stated there. What the run
+# adds to the checks is listed in sl.new.
+#
+#   uv run python -m postprocessing.context_paper.slide_score_level
+
+defaults:
+  - /postprocessing/context_paper/environment_sources
+  - _self_
+
+stages: [rings, analyze]
+
+sl:
+  # ---- nuclei and slides ---------------------------------------------------------------------
+  # Positives and negatives as the primary pair of environment_auroc. Both come from the same
+  # slide in every per-slide quantity.
+  positives: carcinoma outside small foci
+  negatives: benign epithelium
+  # Carcinoma share of a slide: carcinoma nuclei / all nuclei of the slide (labels). Groups and
+  # their names as the thesis table of per-slide results (tab:app-radboud-bins); a share equal to
+  # an edge belongs to the group above it. The numbers of slides with carcinoma per group must
+  # equal those of the thesis.
+  share_edges: [0.01, 0.05, 0.20, 0.50]
+  groups: ["<1%", "1-5%", "5-20%", "20-50%", ">50%"]
+  thesis_group_slides: [11, 31, 89, 346, 299]
+  # Usable slide: at least this many nuclei of each of the two populations. The group below 1 %
+  # keeps too few usable slides for a group value; its usable slides enter the rank correlations
+  # and the class separation only.
+  min_nuclei: 30
+  reported_groups: ["1-5%", "5-20%", "20-50%", ">50%"]
+  low_group: "1-5%"
+  high_group: ">50%"
+
+  # ---- models --------------------------------------------------------------------------------
+  # The five configurations of environment_sources (seed-mean probability of three seeds).
+  order: [outline_context, outline_self, texture_context, texture_self, position_context]
+  # Attention variants of the outline model with context, named as in the thesis
+  # (sec:variants-attention). The proposed model (outline_context) rotates the values (RoVE) and
+  # attends inside the 128-nucleus blocks linked by the 24 nearest neighbors, about 800 nuclei
+  # per layer. RPV gathers the exact 24 nearest neighbors and adds a learned function of the
+  # offset to the values. RoPE and None use the blocks of the proposed model, with positions
+  # only in the attention weights and without positions. Dense attends to all nuclei of the
+  # sample, without positions. Stored test predictions of the evaluation runs (as
+  # sweep.comparisons of piece_size_sweep). RPV has two seeds: its seed 1 has no verified
+  # validation predictions and is left out, as in the coupling table.
+  variants:
+    relpos_knn:
+      label: "outlines, exact 24 neighbors (RPV, two seeds)"
+      eval_runs: [e72e2d6e84074c2ebc78f50caba82dcf, 27960cda928943eb95256d6f5b40844f]
+    rope_knn:
+      label: "outlines, positions only in the attention weights (RoPE)"
+      eval_runs: [76fc240c8da748ae8f96dc95991950ab, d4b470306d134c2f9af7f61098f84e87, ba19f8dff0474f87ab94fb0b23051e44]
+    nopos_knn:
+      label: "outlines, no positions in the attention (None)"
+      eval_runs: [28cfe9796d924a3ca31a3922947aca05, be5e23d0adad4c0b8f1e77da8057a7ba, 8eef7874b48c4051aaa86b7b6be4c50f]
+    dense_nopos:
+      label: "outlines, dense attention without positions (Dense, None)"
+      eval_runs: [9363c68f37da442f89c940d80efa49d5, df298e11a4c543dbaf57a378baab98e6, ba58d016ece74741a93b409d49526e5a]
+  variant_regime: "outlines, attention variant"
+  # the proposed model: the common operating point is its rate, and the variants are
+  # contrasted with it
+  reference_model: outline_context
+
+  # ---- score and operating points ----------------------------------------------------------------
+  # Logit of the seed-mean probability, the probability clipped to [clip, 1 - clip].
+  probability_clip: 1.0e-6
+  # One threshold per model for all slides and all resamples, at two operating points.
+  #   validation threshold: the validation Youden threshold of the seed-mean probability
+  #     (ea.thresholds). On record for the five configurations of sl.order only.
+  #   common false-positive rate: the threshold at which a model calls the same share of all
+  #     benign epithelium of the test set as the reference model at its validation threshold.
+  #     For the reference model the two coincide. It is set on the test nuclei, so it is an
+  #     operating point for comparing models and not a rule that could have been chosen
+  #     beforehand.
+
+  # ---- part 1: per slide ---------------------------------------------------------------------
+  # Per usable slide and model:
+  #   median logit of the carcinoma and of the benign epithelium; their difference (the class
+  #     separation of the slide);
+  #   recall and false-positive rate at each global threshold of the model;
+  #   AUROC inside the slide;
+  #   the threshold that is best for the slide (largest recall - false-positive rate), with its
+  #     recall and false-positive rate. It is chosen with the labels of the slide, so it is an
+  #     upper reference and not a rule that could be applied. A slide on which no threshold is
+  #     better than chance gets the largest score of the slide (nothing is called) and is
+  #     counted;
+  #   the threshold that gives a fixed false-positive rate inside the slide (the 1 - rate quantile
+  #     of its benign epithelium) and the recall above it, for fpr_inside_slide and for the
+  #     pooled rate of each operating point (the model's false-positive rate over all benign
+  #     epithelium of the test set at that threshold, a fixed number). These also use the labels
+  #     of the slide.
+  # Group value: the median over the usable slides of the group, as in the thesis table.
+  # Difference between groups: high_group - low_group, and every other reported group against
+  # low_group. Interval: 95 % percentile interval over the canonical stratified slide resamples
+  # (bootstrap.resamples); in each resample the median is that of the slides repeated as often
+  # as their multiplicity.
+  fpr_inside_slide: 0.10
+  # The logits of separately trained models have different scales. A difference in logits is
+  # therefore also given in units of the model's own class separation: the median, over all
+  # usable slides, of the slide's median carcinoma logit - median benign logit (recomputed in
+  # every resample). This unit says how far a level moves relative to the distance between the
+  # classes. It does not say how many nuclei cross a threshold, which depends on the spread of
+  # the scores; the rates and part 1b say that, and they need no unit. Where a model hardly
+  # separates the classes inside a slide (dense attention, the models without context) the unit
+  # is small and the value in class separations large; the logits are given next to it.
+  # Contrasts between models, paired on the resamples, of their (richer group - low_group)
+  # differences: with context - without context per regime, and every attention variant - the
+  # reference model. Logits of two models have no common scale, so contrasts are in class
+  # separations, rates and AUROC only.
+  regimes:
+    outlines: {context: outline_context, self: outline_self}
+    texture: {context: texture_context, self: texture_self}
+  # Rank correlation: Spearman of every per-slide quantity with the carcinoma share of the
+  # slide, over all usable slides.
+
+  # ---- part 1b: ranking across slide groups (no logit scale and no threshold involved) -----------
+  # AUROC of the carcinoma of the slides of one group against the benign epithelium of the
+  # slides of another group, every slide with weight 1 inside each population (a nucleus weighs
+  # 1 / the nuclei of its population in its slide). From histograms over the model's pooled
+  # score quantiles (ea.score_bins); the same-group entry compares nuclei of different slides
+  # of the group too. Next to it: the mean over the slides of the AUROC inside the slide. Drop:
+  # the AUROC of the carcinoma of low_group against the benign epithelium of high_group - that
+  # against the benign epithelium of its own group; contrasts between models as in part 1.
+
+  # ---- part 2: the same local surroundings -------------------------------------------------------
+  # Local surroundings of a nucleus: the carcinoma share among the other nuclei within r um
+  # (labels; ut.radii_um), in bins of equal width. Every slide has weight 1 inside a population
+  # (as in part 1b), so group values of part 2 are means over slides of shares and medians of
+  # slide-weighted nuclei, whereas part 1 gives medians over slides. The nuclei of a richer
+  # slide group are reweighted so that their distribution over the strata of a matching equals
+  # that of the reference group; strata that the richer group does not hold are left out of
+  # both and counted (coverage).
+  #   difference: richer group - reference group, in the logit at a quantile and in the share
+  #     called carcinoma at each global threshold of the model;
+  #   difference left: richer group reweighted - reference group;
+  #   share left: difference left / difference.
+  # Quantiles of the logit come from histograms (logit_step wide over logit_range, interpolated
+  # inside the bin); shares called are exact. Intervals as in part 1.
+  logit_step: 0.1
+  logit_range: [-14.0, 14.0]
+  references: ["1-5%", "5-20%"] # the first is primary; a group is compared with every richer one
+  matchings:
+    - {name: "450 um, 50 bins", radii_um: [450], bins: [50], pattern: false, role: primary}
+    - {name: "450 um, 10 bins", radii_um: [450], bins: [10], pattern: false, role: sensitivity}
+    - {name: "450 and 200 um, 20 x 20 bins", radii_um: [450, 200], bins: [20, 20], pattern: false, role: sensitivity}
+    # carcinoma only: also the Gleason pattern of the nucleus (ut.patterns, or none of them)
+    - {name: "450 um, 50 bins, and Gleason pattern", radii_um: [450], bins: [50], pattern: true, role: sensitivity}
+  # The sensitivity matchings are read for the configurations of sl.order at the median; the
+  # primary matching for every model at these quantiles of the logit.
+  quantiles: [0.10, 0.25, 0.50, 0.75, 0.90]
+  display_matching: "450 um, 10 bins" # the table by local bin and slide group uses these bins
+  resample_chunk: 200
+  # Are the two classes left with the same shift? Per model and quantile: the shift of the
+  # carcinoma - the shift of the benign epithelium, for the difference and for the difference
+  # left, paired on the resamples; and the mean of the two shifts left at the median (the part
+  # the two classes share).
+  # Contrasts between models of the difference left (class separations, share called): with
+  # context - without context per regime, every attention variant - the reference model.
+  # Matching quality (it does not depend on the model), per matching, population and pair of
+  # groups: slides of both groups, slides of the richer group that carry weight, their
+  # effective number ((sum w)^2 / sum w^2 of the slide weights after reweighting), the weight
+  # share of the heaviest slide and of the ten heaviest, the coverage of the reference group,
+  # and the share of the richer group's weight that lies in strata the reference group holds.
+  # Seeds: the primary matching and the pair (low_group, high_group) for every seed of every
+  # model (point values; each seed at its own threshold of the common false-positive rate).
+
+  # ---- part 3, secondary: the tissue between 450 and 1,600 um ------------------------------------
+  # Carcinoma share among the other nuclei in the rings (450, 800] and (800, 1600] um (exact, as
+  # the stored shares; a nucleus without nuclei in a ring is a stratum of its own). Strata nest:
+  # share within 450 um (inner_edges) x ring 450-800 um (ring_edges + none) x ring 800-1,600 um
+  # (ring_edges + none). Three levels of matching: within 450 um; + ring 450-800 um; + ring
+  # 800-1,600 um. Every level is read on the same nuclei: those in strata of the finest level
+  # that both slide groups occupy, the richer group reweighted to the reference group's
+  # distribution over the strata of the level. All models at the common false-positive rate.
+  # Control: the exact-neighbor model, whose attention does not reach the rings directly; every
+  # other model is also given minus the control (class separations and share called, paired on
+  # the resamples), so that a change that the control shows too is not read as an effect of
+  # the rings.
+  # No statement for a population and pair of groups when less than min_reference_coverage of
+  # the reference group's weight lies in the common strata or fewer than min_effective_slides
+  # of the richer group carry the weight at the finest level (rule written before the check).
+  rings:
+    radii_um: [450, 800, 1600]
+    inner_edges: [0.01, 0.02, 0.035, 0.05, 0.075, 0.1, 0.15, 0.2, 0.25, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]
+    ring_edges: [0.02, 0.05, 0.1, 0.2, 0.35, 0.5, 0.75]
+    control: relpos_knn
+    min_reference_coverage: 0.5
+    min_effective_slides: 20
+    cache_dir: ${ct.out_dir}/slide_score_level # counts within the radii, one row per test nucleus
+    query_chunk: 2048
+
+  # ---- what was known, what was predicted, and what is new ---------------------------------------
+  known: >-
+    Known when this file was committed (four unlogged checks on the same stored predictions).
+    (a) Two checks of 2026-12-22 and a dry run of this analysis without the variants, five
+    configurations at their validation thresholds. Per slide, outlines with context, slides
+    above 50 % against slides with 1 to 5 % carcinoma: median carcinoma logit +2.36 against
+    -0.50, benign epithelium -1.34 against -3.88, AUROC inside the slide 0.947 against 0.911,
+    recall at the global threshold 93.6 % against 46.5 %, false-positive rate 23.1 % against
+    1.0 %; without context the medians differ by +0.21 and -0.11 logits. Same local
+    surroundings (450 um, 50 bins), outlines with context: of 51.2 points of recall 18.6
+    [5.9, 31.0] are left, of 25.1 points of false positives 7.2 [2.7, 11.4], of 3.24 logits of
+    the carcinoma 0.97 [0.32, 1.61] and of 2.13 logits of the benign epithelium 0.94
+    [0.42, 1.46]. AUROC of the carcinoma of the low group against benign epithelium of the same
+    slide, of its own group and of the high group: 0.829, 0.805 and 0.565 with context, 0.568,
+    0.566 and 0.592 without. The thesis reports the per-slide pattern for the proposed model
+    and reads the exploratory comparison of sec:context-by-groups the same way.
+    (b) Check of 2026-12-23, nine models at the common false-positive rate (14.0 %). Recall in
+    the slides with 1 to 5 % carcinoma against those above 50 %: RPV 62.4 % against 93.6 %,
+    proposed 46.5 % against 93.6 %, RoPE 6.5 % against 95.2 %, None 0.0 % against 91.7 %, Dense
+    0.0 % against 79.4 %. Difference left at the same local surroundings in class separations,
+    carcinoma and benign epithelium: RPV -0.01 and -0.11, proposed 0.29 and 0.29, RoPE 0.50 and
+    0.31, None 0.83 and 0.57, Dense 11.1 and 10.6, outlines without context -0.09 and -0.39.
+    Proposed model, shift of the carcinoma - shift of the benign epithelium left at the median:
+    0.03 logits [-0.69, 0.65]. Matching quality, slides above 50 % reweighted to those with 1
+    to 5 %: 91.4 effective slides of 262 for the carcinoma, 164.4 for the benign epithelium.
+    (c) Check of 2026-12-23, rings. Proposed model - control, benign epithelium, class
+    separations at the three levels: 0.32, 0.30 and 0.26 (slides above 50 % against 1 to 5 %),
+    0.24, 0.19 and 0.17 (against 5 to 20 %). Carcinoma of the slides above 50 % against the
+    slides with 1 to 5 %: fewer than 20 effective slides after both rings.
+  predictions:
+    written: >-
+      Written before the check of the attention variants (P1 to P4, 2026-12-23 about 00:40 UTC)
+      and before any ring share was computed (R1 to R5, about 01:00 UTC). Their outcomes were
+      known when this file was committed; the run judges them again from its tables.
+    P1: >-
+      RPV: what is left after matching at 450 um is smaller than for the proposed model, in
+      class separations and in points of calls. Rule: for both populations and both measures
+      the interval of RPV - proposed lies below zero (low_group, high_group, primary matching,
+      common false-positive rate).
+    P2: >-
+      Without context: little common shift (known before). Rule: the mean of the two shifts
+      left, in class separations, has an interval that includes zero or lies below it.
+    P3: >-
+      What is left grows with the reach of the attention: without context <= RPV < proposed
+      <= RoPE < None <= Dense, and the drop of the AUROC of the low group's carcinoma follows
+      the same order. Rule: the point values of the mean of the two shifts left (class
+      separations) are in this order, and the point values of the drop in the reverse order.
+    P4: >-
+      With context, carcinoma and benign epithelium are left with about the same shift; no
+      sharper expectation than a difference within 0.5 logits for the proposed model. Rule:
+      the point value of the difference at the median lies within 0.5 logits of zero; its
+      interval is given next to it.
+    R1: >-
+      Proposed model: the difference left decreases when the ring 450-800 um is matched too,
+      and again with 800-1,600 um. Rule: the point values decrease from level to level; the
+      interval of the change from the first to the last level is given next to it.
+    R2: >-
+      The control stays within 0.15 class separations of zero at every level. If it moves away
+      from zero when rings are added, the ring matching selects unusual nuclei and is not
+      reliable at that radius. Rule: the point values of the control at the three levels; its
+      change from the first to the last level is given next to it.
+    R3: >-
+      Without context stays near zero. Rule: its change from the first to the last level has
+      an interval that includes zero.
+    R4: >-
+      RoPE and None decrease like the proposed model; Dense keeps, after both rings, more than
+      every other model. Rule: point values (the last level against the first; Dense against
+      every other model at the last level).
+    R5: >-
+      Held weakly. Proposed model: after both rings at most half of what is left at 450 um
+      remains (mean of both classes, class separations, same nuclei). Rule: the point value of
+      the difference left at the last level / that at the first level; where a statement is
+      allowed for one class only, that class is read alone. The same ratio for the proposed
+      model - the control is given next to it.
+    outcomes: >-
+      P1 fails: the remainder does not come from tissue that the proposed model sees and RPV
+      does not; it then lies inside the reach of 24 neighbors or in the labels. P1 holds:
+      tissue beyond the reach of 24 neighbors is the candidate, and the rings beyond 450 um are
+      the next test. R1 and R2 hold: the remainder of the proposed model is tied to the
+      composition of the tissue between 450 and 1,600 um. R1 fails with good overlap: the
+      composition of the rings does not account for the remainder, and the comparison of the
+      attention variants and the exchange carry the reading alone. Overlap too small: no
+      statement (sl.rings).
+  # The models and numbers that the rules name. P1 to P4 are judged on the pair (low_group,
+  # high_group) at the primary matching. R1 to R5 are judged on the pair of each reference
+  # group with high_group, for every population for which a statement is allowed (sl.rings),
+  # in class separations on the same nuclei. The rules were made exact when this file was
+  # written, with the outcomes known.
+  judged:
+    exact_neighbors: relpos_knn # P1
+    without_context: outline_self # P2, R3
+    # P3: the order by the reach of the attention; strict[i] says whether model i must lie
+    # strictly below model i + 1
+    reach_order: [outline_self, relpos_knn, outline_context, rope_knn, nopos_knn, dense_nopos]
+    strict: [false, true, false, true, false]
+    same_shift_logits: 0.5 # P4
+    control_bound: 0.15 # R2, class separations
+    decrease_like: [rope_knn, nopos_knn] # R4
+    keeps_most: dense_nopos # R4
+    share_left_max: 0.5 # R5
+  new: >-
+    Not seen before this run: nothing that is a prediction. Relative to the checks the run adds
+    (a) one set of tables with both operating points, so that the configurations of sl.order
+    are read at their validation thresholds and at the common false-positive rate side by side;
+    (b) the contrasts against the control in the ring matching, which were computed by hand from
+    the stored resample vectors; (c) the predictions judged by the stated rules from the logged
+    tables; (d) the matching quality for every matching and the contrasts between models at the
+    reference group 5-20 %.
+  readings:
+    - >-
+      Part 1 describes; it is observational. Lower scores of both populations in slides with
+      little carcinoma, with a high AUROC inside the slide, mean that the threshold and not the
+      ranking inside the slide limits the recall there. The best threshold of a slide and the
+      rates inside a slide use its labels, and a different prevalence can justify a different
+      threshold, so part 1 shows that one threshold gives unequal recall and not that another
+      rule would be better.
+    - >-
+      Part 2: what is left after reweighting is the part of the difference between slide groups
+      that the carcinoma share within r does not account for. It can come from tissue that the
+      share does not describe (farther away, or how the neighbors look and lie), from the nuclei
+      themselves or from the annotations; this analysis cannot separate them. Reweighting
+      compares the richer group with the reference group only where their surroundings overlap,
+      and a large part of the richer group's carcinoma has surroundings that the reference
+      group never has (matching quality), so what is left is a statement about the overlap.
+    - >-
+      Two earlier interventions bear on the tissue farther away, and they differ. When the
+      tissue beyond about 450 to 500 um was removed (crop experiment of run 98f067f7, proposed
+      model), the median logit moved little: 0.02 for small foci, 0.08 for foci of 1 to 3 mm2,
+      0.33 for benign epithelium of slides without carcinoma. When it was replaced by benign
+      tissue (size sweep, run 204f4935), the proposed model lost more than with the replacement
+      within 450 um alone (critical size 162 against 50 nuclei), and RPV did not (100 against
+      100). Removing and replacing are different operations, so the crop result does not bound
+      what the tissue beyond 450 um contributes. Part 3 addresses it by matching, again by
+      association only.
+    - >-
+      Attention variants: the models were trained separately, RPV with two seeds. RPV differs
+      from the proposed model in two things at once, the exact neighbors and the learned
+      offsets, so a difference between them is not attributed to either. That a model whose
+      attention is bounded shows no dependence on tissue beyond its reach holds by
+      construction; what the comparison adds is how the remainder and the accuracy go together
+      across the variants. Equal pooled accuracy is a statement about the pooled test set.
+    - >-
+      Neither part shows a cause. The exchange of surroundings (runs d15c9a9e, 37a916ab,
+      204f4935) shows that the surroundings move the scores of the same nuclei; whether that
+      explains the difference between slides is what parts 2 and 3 address by association
+      only. One cohort, one model family, labels from region masks.
+  decision_rule: >-
+    A difference counts as above or below zero when its 95 % interval excludes zero. Intervals
+    are not adjusted for the number of comparisons.
+
+  source_runs: [26b42d107f3b47f2b10183a0bdd5a4d4, d15c9a9e0e404f50b2ff24889332d3f7, 37a916ab18ca4c38b6f5a1bcf014a865, 98f067f79f1848fcbc8d6f884681baf3, 204f49353f4040c39891612828fa09ae]
+
+metadata:
+  run_name: "context paper: score level across slides, the same local surroundings and attention variants (PANDA Radboud)"
+  description: >-
+    POST HOC, EXPLORATORY (no training, no forward pass of the model; the results of four
+    unlogged checks were known when the definitions were committed, see sl.known). PANDA Radboud
+    test, untouched slides, stored test predictions of nine models: outline and texture tokens
+    with and without context and positions only (seed-mean probability of three seeds), and
+    four attention variants of the outline model (RPV with exact 24 neighbors and two seeds,
+    RoPE, None, Dense). Carcinoma outside small foci against the benign epithelium of the same
+    slide, slides with at least 30 nuclei of each, grouped by their carcinoma share as in the
+    thesis. Two operating points: the validation Youden threshold (five configurations) and the
+    threshold with the proposed model's pooled false-positive rate over benign epithelium (all
+    models). Part 1, per slide: median logit of both populations, recall and false-positive
+    rate at the global thresholds, AUROC inside the slide, the threshold that is best for the
+    slide and the recall at a common false-positive rate inside every slide (both use the
+    labels of the slide); group medians, differences between groups in logits and in units of
+    the model's class separation, rank correlations with the carcinoma share of the slide, and
+    the AUROC of the carcinoma of one slide group against the benign epithelium of another.
+    Part 2: the nuclei of the richer slide groups reweighted to the local surroundings
+    (carcinoma share within 450 um, 50 bins; other matchings as sensitivity) of the slides with
+    1 to 5 % carcinoma, what is left of the difference at five quantiles of the logit and in
+    the share called carcinoma, the difference between the two classes, contrasts between
+    models, matching quality and seeds. Part 3, secondary: the rings 450 to 800 um and 800 to
+    1,600 um matched as well, with the exact-neighbor model as the control. Every slide has
+    weight 1; 95 % intervals from the canonical stratified slide resamples. Observational.
