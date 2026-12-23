@@ -111,7 +111,8 @@ sweep:
     # the training configuration of the proposed model with other seeds, so its distance from
     # the proposed model shows what two sets of seeds of one configuration differ by. The
     # position-only model was trained for 600 epochs, all the others for 300. Thresholds: the
-    # column threshold_at_benign of coupling_table's stage thresholds (coupling.thresholds_only).
+    # column threshold_at_benign of coupling_table's stage thresholds (coupling.thresholds_only,
+    # MLflow 0a3cbcd9, which also holds the validation predictions behind them).
     #
     # Stated on 2026-12-23, before these models read the pieces. Readout: the donor gap at 160
     # piece nuclei (share found with tumour minus with benign tissue everywhere else), which is
@@ -159,24 +160,27 @@ sweep:
     order_1:
       figure: ladder # no figure yet: drawn when the ladder is complete
       from_training_runs: true
+      predictions_run: a88ab2fe11824f4087902d9f0acf7da8
       title: outline order 1 (an ellipse) with context
       eval_runs: [b6be19488c5649aa9cc34cffaac30526, 5188f0b917b94ddf995afaaa777ad568, a0ea53712913455694fbc8b2837d88bd]
       commits: ["81280196", "81280196", "81280196"]
-      thresholds: [-0.5501862168312073, -0.6288579702377319, -0.5046985745429993]
+      thresholds: [-0.5504130721092224, -0.6288867592811584, -0.5047333240509033]
     order_2:
       figure: ladder # no figure yet: drawn when the ladder is complete
       from_training_runs: true
+      predictions_run: a88ab2fe11824f4087902d9f0acf7da8
       title: outline order 2 with context (two seeds)
       eval_runs: [0f54c6ee793745e89bda7459cb3940e8, ec2baca777da468aaa31418151e0fbdf]
       commits: ["81280196", "81280196"]
-      thresholds: [-0.5358939170837402, -0.524803876876831]
+      thresholds: [-0.5361575484275818, -0.5250291228294373]
     order_16:
       figure: ladder # no figure yet: drawn when the ladder is complete
       from_training_runs: true
+      predictions_run: a88ab2fe11824f4087902d9f0acf7da8
       title: outline order 16 with context, trained again (control of the ladder)
       eval_runs: [1fcc9be8d4af49ddaa2bd366241a0080, cb9c115ad08b49a28395f05901ff4e41, 046350870ebb44b988326b2b9a65cb87]
       commits: ["8aabc982", "81280196", "81280196"]
-      thresholds: [-0.2863702178001404, -0.36493679881095886, -0.42898520827293396]
+      thresholds: [-0.2868267297744751, -0.3651085793972015, -0.4284504354000091]
 
   # Paired differences between two models read on the pieces (a minus b, "proposed" for the
   # proposed model): recall, critical size and donor gap (comparison_paired_between.csv) and the
@@ -232,8 +236,9 @@ metadata:
     threshold, mean logit change against the own surroundings, paired over the resamples),
     and the recall of each model is compared between groups. The outline ladder (the
     proposed configuration with the outline cut to K = 1, 2 or 16 elliptic Fourier harmonics,
-    training runs of 2026-12-23) reads the same crops as the other comparisons, with the
-    expectation stated in the config before the reading. For selected pairs of models the
+    training runs of 2026-12-23) reads the same crops as the other comparisons (logits in run
+    a88ab2fe, validation predictions and thresholds in run 0a3cbcd9), with the expectation
+    stated in the config before the reading. For selected pairs of models the
     same paired differences are given between them; selected models are also read seed by
     seed at their own thresholds; and for every model the AUROC of each piece's nuclei against
     the benign donor nuclei within 50 um of it (crops with donor tissue everywhere else), mean
