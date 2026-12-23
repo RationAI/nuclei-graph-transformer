@@ -9,6 +9,10 @@
 # Validation predictions only (thresholds of context_paper/coupling_table), checked on a sample of test slides:
 #   python -m postprocessing.concepts.context_probes_extract model_set=coupling \
 #     'stages=[prepare,test_check,extract,check]' 'extract_splits=[validation,test_check]' check_split=test_check
+#
+# Outline ladder (no stored test predictions to check against yet), validation only:
+#   python -m postprocessing.concepts.context_probes_extract model_set=ladder \
+#     'stages=[prepare,extract]' 'extract_splits=[validation]'
 
 defaults:
   - /data/sources/panda
@@ -18,7 +22,7 @@ logger:
   tracking_uri: ${mlflow_public_uri} # credentials from the environment
 
 stages: [prepare, sample, test_rows, extract, check]
-model_set: context # context, sources, coupling
+model_set: context # context, sources, coupling, ladder
 only: null # names of the configurations to run `extract` for; null = all of the set
 device: cuda
 
@@ -90,6 +94,19 @@ model_sets:
     - {configuration: relpos, seed: 1, eval_run: 4dda120e5f154736866cb6c7d8cbf5b6, commit: "96860cec", training_config: true, checkpoint: checkpoints/epoch=215-step=47088/checkpoint.ckpt, context: knn}
     - {configuration: relpos, seed: 2, eval_run: e72e2d6e84074c2ebc78f50caba82dcf, commit: "96860cec"}
     - {configuration: relpos, seed: 3, eval_run: 27960cda928943eb95256d6f5b40844f, commit: "96860cec"}
+  # Outline ladder (context_paper/outline_ladder_predictions.yaml): the control configuration with
+  # the outline cut to K harmonics, the finished runs of 2026-12-23. They have no evaluation
+  # runs yet, so `eval_run` is the training run: its config, the checkpoint it stored and the
+  # commit it was trained from. K = 16 is the control (seed 0 from an older commit).
+  ladder:
+    - {configuration: order_1, seed: 0, eval_run: b6be19488c5649aa9cc34cffaac30526, commit: "81280196", training_config: true, checkpoint: checkpoints/epoch=265-step=57988/checkpoint.ckpt}
+    - {configuration: order_1, seed: 1, eval_run: 5188f0b917b94ddf995afaaa777ad568, commit: "81280196", training_config: true, checkpoint: checkpoints/epoch=268-step=58642/checkpoint.ckpt}
+    - {configuration: order_1, seed: 2, eval_run: a0ea53712913455694fbc8b2837d88bd, commit: "81280196", training_config: true, checkpoint: checkpoints/epoch=292-step=63874/checkpoint.ckpt}
+    - {configuration: order_2, seed: 0, eval_run: 0f54c6ee793745e89bda7459cb3940e8, commit: "81280196", training_config: true, checkpoint: checkpoints/epoch=283-step=61912/checkpoint.ckpt}
+    - {configuration: order_2, seed: 1, eval_run: ec2baca777da468aaa31418151e0fbdf, commit: "81280196", training_config: true, checkpoint: checkpoints/epoch=291-step=63656/checkpoint.ckpt}
+    - {configuration: order_16, seed: 0, eval_run: 1fcc9be8d4af49ddaa2bd366241a0080, commit: "8aabc982", training_config: true, checkpoint: checkpoints/epoch=176-step=38586/checkpoint.ckpt}
+    - {configuration: order_16, seed: 1, eval_run: cb9c115ad08b49a28395f05901ff4e41, commit: "81280196", training_config: true, checkpoint: checkpoints/epoch=178-step=39022/checkpoint.ckpt}
+    - {configuration: order_16, seed: 2, eval_run: 046350870ebb44b988326b2b9a65cb87, commit: "81280196", training_config: true, checkpoint: checkpoints/epoch=181-step=39676/checkpoint.ckpt}
 
 metadata:
   run_name: "Context probes: extraction of h" # not logged

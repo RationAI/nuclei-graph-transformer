@@ -392,9 +392,13 @@ def stage_predict_comparisons(config: DictConfig) -> None:
     """The stored crops predicted by the other models, each with the code of its commit.
 
     The burden-balanced heads exist for the models of `balanced_head` only; the other models are
-    read by their own head.
+    read by their own head. With `sweep.predict_only`, only the comparisons named there.
     """
+    only = config.sweep.get("predict_only")
+    assert not only or set(only) <= set(config.sweep.comparisons), only
     for name, runs in comparison_runs(config).items():
+        if only and name not in only:
+            continue
         for commit, group in runs.groupby("commit", sort=True):
             heads = all(
                 th_mod.heads_file(config, r).exists() for r in group["eval_run"]
@@ -1005,7 +1009,7 @@ def comparison_tables(
             by_group, by_rank = group_tables(config, both, units, own, W)
             groups.append(by_group.assign(comparison=title))
             rank.append(by_rank.assign(comparison=title))
-            names = {
+            short = {
                 "both": "both",
                 "neither": "neither",
                 f"only {ref.title}": "only model",
@@ -1016,7 +1020,7 @@ def comparison_tables(
                 "proposed": (proposed["pt"], proposed["threshold"]),
             }
             g_pair, g_con = group_comparison(
-                config, pair, units, own.assign(group=own["group"].map(names)), W
+                config, pair, units, own.assign(group=own["group"].map(short)), W
             )
             group_pairs.append(g_pair.assign(comparison=title))
             group_contrasts.append(

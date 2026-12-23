@@ -1,10 +1,14 @@
 """The size sweep of tumour pieces: seed choice, pairing and the critical size."""
 
+import sys
+
 import numpy as np
 import pandas as pd
+import pytest
 from omegaconf import OmegaConf
 
 import postprocessing.context_paper.piece_size_sweep as ps
+from postprocessing.run_at_commit import WORKERS
 
 
 def test_candidates_are_drawn_per_slide_from_the_pool() -> None:
@@ -226,3 +230,25 @@ def test_group_comparison_pairs_models_on_the_same_groups() -> None:
     assert c["model", "only model minus neither"] == 1.0
     assert c["proposed", "only proposed minus neither"] == 1.0
     assert c["model", "only proposed minus neither"] == 0.0
+
+
+def test_a_lower_outline_order_reads_its_columns_of_the_cached_features(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.syspath_prepend(str(WORKERS))  # the workers import one another by name
+    import context_transplant_heads_at_commit as worker
+
+    # the cache: order 16, four coefficients per harmonic, log size, two orientation features
+    feat = np.arange(2 * 67).reshape(2, 67)
+    assert worker.token_columns(67, 16) == slice(None)
+    ellipse = feat[:, worker.token_columns(67, 1)]
+    assert ellipse.tolist() == [
+        [0, 1, 2, 3, 64, 65, 66],
+        [67, 68, 69, 70, 131, 132, 133],
+    ]
+    assert feat[:, worker.token_columns(67, 2)].shape == (2, 11)
+    assert list(worker.token_columns(67, 4)) == [*range(16), 64, 65, 66]
+    for bad in ((67, 17), (67, 0), (66, 1)):
+        with pytest.raises(AssertionError):
+            worker.token_columns(*bad)
+    sys.modules.pop("context_transplant_heads_at_commit", None)

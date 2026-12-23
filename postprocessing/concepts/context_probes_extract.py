@@ -68,7 +68,11 @@ def prepare(config: DictConfig) -> None:
         out = Path(config.work_dir) / "models" / eval_run
         out.mkdir(parents=True, exist_ok=True)
         run = client.get_run(eval_run)
-        train_run = run.data.tags["mlflow.parentRunId"]
+        # a model without an evaluation run is listed by its training run
+        train_run = run.data.tags.get("mlflow.parentRunId", eval_run)
+        assert train_run != eval_run or from_training, (
+            f"{eval_run} is a training run: give training_config and checkpoint"
+        )
         cfg_run = train_run if from_training else eval_run
         cfg_path = mlflow.artifacts.download_artifacts(
             run_id=cfg_run,

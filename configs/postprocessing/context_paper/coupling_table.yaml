@@ -52,6 +52,14 @@ coupling:
     texture_knn:
       label: Texture, k-NN, rotated values
       eval_runs: [750915eae4e54d9493667ab27a1c5398, c34590a148594bb08814b4f7220bebbe, 06b0580706da4afdb7641cb3a18eff77]
+  # Models with validation predictions and no stored test predictions (context_probes_extract,
+  # model_set=ladder: the finished runs of the outline ladder, listed by training run): only
+  # their validation threshold at the baseline's false-positive rate over all benign nuclei is
+  # written (thresholds_only.csv). The piece size sweep reads them at these thresholds.
+  thresholds_only:
+    order_1: [b6be19488c5649aa9cc34cffaac30526, 5188f0b917b94ddf995afaaa777ad568, a0ea53712913455694fbc8b2837d88bd]
+    order_2: [0f54c6ee793745e89bda7459cb3940e8, ec2baca777da468aaa31418151e0fbdf]
+    order_16: [1fcc9be8d4af49ddaa2bd366241a0080, cb9c115ad08b49a28395f05901ff4e41, 046350870ebb44b988326b2b9a65cb87]
   # paired differences of the coupling (sum of weight x seed mean, within each resample); exploratory
   comparisons:
     - {name: position_vs_shape, label: "Position only − shape (k-NN)", weights: {position_knn: 1, shape_knn: -1}}

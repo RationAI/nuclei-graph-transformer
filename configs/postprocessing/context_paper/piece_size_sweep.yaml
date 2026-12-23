@@ -45,6 +45,7 @@ sweep:
     eval_runs: [24ef0778c482421ea1776caa0051bf35, 683bc01ddab944919dbc1f53317da338, eaa33dc4279f4c53a001a4754ef144d5]
     thresholds: [0.2166103720664978, 0.2257260382175445, 0.2304878681898117]
 
+  predict_only: null # names of the comparisons that predict_comparisons runs; null = all
   # Other models read on the same crops (their own head, seed-mean logits). Thresholds (logits):
   # each seed's validation threshold with the proposed model's validation false-positive rate
   # over all benign nuclei, as for `reference`. Checkpoints: ct.context_models_dir; commits: those
@@ -99,6 +100,39 @@ sweep:
       eval_runs: [9363c68f37da442f89c940d80efa49d5, df298e11a4c543dbaf57a378baab98e6, ba58d016ece74741a93b409d49526e5a]
       commits: ["b4379405", "b4379405", "b4379405"]
       thresholds: [0.1630113124847412, 0.20525015890598297, 0.25006306171417236]
+    # Outline ladder: the control configuration with the outline of every nucleus cut to K
+    # elliptic Fourier harmonics (K = 1 is an ellipse: size, elongation, orientation), the runs
+    # finished on 2026-12-23. They are listed by training run (context_probes_extract.yaml,
+    # model_set ladder) and read their columns of the cached features. Order 16 is the control:
+    # the training configuration of the proposed model with other seeds, so its distance from
+    # the proposed model shows what two sets of seeds of one configuration differ by. The
+    # position-only model was trained for 600 epochs, all the others for 300. Thresholds: the
+    # column threshold_at_benign of coupling_table's thresholds_only.csv.
+    #
+    # Stated on 2026-12-23, before these models read the pieces. Readout: the donor gap at 160
+    # piece nuclei (share found with tumour minus with benign tissue everywhere else), which is
+    # 82.6 points for positions only and 49.5 for the proposed model; single seeds of one
+    # configuration lie 5 to 9 points apart. Expected: order 16 within 5 points of the proposed
+    # model, and orders 1 and 2 within 10 points of it (their validation AUPRC is not below
+    # that of order 16, so the ellipse should already carry what lowers the gap). If order 1
+    # lies 10 points or more above the proposed model and above order 16, with an interval of
+    # the paired difference that excludes zero, the gap falls with the detail of the outline
+    # and orders 4 and 8 are needed to read its course. A smaller difference is not read as an
+    # effect of the outline detail. If order 16 is not within 5 points of the proposed model,
+    # three seeds do not settle either reading.
+    order_1:
+      figure: ladder # no figure yet: drawn when the ladder is complete
+      title: outline order 1 (an ellipse) with context
+      eval_runs: [b6be19488c5649aa9cc34cffaac30526, 5188f0b917b94ddf995afaaa777ad568, a0ea53712913455694fbc8b2837d88bd]
+      commits: ["81280196", "81280196", "81280196"]
+      thresholds: [-0.5501862168312073, -0.6288579702377319, -0.5046985745429993]
+    order_2:
+      figure: ladder # no figure yet: drawn when the ladder is complete
+      title: outline order 2 with context (two seeds)
+      eval_runs: [0f54c6ee793745e89bda7459cb3940e8, ec2baca777da468aaa31418151e0fbdf]
+      commits: ["81280196", "81280196"]
+      thresholds: [-0.5358939170837402, -0.524803876876831]
+    # order_16: added when its validation predictions are done
 
 metadata:
   run_name: "context paper: size sweep of tumour pieces in benign surroundings (PANDA Radboud)"
@@ -138,4 +172,7 @@ metadata:
     group and Spearman's rho between the logit with context and the own reference's margin;
     both models with context are compared on the same groups (recall, mean margin over the
     threshold, mean logit change against the own surroundings, paired over the resamples),
-    and the recall of each model is compared between groups.
+    and the recall of each model is compared between groups. The finished models of the outline
+    ladder (the control configuration with the outline cut to 1, 2 or 16 harmonics; listed by
+    training run) read the same crops with their columns of the outline features, at
+    thresholds matched in the same way.

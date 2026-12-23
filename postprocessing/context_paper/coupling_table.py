@@ -8,7 +8,8 @@ differences between configurations from the canonical slide resamples.
 
 M1 and M5 take their thresholds from validation predictions and stay empty for the runs that
 have none stored. Next to M1, the same detection rates are given at the threshold matched on all
-benign nuclei, with isolated small foci apart.
+benign nuclei, with isolated small foci apart. Models listed as `coupling.thresholds_only` get
+that threshold alone.
 
     python -m postprocessing.context_paper.coupling_table
 """
@@ -126,6 +127,35 @@ def matched_on_all_benign(config: DictConfig, z: NDArray, test: dict, t: float) 
         "auroc_isolated_vs_benign_epi": lp.auroc(z[isolated], z[be]),
         "isolated_nuclei": int(isolated.sum()),
     }
+
+
+def thresholds_only(config: DictConfig, val: dict, target_all: float) -> pd.DataFrame:
+    """Validation thresholds of the models of `coupling.thresholds_only`.
+
+    Models with validation predictions and no stored test predictions: each seed's validation
+    threshold with the baseline's false-positive rate over all benign nuclei (`target_all`), as
+    the column `threshold_at_benign` of the metrics. The piece size sweep reads its comparison
+    models at these thresholds.
+    """
+    y = val["data"]["y"]
+    rows = []
+    for name, runs in (config.coupling.get("thresholds_only") or {}).items():
+        for seed, run in enumerate(runs, start=1):
+            zv = validation_logits(config, val["data"], run)
+            assert zv is not None, f"{name} {run[:8]}: no validation predictions"
+            t = lp.threshold_at_fpr(zv[y == 0], target_all)
+            rows.append(
+                {
+                    "configuration": name,
+                    "seed": seed,
+                    "eval_run": run,
+                    "threshold_at_benign": t,
+                    "benign_fpr_validation": float((zv[y == 0] >= t).mean()),
+                    "sensitivity_validation": float((zv[y == 1] >= t).mean()),
+                    "auroc_validation": lp.auroc(zv[y == 1], zv[y == 0]),
+                }
+            )
+    return pd.DataFrame(rows)
 
 
 THRESHOLDED = (
@@ -368,6 +398,9 @@ def stage_analyze(config: DictConfig, out: Path) -> None:
     )
     per_seed = metric_rows(config, val, test, logits, (target, target_all))
     per_seed.to_csv(out / "metrics_per_seed.csv", index=False)
+    only = thresholds_only(config, val, target_all)
+    if len(only):
+        only.to_csv(out / "thresholds_only.csv", index=False)
     print("== coupling", flush=True)
     subs, check = subsets(config, test)
     tables = coupling_tables(config, test, logits, subs)
@@ -420,7 +453,8 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
         (out / "analyze").mkdir()
         stage_analyze(config, out / "analyze")
         runs = {r for c in config.coupling.configurations.values() for r in c.eval_runs}
-        check_private(out, run_ids=runs)
+        only = (config.coupling.get("thresholds_only") or {}).values()
+        check_private(out, run_ids=runs | {r for group in only for r in group})
 
 
 if __name__ == "__main__":
