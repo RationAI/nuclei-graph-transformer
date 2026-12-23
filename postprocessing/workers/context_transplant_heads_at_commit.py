@@ -6,7 +6,8 @@ norm (the input of the classification head) is also read by the stored linear he
 seed, of the target nuclei and those within `spill_um`. With `store_h` in the job, only the crops
 of the listed (target, condition, R) are predicted and the representations of those nuclei are
 kept instead (float16, one array per build shard). Texture models read the stored patches of the
-crop's nuclei, host and donor alike.
+crop's nuclei, host and donor alike. A model trained with a lower outline order reads its columns
+of the cached features, which hold the full order.
 """
 
 import argparse
@@ -123,6 +124,21 @@ class HeadRunner(Runner):
         return z, zh
 
 
+def efd_columns(width: int, order: int):
+    """The columns of cached EFD features of `width` that are the features of a lower `order`.
+
+    The features are four coefficients per harmonic, in the order of the harmonics, then the
+    log scale and the two orientation features. Scale and rotation are normalised by the first
+    harmonic alone, so the features of a lower order are the same numbers without the later
+    harmonics (checked against the commit's own features in `run`).
+    """
+    import numpy as np
+
+    full = (width - 3) // 4
+    assert width == 4 * full + 3 and 1 <= order <= full, (width, order)
+    return np.r_[np.arange(4 * order), np.arange(4 * full, width)]
+
+
 def run(job: dict, slides, shard: int) -> None:
     """Build shards j with j % n_shards == shard; one output per build shard."""
     import numpy as np
@@ -133,12 +149,17 @@ def run(job: dict, slides, shard: int) -> None:
     build = Path(job["build_dir"])
     runner = HeadRunner(job, slides)
     patches = Patches(runner, slides, a) if runner.bbox else None
+    # the model's outline order: its columns of the cached features (all of them at full order)
+    own = efd_columns(a["feat"].shape[1], int(runner.ds.efd_order))
+    lower = len(own) < a["feat"].shape[1]
     check = job.get("feature_check")
     if check:  # the cached features = this commit's features of the same polygons
         ref = np.load(check)
         mpp = float(ref["mpp_x"]), float(ref["mpp_y"])
         f = runner.ds.get_efd_features(ref["polygons"], *mpp)
-        assert np.array_equal(f, ref["feat"]), "EFD features differ from the cache"
+        assert np.array_equal(f, ref["feat"][:, own]), (
+            "EFD features differ from the cache"
+        )
         if runner.bbox:  # a texture token's features: the last two EFD features
             f = runner.ds.get_orientation_features(ref["polygons"], *mpp)
             assert np.array_equal(f, ref["feat"][:, -2:]), "orientation features"
@@ -169,6 +190,8 @@ def run(job: dict, slides, shard: int) -> None:
             # float32 as PredictionDataset.get_centroids (the host rows are exactly its values)
             xy = (np.asarray(a["xy"][gid]) + src[:, None] * offset).astype(np.float32)
             s = {"centroids": xy, "features": np.asarray(a["feat"][gid])}
+            if lower:
+                s["features"] = s["features"][:, own]
             if patches is not None:
                 s["features"] = s["features"][:, -2:]
                 s["bboxes"] = patches.read(gid)
