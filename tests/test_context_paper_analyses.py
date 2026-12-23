@@ -329,31 +329,32 @@ def test_detection_matched_on_all_benign_nuclei() -> None:
     assert set(ct.EXTRA) <= set(m)
 
 
-def test_thresholds_only_match_the_false_positive_rate(
+def test_thresholds_only_match_the_baseline_fpr_on_validation(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    rng = np.random.default_rng(0)
-    y = (rng.random(4000) < 0.3).astype(np.int8)
-    logits = {r: rng.normal(size=4000) + (1 + i) * y for i, r in enumerate("ab")}
-    monkeypatch.setattr(ct, "validation_logits", lambda config, data, run: logits[run])
-    config = OmegaConf.create(
-        {"coupling": {"thresholds_only": {"order_1": ["a", "b"]}}}
-    )
-    t = ct.thresholds_only(config, {"data": {"y": y}}, 0.1)
-    assert list(t["seed"]) == [1, 2] and list(t["eval_run"]) == ["a", "b"]
-    assert np.allclose(t["benign_fpr_validation"], 0.1, atol=2e-3)
-    for row in t.itertuples():
-        z = logits[row.eval_run]
-        assert (
-            row.sensitivity_validation == (z[y == 1] >= row.threshold_at_benign).mean()
-        )
-    # the better separated run finds more at the same rate
-    assert t["sensitivity_validation"].is_monotonic_increasing
-    assert t["auroc_validation"].is_monotonic_increasing
-    # nothing listed: an empty table
-    assert ct.thresholds_only(
-        OmegaConf.create({"coupling": {}}), {"data": {"y": y}}, 0.1
-    ).empty
+    # eight benign and four carcinoma validation nuclei; a quarter of the benign may be called
+    y = np.array([0] * 8 + [1] * 4)
+    logits = {
+        "a": np.array([-4.0, -3, -2, -1, 0, 1, 2, 3, -5, 2.5, 4, 5]),
+        "b": np.array([0.0, 0, 0, 0, 0, 0, 7, 9, 8, 8, 8, 8]),
+    }
+    monkeypatch.setattr(ct, "validation_logits", lambda _c, _d, run: logits.get(run))
+    config = OmegaConf.create({"coupling": {"thresholds_only": {"m": ["a", "b"]}}})
+    t = ct.thresholds_only(config, {"data": {"y": y}}, 0.25).set_index("eval_run")
+    assert list(t["seed"]) == [1, 2] and set(t["configuration"]) == {"m"}
+    assert t.loc["a", "threshold_at_benign"] == 2.0  # the second largest benign logit
+    assert t.loc["b", "threshold_at_benign"] == 7.0
+    assert (t["benign_fpr_validation"] == 0.25).all()
+    assert t.loc["a", "sensitivity_validation"] == 0.75
+    # carcinoma above benign in 0 + 7 + 8 + 8 of the 32 pairs; each 8 above all benign but the 9
+    assert t.loc["a", "auroc_validation"] == pytest.approx(23 / 32)
+    assert t.loc["b", "auroc_validation"] == pytest.approx(28 / 32)
+    # a listed model must have validation predictions
+    config = OmegaConf.create({"coupling": {"thresholds_only": {"m": ["missing"]}}})
+    with pytest.raises(AssertionError, match="no validation predictions"):
+        ct.thresholds_only(config, {"data": {"y": y}}, 0.25)
+    none_listed = OmegaConf.create({"coupling": {}})
+    assert ct.thresholds_only(none_listed, {"data": {"y": y}}, 0.25).empty
 
 
 def test_validation_stage_predicts_the_missing_runs_per_commit_and_data(

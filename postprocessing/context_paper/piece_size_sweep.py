@@ -1107,7 +1107,7 @@ def comparison_tables(
             by_group, by_rank = group_tables(config, both, units, own, W)
             groups.append(by_group.assign(comparison=title))
             rank.append(by_rank.assign(comparison=title))
-            names = {
+            short = {
                 "both": "both",
                 "neither": "neither",
                 f"only {ref.title}": "only model",
@@ -1118,7 +1118,7 @@ def comparison_tables(
                 "proposed": (proposed["pt"], proposed["threshold"]),
             }
             g_pair, g_con = group_comparison(
-                config, pair, units, own.assign(group=own["group"].map(names)), W
+                config, pair, units, own.assign(group=own["group"].map(short)), W
             )
             group_pairs.append(g_pair.assign(comparison=title))
             group_contrasts.append(

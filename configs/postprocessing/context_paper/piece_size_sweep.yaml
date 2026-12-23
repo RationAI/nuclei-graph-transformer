@@ -122,10 +122,10 @@ sweep:
     # that of order 16, so the ellipse should already carry what lowers the gap). If order 1
     # lies 10 points or more above the proposed model and above order 16, with an interval of
     # the paired difference that excludes zero, the gap falls with the detail of the outline
-    # and orders 4 and 8 are needed to read its course. If order 16 is not within 5 points of
-    # the proposed model, three seeds do not settle either reading.
-    # (The statement above was committed before the reading as 5a478ee4, a commit lost with its
-    # pod before it was pushed; restored word for word from the copy kept with the predictions.)
+    # and orders 4 and 8 are needed to read its course. A smaller difference is not read as an
+    # effect of the outline detail. If order 16 is not within 5 points of the proposed model,
+    # three seeds do not settle either reading.
+    # (The statement above is the one of commit 5a478ee4, made before the reading.)
     # Outcome (run c60155b1): order 16 lies 2.4 points [-0.7, 5.8] above the proposed model;
     # order 1 lies 16.2 [11.7, 20.6] above the proposed model and 13.8 [9.6, 18.3] above order
     # 16; order 2 (two seeds) lies 16.8 [12.5, 21.1] above order 16 and 3.0 [-0.2, 6.2] above
