@@ -1,0 +1,260 @@
+"""Test predictions of the outline ladder: the pinned config and the commands of its runs."""
+
+import re
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+import yaml
+from omegaconf import OmegaConf
+from omegaconf.errors import InterpolationToMissingValueError, MissingMandatoryValue
+
+from postprocessing.context_paper.outline_ladder_predictions import (
+    REMOVED_DEFAULTS,
+    TrainingRun,
+    command,
+    composed_prediction,
+    flat,
+    model_differences,
+    model_keys,
+    pending,
+    prediction_arguments,
+    read_run,
+    stored_checkpoint,
+)
+
+
+ORDERS = (1, 2, 4, 8, 16)
+PREDICTION = "nuclei_level/context_paper/outline_ladder"
+TRAINING_RUN = "0123456789abcdef" * 2
+FOLDER = "epoch=292-step=63874"
+CHECKPOINT = f"mlflow-artifacts:/37/{TRAINING_RUN}/artifacts/checkpoints/{FOLDER}/checkpoint.ckpt"
+
+
+def composed(*overrides: str, name: str = "ml", resolve: bool = True) -> dict:
+    from hydra import compose, initialize_config_dir
+
+    import nuclei_graph.__main__  # noqa: F401  (resolvers)
+
+    with initialize_config_dir(
+        str(Path(__file__).parents[1] / "configs"), version_base=None, job_name=name
+    ):
+        c = compose(name, overrides=list(overrides))
+        return OmegaConf.to_container(c, resolve=resolve)  # type: ignore[return-value]
+
+
+def launcher() -> dict:
+    return composed(
+        "+postprocessing=context_paper/outline_ladder_predictions",
+        name="postprocessing",
+        resolve=False,
+    )
+
+
+def finished(order: int, **changes) -> TrainingRun:
+    run = TrainingRun(order, 2, TRAINING_RUN, "37", "FINISHED", FOLDER, {}, {})
+    return run._replace(**changes)
+
+
+def test_prediction_repeats_the_model_of_its_training() -> None:
+    config = OmegaConf.create(launcher())
+    for order in ORDERS:
+        train = composed(
+            "experiment/modeling/training=nuclei_level/small_foci/control",
+            f"data.dataset.efd_order={order}",
+            "seed=0",
+        )
+        arguments = prediction_arguments(finished(order), config)
+        prediction = composed(*arguments)
+        repeated = model_keys(train)
+        assert len(repeated) > 15
+        assert repeated["model.net.config.node_features"] == 4 * order + 3
+        assert repeated["model.net.config.norm_dim"] == 4 * order + 1
+        assert (repeated["data.k"], repeated["data.context"]) == (24, "knn")
+        assert repeated["model.net.config.attention_variant"] == "vrope"
+        assert model_differences(repeated, model_keys(prediction)) == {}
+
+        pred = flat(prediction)
+        assert (pred["mode"], pred["data.batch_size"]) == ("predict", 1)
+        assert pred["checkpoint"] == CHECKPOINT
+        assert pred["mlflow_parent_run_id"] == TRAINING_RUN
+        # every nucleus of the test slides
+        assert pred["data.metadata.predict"] == train["data"]["metadata"]["test"]
+        assert pred["data.metadata.predict"].endswith("slides_mapping_test.parquet")
+        callbacks = {
+            k.split(".")[2] for k in pred if k.startswith("trainer.callbacks.")
+        }
+        assert callbacks == {"parent_run_tag", "predictions"}
+        assert (
+            pred["trainer.callbacks.predictions.mlflow_artifact_path"] == "predictions"
+        )
+        assert pred["logger.tags.study"] == "context_paper"
+        assert pred["logger.tags.intervention"] == f"efd_order_{order}"
+        assert pred["logger.tags.role"] == config.prediction_role
+        assert pred["metadata.run_name"].endswith(f"outline ladder K = {order}")
+
+
+def test_prediction_needs_the_outline_order() -> None:
+    arguments = prediction_arguments(finished(4), OmegaConf.create(launcher()))
+    without = [a for a in arguments if not a.startswith("data.dataset.efd_order=")]
+    assert len(without) == len(arguments) - 1
+    missing = (MissingMandatoryValue, InterpolationToMissingValueError)
+    with pytest.raises(missing, match=r"data\.dataset\.efd_order"):
+        composed(*without)
+
+
+def test_masks_only_on_request() -> None:
+    config = OmegaConf.create(launcher())
+    assert config.masks is False
+    assert prediction_arguments(finished(1), config)[-1] == (
+        "~trainer.callbacks.nuclei_masks"
+    )
+    config.masks = True
+    with_masks = flat(composed(*prediction_arguments(finished(1), config)))
+    assert any(k.startswith("trainer.callbacks.nuclei_masks.") for k in with_masks)
+
+
+def test_command_of_a_finished_run() -> None:
+    arguments = prediction_arguments(finished(1), OmegaConf.create(launcher()))
+    # the checkpoint folder holds equals signs: double quotes for Hydra, single for the shell
+    assert command(arguments) == (
+        "uv run -m nuclei_graph '~experiment/modeling/training' "
+        f"+experiment/modeling/prediction={PREDICTION} data.dataset.efd_order=1 "
+        f"'checkpoint=\"{CHECKPOINT}\"' mlflow_parent_run_id={TRAINING_RUN} "
+        "'~trainer.callbacks.nuclei_masks'"
+    )
+    with pytest.raises(AssertionError, match="stored no checkpoint"):
+        prediction_arguments(finished(1, status="RUNNING", checkpoint=None), None)
+
+
+def test_stored_checkpoint() -> None:
+    assert stored_checkpoint([FOLDER]) == FOLDER
+    assert stored_checkpoint(["last", FOLDER]) == FOLDER
+    for folders in ([], ["last"], [FOLDER, "epoch=299-step=65400"]):
+        with pytest.raises(AssertionError, match="one stored checkpoint"):
+            stored_checkpoint(folders)
+
+
+def test_model_differences() -> None:
+    predicted = {"data.k": 24, "model.net.config.dim": 256}
+    assert model_differences(dict(predicted), predicted) == {}
+    # options removed from the code pass at their defaults only
+    assert model_differences(predicted | REMOVED_DEFAULTS, predicted) == {}
+    trained = predicted | {"model.net.config.self_head": True}
+    assert model_differences(trained, predicted) == {
+        "model.net.config.self_head": (True, "<absent>")
+    }
+    assert model_differences(predicted | {"data.k": 44}, predicted) == {
+        "data.k": (44, 24)
+    }
+    assert model_differences({"data.k": 24}, predicted) == {
+        "model.net.config.dim": ("<absent>", 256)
+    }
+
+
+def test_pending_runs() -> None:
+    runs = [
+        finished(1),
+        finished(1, seed=0, predictions={"a": "FAILED"}),
+        finished(2, predictions={"a": "FAILED", "b": "FINISHED"}),
+        finished(4, predictions={"a": "RUNNING"}),
+        finished(8, status="RUNNING", checkpoint=None),
+        finished(16, status="FAILED", checkpoint=None),
+    ]
+    assert pending(runs) == runs[:2]
+
+
+def test_composed_prediction_in_its_own_process() -> None:
+    prediction = composed_prediction(PREDICTION, 4)
+    assert prediction["role"] == launcher()["prediction_role"]
+    assert prediction["model"]["model.net.config.node_features"] == 19
+    assert prediction["model"]["data.dataset.efd_order"] == 4
+
+
+def test_ladder_of_the_config() -> None:
+    config = launcher()
+    assert config["run"] is False  # a call without arguments predicts nothing
+    assert config["prediction_config"] == PREDICTION
+    ladder = config["ladder"]
+    assert set(ladder) <= set(ORDERS)
+    runs = [run for rung in ladder.values() for run in rung]
+    assert all(re.fullmatch(r"[0-9a-f]{32}", run) for run in runs)
+    assert len(set(runs)) == len(runs)
+    assert all(1 <= len(rung) <= 3 for rung in ladder.values())
+
+
+class Client:
+    """The four calls `read_run` makes, answered for one training run."""
+
+    def __init__(self, status: str, order: int, folders: list[str], children: dict):
+        self.status, self.order, self.folders = status, order, folders
+        self.children = children
+        self.filters: list[str] = []
+
+    def get_run(self, run_id: str) -> SimpleNamespace:
+        info = SimpleNamespace(run_id=run_id, experiment_id="37", status=self.status)
+        return SimpleNamespace(info=info)
+
+    def download_artifacts(self, run_id: str, path: str, dst_path: str) -> str:
+        assert path == "configs/config-resolved.yaml"
+        stored = {
+            "mode": "fit",
+            "seed": 2,
+            "data": {
+                "k": 24,
+                "num_workers": 10,
+                "dataset": {"efd_order": self.order, "embedding_mode": "efd"},
+            },
+            "model": {"lr": 1e-4, "net": {"config": {"dim": 256}}},
+        }
+        target = Path(dst_path) / "config-resolved.yaml"
+        target.write_text(yaml.safe_dump(stored))
+        return str(target)
+
+    def search_runs(self, experiments: list[str], filter_string: str) -> list:
+        assert experiments == ["37"]
+        self.filters.append(filter_string)
+        return [
+            SimpleNamespace(info=SimpleNamespace(run_id=run_id, status=status))
+            for run_id, status in self.children.items()
+        ]
+
+    def list_artifacts(self, run_id: str, path: str) -> list:
+        assert path == "checkpoints"
+        return [SimpleNamespace(path=f"checkpoints/{f}") for f in self.folders]
+
+
+def test_read_run(tmp_path: Path) -> None:
+    config = OmegaConf.create(launcher())
+    client = Client("FINISHED", 1, [FOLDER], {"c" * 32: "FINISHED"})
+    run = read_run(client, config, 1, TRAINING_RUN, tmp_path)  # type: ignore[arg-type]
+    assert run == TrainingRun(
+        order=1,
+        seed=2,
+        run_id=TRAINING_RUN,
+        experiment_id="37",
+        status="FINISHED",
+        checkpoint=FOLDER,
+        model={
+            "data.k": 24,
+            "data.dataset.efd_order": 1,
+            "data.dataset.embedding_mode": "efd",
+            "model.net.config.dim": 256,
+        },
+        predictions={"c" * 32: "FINISHED"},
+    )
+    # its test predictions: the child runs with the role of the prediction config
+    children = (
+        f"tags.mlflow.parentRunId = '{TRAINING_RUN}' "
+        "and tags.role = 'ladder_test_predictions'"
+    )
+    assert client.filters == [children]
+
+    # a run that still trains holds a best checkpoint that can change, and last
+    training = Client("RUNNING", 4, ["epoch=195-step=42728", "last"], {})
+    run = read_run(training, config, 4, TRAINING_RUN, tmp_path)  # type: ignore[arg-type]
+    assert (run.status, run.checkpoint, pending([run])) == ("RUNNING", None, [])
+
+    # a run listed under another order than it was trained with
+    with pytest.raises(AssertionError, match="trained with order 4, listed under 8"):
+        read_run(training, config, 8, TRAINING_RUN, tmp_path)  # type: ignore[arg-type]

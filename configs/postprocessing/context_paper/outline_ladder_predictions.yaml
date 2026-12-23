@@ -1,0 +1,46 @@
+# @package _global_
+
+# Context paper, outline ladder (postprocessing.context_paper.outline_ladder_predictions): the
+# training runs of the ladder and the command that makes the test predictions of each.
+#
+# The ladder: the control configuration (experiment/modeling/training=nuclei_level/small_foci/
+# control: outlines, block-sparse k-NN attention with rotated values, k = 24) trained on PANDA
+# Radboud with the outline of each nucleus cut to K elliptic Fourier harmonics
+# (data.dataset.efd_order=K), seeds 0 to 2. K = 16 is the control itself. Its seed 0 was
+# trained on 2026-11-18; the stored configs of the other runs differ from one another only in
+# the order, the seed, the run name and the tags (checked on 2026-12-23).
+#
+#   uv run -m postprocessing.context_paper.outline_ladder_predictions            # table, commands
+#   uv run -m postprocessing.context_paper.outline_ladder_predictions run=true   # predicts here
+#
+# A run that still trains is listed and left out: the checkpoint it stores can still change.
+# A run with finished or running test predictions (a child run with the role below) is left out
+# too, so the call can be repeated as the trainings end. The order and the seed of every run
+# are read from its stored config; the order has to agree with the rung it is listed under.
+
+prediction_config: nuclei_level/context_paper/outline_ladder
+prediction_role: ladder_test_predictions # logger.tags.role of the prediction config
+masks: false # true also writes the viewer masks of every test slide
+run: false # true runs the commands here, one after another
+
+# training runs by outline order (MLflow experiment 37), in the order of their seeds
+ladder:
+  1:
+    - b6be19488c5649aa9cc34cffaac30526
+    - 5188f0b917b94ddf995afaaa777ad568
+    - a0ea53712913455694fbc8b2837d88bd
+  2:
+    - 0f54c6ee793745e89bda7459cb3940e8
+    - ec2baca777da468aaa31418151e0fbdf
+    - b2a57ddefc7b41418f576214417ececf
+  4:
+    - 0cd81224437349c38a4df2bf099bc717
+    - 464c11a446c344d98a3d9e1a992e01a4
+    - d5b894543628457782cd6efd5e9ed5b9
+  8:
+    - cc81ba82efda48189691642e0a6c03c5 # seed 0
+    - 63c8f6251ab444c8aebc5956c635a9ee # seed 2; no run of seed 1 on 2026-12-23
+  16:
+    - 1fcc9be8d4af49ddaa2bd366241a0080
+    - cb9c115ad08b49a28395f05901ff4e41
+    - 046350870ebb44b988326b2b9a65cb87

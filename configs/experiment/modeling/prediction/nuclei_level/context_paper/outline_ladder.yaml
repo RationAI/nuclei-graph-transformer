@@ -1,0 +1,64 @@
+# @package _global_
+# Context paper, outline ladder: test predictions (PANDA Radboud, every nucleus of the test
+# slides) of a model trained with the outline of each nucleus cut to K elliptic Fourier
+# harmonics. Training: small_foci/control with data.dataset.efd_order=K; K = 16 is the control
+# itself. The per-nucleus predictions are stored in the run as in the thesis evaluation runs.
+# Nothing is taken from nuclei_level/radboud.yaml, which is a working file, and the outline
+# order has no default: a prediction names the order of its checkpoint.
+#   uv run -m nuclei_graph '~experiment/modeling/training' \
+#     +experiment/modeling/prediction=nuclei_level/context_paper/outline_ladder \
+#     data.dataset.efd_order=<K> \
+#     'checkpoint="mlflow-artifacts:/37/<training run>/artifacts/checkpoints/<epoch=E-step=S>/checkpoint.ckpt"' \
+#     mlflow_parent_run_id=<training run> '~trainer.callbacks.nuclei_masks'
+# The checkpoint folder holds equals signs, so the value needs both pairs of quotes. The last
+# argument skips the viewer masks. postprocessing.context_paper.outline_ladder_predictions
+# prints this command for every finished training run of the ladder, with the checkpoint the
+# run stored, and checks that the values below repeat the model of that run.
+
+defaults:
+  - /experiment/modeling/prediction/base@_here_
+  - /data/sources/panda
+  - /model/meta_archs@model: nuclei
+  - /model/models@model.net: self_attn_transformer
+  - /data/datasets/crop@data.dataset: prediction
+  - /data/supervision@data.supervision.eval_strategy: annotation
+  - /callbacks/predictions@trainer.callbacks.predictions: nuclei
+  - /callbacks/masks@trainer.callbacks.nuclei_masks: nuclei
+  - _self_
+
+checkpoint: ???
+mlflow_run_id: null
+mlflow_parent_run_id: null # the training run
+
+data:
+  _target_: nuclei_graph.data.datamodules.crop.CropDataModule
+  k: 24
+  context: knn
+  metadata:
+    predict: ${dataset.providers.radboud.metadata.test}
+  dataset:
+    efd_order: ??? # 1, 2, 4, 8 or 16
+    embedding_mode: efd
+  supervision:
+    paths: ${dataset.providers.radboud.supervision}
+
+model:
+  net:
+    config:
+      dim: 256
+      hidden_dim: 1024
+      num_heads: 8
+      num_layers: 8
+      drop_path_rate: 0.25
+      use_rope: true
+      attention_variant: vrope
+      embedding_mode: ${data.dataset.embedding_mode}
+
+logger:
+  tags:
+    study: context_paper
+    intervention: efd_order_${data.dataset.efd_order}
+    role: ladder_test_predictions
+
+metadata:
+  run_name: "context paper, Radboud: test predictions, outline ladder K = ${data.dataset.efd_order}"
