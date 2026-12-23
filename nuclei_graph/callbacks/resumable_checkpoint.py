@@ -2,7 +2,9 @@
 
 The best checkpoint is kept as before. `last.ckpt` is rewritten every `last_every_n_epochs`
 epochs, so a run stopped from outside can resume from where it stopped (`checkpoint=` the
-last.ckpt) instead of from its best epoch. When training ends normally, `last.ckpt` is
+last.ckpt) instead of from its best epoch. It is written at the end of the training epoch,
+after the decision on the best checkpoint of that epoch: Lightning skips that decision when
+a checkpoint was already saved at the same step. When training ends normally, `last.ckpt` is
 deleted, locally and from MLflow, so a finished run keeps only its best checkpoint.
 """
 
@@ -10,7 +12,6 @@ from weakref import proxy
 
 from lightning import LightningModule, Trainer
 from lightning.pytorch.callbacks import ModelCheckpoint
-from lightning.pytorch.trainer.states import TrainerFn
 from torch import Tensor
 
 
@@ -30,12 +31,12 @@ class ResumableModelCheckpoint(ModelCheckpoint):
         if self._last_due:
             super()._save_last_checkpoint(trainer, monitor_candidates)
 
-    def on_validation_end(self, trainer: Trainer, pl_module: LightningModule) -> None:
-        super().on_validation_end(trainer, pl_module)
+    def on_train_epoch_end(self, trainer: Trainer, pl_module: LightningModule) -> None:
+        # the best checkpoint of this epoch first: decided here, or at the end of the
+        # validation that ran before this hook
+        super().on_train_epoch_end(trainer, pl_module)
         if (
             trainer.fast_dev_run
-            or trainer.sanity_checking
-            or trainer.state.fn != TrainerFn.FITTING
             or (trainer.current_epoch + 1) % self.last_every_n_epochs
         ):
             return
