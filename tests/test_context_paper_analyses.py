@@ -327,3 +327,30 @@ def test_detection_matched_on_all_benign_nuclei() -> None:
     assert m["benign_fpr_at_benign"] == 0.25 and m["benign_epi_fpr_at_benign"] == 0.5
     assert m["auroc_isolated_vs_all_benign"] == pytest.approx(7 / 8)
     assert set(ct.EXTRA) <= set(m)
+
+
+def test_thresholds_only_match_the_false_positive_rate(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    rng = np.random.default_rng(0)
+    y = (rng.random(4000) < 0.3).astype(np.int8)
+    logits = {r: rng.normal(size=4000) + (1 + i) * y for i, r in enumerate("ab")}
+    monkeypatch.setattr(ct, "validation_logits", lambda config, data, run: logits[run])
+    config = OmegaConf.create(
+        {"coupling": {"thresholds_only": {"order_1": ["a", "b"]}}}
+    )
+    t = ct.thresholds_only(config, {"data": {"y": y}}, 0.1)
+    assert list(t["seed"]) == [1, 2] and list(t["eval_run"]) == ["a", "b"]
+    assert np.allclose(t["benign_fpr_validation"], 0.1, atol=2e-3)
+    for row in t.itertuples():
+        z = logits[row.eval_run]
+        assert (
+            row.sensitivity_validation == (z[y == 1] >= row.threshold_at_benign).mean()
+        )
+    # the better separated run finds more at the same rate
+    assert t["sensitivity_validation"].is_monotonic_increasing
+    assert t["auroc_validation"].is_monotonic_increasing
+    # nothing listed: an empty table
+    assert ct.thresholds_only(
+        OmegaConf.create({"coupling": {}}), {"data": {"y": y}}, 0.1
+    ).empty

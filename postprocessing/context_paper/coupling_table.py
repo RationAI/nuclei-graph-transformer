@@ -11,6 +11,12 @@ have none stored. Next to M1, the same detection rates are given at the threshol
 benign nuclei, with isolated small foci apart.
 
     python -m postprocessing.context_paper.coupling_table
+
+Stage `thresholds` gives only the validation thresholds, at the baseline's false-positive rate
+over all benign nuclei, of the runs in `coupling.thresholds_only`: models that are not in the
+table but are read at that rate elsewhere (the outline ladder in context_paper.piece_size_sweep).
+
+    python -m postprocessing.context_paper.coupling_table 'stages=[thresholds]'
 """
 
 import json
@@ -178,6 +184,60 @@ def metric_rows(
             )
             print(f"  {name} {seed}", flush=True)
     return pd.DataFrame(rows)
+
+
+def thresholds_only(config: DictConfig, val: dict, target_all: float) -> pd.DataFrame:
+    """Validation threshold of every run of `coupling.thresholds_only` at `target_all`.
+
+    `target_all` is the baseline's false-positive rate over all benign nuclei; the threshold is
+    a logit. Also the run's validation sensitivity at it and its validation AUROC.
+    """
+    y = val["data"]["y"]
+    rows = []
+    for name, runs in (config.coupling.get("thresholds_only") or {}).items():
+        for seed, run in enumerate(runs, start=1):
+            z = validation_logits(config, val["data"], run)
+            assert z is not None, f"{name} {run[:8]}: no validation predictions"
+            t = lp.threshold_at_fpr(z[y == 0], target_all)
+            rows.append(
+                {
+                    "configuration": name,
+                    "seed": seed,
+                    "eval_run": run,
+                    "threshold_at_benign": t,
+                    "benign_fpr_validation": float((z[y == 0] >= t).mean()),
+                    "sensitivity_validation": float((z[y == 1] >= t).mean()),
+                    "auroc_validation": lp.auroc(z[y == 1], z[y == 0]),
+                }
+            )
+            print(f"  {name} {seed}", flush=True)
+    return pd.DataFrame(rows)
+
+
+def stage_thresholds(config: DictConfig, out: Path) -> None:
+    val = split_inputs(config, "validation")
+    target, target_all = baseline_fpr(config, val)
+    print(
+        f"== thresholds (baseline FPR: all benign {target_all:.6f})",
+        flush=True,
+    )
+    t = thresholds_only(config, val, target_all)
+    t.to_csv(out / "thresholds_only.csv", index=False)
+    (out / "settings.json").write_text(
+        json.dumps(
+            {
+                "baseline": str(config.coupling.baseline),
+                "baseline_benign_epithelium_fpr_validation": target,
+                "baseline_all_benign_fpr_validation": target_all,
+                "thresholds_only": OmegaConf.to_container(
+                    config.coupling.thresholds_only, resolve=True
+                ),
+            },
+            indent=1,
+        )
+    )
+    pd.set_option("display.width", 250)
+    print(t.to_string())
 
 
 # --------------------------------------------------------------------------
@@ -416,11 +476,15 @@ def stage_analyze(config: DictConfig, out: Path) -> None:
 )
 @autolog
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
+    stages = {"analyze": stage_analyze, "thresholds": stage_thresholds}
+    assert set(config.stages) <= set(stages), config.stages
     with results_folder(logger) as out:
-        (out / "analyze").mkdir()
-        stage_analyze(config, out / "analyze")
+        for stage in config.stages:
+            (out / stage).mkdir()
+            stages[stage](config, out / stage)
         runs = {r for c in config.coupling.configurations.values() for r in c.eval_runs}
-        check_private(out, run_ids=runs)
+        extra = config.coupling.get("thresholds_only") or {}
+        check_private(out, run_ids=runs | {r for v in extra.values() for r in v})
 
 
 if __name__ == "__main__":
