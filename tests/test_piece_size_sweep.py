@@ -226,3 +226,95 @@ def test_group_comparison_pairs_models_on_the_same_groups() -> None:
     assert c["model", "only model minus neither"] == 1.0
     assert c["proposed", "only proposed minus neither"] == 1.0
     assert c["model", "only proposed minus neither"] == 0.0
+
+
+def test_comparison_logits_come_from_this_run_its_run_or_the_disk(
+    monkeypatch, tmp_path
+) -> None:
+    config = OmegaConf.create(
+        {
+            "sweep": {
+                "comparisons": {
+                    "order_1": {"predictions_run": "r1"},
+                    "position_knn": {},
+                }
+            }
+        }
+    )
+    seen = []
+
+    def fake_download(run: str, artifact: str):
+        seen.append((run, artifact))
+        return tmp_path / "from_run"
+
+    monkeypatch.setattr(ps, "downloaded", fake_download)
+    monkeypatch.setattr(
+        ps, "sweep_dir", lambda config, *parts: tmp_path.joinpath(*parts)
+    )
+    monkeypatch.setattr(ps, "PREDICTED", {})
+    # a comparison with a run is read from the run's artifacts
+    assert ps.comparison_dir(config, "order_1", "c1") == tmp_path / "from_run"
+    assert seen == [("r1", "predictions/order_1_c1")]
+    # an older comparison from the sweep's folder on disk
+    assert (
+        ps.comparison_dir(config, "position_knn", "c2")
+        == tmp_path / "predictions_position_knn_c2"
+    )
+    # logits predicted by this process come first
+    ps.PREDICTED["order_1", "c1"] = tmp_path / "here"
+    assert ps.comparison_dir(config, "order_1", "c1") == tmp_path / "here"
+    assert len(seen) == 1
+
+
+def test_piece_auroc_is_per_piece_and_paired(monkeypatch) -> None:
+    # two pieces of two nuclei on two slides, each with two benign and one tumour donor
+    # nucleus near it; model a ranks all piece nuclei first, model b only those of piece 0
+    keys = pd.DataFrame(
+        {
+            "crop_id": np.repeat([0, 1], 5),
+            "gid": np.arange(10),
+            "src": 0,
+            "role": [1, 1, 2, 2, 2] * 2,
+        }
+    )
+    y = np.array([1, 1, 0, 0, 1] * 2)
+    z = {
+        "proposed": [3.0, 2.0, 1.0, 0.0, 9.0] * 2,
+        "b": [3.0, 2.0, 1.0, 0.0, 9.0, 0.5, 3.0, 1.0, 2.0, 9.0],
+    }
+    config = OmegaConf.create(
+        {
+            "rf": {"ci_level": 0.95},
+            "sweep": {"all_radius_um": 1.0e6, "between": [["proposed", "b"]]},
+        }
+    )
+    monkeypatch.setattr(ps.ct_mod, "load_array", lambda config, name: y)
+    monkeypatch.setattr(ps, "comparison_runs", lambda config: {"b": None})
+    monkeypatch.setattr(
+        ps,
+        "model_logits",
+        lambda config, name, z_main: (keys.assign(s=z[name]), ["s"], [0.0]),
+    )
+    meta = pd.DataFrame(
+        {
+            "crop_id": [0, 1, 2],
+            "unit": [0, 1, 1],
+            "condition": ["T2", "T2", "none"],
+            "row": [0, 1, 1],
+            "R_um": [1.0e6, 1.0e6, 0.0],
+        }
+    )
+    units = pd.DataFrame({"unit": [0, 1], "m": [2, 2]})
+    W = np.array([[1.0, 1.0], [2.0, 0.0], [0.0, 2.0]])
+    t = ps.piece_auroc(config, None, meta, units, W).set_index(["model", "base"])
+    # the tumour donor nucleus is not counted: both pieces are ranked perfectly by a
+    assert t.loc[("proposed", ""), "value"] == 1.0
+    # b ranks two of the four pairs of piece 1 right: AUROC 0.5 there, 0.75 on average
+    assert np.isclose(t.loc[("b", ""), "value"], 0.75)
+    assert t.loc[("b", ""), "pieces"] == 2
+    # paired on the same pieces, both ways; the resamples hold one slide each or both
+    assert np.isclose(t.loc[("b", "proposed"), "value"], -0.25)
+    assert np.isclose(t.loc[("proposed", "b"), "value"], 0.25)
+    # resamples: both slides (-0.25), slide 0 alone (0) and slide 1 alone (-0.5)
+    assert np.isclose(t.loc[("b", "proposed"), "lo"], -0.4875)
+    assert np.isclose(t.loc[("b", "proposed"), "hi"], -0.0125)

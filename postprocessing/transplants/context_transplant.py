@@ -94,14 +94,23 @@ def run_shards(
     return time.time() - start
 
 
-def slides_table(config: DictConfig, data: dict, rows: NDArray | None = None) -> str:
-    """The split's slide table with its row index (largest slides first), for the workers."""
+def slides_table(
+    config: DictConfig,
+    data: dict,
+    rows: NDArray | None = None,
+    folder: Path | None = None,
+) -> str:
+    """The split's slide table with its row index (largest slides first), for the workers.
+
+    Written to `folder`, by default the cache of the transplants.
+    """
     rows = np.arange(len(data["slides"])) if rows is None else np.asarray(rows)
     slides = data["slides"].iloc[rows].copy()
     slides.insert(0, "row", rows.astype(np.int16))
     n = np.bincount(data["slide"], minlength=len(data["slides"]))[rows]
     slides = slides.iloc[np.argsort(-n, kind="stable")]
-    path = base_dir(config, "cache") / f"slides_{len(rows)}.parquet"
+    folder = base_dir(config, "cache") if folder is None else folder
+    path = folder / f"slides_{len(rows)}.parquet"
     slides.to_parquet(path, index=False)
     return str(path)
 
@@ -125,8 +134,12 @@ def model_table(config: DictConfig) -> pd.DataFrame:
                 ckpt, cfg = str(d / "checkpoint.ckpt"), str(d / "config.yaml")
                 if "context" in m:
                     c = yaml.safe_load(Path(cfg).read_text())
-                    cfg = str(d / "config_extract.yaml")
-                    Path(cfg).write_text(yaml.safe_dump(with_context(c, m.context)))
+                    extract = d / "config_extract.yaml"
+                    text = yaml.safe_dump(with_context(c, m.context))
+                    # written once: the folder can be mounted read-only
+                    if not extract.exists() or extract.read_text() != text:
+                        extract.write_text(text)
+                    cfg = str(extract)
             c = yaml.safe_load(Path(cfg).read_text())
             rows.append(
                 {

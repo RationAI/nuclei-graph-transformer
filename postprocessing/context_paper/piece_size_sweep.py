@@ -15,18 +15,24 @@ models (`sweep.comparisons`, e.g. position only) read the same crops at the same
 rate; each is compared with the proposed model over the same slide resamples, and a model with
 its own no-context reference also by which nuclei the tokens alone recognise.
 
-Stages: units, build, predict and predict_comparisons (GPU; crops and logits on disk), analyze
-(tables, figures).
+Stages: units, build and predict (GPU; crops and logits on disk), predict_comparisons (GPU; the
+logits are logged to the run, and an analysis reads them from the run named by the comparison's
+`predictions_run`; comparisons without it were predicted to disk earlier), analyze (tables,
+figures).
 
     python -m postprocessing.context_paper.piece_size_sweep
 """
 
 import json
+import time
+from functools import cache
 from pathlib import Path
+from tempfile import TemporaryDirectory, mkdtemp
 
 import hydra
 import numpy as np
 import pandas as pd
+from mlflow.artifacts import download_artifacts
 from numpy.typing import NDArray
 from omegaconf import DictConfig
 from rationai.mlkit import autolog, with_cli_args
@@ -41,12 +47,15 @@ from postprocessing.common import results_folder
 from postprocessing.context_paper.local_prior_posthoc import auroc
 from postprocessing.foci.foci_radboud import stored_scores
 from postprocessing.privacy import check_private
+from postprocessing.run_at_commit import run_worker
 from postprocessing.stats import percentile_interval, spearman
 
 
 CONDITIONS = ("T2", "S2")  # benign donor, carcinoma donor (as the transplants)
 DONOR_KIND = {"T2": "benign", "S2": "carcinoma"}
 TARGET = 1  # member role of the workers
+# logits of comparisons predicted by this process: (name, commit) -> folder
+PREDICTED: dict[tuple[str, str], Path] = {}
 
 
 def sweep_dir(config: DictConfig, *parts: str) -> Path:
@@ -102,8 +111,46 @@ def comparison_runs(config: DictConfig) -> dict[str, pd.DataFrame]:
     return out
 
 
+def comparison_artifact(name: str, commit: str) -> str:
+    """Where the logits of a comparison at a commit are kept in the run that predicted them."""
+    return f"predictions/{name}_{commit}"
+
+
+@cache
+def downloaded(run: str, artifact: str) -> Path:
+    """The artifact folder of an MLflow run, downloaded once per process."""
+    path = download_artifacts(
+        run_id=run, artifact_path=artifact, dst_path=mkdtemp(prefix="piece_sweep_")
+    )
+    return Path(path)
+
+
 def comparison_dir(config: DictConfig, name: str, commit: str) -> Path:
+    """Folder with the logits of a comparison: of this process, of its run, or on disk."""
+    if (name, commit) in PREDICTED:
+        return PREDICTED[name, commit]
+    run = config.sweep.comparisons[name].get("predictions_run")
+    if run is not None:
+        return downloaded(str(run), comparison_artifact(name, commit))
     return sweep_dir(config, f"predictions_{name}_{commit}")
+
+
+def comparison_logits(
+    config: DictConfig, name: str
+) -> tuple[pd.DataFrame, list[str], list[float]]:
+    """The stored logits of a comparison (all its commits), its seed columns and thresholds."""
+    runs = comparison_runs(config)[name]
+    n = int(config.ct.shards_cpu)
+    z = None
+    for commit in sorted(set(runs["commit"])):
+        d = comparison_dir(config, name, commit)
+        part = pd.concat(
+            [pd.read_parquet(d / f"heads_{j}.parquet") for j in range(n)],
+            ignore_index=True,
+        )
+        z = part if z is None else z.merge(part, on=th_mod.KEYS, validate="1:1")
+    assert z is not None and not z.duplicated(th_mod.KEYS).any()
+    return z, list(runs["name"]), [float(t) for t in runs["threshold"]]
 
 
 def draw_candidates(
@@ -343,13 +390,20 @@ def stage_build(config: DictConfig) -> None:
 
 
 def predict_job(
-    config: DictConfig, runs: pd.DataFrame, out: Path, heads: bool = True
+    config: DictConfig,
+    runs: pd.DataFrame,
+    out: Path,
+    heads: bool = True,
+    work: Path | None = None,
 ) -> dict:
-    """The job of the prediction workers for the models `runs` (`heads`: also the stored heads)."""
+    """The job of the prediction workers for the models `runs` (`heads`: also the stored heads).
+
+    `work`: the folder for the slide table of the workers (default: the transplants' cache).
+    """
     ct = config.ct
     data, _ = rf.test_data(config)
     return {
-        "slides": ct_mod.slides_table(config, data),
+        "slides": ct_mod.slides_table(config, data, folder=work),
         "arrays": str(ct_mod.arrays_dir(config)),
         "build_dir": str(sweep_dir(config, "build")),
         "build_shards": int(ct.shards_cpu),
@@ -388,29 +442,51 @@ def stage_predict(config: DictConfig) -> None:
     print(f"predict: {secs:.0f} s")
 
 
-def stage_predict_comparisons(config: DictConfig) -> None:
+def stage_predict_comparisons(config: DictConfig, out: Path) -> None:
     """The stored crops predicted by the other models, each with the code of its commit.
 
     The burden-balanced heads exist for the models of `balanced_head` only; the other models are
-    read by their own head.
+    read by their own head. `sweep.predict_only` names the comparisons to predict (null: all).
+    The logits go to `out` (the results folder of the run), so they are logged to the run; its
+    id is then the comparison's `predictions_run`. The crops, features and checkpoints are only
+    read, and the workers' job files and logs are temporary.
     """
-    for name, runs in comparison_runs(config).items():
-        for commit, group in runs.groupby("commit", sort=True):
-            heads = all(
-                th_mod.heads_file(config, r).exists() for r in group["eval_run"]
-            )
-            job = predict_job(
-                config, group, comparison_dir(config, name, str(commit)), heads
-            )
-            secs = ct_mod.run_shards(
-                config,
-                str(commit),
-                job,
-                f"sweep_predict_{name}_{commit}",
-                int(config.ct.shards_gpu),
-                worker="context_transplant_heads_at_commit",
-            )
-            print(f"predict {name} at {commit}: {secs:.0f} s")
+    only = config.sweep.get("predict_only")
+    done = []
+    with TemporaryDirectory() as tmp:
+        for name, runs in comparison_runs(config).items():
+            if only is not None and name not in only:
+                continue
+            for commit, group in runs.groupby("commit", sort=True):
+                heads = all(
+                    th_mod.heads_file(config, r).exists() for r in group["eval_run"]
+                )
+                folder = out / comparison_artifact(name, str(commit))
+                folder.mkdir(parents=True)
+                job = predict_job(config, group, folder, heads, Path(tmp))
+                start = time.time()
+                run_worker(
+                    "context_transplant_heads_at_commit",
+                    str(commit),
+                    job,
+                    Path(tmp),
+                    f"sweep_predict_{name}_{commit}",
+                    shards=int(config.ct.shards_gpu),
+                    threads=int(config.ct.threads_per_shard),
+                )
+                PREDICTED[name, str(commit)] = folder
+                done.append(
+                    {
+                        "comparison": name,
+                        "commit": str(commit),
+                        "models": list(group["name"]),
+                        "training_or_evaluation_runs": list(group["eval_run"]),
+                        "artifact": comparison_artifact(name, str(commit)),
+                        "seconds": time.time() - start,
+                    }
+                )
+                print(f"predict {name} at {commit}: {done[-1]['seconds']:.0f} s")
+    (out / "predicted_comparisons.json").write_text(json.dumps(done, indent=1))
 
 
 # --------------------------------------------------------------------------
@@ -963,28 +1039,21 @@ def comparison_tables(
     references recognises a nucleus, for both models on the same groups; with a
     `logit_tolerance` the critical sizes at the threshold moved by that much either way.
     Tables: recall, critical, reference, passing, paired, groups, rank, tolerance,
-    group_pairs, group_contrasts.
+    group_pairs, group_contrasts, and paired_between: the pairs of `sweep.between` (a minus b,
+    "proposed" for the proposed model) compared as each model with the proposed one. Checks
+    per comparison.
     """
-    n = int(config.ct.shards_cpu)
     scores, crit, refs, passing, checks = [], [], [], [], {}
     paired_rows, groups, rank, tolerance = [], [], [], []
     group_pairs, group_contrasts = [], []
-    for name, runs in comparison_runs(config).items():
-        z = None
-        for commit in sorted(set(runs["commit"])):
-            d = comparison_dir(config, name, commit)
-            part = pd.concat(
-                [pd.read_parquet(d / f"heads_{j}.parquet") for j in range(n)],
-                ignore_index=True,
-            )
-            z = part if z is None else z.merge(part, on=th_mod.KEYS, validate="1:1")
-        assert z is not None and not z.duplicated(th_mod.KEYS).any()
-        names = list(runs["name"])
-        logits = z[th_mod.KEYS].copy()
-        logits["z_model"] = z[names].to_numpy(np.float64).mean(1)
-        variants = {"model": float(runs["threshold"].mean())}
+    curves_of = {"proposed": proposed["curves"]}
+    for name in comparison_runs(config):
+        z, names, thresholds = comparison_logits(config, name)
+        logits = seed_mean(z, names)
+        variants = {"model": float(np.mean(thresholds))}
         pt, unpaired = piece_table(config, logits, meta, units, members)
         s, c, curves = recall_tables(config, pt, units, W, variants)
+        curves_of[name] = curves
         title = str(config.sweep.comparisons[name].title)
         tables = [(s, scores), (c, crit)]
         ref = config.sweep.comparisons[name].get("reference")
@@ -1069,7 +1138,152 @@ def comparison_tables(
         k: pd.concat(v, ignore_index=True) if v else pd.DataFrame()
         for k, v in parts.items()
     }
+    between = []
+    for a, b in config.sweep.get("between") or []:
+        d = paired_differences(config, curves_of[a], curves_of[b])
+        d = d.rename(columns={"proposed": "base", "value": "model"})
+        d.insert(0, "base_model", b)
+        d.insert(0, "model_name", a)
+        between.append(d)
+    tables["paired_between"] = (
+        pd.concat(between, ignore_index=True) if between else pd.DataFrame()
+    )
     return tables, checks
+
+
+def seed_mean(z: pd.DataFrame, cols: list[str]) -> pd.DataFrame:
+    """The keys of the stored logits `z` with the mean of the seed columns `cols` as z_model."""
+    logits = z[th_mod.KEYS].copy()
+    logits["z_model"] = z[cols].to_numpy(np.float64).mean(1)
+    return logits
+
+
+def model_logits(
+    config: DictConfig, name: str, z_main: pd.DataFrame
+) -> tuple[pd.DataFrame, list[str], list[float]]:
+    """Stored logits, seed columns and thresholds of a comparison or of "proposed"."""
+    if name == "proposed":
+        cols = list(th_mod.main_models(config)["name"])
+        return z_main, cols, [float(t) for t in rf.thresholds(config)]
+    return comparison_logits(config, name)
+
+
+def per_seed_tables(
+    config: DictConfig,
+    z_main: pd.DataFrame,
+    meta: pd.DataFrame,
+    units: pd.DataFrame,
+    members: pd.DataFrame,
+    W: NDArray,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Recall of the piece nuclei by every seed alone of the models of `sweep.per_seed`.
+
+    Each seed at its own threshold, next to the seed mean at the mean threshold (as the main
+    tables). Also the donor gap (tumour minus benign tissue everywhere else) per seed and size.
+    """
+    rows = []
+    for name in config.sweep.get("per_seed") or []:
+        z, cols, thr = model_logits(config, str(name), z_main)
+        variants = [("seed mean", cols, float(np.mean(thr)))]
+        variants += [
+            (f"seed {i + 1}", [c], t)
+            for i, (c, t) in enumerate(zip(cols, thr, strict=True))
+        ]
+        for label, use, t in variants:
+            pt, _ = piece_table(config, seed_mean(z, use), meta, units, members)
+            s = recall_tables(config, pt, units, W, {"model": t})[0]
+            s = s[s["nuclei_set"] == "piece"].drop(columns="head")
+            s.insert(0, "seeds", label)
+            s.insert(0, "model", str(name))
+            rows.append(s)
+        print(f"  per seed: {name}", flush=True)
+    if not rows:
+        return pd.DataFrame(), pd.DataFrame()
+    table = pd.concat(rows, ignore_index=True)
+    whole = table[table["surroundings_replaced"] == "all"]
+    wide = whole.pivot_table(
+        index=["model", "seeds", "piece_nuclei"],
+        columns="condition",
+        values="recall",
+        sort=False,
+    )
+    gap = (wide["S2"] - wide["T2"]).rename("donor_gap").reset_index()
+    gap = gap.merge(
+        wide[["T2", "S2"]].rename(columns={"T2": "recall_T2", "S2": "recall_S2"}),
+        left_on=["model", "seeds", "piece_nuclei"],
+        right_index=True,
+    )
+    return table, gap
+
+
+def piece_auroc(
+    config: DictConfig,
+    z_main: pd.DataFrame,
+    meta: pd.DataFrame,
+    units: pd.DataFrame,
+    W: NDArray,
+) -> pd.DataFrame:
+    """Per piece: AUROC of its nuclei against the benign donor nuclei within `ct.spill_um` of it.
+
+    Needs no threshold. The crops with donor tissue everywhere else (benign T2, tumour S2), seed-
+    mean logits; the mean over the pieces of a size with an interval over the slide resamples
+    (pieces weighted by their slide), for the proposed model and every comparison, and paired
+    differences on the same pieces: every comparison minus the proposed model and the pairs of
+    `sweep.between`. Pieces without benign nuclei near them are left out (column pieces).
+    """
+    level = float(config.rf.ci_level)
+    y_all = ct_mod.load_array(config, "y")
+    crops = meta[
+        (meta["R_um"] >= float(config.sweep.all_radius_um))
+        & meta["condition"].isin(CONDITIONS)
+    ]
+    crops = crops[["crop_id", "unit", "condition", "row"]].merge(
+        units[["unit", "m"]], on="unit", validate="m:1"
+    )
+
+    def crop_auroc(g: pd.DataFrame) -> float:
+        pos = (g["role"] == TARGET).to_numpy()
+        neg = ((g["role"] > TARGET) & (g["y"] == 0)).to_numpy()
+        if not pos.any() or not neg.any():
+            return np.nan
+        z = g["z_model"].to_numpy()
+        return auroc(z[pos], z[neg])
+
+    per = {}
+    for name in ["proposed", *comparison_runs(config)]:
+        z, cols, _ = model_logits(config, name, z_main)
+        t = seed_mean(z, cols)
+        t = t[t["crop_id"].isin(crops["crop_id"])]
+        t["y"] = np.asarray(y_all[t["gid"].to_numpy()])
+        a = t.groupby("crop_id")[["role", "y", "z_model"]].apply(crop_auroc)
+        a = a.rename("auroc").reset_index()
+        per[name] = crops.merge(a, on="crop_id", validate="1:1").set_index("crop_id")
+        print(f"  piece AUROC: {name}", flush=True)
+
+    def summary(values: pd.Series, rows: pd.Series) -> dict:
+        ok = values.notna().to_numpy()
+        v, w = values.to_numpy()[ok], W[:, rows.to_numpy()[ok]]
+        lo, hi = percentile_interval((w @ v) / w.sum(1), level)
+        return {"value": float(v.mean()), "lo": lo, "hi": hi, "pieces": int(ok.sum())}
+
+    rows = []
+    for name, p in per.items():
+        for (cond, m), g in p.groupby(["condition", "m"]):
+            rows.append(
+                {"model": name, "base": "", "condition": cond, "piece_nuclei": m}
+                | summary(g["auroc"], g["row"])
+            )
+    pairs = [(name, "proposed") for name in comparison_runs(config)]
+    pairs += [(str(a), str(b)) for a, b in config.sweep.get("between") or []]
+    for a, b in pairs:
+        d = per[a].copy()
+        d["auroc"] = per[a]["auroc"] - per[b]["auroc"].reindex(per[a].index)
+        for (cond, m), g in d.groupby(["condition", "m"]):
+            rows.append(
+                {"model": a, "base": b, "condition": cond, "piece_nuclei": m}
+                | summary(g["auroc"], g["row"])
+            )
+    return pd.DataFrame(rows)
 
 
 def near_table(
@@ -1495,6 +1709,7 @@ def stage_analyze(config: DictConfig, out: Path) -> None:
             out / "comparison_paired_differences.csv", index=False
         )
         extra = {
+            "paired_between": "comparison_paired_between.csv",
             "groups": "comparison_recall_by_own_tokens.csv",
             "rank": "comparison_own_token_rank_correlation.csv",
             "tolerance": "comparison_critical_size_threshold_shift.csv",
@@ -1527,6 +1742,12 @@ def stage_analyze(config: DictConfig, out: Path) -> None:
                 out / "recall_by_attention.png",
                 kind="attention",
             )
+    per_seed, gap = per_seed_tables(config, z, meta, units, members, W)
+    if len(per_seed):
+        per_seed.to_csv(out / "recall_per_seed.csv", index=False)
+        gap.to_csv(out / "donor_gap_per_seed.csv", index=False)
+    aurocs = piece_auroc(config, z, meta, units, W)
+    aurocs.to_csv(out / "piece_auroc_near_benign.csv", index=False)
 
     info = json.loads((units_dir / "units.json").read_text())
     for name in ("timing_build", "timing_predict"):
@@ -1566,7 +1787,6 @@ STAGES = {
     "units": stage_units,
     "build": stage_build,
     "predict": stage_predict,
-    "predict_comparisons": stage_predict_comparisons,
 }
 
 
@@ -1581,9 +1801,12 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
             print(f"== {stage}", flush=True)
             if stage in STAGES:
                 STAGES[stage](config)
+            elif stage == "predict_comparisons":
+                stage_predict_comparisons(config, out)
             else:
                 stage_analyze(config, out)
-        check_private(out, run_ids=ct_mod.run_ids(config))
+        runs = {r for t in comparison_runs(config).values() for r in t["eval_run"]}
+        check_private(out, run_ids=ct_mod.run_ids(config) | runs)
 
 
 if __name__ == "__main__":
