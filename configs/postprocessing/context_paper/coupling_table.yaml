@@ -5,13 +5,16 @@
 # from their stored test predictions. Data, foci, the 200 um neighbour sums and the metrics as P1.
 #
 #   uv run python -m postprocessing.context_paper.coupling_table
+#   uv run python -m postprocessing.context_paper.coupling_table 'stages=[validation,thresholds]'
 #   uv run python -m postprocessing.context_paper.coupling_table 'stages=[thresholds]'
 
 defaults:
   - /postprocessing/context_paper/local_prior_posthoc
   - _self_
 
-stages: [analyze] # analyze: the table; thresholds: only the thresholds of coupling.thresholds_only
+# analyze: the table. validation (GPU), thresholds: the validation predictions and the
+# thresholds of the training runs in coupling.thresholds_only
+stages: [analyze]
 
 # <evaluation run>_validation.parquet: validation predictions (context_probes_extract)
 probes_dir: ${project_path}/evaluation/radboud_test/context_probes
@@ -56,12 +59,15 @@ coupling:
       label: Texture, k-NN, rotated values
       eval_runs: [750915eae4e54d9493667ab27a1c5398, c34590a148594bb08814b4f7220bebbe, 06b0580706da4afdb7641cb3a18eff77]
   # Validation thresholds only (stage thresholds), at the baseline's FPR over all benign nuclei:
-  # models read elsewhere at that rate, with validation predictions of context_probes_extract
-  # (model_set ladder). The outline ladder, the runs finished on 2026-12-23, seeds in order.
+  # models read elsewhere at that rate. They are training runs (seeds in order); stage
+  # validation predicts the validation slides with them and logs the predictions to its run.
+  # The outline ladder, the runs finished on 2026-12-23:
   thresholds_only:
     order_1: [b6be19488c5649aa9cc34cffaac30526, 5188f0b917b94ddf995afaaa777ad568, a0ea53712913455694fbc8b2837d88bd]
     order_2: [0f54c6ee793745e89bda7459cb3940e8, ec2baca777da468aaa31418151e0fbdf]
     order_16: [1fcc9be8d4af49ddaa2bd366241a0080, cb9c115ad08b49a28395f05901ff4e41, 046350870ebb44b988326b2b9a65cb87]
+  # MLflow runs of stage validation and the training runs whose validation predictions they hold
+  validation_runs: {}
   # paired differences of the coupling (sum of weight x seed mean, within each resample); exploratory
   comparisons:
     - {name: position_vs_shape, label: "Position only − shape (k-NN)", weights: {position_knn: 1, shape_knn: -1}}

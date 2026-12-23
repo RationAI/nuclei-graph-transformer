@@ -354,3 +354,87 @@ def test_thresholds_only_match_the_false_positive_rate(
     assert ct.thresholds_only(
         OmegaConf.create({"coupling": {}}), {"data": {"y": y}}, 0.1
     ).empty
+
+
+def test_validation_stage_predicts_the_missing_runs_per_commit_and_data(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    config = OmegaConf.create(
+        {
+            "validation_split": {"size": 0.1, "stratify_col": "g", "group_col": None},
+            "inference": {"device": "cpu"},
+            "coupling": {
+                "thresholds_only": {"order_1": ["a", "b"], "order_2": ["c", "d"]},
+                "validation_runs": {"logged": ["d"]},
+            },
+        }
+    )
+    orders = {"a": 1, "b": 1, "c": 2}
+    commits = {"a": "c1", "b": "c2", "c": "c1"}
+
+    def info(client, run: str, tmp) -> dict:
+        data = {"split_size": 0.1, "split_stratify_col": "g", "split_group_col": None}
+        data |= {"block_size": 128, "k": 24, "context": "knn"}
+        data["dataset"] = {"embedding_mode": "efd", "efd_order": orders[run]}
+        return {
+            "status": "FINISHED",
+            "commit": commits[run],
+            "checkpoint": "checkpoints/e",
+            "train_cfg": {"data": data},
+        }
+
+    jobs = []
+    monkeypatch.setattr(ct, "MlflowClient", lambda: None)
+    monkeypatch.setattr(ct, "PREDICTED", {})
+    monkeypatch.setattr(ct, "remap", lambda value, config: value)
+    monkeypatch.setattr(
+        ct.w1, "split_slides", lambda c, s: pd.DataFrame({"slide_id": ["s"]})
+    )
+    monkeypatch.setattr(ct.w1, "training_info", info)
+
+    def checkpoint(client, run: str, path: str, dst) -> str:
+        dst.mkdir(parents=True, exist_ok=True)
+        return f"{run}.ckpt"
+
+    monkeypatch.setattr(ct.w1, "download_checkpoint", checkpoint)
+    monkeypatch.setattr(
+        ct, "run_worker", lambda worker, commit, job, folder, name: jobs.append(job)
+    )
+    out = tmp_path / "validation"
+    out.mkdir()
+    ct.stage_validation(config, out)
+    # d has logged predictions; a, b and c differ in commit or outline order: a job each
+    assert [[r["checkpoint"] for r in j["runs"]] for j in jobs] == [
+        ["a.ckpt"],
+        ["b.ckpt"],
+        ["c.ckpt"],
+    ]
+    assert jobs[0]["outputs"] == [str(out / "a.parquet")]
+    assert {r: out / f"{r}.parquet" for r in "abc"} == ct.PREDICTED
+    # the predictions of this process come first, then those of the listed run
+    seen = []
+    monkeypatch.setattr(
+        ct, "downloaded", lambda run, artifact: seen.append((run, artifact))
+    )
+    assert ct.stage_validation_file(config, "a") == out / "a.parquet"
+    ct.stage_validation_file(config, "d")
+    assert seen == [("logged", "validation/d.parquet")]
+    assert ct.stage_validation_file(config, "x") is None
+
+
+def test_validation_logits_of_the_stage_are_in_split_order(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    data = {
+        "slide": np.array([0, 0, 1], np.int16),
+        "key": np.array([5, 9, 2], np.uint64),
+    }
+    p = np.array([0.5, 0.25, 0.75], np.float32)
+    # stored in another row order
+    pd.DataFrame(
+        {"slide": data["slide"][::-1], "key": data["key"][::-1], "p": p[::-1]}
+    ).to_parquet(tmp_path / "a.parquet")
+    monkeypatch.setattr(ct, "PREDICTED", {"a": tmp_path / "a.parquet"})
+    config = OmegaConf.create({"fusion": {"logit_clip": 20.0}, "coupling": {}})
+    z = ct.validation_logits(config, data, "a")
+    assert np.allclose(z, np.log(p / (1 - p)))

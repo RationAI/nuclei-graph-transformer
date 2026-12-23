@@ -15,16 +15,25 @@ benign nuclei, with isolated small foci apart.
 Stage `thresholds` gives only the validation thresholds, at the baseline's false-positive rate
 over all benign nuclei, of the runs in `coupling.thresholds_only`: models that are not in the
 table but are read at that rate elsewhere (the outline ladder in context_paper.piece_size_sweep).
+These are training runs; stage `validation` (GPU) predicts the validation slides with them and
+logs the predictions to its run, from which `thresholds` reads them (`coupling.validation_runs`).
 
+    python -m postprocessing.context_paper.coupling_table 'stages=[validation,thresholds]'
     python -m postprocessing.context_paper.coupling_table 'stages=[thresholds]'
 """
 
 import json
+from collections import defaultdict
+from functools import cache
 from pathlib import Path
+from tempfile import TemporaryDirectory, mkdtemp
 
 import hydra
 import numpy as np
 import pandas as pd
+import yaml
+from mlflow.artifacts import download_artifacts
+from mlflow.tracking import MlflowClient
 from numpy.typing import NDArray
 from omegaconf import DictConfig, OmegaConf
 from rationai.mlkit import autolog, with_cli_args
@@ -36,12 +45,21 @@ import postprocessing.foci.receptive_field_radboud as rf
 import postprocessing.foci_training.small_foci_radboud as w1
 from postprocessing.common import results_folder
 from postprocessing.foci.foci_radboud import to_logit
-from postprocessing.predictions import load_resamples, load_run
+from postprocessing.predictions import load_resamples, load_run, remap
 from postprocessing.privacy import check_private
+from postprocessing.run_at_commit import run_worker
 from postprocessing.stats import percentile_interval, youden_threshold
 
 
 STATS = ("spearman", "partial_log_area")
+VALIDATION_ARTIFACT = "validation"  # folder of stage validation in its run
+# validation predictions made by this process: training run -> file
+PREDICTED: dict[str, Path] = {}
+# what the models of one inference job share
+JOB_KEYS = {
+    "data": ("block_size", "k", "context"),
+    "dataset": ("embedding_mode", "alpha", "efd_order", "patch_size"),
+}
 
 
 # --------------------------------------------------------------------------
@@ -66,14 +84,42 @@ def test_logits(config: DictConfig, data: dict, eval_run: str) -> NDArray[np.flo
     return to_logit(df["p"].to_numpy(), float(config.fusion.logit_clip))
 
 
+@cache
+def downloaded(run: str, artifact: str) -> Path:
+    """An artifact of an MLflow run, downloaded once per process."""
+    path = download_artifacts(
+        run_id=run, artifact_path=artifact, dst_path=mkdtemp(prefix="coupling_")
+    )
+    return Path(path)
+
+
+def stage_validation_file(config: DictConfig, run: str) -> Path | None:
+    """Validation predictions of a training run made by stage validation, if there are any.
+
+    Those of this process, else those logged by the run that `coupling.validation_runs` lists
+    the training run under.
+    """
+    if run in PREDICTED:
+        return PREDICTED[run]
+    for logged, runs in (config.coupling.get("validation_runs") or {}).items():
+        if run in runs:
+            return downloaded(str(logged), f"{VALIDATION_ARTIFACT}/{run}.parquet")
+    return None
+
+
 def validation_logits(
     config: DictConfig, data: dict, eval_run: str
 ) -> NDArray[np.float32] | None:
-    """Validation predictions of the run's checkpoint (context_probes_extract).
+    """Validation predictions of the run's checkpoint (stage validation or context_probes_extract).
 
     None if they are not stored, or if the run is listed as not reproducing its stored test
     predictions (`coupling.unverified_validation`).
     """
+    stored = stage_validation_file(config, eval_run)
+    if stored is not None:  # slides in the order of the split
+        df = pd.read_parquet(stored, columns=["slide", "key", "p"])
+        df = w1.aligned(data, df, f"{eval_run[:8]} validation")
+        return to_logit(df["p"].to_numpy(), float(config.fusion.logit_clip))
     probes = Path(config.probes_dir)
     path = probes / "outputs" / f"{eval_run}_validation.parquet"
     if eval_run in config.coupling.get("unverified_validation", []):
@@ -212,6 +258,64 @@ def thresholds_only(config: DictConfig, val: dict, target_all: float) -> pd.Data
             )
             print(f"  {name} {seed}", flush=True)
     return pd.DataFrame(rows)
+
+
+def stage_validation(config: DictConfig, out: Path) -> None:
+    """Validation predictions of the training runs of `coupling.thresholds_only` (GPU).
+
+    Every run is predicted with the code of its training commit, its training config and the
+    checkpoint it stored, as in the small-foci study's stage predict; runs that share commit
+    and data settings share an inference job. The predictions (slide, key, p; slides in the
+    order of the split) go to `out`, so they are logged to the run. Runs listed in
+    `coupling.validation_runs` have theirs and are skipped. The work files are temporary.
+    """
+    client = MlflowClient()
+    slides = w1.split_slides(config, "validation")
+    split = config.validation_split
+    split = (float(split.size), split.stratify_col, split.group_col)
+    have = {
+        r for v in (config.coupling.get("validation_runs") or {}).values() for r in v
+    }
+    todo = [r for v in config.coupling.thresholds_only.values() for r in v]
+    assert out.name == VALIDATION_ARTIFACT, out
+    with TemporaryDirectory() as tmp:
+        work = Path(tmp)
+        slides_path = work / "slides_validation.parquet"
+        slides.to_parquet(slides_path, index=False)
+        jobs = defaultdict(list)
+        for run in todo:
+            if run in have:
+                continue
+            info = w1.training_info(client, run, work)
+            assert info["status"] == "FINISHED", f"{run}: {info['status']}"
+            d = info["train_cfg"]["data"]
+            assert (d["split_size"], d["split_stratify_col"], d["split_group_col"]) == (
+                split
+            ), f"{run}: another validation split"
+            ckpt = w1.download_checkpoint(client, run, info["checkpoint"], work / run)
+            cfg = work / run / "config-remapped.yaml"
+            cfg.write_text(yaml.safe_dump(remap(info["train_cfg"], config)))
+            shared = {k: d.get(k) for k in JOB_KEYS["data"]}
+            shared |= {k: d["dataset"].get(k) for k in JOB_KEYS["dataset"]}
+            job = info["commit"], json.dumps(shared, sort_keys=True)
+            jobs[job].append((run, {"checkpoint": str(ckpt), "config": str(cfg)}))
+        for i, ((commit, _), models) in enumerate(jobs.items()):
+            outputs = [out / f"{run}.parquet" for run, _ in models]
+            run_worker(
+                "nucleus_inference_at_commit",
+                commit,
+                {
+                    "slides": str(slides_path),
+                    "runs": [m for _, m in models],
+                    "outputs": [str(o) for o in outputs],
+                    "device": str(config.inference.device),
+                },
+                work,
+                f"validation_{i}",
+            )
+            for (run, _), output in zip(models, outputs, strict=True):
+                PREDICTED[run] = output
+                print(f"  validation predictions of {run[:8]}", flush=True)
 
 
 def stage_thresholds(config: DictConfig, out: Path) -> None:
@@ -476,7 +580,11 @@ def stage_analyze(config: DictConfig, out: Path) -> None:
 )
 @autolog
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
-    stages = {"analyze": stage_analyze, "thresholds": stage_thresholds}
+    stages = {
+        "analyze": stage_analyze,
+        "validation": stage_validation,
+        "thresholds": stage_thresholds,
+    }
     assert set(config.stages) <= set(stages), config.stages
     with results_folder(logger) as out:
         for stage in config.stages:

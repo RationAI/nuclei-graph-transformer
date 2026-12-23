@@ -105,8 +105,9 @@ sweep:
       thresholds: [0.1630113124847412, 0.20525015890598297, 0.25006306171417236]
     # Outline ladder: the control configuration with the outline of every nucleus cut to K
     # elliptic Fourier harmonics (K = 1 is an ellipse: size, elongation, orientation), the runs
-    # finished on 2026-12-23. They are listed by training run (context_probes_extract.yaml,
-    # model_set ladder) and read their columns of the cached features. Order 16 is the control:
+    # finished on 2026-12-23. They are listed by training run (from_training_runs: checkpoint
+    # and training config come from the run in MLflow, the commit is the training commit) and
+    # read their columns of the cached features. Order 16 is the control:
     # the training configuration of the proposed model with other seeds, so its distance from
     # the proposed model shows what two sets of seeds of one configuration differ by. The
     # position-only model was trained for 600 epochs, all the others for 300. Thresholds: the
@@ -124,20 +125,54 @@ sweep:
     # the proposed model, three seeds do not settle either reading.
     # (The statement above was committed before the reading as 5a478ee4, a commit lost with its
     # pod before it was pushed; restored word for word from the copy kept with the predictions.)
+    #
+    # Orders 4 and 8. Stated on 2026-12-23, while their trainings were running (order 4 with
+    # three seeds, order 8 with seeds 0 and 2, order 2 with its third seed) and before any
+    # prediction of these models was made. Both readouts are at 160 piece nuclei with
+    # everything else replaced. The second was chosen after the first had been read for orders
+    # 1, 2 and 16; for orders 4 and 8 both are stated beforehand.
+    # (1) Donor gap. Read so far: 65.7 points for order 1, 68.7 for order 2 (two seeds), 51.8
+    # for order 16; order 2 minus order 16 is 16.8 [12.5, 21.1]. Expected: the gap falls with
+    # the order between 2 and 16 and most of the fall is reached by order 8. Order 4 lies
+    # between orders 2 and 16 (order 4 minus order 16 above zero and order 4 minus order 2
+    # below zero, both intervals of the paired difference excluding zero), order 8 lies within
+    # 5 points of order 16, and order 2 with three seeds stays within 5 points of 68.7. If
+    # order 4 is within 5 points of order 2 and order 8 within 5 of order 16, the fall belongs
+    # to harmonics 5 to 8. If order 8 is 10 points or more above order 16 with an interval
+    # that excludes zero, the fall belongs to harmonics 9 to 16, which also carry the noise of
+    # the segmented polygon, and what they hold has to be checked before the fall is read as
+    # detail of the outline. If order 4 or 8 lies 5 points or more below order 16 or above
+    # order 2, the gap does not follow the order.
+    # (2) Per-piece AUROC of the piece's nuclei against the benign donor nuclei next to it.
+    # Read so far: 0.737 for order 1, 0.732 for order 2, 0.745 for order 16, 0.751 for the
+    # proposed model, 0.628 for positions only. Expected: orders 4 and 8 between 0.72 and 0.76
+    # and within 0.02 of order 16 in the paired difference, with no order among them asserted:
+    # the detail of the outline moves the level of the piece's logits, not their rank against
+    # the benign nuclei next to them. A paired difference from order 16 beyond 0.02 with an
+    # interval that excludes zero contradicts this.
+    # Not separable so far: the checkpoints of orders 1 and 2 are from epochs 265 to 292, those
+    # of order 16 and of the proposed model from epochs 155 to 198 (texture: 180 to 197,
+    # positions only: 477 to 596 of 600), so the gap read so far rises with the epoch of the
+    # checkpoint just as it falls with the order. Orders 4 and 8 are read together with the
+    # epochs of their checkpoints. The seeds (donor_gap_per_seed.csv) tell the two apart only
+    # if one has a late checkpoint with a low gap or an early checkpoint with a high gap.
     order_1:
       figure: ladder # no figure yet: drawn when the ladder is complete
+      from_training_runs: true
       title: outline order 1 (an ellipse) with context
       eval_runs: [b6be19488c5649aa9cc34cffaac30526, 5188f0b917b94ddf995afaaa777ad568, a0ea53712913455694fbc8b2837d88bd]
       commits: ["81280196", "81280196", "81280196"]
       thresholds: [-0.5501862168312073, -0.6288579702377319, -0.5046985745429993]
     order_2:
       figure: ladder # no figure yet: drawn when the ladder is complete
+      from_training_runs: true
       title: outline order 2 with context (two seeds)
       eval_runs: [0f54c6ee793745e89bda7459cb3940e8, ec2baca777da468aaa31418151e0fbdf]
       commits: ["81280196", "81280196"]
       thresholds: [-0.5358939170837402, -0.524803876876831]
     order_16:
       figure: ladder # no figure yet: drawn when the ladder is complete
+      from_training_runs: true
       title: outline order 16 with context, trained again (control of the ladder)
       eval_runs: [1fcc9be8d4af49ddaa2bd366241a0080, cb9c115ad08b49a28395f05901ff4e41, 046350870ebb44b988326b2b9a65cb87]
       commits: ["8aabc982", "81280196", "81280196"]

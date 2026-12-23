@@ -32,7 +32,9 @@ from tempfile import TemporaryDirectory, mkdtemp
 import hydra
 import numpy as np
 import pandas as pd
+import yaml
 from mlflow.artifacts import download_artifacts
+from mlflow.tracking import MlflowClient
 from numpy.typing import NDArray
 from omegaconf import DictConfig
 from rationai.mlkit import autolog, with_cli_args
@@ -41,11 +43,13 @@ from tqdm import tqdm
 
 import postprocessing.context_paper.transplant_heads as th_mod
 import postprocessing.foci.receptive_field_radboud as rf
+import postprocessing.foci_training.small_foci_radboud as w1
 import postprocessing.transplants.context_transplant as ct_mod
 import postprocessing.transplants.context_transplant_analysis as cta
 from postprocessing.common import results_folder
 from postprocessing.context_paper.local_prior_posthoc import auroc
 from postprocessing.foci.foci_radboud import stored_scores
+from postprocessing.predictions import remap
 from postprocessing.privacy import check_private
 from postprocessing.run_at_commit import run_worker
 from postprocessing.stats import percentile_interval, spearman
@@ -91,7 +95,8 @@ def comparison_runs(config: DictConfig) -> dict[str, pd.DataFrame]:
     """The other models that read the crops: per seed its run, commit, files and threshold.
 
     Checkpoints and configurations are those of `context_probes_extract`; the commit is the one
-    of the run's evaluation. The thresholds are logits.
+    of the run's evaluation. The thresholds are logits. A comparison with `from_training_runs`
+    lists training runs instead: `training_models` fetches their files for a prediction.
     """
     root = Path(config.ct.context_models_dir)
     out = {}
@@ -106,9 +111,35 @@ def comparison_runs(config: DictConfig) -> dict[str, pd.DataFrame]:
                 "checkpoint": [str(root / r / "checkpoint.ckpt") for r in c.eval_runs],
                 "config": [str(root / r / "config.yaml") for r in c.eval_runs],
                 "threshold": [float(v) for v in c.thresholds],
+                "training": bool(c.get("from_training_runs", False)),
             }
         )
     return out
+
+
+def training_models(
+    config: DictConfig, runs: pd.DataFrame, folder: Path
+) -> pd.DataFrame:
+    """`runs` with the files of its training runs downloaded from MLflow into `folder`.
+
+    A training run is predicted with the checkpoint it stored and its training config (paths
+    as mounted here); the commit listed for it has to be the one it was trained at.
+    """
+    runs = runs.copy()
+    client = MlflowClient()
+    for i, r in runs[runs["training"]].iterrows():
+        info = w1.training_info(client, r.eval_run, folder)
+        assert info["status"] == "FINISHED", f"{r.eval_run}: {info['status']}"
+        assert info["commit"].startswith(r.commit), (
+            f"{r.eval_run} was trained at {info['commit']}, listed with {r.commit}"
+        )
+        checkpoint = w1.download_checkpoint(
+            client, r.eval_run, info["checkpoint"], folder / r.eval_run
+        )
+        cfg = folder / r.eval_run / "config-remapped.yaml"
+        cfg.write_text(yaml.safe_dump(remap(info["train_cfg"], config)))
+        runs.loc[i, ["checkpoint", "config"]] = [str(checkpoint), str(cfg)]
+    return runs
 
 
 def comparison_artifact(name: str, commit: str) -> str:
@@ -448,8 +479,9 @@ def stage_predict_comparisons(config: DictConfig, out: Path) -> None:
     The burden-balanced heads exist for the models of `balanced_head` only; the other models are
     read by their own head. `sweep.predict_only` names the comparisons to predict (null: all).
     The logits go to `out` (the results folder of the run), so they are logged to the run; its
-    id is then the comparison's `predictions_run`. The crops, features and checkpoints are only
-    read, and the workers' job files and logs are temporary.
+    id is then the comparison's `predictions_run`. The crops and features are only read, the
+    files of training runs are fetched from MLflow, and the workers' job files and logs are
+    temporary.
     """
     only = config.sweep.get("predict_only")
     done = []
@@ -463,6 +495,7 @@ def stage_predict_comparisons(config: DictConfig, out: Path) -> None:
                 )
                 folder = out / comparison_artifact(name, str(commit))
                 folder.mkdir(parents=True)
+                group = training_models(config, group, Path(tmp))
                 job = predict_job(config, group, folder, heads, Path(tmp))
                 start = time.time()
                 run_worker(

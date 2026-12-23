@@ -318,3 +318,61 @@ def test_piece_auroc_is_per_piece_and_paired(monkeypatch) -> None:
     # resamples: both slides (-0.25), slide 0 alone (0) and slide 1 alone (-0.5)
     assert np.isclose(t.loc[("b", "proposed"), "lo"], -0.4875)
     assert np.isclose(t.loc[("b", "proposed"), "hi"], -0.0125)
+
+
+def test_training_runs_get_their_files_from_mlflow(monkeypatch, tmp_path) -> None:
+    config = OmegaConf.create(
+        {
+            "ct": {"context_models_dir": "/models"},
+            "sweep": {
+                "comparisons": {
+                    "order_1": {
+                        "title": "ellipse",
+                        "from_training_runs": True,
+                        "eval_runs": ["aa", "bb"],
+                        "commits": ["c1", "c1"],
+                        "thresholds": [0.0, 0.1],
+                    },
+                    "position_knn": {
+                        "title": "position only",
+                        "eval_runs": ["cc"],
+                        "commits": ["c1"],
+                        "thresholds": [0.0],
+                    },
+                }
+            },
+        }
+    )
+    runs = ps.comparison_runs(config)
+    info = {
+        "status": "FINISHED",
+        "commit": "c1ffff",
+        "checkpoint": "checkpoints/e",
+        "train_cfg": {"data": {"k": 24}},
+    }
+    monkeypatch.setattr(ps, "MlflowClient", lambda: None)
+    monkeypatch.setattr(ps, "remap", lambda value, config: value)
+    monkeypatch.setattr(ps.w1, "training_info", lambda client, run, tmp: info)
+
+    def checkpoint(client, run: str, path: str, dst):
+        dst.mkdir(parents=True)
+        return dst / "checkpoint.ckpt"
+
+    monkeypatch.setattr(ps.w1, "download_checkpoint", checkpoint)
+    fetched = ps.training_models(config, runs["order_1"], tmp_path)
+    assert list(fetched["checkpoint"]) == [
+        str(tmp_path / r / "checkpoint.ckpt") for r in ("aa", "bb")
+    ]
+    assert (tmp_path / "aa" / "config-remapped.yaml").read_text() == "data:\n  k: 24\n"
+    assert list(fetched["config"])[1] == str(tmp_path / "bb" / "config-remapped.yaml")
+    # an evaluation run keeps the files of context_probes_extract
+    kept = ps.training_models(config, runs["position_knn"], tmp_path)
+    assert list(kept["checkpoint"]) == ["/models/cc/checkpoint.ckpt"]
+    # the listed commit has to be the training commit
+    info["commit"] = "d2"
+    try:
+        ps.training_models(config, runs["order_1"], tmp_path / "other")
+    except AssertionError as e:
+        assert "trained at d2" in str(e)
+    else:
+        raise AssertionError("another training commit was accepted")
