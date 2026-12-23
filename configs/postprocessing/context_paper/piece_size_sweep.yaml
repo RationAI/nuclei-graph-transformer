@@ -155,6 +155,14 @@ sweep:
     # the detail of the outline moves the level of the piece's logits, not their rank against
     # the benign nuclei next to them. A paired difference from order 16 beyond 0.02 with an
     # interval that excludes zero contradicts this.
+    # (3) Critical piece size (the piece size at which half of the piece nuclei are found),
+    # added on 2026-12-23 before orders 4 and 8 were read. For the other models it was read in
+    # run c60155b1 without a stated expectation: 433 nuclei for positions only, 278 for order
+    # 1, 331 for order 2 (two seeds), 175 for order 16, 162 for the proposed model, so it does
+    # not fall in one step at the ellipse. Expected, as for the gap: order 4 between orders 2
+    # and 16 (order 4 minus order 16 above zero and order 4 minus order 2 below zero, both
+    # intervals of the paired difference excluding zero) and order 8 within 40 nuclei of order
+    # 16, so that the size keeps falling between orders 2 and 16 and is reached by order 8.
     # Not separable so far: the checkpoints of orders 1 and 2 are from epochs 265 to 292, those
     # of order 16 and of the proposed model from epochs 155 to 198 (texture: 180 to 197,
     # positions only: 477 to 596 of 600), so the gap read so far rises with the epoch of the
