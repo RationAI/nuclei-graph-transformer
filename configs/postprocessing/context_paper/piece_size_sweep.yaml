@@ -126,6 +126,10 @@ sweep:
     # the proposed model, three seeds do not settle either reading.
     # (The statement above was committed before the reading as 5a478ee4, a commit lost with its
     # pod before it was pushed; restored word for word from the copy kept with the predictions.)
+    # Outcome (run c60155b1): order 16 lies 2.4 points [-0.7, 5.8] above the proposed model;
+    # order 1 lies 16.2 [11.7, 20.6] above the proposed model and 13.8 [9.6, 18.3] above order
+    # 16; order 2 (two seeds) lies 16.8 [12.5, 21.1] above order 16 and 3.0 [-0.2, 6.2] above
+    # order 1. The expectation for orders 1 and 2 did not hold, so orders 4 and 8 are read.
     #
     # Orders 4 and 8. Stated on 2026-12-23, while their trainings were running (order 4 with
     # three seeds, order 8 with seeds 0 and 2, order 2 with its third seed) and before any
