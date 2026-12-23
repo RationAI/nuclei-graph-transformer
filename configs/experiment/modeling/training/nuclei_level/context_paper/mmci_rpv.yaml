@@ -1,0 +1,35 @@
+# @package _global_
+# Context paper, second cohort: the exact-neighbor attention of the thesis (RPV, relative-position
+# values) on MMCI. The configuration of `mmci_rove` with the attention changed: every nucleus
+# attends to its exact 24 nearest nuclei (itself among them), as the RPV model on PANDA Radboud
+# (training runs f8867708 / d2205401, exp 37), instead of the blocks linked by k = 44 neighbors.
+# k is 24 because here it is the reach of a layer: on Radboud the model with 24 exact neighbors
+# keeps none of the score difference between slides of high and low tumor burden at matched
+# local surroundings (MLflow ca50e226), and 44 would let a layer see almost twice as many nuclei.
+# For the block-sparse attention k only decides which blocks of 128 nuclei are linked.
+# Validation, prediction and testing of these runs need the same two values:
+#   model.net.config.attention_variant=rel_value data.k=24
+# Cost against `mmci_rove` on one GPU (16 crops, measured on Radboud slides): 2.3 to 2.5 times
+# the time and 2.2 times the memory of a training step (14 GiB for the largest batch); a whole
+# slide without gradients takes 0.083 GiB per 1,000 nuclei (31 GiB for the largest MMCI slide of
+# 376,000 nuclei, against 8 GiB for the block-sparse attention).
+#   uv run -m nuclei_graph experiment/modeling/training=nuclei_level/context_paper/mmci_rpv seed=0
+
+defaults:
+  - /experiment/modeling/training/nuclei_level/context_paper/mmci_rove
+  - _self_
+
+data:
+  k: 24
+
+model:
+  net:
+    config:
+      attention_variant: rel_value
+
+logger:
+  tags:
+    intervention: mmci_rpv
+
+metadata:
+  run_name: "context paper, MMCI: outlines + RPV (exact 24 neighbors)"

@@ -1,0 +1,84 @@
+# @package _global_
+# Context paper, second cohort: the nucleus-level model of the thesis on MMCI (outline tokens,
+# block-sparse k-NN attention with rotated values, k = 44, agreement supervision; training runs
+# 683f7f69 / 1d9b8a0c / fc47d8d1, exp 97), retrained with the current code as the reference of
+# `mmci_rpv`. Its values are pinned here because nuclei_level/prostate_cancer_mmci_tl.yaml is a
+# working file (now the blank token and a sampler threshold of 0).
+# The settings are those of the thesis runs (trained before 2026-10-13). The known differences
+# are in the code and the labels: the block mask (752565f2, used by the block-sparse attention
+# only), and the Exclude nuclei, which are left out of the supervision like Another pathology
+# since 94f3a156 (the thesis runs left out Another pathology only).
+#   uv run -m nuclei_graph experiment/modeling/training=nuclei_level/context_paper/mmci_rove seed=0
+
+defaults:
+  - /experiment/modeling/training/base@_here_
+  - /data/sources/prostate_cancer_mmci_tl
+  - /model/meta_archs@model: nuclei
+  - /model/models@model.net: self_attn_transformer
+  - /data/datasets/crop@data.dataset: nuclei_classification
+  - /data/samplers@data.sampler: weighted_random_sampler
+  - /data/augmentations@data.dataset.augmentations: base # FieldRotation(π)
+  - /data/supervision@data.supervision.train_strategy: agreement
+  - /data/supervision@data.supervision.eval_strategy: agreement
+  - _self_
+
+# the thesis runs' checkpoint rule: the single best validation loss
+monitor: validation/loss
+checkpoint_mode: min
+
+trainer:
+  max_epochs: 1000 # 45 steps per epoch; the thesis runs' best checkpoints are epochs 281 and 294
+  gradient_clip_val: 0.7
+
+data:
+  _target_: nuclei_graph.data.datamodules.crop.CropDataModule
+  batch_size: 16
+  k: 44
+  context: knn
+
+  split_stratify_col: is_carcinoma
+  split_group_col: patient_id
+  split_size: 0.1
+  metadata: ${dataset.mlflow_uris.metadata}
+
+  dataset:
+    crop_size_min: 512
+    crop_size_max: 8192
+    alpha: 0.8
+    efd_order: 16
+    patch_size: 40 # unused by the efd embedding
+    embedding_mode: efd
+
+  supervision:
+    paths: ${dataset.paths.supervision}
+    train_strategy:
+      ignore_dir: ${data.supervision.paths.another_exclude} # Another pathology and Exclude nuclei are unlabeled
+    eval_strategy:
+      ignore_dir: ${data.supervision.paths.another_exclude}
+  sampler:
+    # the thesis runs' value (the working file has 0.0 since 55bc57ba): a carcinoma slide with at
+    # most 5 % positive nuclei is drawn with the weight of the slides without carcinoma
+    positivity_thr: 0.05
+    pos_slide_ratio: 0.75
+
+model:
+  lr: 1e-4
+  warmup_epochs: 8
+  net:
+    config:
+      dim: 256
+      hidden_dim: 1024
+      num_heads: 8
+      num_layers: 8
+      drop_path_rate: 0.15
+      use_rope: true
+      attention_variant: vrope
+      embedding_mode: ${data.dataset.embedding_mode}
+
+logger:
+  tags:
+    study: context_paper
+    intervention: mmci_rove
+
+metadata:
+  run_name: "context paper, MMCI: outlines + RoVE + k-NN Attn (k=44)"
