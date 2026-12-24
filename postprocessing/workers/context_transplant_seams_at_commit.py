@@ -9,12 +9,12 @@ options: `radii_um`, `d_min_factor` or `d_min_um` (clearance), `conditions`, and
 Crop ids are unique within one build only.
 """
 
-import argparse
-import json
 import sys
 import time
 from pathlib import Path
 
+import hydra
+import worker_job
 from context_transplant_at_commit import (
     DONOR,
     HOST_NEAR,
@@ -26,6 +26,7 @@ from context_transplant_at_commit import (
     run_predict,
     zone_area_mm2,
 )
+from omegaconf import DictConfig
 
 
 def run_build_variant(job: dict, slides, shard: int) -> None:
@@ -240,32 +241,13 @@ def run_build_variant(job: dict, slides, shard: int) -> None:
     print(f"build_variant shard {shard}: {time.time() - t0:.0f} s", file=sys.stderr)
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--job", required=True)
-    parser.add_argument("--code-root", required=True)
-    parser.add_argument("--shard", type=int, default=0)
-    parser.add_argument("--n-shards", type=int, default=1)
-    args = parser.parse_args()
-
-    import pandas as pd
-    import torch
-
-    import nuclei_graph
-
-    root = Path(args.code_root).resolve()
-    assert Path(nuclei_graph.__file__).resolve().is_relative_to(root), (
-        f"nuclei_graph imported from {nuclei_graph.__file__}, not {root}"
-    )
-    job = json.loads(Path(args.job).read_text())
-    job["n_shards"] = args.n_shards
-    torch.set_float32_matmul_precision("high")
-    slides = pd.read_parquet(job["slides"]).reset_index(drop=True)
+@hydra.main(config_path="../../configs", config_name="worker", version_base=None)
+def main(config: DictConfig) -> None:
+    job, slides = worker_job.load(config)
     if job["mode"] == "build_variant":
-        run_build_variant(job, slides, args.shard)
+        run_build_variant(job, slides, config.shard)
     else:
-        run_predict(job, slides, args.shard)
-    print(f"nuclei_graph from {Path(nuclei_graph.__file__).parent}", file=sys.stderr)
+        run_predict(job, slides, config.shard)
 
 
 if __name__ == "__main__":

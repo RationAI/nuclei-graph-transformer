@@ -1,14 +1,12 @@
-import sys
-
 from kube_jobs import storage, submit_job
 
 
 # One job per shard; each segments every SHARDS-th slide (see `shard_count` in
-# configs/preprocessing/nuclei/segmentation.yaml). Submits the shards given as
-# arguments (e.g. `... run_icaird_cervix_cellpose.py 1`), or all of them.
+# configs/preprocessing/nuclei/segmentation.yaml).
 SHARDS = 3
+SUBMIT = range(SHARDS)  # the shards to submit, e.g. [1]
 
-for shard in [int(arg) for arg in sys.argv[1:]] or range(SHARDS):
+for shard in SUBMIT:
     submit_job(
         job_name=f"nuclei-graph-icaird-cervix-nuclei-segmentation-cellpose-{shard}",
         username=...,

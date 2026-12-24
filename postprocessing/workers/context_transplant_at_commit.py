@@ -1,6 +1,6 @@
 """Worker of `postprocessing.transplants.context_transplant`, run on a worktree of an evaluation commit.
 
-The worktree comes first on PYTHONPATH (asserted with `--code-root`), so geometry, features, crop
+The worktree comes first on PYTHONPATH (asserted with `code_root`), so geometry, features, crop
 growth and forward pass are those of the evaluation; they are shared with
 `receptive_field_inference_at_commit`. `nuclei_graph` is therefore imported inside functions only.
 
@@ -12,12 +12,13 @@ Modes (`mode` in the job):
     predict   logits of the target nuclei and those within `spill_um`
 """
 
-import argparse
-import json
 import sys
 import time
 from pathlib import Path
 
+import hydra
+import worker_job
+from omegaconf import DictConfig
 from receptive_field_inference_at_commit import Runner
 
 
@@ -395,38 +396,19 @@ def run_predict(job: dict, slides, shard: int) -> None:
         )
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--job", required=True)
-    parser.add_argument("--code-root", required=True)
-    parser.add_argument("--shard", type=int, default=0)
-    parser.add_argument("--n-shards", type=int, default=1)
-    args = parser.parse_args()
-
-    import pandas as pd
-    import torch
-
-    import nuclei_graph
-
-    root = Path(args.code_root).resolve()
-    assert Path(nuclei_graph.__file__).resolve().is_relative_to(root), (
-        f"nuclei_graph imported from {nuclei_graph.__file__}, not {root}"
-    )
-    job = json.loads(Path(args.job).read_text())
-    job["n_shards"] = args.n_shards
-    torch.set_float32_matmul_precision("high")
-    slides = pd.read_parquet(job["slides"]).reset_index(drop=True)
+@hydra.main(config_path="../../configs", config_name="worker", version_base=None)
+def main(config: DictConfig) -> None:
+    job, slides = worker_job.load(config)
     mode = job["mode"]
     if mode == "features":
-        mine = slides.iloc[args.shard :: args.n_shards].reset_index(drop=True)
-        run_features(job, mine, args.shard)
+        mine = slides.iloc[config.shard :: config.n_shards].reset_index(drop=True)
+        run_features(job, mine, config.shard)
     elif mode == "pieces":
-        run_pieces(job, slides, args.shard)
+        run_pieces(job, slides, config.shard)
     elif mode == "build":
-        run_build(job, slides, args.shard)
+        run_build(job, slides, config.shard)
     else:
-        run_predict(job, slides, args.shard)
-    print(f"nuclei_graph from {Path(nuclei_graph.__file__).parent}", file=sys.stderr)
+        run_predict(job, slides, config.shard)
 
 
 if __name__ == "__main__":

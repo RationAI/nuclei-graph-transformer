@@ -1,0 +1,9 @@
+# @package _global_
+
+path: null # local file or directory to log
+experiment: null # MLflow experiment name
+run_id: null # log into this existing run instead of a new one
+run_name: null
+parent_run_id: null
+artifact_path: null # folder inside the run's artifacts
+metrics: {} # +metrics.<key>=<value>

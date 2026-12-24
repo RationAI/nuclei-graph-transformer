@@ -339,22 +339,28 @@ def test_thresholds_only_match_the_baseline_fpr_on_validation(
         "b": np.array([0.0, 0, 0, 0, 0, 0, 7, 9, 8, 8, 8, 8]),
     }
     monkeypatch.setattr(ct, "validation_logits", lambda _c, _d, run: logits.get(run))
+    epithelium = np.isin(np.arange(12), [4, 5, 6, 7])
+    val = {"data": {"y": y}, "g": {"benign_epi": epithelium}}
     config = OmegaConf.create({"coupling": {"thresholds_only": {"m": ["a", "b"]}}})
-    t = ct.thresholds_only(config, {"data": {"y": y}}, 0.25).set_index("eval_run")
+    t = ct.thresholds_only(config, val, 0.5, 0.25).set_index("eval_run")
     assert list(t["seed"]) == [1, 2] and set(t["configuration"]) == {"m"}
     assert t.loc["a", "threshold_at_benign"] == 2.0  # the second largest benign logit
     assert t.loc["b", "threshold_at_benign"] == 7.0
     assert (t["benign_fpr_validation"] == 0.25).all()
     assert t.loc["a", "sensitivity_validation"] == 0.75
+    # half of the four benign epithelial nuclei: 2 and 3 for a, 7 and 9 for b
+    assert list(t["threshold_at_benign_epithelium"]) == [2.0, 7.0]
+    assert list(t["sensitivity_at_benign_epithelium"]) == [0.75, 1.0]
+    assert list(t["benign_epithelium_fpr_validation"]) == [0.5, 0.5]
     # carcinoma above benign in 0 + 7 + 8 + 8 of the 32 pairs; each 8 above all benign but the 9
     assert t.loc["a", "auroc_validation"] == pytest.approx(23 / 32)
     assert t.loc["b", "auroc_validation"] == pytest.approx(28 / 32)
     # a listed model must have validation predictions
     config = OmegaConf.create({"coupling": {"thresholds_only": {"m": ["missing"]}}})
     with pytest.raises(AssertionError, match="no validation predictions"):
-        ct.thresholds_only(config, {"data": {"y": y}}, 0.25)
+        ct.thresholds_only(config, val, 0.5, 0.25)
     none_listed = OmegaConf.create({"coupling": {}})
-    assert ct.thresholds_only(none_listed, {"data": {"y": y}}, 0.25).empty
+    assert ct.thresholds_only(none_listed, val, 0.5, 0.25).empty
 
 
 def test_validation_stage_predicts_the_missing_runs_per_commit_and_data(

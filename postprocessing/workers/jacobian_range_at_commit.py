@@ -6,13 +6,13 @@ the gradient per nucleus is its influence; the worker returns the influence summ
 bins, and the influence-weighted mean distance. One output per build shard of the crops.
 """
 
-import argparse
-import json
-import sys
 from pathlib import Path
 
+import hydra
+import worker_job
 from context_transplant_at_commit import arrays
 from context_transplant_heads_at_commit import Patches, efd_columns
+from omegaconf import DictConfig
 from receptive_field_inference_at_commit import Runner
 
 
@@ -122,29 +122,10 @@ def run(job: dict, slides, shard: int) -> None:
             )
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--job", required=True)
-    parser.add_argument("--code-root", required=True)
-    parser.add_argument("--shard", type=int, default=0)
-    parser.add_argument("--n-shards", type=int, default=1)
-    args = parser.parse_args()
-
-    import pandas as pd
-    import torch
-
-    import nuclei_graph
-
-    root = Path(args.code_root).resolve()
-    assert Path(nuclei_graph.__file__).resolve().is_relative_to(root), (
-        f"nuclei_graph imported from {nuclei_graph.__file__}, not {root}"
-    )
-    job = json.loads(Path(args.job).read_text())
-    job["n_shards"] = args.n_shards
-    torch.set_float32_matmul_precision("high")
-    slides = pd.read_parquet(job["slides"]).reset_index(drop=True)
-    run(job, slides, args.shard)
-    print(f"nuclei_graph from {Path(nuclei_graph.__file__).parent}", file=sys.stderr)
+@hydra.main(config_path="../../configs", config_name="worker", version_base=None)
+def main(config: DictConfig) -> None:
+    job, slides = worker_job.load(config)
+    run(job, slides, config.shard)
 
 
 if __name__ == "__main__":

@@ -17,9 +17,6 @@ Stages:
 
 import json
 import math
-import os
-import subprocess
-import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
 from itertools import pairwise
@@ -41,7 +38,7 @@ from tqdm import tqdm
 import postprocessing.foci_training.small_foci_radboud as w1
 from nuclei_graph.data.benign_epithelium import BENIGN_COLUMNS
 from nuclei_graph.data.foci import nucleus_keys, slide_key
-from postprocessing.common import REPO, results_folder
+from postprocessing.common import REPO, composed_config, results_folder
 from postprocessing.foci_training.small_foci_radboud import train_table
 from postprocessing.privacy import check_private
 
@@ -176,34 +173,10 @@ def flat(d: dict, prefix: str = "") -> dict:
     return out
 
 
-COMPOSE = """
-import json, sys
-import nuclei_graph.__main__  # code_commit / code_dirty resolvers
-from hydra import compose, initialize_config_dir
-from omegaconf import OmegaConf
-with initialize_config_dir(sys.argv[1], version_base=None, job_name="ml"):
-    c = compose("ml", overrides=[sys.argv[2], "seed=0"])
-print(json.dumps(OmegaConf.to_container(c, resolve=True)))
-"""
-
-
 def committed_arm_config(arm: str) -> dict:
-    """The arm's training config as committed here (resolved, flattened; a separate process)."""
-    out = subprocess.run(
-        [
-            sys.executable,
-            "-c",
-            COMPOSE,
-            str(REPO / "configs"),
-            f"experiment/modeling/training=nuclei_level/small_foci/{arm}",
-        ],
-        cwd=REPO,
-        env={**os.environ, "PYTHONPATH": str(REPO)},
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout
-    return flat(json.loads(out.strip().splitlines()[-1]))
+    """The arm's training config as committed here (resolved, flattened)."""
+    training = f"experiment/modeling/training=nuclei_level/small_foci/{arm}"
+    return flat(composed_config(training, "seed=0"))
 
 
 def check_arm_run(client: MlflowClient, arm: str, run_id: str) -> dict:

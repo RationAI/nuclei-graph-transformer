@@ -14,7 +14,6 @@ No analysis and no MLflow run of its own: each prediction is a child run of its 
     python -m postprocessing.context_paper.outline_ladder_predictions run=true
 """
 
-import json
 import os
 import re
 import shlex
@@ -31,7 +30,7 @@ from mlflow.tracking import MlflowClient
 from omegaconf import DictConfig
 from rationai.mlkit import with_cli_args
 
-from postprocessing.common import REPO
+from postprocessing.common import REPO, composed_config
 from postprocessing.predictions import run_config
 
 
@@ -55,16 +54,6 @@ REMOVED_DEFAULTS = {
     "model.net.config.topk_min": 50,
     "model.net.config.self_head": False,
 }
-COMPOSE = """
-import json, sys
-import nuclei_graph.__main__  # resolvers
-from hydra import compose, initialize_config_dir
-from omegaconf import OmegaConf
-with initialize_config_dir(sys.argv[1], version_base=None, job_name="ml"):
-    c = compose("ml", overrides=sys.argv[2:])
-parts = {k: OmegaConf.to_container(c[k], resolve=True) for k in ("model", "data")}
-print(json.dumps(parts | {"role": OmegaConf.select(c, "logger.tags.role")}))
-"""
 
 
 class TrainingRun(NamedTuple):
@@ -135,24 +124,15 @@ def command(arguments: Iterable[str]) -> str:
 @cache
 def composed_prediction(prediction_config: str, order: int) -> dict:
     """Model keys and role tag of the prediction config at an outline order (own process)."""
-    out = subprocess.run(
-        [
-            sys.executable,
-            "-c",
-            COMPOSE,
-            str(REPO / "configs"),
-            "~experiment/modeling/training",
-            f"+experiment/modeling/prediction={prediction_config}",
-            f"data.dataset.efd_order={order}",
-        ],
-        cwd=REPO,
-        env={**os.environ, "PYTHONPATH": str(REPO)},
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout
-    composed = json.loads(out.strip().splitlines()[-1])
-    return {"role": composed.pop("role"), "model": model_keys(composed)}
+    composed = composed_config(
+        "~experiment/modeling/training",
+        f"+experiment/modeling/prediction={prediction_config}",
+        f"data.dataset.efd_order={order}",
+    )
+    return {
+        "role": composed["logger"]["tags"].get("role"),
+        "model": model_keys({k: composed[k] for k in ("model", "data")}),
+    }
 
 
 def read_run(

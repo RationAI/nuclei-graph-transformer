@@ -1,20 +1,22 @@
 """Nucleus probabilities of several checkpoints, with the code of a given commit.
 
 Run in a subprocess whose `PYTHONPATH` starts with a git worktree of the evaluation runs' commit,
-so that its `nuclei_graph` is imported (checked with `--code-root`). Only standard-library and
+so that its `nuclei_graph` is imported (checked with `code_root`). Only standard-library and
 third-party modules are imported at module level. The prediction is that of the evaluation runs on
 whole slides.
 
-The job file (`--job`, JSON) names the slides, the runs (checkpoint and resolved config), the
+The job file (`job`, JSON) names the slides, the runs (checkpoint and resolved config), the
 device and one output parquet per run (slide, key = 64-bit prefix of the nucleus id, probability).
 With `h_sample` and `h_outputs`, the final representations of the listed nuclei are saved as well.
 """
 
-import argparse
 import inspect
 import json
-import sys
 from pathlib import Path
+
+import hydra
+import worker_job
+from omegaconf import DictConfig
 
 
 DATA_KEYS = ("block_size", "k", "context")
@@ -33,12 +35,8 @@ def captured_dim(model) -> int:
     return model.net.class_head.in_features
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--job", required=True)
-    parser.add_argument("--code-root", required=True)
-    args = parser.parse_args()
-
+@hydra.main(config_path="../../configs", config_name="worker", version_base=None)
+def main(config: DictConfig) -> None:
     import numpy as np
     import pandas as pd
     import torch
@@ -47,17 +45,11 @@ def main() -> None:
     from lightning.fabric.utilities.apply_func import move_data_to_device
     from tqdm import tqdm
 
-    import nuclei_graph
     from nuclei_graph.data.datamodules.collator import GraphCollator
     from nuclei_graph.data.datasets.crop.prediction import PredictionDataset
 
-    root = Path(args.code_root).resolve()
-    assert Path(nuclei_graph.__file__).resolve().is_relative_to(root), (
-        f"nuclei_graph imported from {nuclei_graph.__file__}, not {root}"
-    )
-    job = json.loads(Path(args.job).read_text())
+    job, slides = worker_job.load(config)
     device = job["device"]
-    torch.set_float32_matmul_precision("high")
 
     cfgs = [yaml.safe_load(Path(r["config"]).read_text()) for r in job["runs"]]
     d = cfgs[0]["data"]
@@ -74,7 +66,6 @@ def main() -> None:
         model.load_state_dict(state["state_dict"])
         models.append(model.eval().to(device))
 
-    slides = pd.read_parquet(job["slides"]).reset_index(drop=True)
     ds_kwargs = {
         "embedding_mode": d["dataset"]["embedding_mode"],
         "alpha": d["dataset"].get("alpha"),
@@ -154,7 +145,6 @@ def main() -> None:
         )
         Path(path).parent.mkdir(parents=True, exist_ok=True)
         df.to_parquet(path, index=False)
-    print(f"nuclei_graph from {Path(nuclei_graph.__file__).parent}", file=sys.stderr)
 
 
 if __name__ == "__main__":

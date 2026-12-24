@@ -51,7 +51,7 @@ def run_worker(
     shards: int | None = None,
     threads: int = 1,
 ) -> None:
-    """Runs workers/`worker`.py on `job` with the code of `commit`; the job is kept in `folder`.
+    """Runs workers/`worker`.py (configs/worker.yaml) on `job` with the code of `commit`; the job is kept in `folder`.
 
     With `shards`, as many processes split the job, with `threads` CPU threads each; they log
     to `folder`.
@@ -61,7 +61,7 @@ def run_worker(
     job_path.write_text(json.dumps(job))
     with worktree(commit, folder / f"code_{commit}_{name}") as code:
         command = [sys.executable, str(WORKERS / f"{worker}.py")]
-        command += ["--job", str(job_path), "--code-root", str(code)]
+        command += [f"job='{job_path}'", f"code_root='{code}'"]  # quoted for Hydra
         env = {**os.environ, "PYTHONPATH": str(code)}
         if shards is None:
             subprocess.run(command, cwd=code, env=env, check=True)
@@ -73,7 +73,7 @@ def run_worker(
             with open(folder / f"{name}_{shard}.log", "w") as log:
                 processes.append(
                     subprocess.Popen(
-                        [*command, "--shard", str(shard), "--n-shards", str(shards)],
+                        [*command, f"shard={shard}", f"n_shards={shards}"],
                         cwd=code,
                         env=env,
                         stdout=log,

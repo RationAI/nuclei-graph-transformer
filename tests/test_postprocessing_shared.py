@@ -198,22 +198,25 @@ def test_worktree_is_removed(tmp_path):
 def test_run_worker_uses_the_old_code(tmp_path, monkeypatch):
     """Each shard runs in the checked-out code; a failing shard stops the analysis."""
     (tmp_path / "worker.py").write_text(
-        "import json, os, pathlib, sys\n"
-        "job = json.load(open(sys.argv[2]))\n"
-        "assert pathlib.Path.cwd() == pathlib.Path(sys.argv[4])\n"
-        "assert os.environ['PYTHONPATH'] == sys.argv[4]\n"
-        "shard = sys.argv[6]\n"
-        "pathlib.Path(job['out'], shard).write_text(os.environ['OMP_NUM_THREADS'])\n"
-        "sys.exit(int(shard == job['fails']))\n"
+        "import json, os, pathlib, hydra\n"
+        f"@hydra.main({str(REPO / 'configs')!r}, 'worker', version_base=None)\n"
+        "def main(config):\n"
+        "    job = json.loads(pathlib.Path(config.job).read_text())\n"
+        "    assert str(pathlib.Path.cwd()) == config.code_root\n"
+        "    assert os.environ['PYTHONPATH'] == config.code_root\n"
+        "    threads = f\"{os.environ['OMP_NUM_THREADS']} of {config.n_shards}\"\n"
+        "    pathlib.Path(job['out'], str(config.shard)).write_text(threads)\n"
+        "    assert config.shard != job['fails']\n"
+        "main()\n"
     )
     monkeypatch.setattr(run_at_commit, "WORKERS", tmp_path)
     job = {"out": str(tmp_path), "fails": None}
     folder = tmp_path / "jobs"
     run_at_commit.run_worker("worker", "HEAD", job, folder, "n", shards=2, threads=3)
-    assert [(tmp_path / str(shard)).read_text() for shard in range(2)] == ["3", "3"]
+    assert [(tmp_path / str(shard)).read_text() for shard in range(2)] == ["3 of 2"] * 2
     with pytest.raises(AssertionError, match="exit codes"):
         run_at_commit.run_worker(
-            "worker", "HEAD", job | {"fails": "1"}, folder, "n", shards=2
+            "worker", "HEAD", job | {"fails": 1}, folder, "n", shards=2
         )
     assert not list(folder.glob("code_*"))
 

@@ -1,0 +1,11 @@
+# Workers of the analyses (postprocessing/workers), started by postprocessing.run_at_commit with
+# the code of an earlier commit; not started by hand.
+
+defaults:
+  - hydra: default
+  - _self_
+
+job: ??? # JSON written by the analysis: slides, runs, device, outputs
+code_root: ??? # worktree of the commit; nuclei_graph has to be imported from it
+shard: 0
+n_shards: 1

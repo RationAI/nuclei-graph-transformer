@@ -5,11 +5,12 @@ growth order, are the nested pieces of the seed (the piece of m nuclei is the fi
 The crops are built and predicted by the workers of the context transplants.
 """
 
-import argparse
-import json
 from pathlib import Path
 
+import hydra
+import worker_job
 from context_transplant_at_commit import Geometry, arrays
+from omegaconf import DictConfig
 
 
 def run_nested(job: dict, slides, shard: int) -> None:
@@ -58,26 +59,10 @@ def run_nested(job: dict, slides, shard: int) -> None:
         )
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--job", required=True)
-    parser.add_argument("--code-root", required=True)
-    parser.add_argument("--shard", type=int, default=0)
-    parser.add_argument("--n-shards", type=int, default=1)
-    args = parser.parse_args()
-
-    import pandas as pd
-
-    import nuclei_graph
-
-    root = Path(args.code_root).resolve()
-    assert Path(nuclei_graph.__file__).resolve().is_relative_to(root), (
-        f"nuclei_graph imported from {nuclei_graph.__file__}, not {root}"
-    )
-    job = json.loads(Path(args.job).read_text())
-    job["n_shards"] = args.n_shards
-    slides = pd.read_parquet(job["slides"]).reset_index(drop=True)
-    run_nested(job, slides, args.shard)
+@hydra.main(config_path="../../configs", config_name="worker", version_base=None)
+def main(config: DictConfig) -> None:
+    job, slides = worker_job.load(config)
+    run_nested(job, slides, config.shard)
 
 
 if __name__ == "__main__":

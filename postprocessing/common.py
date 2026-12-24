@@ -1,12 +1,15 @@
 """Helpers shared by the analyses: code provenance, logging of results and file checksums."""
 
 import hashlib
+import os
 import subprocess
+import sys
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+import yaml
 from rationai.mlkit.lightning.loggers import MLFlowLogger
 
 from nuclei_graph.mlflow_utils import tag_parent_run
@@ -56,3 +59,19 @@ def results_folder(
 def sha256(path: Path | str) -> str:
     with open(path, "rb") as file:
         return hashlib.file_digest(file, "sha256").hexdigest()
+
+
+def composed_config(*overrides: str) -> dict:
+    """The resolved config that `python -m nuclei_graph` has with these overrides.
+
+    Hydra prints it in a process of its own, because the caller has a Hydra config already.
+    """
+    out = subprocess.run(
+        [sys.executable, "-m", "nuclei_graph", *overrides, "--cfg", "job", "--resolve"],
+        cwd=REPO,
+        env={**os.environ, "PYTHONPATH": str(REPO)},
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    return yaml.safe_load(out)

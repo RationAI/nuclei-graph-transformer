@@ -2,8 +2,8 @@
 
 Run by `postprocessing.foci.receptive_field_radboud` in a subprocess whose `PYTHONPATH` starts with a
 git worktree of the evaluation runs' commit, so that its `nuclei_graph` is imported (checked with
-`--code-root`). Only standard-library and third-party modules are imported at module level. The
-forward pass is that of `nucleus_inference_at_commit.py`. The job file (`--job`, JSON) names the
+`code_root`). Only standard-library and third-party modules are imported at module level. The
+forward pass is that of `nucleus_inference_at_commit.py`. The job file (`job`, JSON) names the
 slides, runs, device, output folder and mode:
 
 - `crops`: logits of every nucleus on the whole slide, and of the nuclei of interest in crops of
@@ -11,12 +11,15 @@ slides, runs, device, output folder and mode:
 - `probe`: attention by distance per layer, and input gradients by distance, for sampled nuclei.
 """
 
-import argparse
 import inspect
 import json
 import sys
 import time
 from pathlib import Path
+
+import hydra
+import worker_job
+from omegaconf import DictConfig
 
 
 DATA_KEYS = ("block_size", "k", "context")
@@ -413,33 +416,15 @@ def run_probe(job: dict, runner: Runner, slides, shard: int) -> None:
     )
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--job", required=True)
-    parser.add_argument("--code-root", required=True)
-    parser.add_argument("--shard", type=int, default=0)
-    parser.add_argument("--n-shards", type=int, default=1)
-    args = parser.parse_args()
-
-    import pandas as pd
-    import torch
-
-    import nuclei_graph
-
-    root = Path(args.code_root).resolve()
-    assert Path(nuclei_graph.__file__).resolve().is_relative_to(root), (
-        f"nuclei_graph imported from {nuclei_graph.__file__}, not {root}"
-    )
-    job = json.loads(Path(args.job).read_text())
-    torch.set_float32_matmul_precision("high")
-    slides = pd.read_parquet(job["slides"]).reset_index(drop=True)
-    mine = slides.iloc[args.shard :: args.n_shards].reset_index(drop=True)
+@hydra.main(config_path="../../configs", config_name="worker", version_base=None)
+def main(config: DictConfig) -> None:
+    job, slides = worker_job.load(config)
+    mine = slides.iloc[config.shard :: config.n_shards].reset_index(drop=True)
     runner = Runner(job, slides)
     if job["mode"] == "crops":
-        run_crops(job, runner, mine, args.shard)
+        run_crops(job, runner, mine, config.shard)
     else:
-        run_probe(job, runner, mine, args.shard)
-    print(f"nuclei_graph from {Path(nuclei_graph.__file__).parent}", file=sys.stderr)
+        run_probe(job, runner, mine, config.shard)
 
 
 if __name__ == "__main__":
