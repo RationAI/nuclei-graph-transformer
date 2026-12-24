@@ -61,6 +61,7 @@ def test_arms_differ_only_in_the_reach() -> None:
         and not k.startswith(("logger.", "metadata."))
     }
     assert changed == {
+        "data.num_workers",
         "data.eval_num_workers",
         "model.net.config.attention_variant",
         "foci_table",

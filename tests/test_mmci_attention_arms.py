@@ -115,7 +115,11 @@ def test_mmci_rpv_changes_only_the_attention_and_its_k() -> None:
         if rove.get(k, "<absent>") != rpv.get(k, "<absent>")
         and not k.startswith(("logger.", "metadata."))
     }
-    assert changed == {"data.k", "model.net.config.attention_variant"}
+    # the loader workers differ for the speed of the long-reach arm
+    assert changed - {"data.num_workers", "data.eval_num_workers"} == {
+        "data.k",
+        "model.net.config.attention_variant",
+    }
     assert rpv["data.k"] == 24
     assert rpv["model.net.config.attention_variant"] == "rel_value"
     assert rpv["logger.tags.intervention"] == "mmci_rpv"

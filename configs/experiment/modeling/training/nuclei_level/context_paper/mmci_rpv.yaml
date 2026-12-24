@@ -24,7 +24,8 @@ defaults:
 
 data:
   k: 24
-  eval_num_workers: 8 # the far neighbors of whole slides take 0.1 ms per nucleus
+  num_workers: 20 # the far neighbors take 0.1 ms per nucleus, half of the loading time of a crop
+  eval_num_workers: 8
 
 model:
   net:

@@ -5,15 +5,15 @@
 # every `data.dilation`-th nucleus after them. Tokens, number of neighbors, parameters and
 # training are the same, so a difference between the arms is an effect of the reach.
 #   data.dilation   farthest neighbor (rank, median distance on the test slides)
-#   1               24th nucleus, 47 um; the RPV model of the thesis (f8867708 / d2205401, exp 37)
+#   1               24th nucleus, 47 um; the RPV model of the thesis (exp 37)
 #   9               120th nucleus, about 135 um
 #   85              1,032nd nucleus, about 400 um
 # (the last two distances are scaled from the measured 370 um of the 900th nucleus). A crop with
 # fewer than 1,032 nuclei takes the largest dilation that fits, so the number of neighbors stays.
 #   uv run -m nuclei_graph experiment/modeling/training=nuclei_level/context_paper/radboud_rpv \
 #     data.dilation=85 seed=0
-# The two thesis runs count as seeds of dilation 1: their resolved configs differ from this one
-# in no value that the model or its data use.
+# The three thesis runs are the seeds of dilation 1 (f8867708, 090ac786, d2205401): their resolved
+# configs differ from this one in no value that the model or its data use.
 #
 # Expectations, stated on 2026-12-24 before any arm with a dilation above 1 was trained:
 # (1) exchange test (piece_size_sweep): the critical piece size grows with the reach, in the
@@ -32,7 +32,8 @@ defaults:
 data:
   k: 24
   dilation: ???
-  eval_num_workers: 8 # the far neighbors of whole slides take 0.1 ms per nucleus
+  num_workers: 20 # the far neighbors take 0.1 ms per nucleus, half of the loading time of a crop
+  eval_num_workers: 8
 
 model:
   net:
