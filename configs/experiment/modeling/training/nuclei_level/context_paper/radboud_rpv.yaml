@@ -11,6 +11,8 @@
 # `offset_scales`: the root mean square distance of the neighbors in the training crops (38, 74
 # and 278 um) over that of dilation 1, which stays as it was. The attention weights (RoPE) read
 # the positions unscaled. Added on 2026-12-24 before any arm with a dilation above 1 was trained.
+# A trial of 200 steps on 298 slides (one seed, other crops of the same slides): AUROC 0.806 at
+# dilation 85 with the scale and 0.765 without it; 0.796 at dilation 1.
 #   data.dilation   farthest neighbor (rank, median distance on the test slides)
 #   1               24th nucleus, 47 um; the RPV model of the thesis (exp 37)
 #   9               120th nucleus, about 135 um
