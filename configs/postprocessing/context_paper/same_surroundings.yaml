@@ -8,8 +8,8 @@
 #
 #   uv run -m postprocessing.context_paper.same_surroundings
 #
-# Primary: 450 um, 100 bins, benign epithelium, scale of the AUROC; d' as a sensitivity (fixed on
-# 2026-12-24). A model is the mean probability of its seeds. The surroundings share as the score
+# Primary: 450 um, 100 bins, carcinoma outside small foci against benign epithelium, scale of the
+# AUROC; d' as a sensitivity (fixed on 2026-12-24). A model is the mean probability of its seeds. The surroundings share as the score
 # has to stay near 0.5, or the bins are too wide.
 # Known before: outlines 0.574 without and 0.729 with context, texture 0.615 and 0.819, positions
 # 0.658, and the interaction of texture and context 0.050 [0.034, 0.066] (run 6cb834b8). A run on

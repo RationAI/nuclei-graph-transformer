@@ -55,6 +55,8 @@ from postprocessing.stats import interaction_rows, percentile_interval
 
 OTHER, FREE = "other slides with carcinoma", "slides without carcinoma"
 SAME = "same slide"
+ALL_CARCINOMA = "all carcinoma"
+OUTSIDE_SMALL_FOCI = "carcinoma outside small foci"
 ALL_SLIDES = "all"
 CELLS = 2 * 10**7  # distances held at once per process
 DOWNLOAD = mp.get_context("fork").Lock()  # held while a run's predictions are fetched
@@ -64,7 +66,8 @@ class Nuclei(NamedTuple):
     """The test nuclei of a cohort, sorted by slide and key.
 
     `negatives` holds the benign populations (masks), `kept` the evaluated nuclei among those a
-    prediction file holds, `weights` the (resamples, slides) multiplicities.
+    prediction file holds, `weights` the (resamples, slides) multiplicities. `positives` holds
+    carcinoma populations beside all carcinoma nuclei (PANDA: those outside small foci).
     """
 
     slide_ids: list[str]
@@ -76,6 +79,7 @@ class Nuclei(NamedTuple):
     negatives: dict[str, NDArray[np.bool_]]
     weights: NDArray[np.float64]
     private: list[str]
+    positives: dict[str, NDArray[np.bool_]] | None = None
 
 
 class Design(NamedTuple):
@@ -567,6 +571,7 @@ def radboud_nuclei(config: DictConfig) -> Nuclei:
         assert np.array_equal(ct_mod.load_array(config, name), data[name]), name
     y = data["y"].astype(np.int8)
     epithelium = data["cls"] == int(config.ct.benign_donor_class)
+    small = np.isin(ix["bin"], ix["small_bins"])
     return Nuclei(
         slide_ids=data["slides"]["slide_id"].tolist(),
         slide=data["slide"].astype(np.int64),
@@ -580,6 +585,7 @@ def radboud_nuclei(config: DictConfig) -> Nuclei:
         },
         weights=rf.resample_weights(config, data, ix),
         private=[],
+        positives={OUTSIDE_SMALL_FOCI: (y == 1) & (ix["bin"] >= 0) & ~small},
     )
 
 

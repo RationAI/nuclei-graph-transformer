@@ -1,7 +1,8 @@
 r"""AUROC inside the same surroundings, for any models of either cohort (context paper, H1).
 
 A carcinoma nucleus is compared only with benign nuclei whose surroundings hold the same share of
-carcinoma (`environment_auroc.same_bin_vectors`, 100 bins). Models, comparisons and interactions
+carcinoma (`environment_auroc.same_bin_vectors`, 100 bins). On PANDA the primary carcinoma nuclei
+are those outside small foci, as in `environment_auroc`; all carcinoma nuclei are a second row. Models, comparisons and interactions
 are those listed in the config, so new trainings only have to be added there. On the scale of the
 AUROC and of d' = sqrt(2) probit(AUROC). On MMCI also for every patient alone.
 
@@ -11,6 +12,7 @@ AUROC and of d' = sqrt(2) probit(AUROC). On MMCI also for every patient alone.
 """
 
 import json
+from itertools import product
 
 import hydra
 import numpy as np
@@ -73,16 +75,18 @@ def tables(
     labels, one_hot = patients or ([], n.weights[:0])
     W = np.concatenate([n.weights, one_hot])
     nuc = {"slide": n.slide, "share": share}
-    pops = {"carcinoma": n.y == 1, **n.negatives}
+    carcinoma = {**(n.positives or {}), sbd.ALL_CARCINOMA: n.y == 1}
+    pops = {**carcinoma, **n.negatives}
     rows, single = [], []
-    for negatives in n.negatives:
-        pair = {"positives": "carcinoma", "negatives": negatives}
+    for positives, negatives in product(carcinoma, n.negatives):
+        pair = {"positives": positives, "negatives": negatives}
         for r, of_nuclei in share.items():
             by_score = scores | {em.SHARE_SCORE: of_nuclei.astype(np.float64)}
             vectors = em.same_bin_vectors(
                 nuc, pops, W, r, int(ss.bins), pair, by_score, int(ss.score_bins)
             )
-            info = {"negatives": negatives, "radius_um": r, "bins": int(ss.bins)}
+            info = {"positives": positives, "negatives": negatives}
+            info |= {"radius_um": r, "bins": int(ss.bins)}
             auroc = {k: v[em.SAME_BIN_AUROC] for k, v in vectors.items()}
             for kind, name, scale, x in quantities(config, auroc):
                 key = {**info, "kind": kind, "name": name, "scale": scale}
@@ -92,7 +96,7 @@ def tables(
                     {**key, "patient": patient, "value": float(value)}
                     for patient, value in zip(labels, x[B + 1 :], strict=True)
                 ]
-            print(f"{negatives}, {r:g} um", flush=True)
+            print(f"{positives}, {negatives}, {r:g} um", flush=True)
     return pd.DataFrame(rows), pd.DataFrame(single)
 
 
@@ -126,7 +130,10 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
         if len(single):
             single.to_csv(out / "per_patient.csv", index=False)
         checks = {
-            "carcinoma_nuclei": int((n.y == 1).sum()),
+            "carcinoma_nuclei": {
+                sbd.ALL_CARCINOMA: int((n.y == 1).sum()),
+                **{k: int(v.sum()) for k, v in (n.positives or {}).items()},
+            },
             "benign_nuclei": {k: int(v.sum()) for k, v in n.negatives.items()},
             "nuclei_without_neighbours": {
                 f"{r:g}": int(np.isnan(v).sum()) for r, v in share.items()

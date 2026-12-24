@@ -29,8 +29,18 @@ def test_values_differences_interactions_and_patients() -> None:
         "b": 0.4 * y + 5.0 * share + rng.normal(size=N),
     }
     weights = rng.multinomial(slides, np.ones(slides) / slides, 200).astype(float)
+    large = (y == 1) & (rng.random(N) < 0.8)
     n = sbd.Nuclei(
-        [], slide, slide, y >= 0, np.zeros((N, 2)), y, {"benign": y == 0}, weights, []
+        [],
+        slide,
+        slide,
+        y >= 0,
+        np.zeros((N, 2)),
+        y,
+        {"benign": y == 0},
+        weights,
+        [],
+        {"large": large},
     )
     config = OmegaConf.create(
         {
@@ -57,6 +67,12 @@ def test_values_differences_interactions_and_patients() -> None:
             pairs += len(x1) * len(x0)
         return wins / pairs
 
+    assert table["positives"].unique().tolist() == ["large", sbd.ALL_CARCINOMA]
+    part = table[(table["scale"] == "AUROC") & (table["positives"] == "large")]
+    of_large = direct(scores["a"], large | (y == 0))
+    assert part.set_index("name").loc["a", "value"] == pytest.approx(of_large, abs=2e-3)
+    table = table[table["positives"] == sbd.ALL_CARCINOMA]
+    single = single[single["positives"] == sbd.ALL_CARCINOMA]
     t = table[table["scale"] == "AUROC"].set_index("name")
     everyone = np.ones(N, bool)
     a, b = (direct(scores[k], everyone) for k in "ab")
