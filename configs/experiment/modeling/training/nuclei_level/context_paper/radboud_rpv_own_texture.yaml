@@ -5,12 +5,13 @@
 # own stored patch (the CNN of `radboud_rpv_texture`) is added to its output, followed by one
 # feed-forward block per nucleus, so no nucleus receives anything of another one's patch.
 #   uv run -m nuclei_graph experiment/modeling/training=nuclei_level/context_paper/radboud_rpv_own_texture \
-#     data.dilation=1 seed=0
+#     data.dilation=85 seed=0
 # The stored patches need their ids.npy (nuclei_features.check_ids), as for `radboud_rpv_texture`.
 #
 # The question: a richer token strengthens the evidence of a nucleus and, at once, the evidence
 # that its neighbors send. Is that why a model with richer tokens needs as large a piece as one
-# with outlines? Three arms at dilation 1, three seeds each:
+# with outlines? Three arms at dilation 85, the reach of the
+# trained texture and outline arms, three seeds each:
 #   outlines   own outline, neighbors' outlines   radboud_rpv
 #   own        own texture, neighbors' outlines   this arm
 #   texture    own texture, neighbors' texture    radboud_rpv_texture
