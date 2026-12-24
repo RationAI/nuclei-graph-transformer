@@ -1,0 +1,51 @@
+# @package _global_
+
+# Context paper (postprocessing.context_paper.token_exchange, E9 of the novelty map): do the
+# neighbours act through their appearance or through their arrangement? The crops of
+# piece_size_sweep with every nucleus outside the tumour piece replaced, with the positions kept
+# and the tokens of the surroundings, or of the piece, replaced by those of other nuclei. PANDA
+# Radboud, stored models, no training; needs a GPU.
+#
+#   uv run -m postprocessing.context_paper.token_exchange
+#
+# Expectations, stated on 2026-12-24 before any model was read on these crops (mean logit of the
+# piece nuclei, all sizes together, 95 % intervals over the slide resamples):
+# (1) Surroundings. Tokens and arrangement both act: for outlines the share of the tokens lies
+#     above 0 and below 1 with its interval. For texture the share of the tokens is larger than
+#     for outlines (paired difference with an interval above zero): a richer token makes the
+#     neighbours act more through what they look like and less through where they lie.
+# (2) Piece. The share of the piece's own tokens, against that of the surroundings, is larger for
+#     texture than for outlines, and below one half for both: the surroundings weigh more than
+#     the nuclei themselves.
+# (3) Positions only is a check: its tokens are all alike, so every exchange of tokens leaves its
+#     logits as they are and the share of the tokens is zero.
+# If the difference in (1) includes zero, the kind of token does not change what the neighbours
+# act through. Order 16 is the proposed configuration with other seeds: its distance from the
+# proposed model is what two sets of seeds differ by. The outline tokens hold the orientation of
+# the nucleus; a drawn token brings the orientation of its own nucleus.
+
+defaults:
+  - /postprocessing/context_paper/piece_size_sweep
+  - _self_
+
+token_exchange:
+  models: [proposed, order_16, order_1, texture_knn, position_knn] # names of sweep.comparisons
+  sizes: [5, 40, 160, 640] # nuclei of the piece
+  between:
+    - [texture_knn, proposed]
+    - [texture_knn, order_16]
+    - [order_1, order_16]
+    - [order_16, proposed]
+  seed: 20261224
+  max_units_per_shard: null # a number: a trial with so many pieces of each build shard
+  keep_logits: true # the seed-mean logit of every piece nucleus is logged with the tables
+
+metadata:
+  run_name: "context paper: token exchange at fixed positions (PANDA Radboud)"
+  description: >-
+    POST HOC (no training; existing checkpoints and labels). Tumour pieces of the size sweep with
+    all other nuclei replaced by tumour or benign donor tissue; positions fixed, tokens of the
+    surroundings drawn from the tumour or the benign donor (two by two, all in random order), and
+    tokens of the piece replaced by carcinoma or benign epithelial ones. Effects on the piece's
+    mean logit and on the share called carcinoma, divided between tokens and arrangement, with
+    slide-resampled intervals and paired differences between models.

@@ -181,20 +181,23 @@ def run(job: dict, slides, shard: int) -> None:
         h_rows = []
         with np.load(build / f"members_{j}.npz") as z:
             mem = {k: z[k] for k in ("gid", "src", "role")}
+            # the nuclei whose tokens the members carry (their own unless the crops say so)
+            mem["tok"] = z["tok"] if "tok" in z.files else mem["gid"]
         rows = []
         t0 = time.time()
         for c in tqdm(meta.itertuples(), total=len(meta), desc=f"heads {j}"):
             sl = slice(int(c.start), int(c.start) + int(c.length))
             gid, src, role = mem["gid"][sl], mem["src"][sl], mem["role"][sl]
+            tok = mem["tok"][sl]
             offset = np.array([c.offset_x, c.offset_y])
             # float32 as PredictionDataset.get_centroids (the host rows are exactly its values)
             xy = (np.asarray(a["xy"][gid]) + src[:, None] * offset).astype(np.float32)
-            s = {"centroids": xy, "features": np.asarray(a["feat"][gid])}
+            s = {"centroids": xy, "features": np.asarray(a["feat"][tok])}
             if lower:
                 s["features"] = s["features"][:, own]
             if patches is not None:
                 s["features"] = s["features"][:, -2:]
-                s["bboxes"] = patches.read(gid)
+                s["bboxes"] = patches.read(tok)
             keep = role > 0
             z, zh = runner.head_logits(s, np.arange(len(gid)))
             if store:
