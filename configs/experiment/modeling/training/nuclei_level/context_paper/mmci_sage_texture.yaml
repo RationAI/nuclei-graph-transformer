@@ -1,0 +1,25 @@
+# @package _global_
+# Context paper, texture against outlines in the second model family on MMCI: the GraphSAGE of
+# `mmci_sage` with the texture tokens of `mmci_rpv_texture`. Dilation 1 and 85.
+#   uv run -m nuclei_graph experiment/modeling/training=nuclei_level/context_paper/mmci_sage_texture \
+#     data.dilation=85 seed=0
+# Main result, additional margin and reading: radboud_rpv_texture. Expected, stated on 2026-12-24
+# before any GraphSAGE model was trained: the ratio is not below 0.8 at either reach with
+# everything else replaced. Few patients, as for mmci_rpv_texture: every patient's effect is shown.
+
+defaults:
+  - /experiment/modeling/training/nuclei_level/context_paper/mmci_rpv_texture
+  - _self_
+
+model:
+  net:
+    config:
+      attention_variant: sage
+      use_rope: false # no attention weights to rotate
+
+logger:
+  tags:
+    intervention: mmci_sage_texture
+
+metadata:
+  run_name: "context paper, MMCI: texture + GraphSAGE, 24 neighbors, dilation ${data.dilation}"

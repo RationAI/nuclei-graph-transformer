@@ -1,0 +1,37 @@
+# @package _global_
+
+# Context paper: `averaging_baseline` with texture tokens. The logits of the texture model without
+# context, averaged within a radius, beside the texture model with context.
+#
+#   uv run -m postprocessing.context_paper.averaging_baseline \
+#     postprocessing=context_paper/averaging_baseline_texture
+#
+# Known before (outlines, run efab1638): the average within 200 um has a critical size of 173
+# nuclei against 162 of the thesis model, and separates worse near (0.608 against 0.669) and
+# against slides without carcinoma (0.764 against 0.934).
+# Expectations, stated on 2026-12-24 before any texture average was read:
+# (1) Exchange. The richer token helps the average: within 200 um its critical size lies below
+#     that of the outline average (173), since the averaged logits of the tumour nuclei are
+#     further from the threshold.
+# (2) Separation. The texture model with context is better than every average near (25 to
+#     100 um) and against slides without carcinoma, by more than 0.02 with the interval above 0.
+# If (1) holds while the texture model with context needs as many nuclei as the outline model,
+# learning to use the context loses what the richer token gives to plain smoothing.
+
+defaults:
+  - /postprocessing/context_paper/averaging_baseline
+  - _self_
+
+averaging:
+  token: texture
+  own: texture_self
+  separation_models: [texture_self, texture_blocks, outline_blocks]
+  sweep_models: [texture_knn]
+
+metadata:
+  run_name: "context paper: averaging baseline, texture (PANDA Radboud)"
+  description: >-
+    POST HOC (no training). Logits of the texture model without context averaged over the nuclei
+    within 25 to 800 um, against the texture and outline models with context: separation of
+    carcinoma and benign nuclei by distance, and tumour pieces with their benign neighbours in
+    exchanged surroundings.

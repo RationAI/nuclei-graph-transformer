@@ -1,0 +1,25 @@
+# @package _global_
+# Context paper, the second model family on the second cohort (MMCI): the GraphSAGE of
+# `radboud_sage` with the data, tokens and neighbor lists of `mmci_rpv`. Dilation 1 and 85.
+#   uv run -m nuclei_graph experiment/modeling/training=nuclei_level/context_paper/mmci_sage \
+#     data.dilation=85 seed=0
+# The outline side of the token contrast (texture: mmci_sage_texture); without context both model
+# families are the same per-nucleus MLP, so mmci_self and mmci_self_texture serve this one too.
+
+defaults:
+  - /experiment/modeling/training/nuclei_level/context_paper/mmci_rpv
+  - _self_
+
+model:
+  net:
+    config:
+      attention_variant: sage
+      use_rope: false # no attention weights to rotate
+
+logger:
+  tags:
+    intervention: mmci_sage
+    role: token_by_reach
+
+metadata:
+  run_name: "context paper, MMCI: outlines + GraphSAGE, 24 neighbors, dilation ${data.dilation}"

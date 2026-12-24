@@ -48,3 +48,32 @@ def test_donor_class_defaults_to_every_nucleus(monkeypatch) -> None:
     assert ps.donor_class(known).tolist() == [False, True, True]
     unknown = OmegaConf.create({"ct": {"benign_donor_class": None}})
     assert ps.donor_class(unknown).tolist() == [True, True, True]
+
+
+def test_every_patient_is_read_alone_and_against_the_other_model(monkeypatch) -> None:
+    monkeypatch.setattr(ps, "model_pairs", lambda config: [("texture", "outlines")])
+    config = OmegaConf.create(
+        {
+            "sweep": {
+                "sizes": [10, 100, 1000],
+                "core": 5,
+                "recall_levels": [0.5],
+                "radii_um": [200, 450],
+                "all_radius_um": 1.0e6,
+            }
+        }
+    )
+    key = ("model", "piece", "T2", 1.0e6)
+    a = np.array([[0.0, 0.5, 1.0], [0.0, 0.0, 0.5]])  # critical sizes 100 and 1,000
+    b = np.array([[0.5, 1.0, 1.0], [0.0, 0.5, 1.0]])  # 10 and 100
+    curves = {
+        "texture": (["P1", "P3"], {key: (a.mean(0), a)}),
+        "outlines": (["P1", "P3"], {key: (b.mean(0), b)}),
+    }
+    t = mp.per_patient(config, curves)
+    pair = t[(t["reference"] == "outlines") & (t["quantity"] == "critical size")]
+    assert pair["patient"].tolist() == ["P1", "P3"]
+    assert np.allclose(pair["ratio"], 10)
+    recall = t[(t["reference"] == "outlines") & (t["piece_nuclei"] == 100)]
+    assert np.allclose(recall["difference"], [-0.5, -0.5])
+    assert len(t[t["reference"] == ""]) == 2 * 2 * 4

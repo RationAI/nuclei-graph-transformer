@@ -136,7 +136,13 @@ def test_mmci_rpv_changes_only_the_attention_and_its_k() -> None:
 
 
 def test_prediction_repeats_the_model_of_its_training_arm() -> None:
-    for arm in ("mmci_rove", "mmci_rpv"):
+    for arm in (
+        "mmci_rove",
+        "mmci_rpv",
+        "mmci_rpv_positions",
+        "mmci_sage",
+        "mmci_sage_texture",
+    ):
         train, pred = flat(resolved(arm)), flat(resolved_prediction(arm))
         repeated = [k for k in train if k.startswith("model.net.")] + [
             "data.k",
@@ -161,6 +167,21 @@ def test_prediction_repeats_the_model_of_its_training_arm() -> None:
             pred["trainer.callbacks.predictions.mlflow_artifact_path"] == "predictions"
         )
         assert pred["logger.tags.intervention"] == arm
+
+
+def test_mmci_token_and_architecture_arms_change_one_thing() -> None:
+    def changes(a: str, b: str) -> set[str]:
+        x, y = flat(resolved(a)), flat(resolved(b))
+        keys = {
+            k for k in set(x) | set(y) if x.get(k, "<absent>") != y.get(k, "<absent>")
+        }
+        return {k for k in keys if not k.startswith(("logger.", "metadata."))}
+
+    sage = {"model.net.config.attention_variant", "model.net.config.use_rope"}
+    assert changes("mmci_rpv", "mmci_sage") == sage
+    assert changes("mmci_rpv_texture", "mmci_sage_texture") == sage
+    assert changes("mmci_rpv", "mmci_rpv_positions") >= {"data.dataset.embedding_mode"}
+    assert not changes("mmci_rpv", "mmci_rpv_positions") & sage
 
 
 def strip_of_nuclei(n: int, node_features: int) -> dict:

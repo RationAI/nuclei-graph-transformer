@@ -1,0 +1,24 @@
+# @package _global_
+# Context paper, positions against outlines on MMCI: `mmci_rpv` with blank tokens, so the model
+# knows only where the nuclei lie. The supporting token contrast; read at equal training length
+# (the weights after 200 epochs) beside the best checkpoint. Dilation 1 and 85.
+#   uv run -m nuclei_graph experiment/modeling/training=nuclei_level/context_paper/mmci_rpv_positions \
+#     data.dilation=85 seed=0
+# Expected, stated on 2026-12-24 before any arm of this cohort with this attention was trained:
+# as radboud_rpv_positions, positions need more tumour nuclei than outlines at the long reach.
+
+defaults:
+  - /experiment/modeling/training/nuclei_level/context_paper/mmci_rpv
+  - _self_
+
+data:
+  dataset:
+    embedding_mode: blank
+
+logger:
+  tags:
+    intervention: mmci_rpv_positions
+    role: token_by_reach
+
+metadata:
+  run_name: "context paper, MMCI: positions + RPV (exact 24 neighbors, dilation ${data.dilation})"

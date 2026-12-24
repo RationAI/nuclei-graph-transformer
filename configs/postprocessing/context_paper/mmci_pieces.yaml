@@ -103,6 +103,11 @@ sweep:
       commits: ["54bee4ce", "54bee4ce", "06675f38"]
       test_runs: ${separation.models.positions_blocks.eval_runs}
       thresholds: [.nan, .nan, .nan]
+  # The new trainings are added to `comparisons` (texture with its `reference` runs) and their
+  # pairs here: texture against outlines of the same attention and reach, then positions
+  # against outlines. paired_differences.csv gives the ratio of the critical sizes and, at the
+  # fixed sizes 40, 80, 160 and 320, the change of the recall beyond 450 um; per_patient.csv the
+  # same quantities of every patient, to be shown beside the intervals (six patients).
   between: []
   per_seed: [proposed, position_knn]
 

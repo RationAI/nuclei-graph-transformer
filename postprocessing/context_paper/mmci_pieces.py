@@ -146,25 +146,89 @@ def whole_slide_check(
     return out
 
 
+def patient_rows(config: DictConfig, test: Test) -> tuple[list[str], NDArray]:
+    """The thesis label of every patient and its slides as a row of weights (one of each)."""
+    mapping = pd.read_csv(config.patient_label_mapping, dtype=str)
+    label_of = dict(zip(mapping["patient_id"], mapping["thesis_label"], strict=True))
+    label = test.cohort.data["slides"]["patient_id"].map(label_of)
+    assert label.notna().all(), "a patient without a thesis label"
+    labels = sorted(label.unique(), key=lambda x: int(x[1:]))
+    return labels, np.stack([(label == x).to_numpy(np.float64) for x in labels])
+
+
+def per_patient(config: DictConfig, patients: dict) -> pd.DataFrame:
+    """Every patient's recall by size and critical size, of each model and against the others.
+
+    `patients`: model -> patient labels and the curves of `ps.recall_tables` whose resamples are
+    the single patients. The effects to show beside the patient-bootstrap intervals.
+    """
+    ms, level = ps.sizes(config), float(config.sweep.recall_levels[0])
+    parts = []
+    for name, (labels, curves) in patients.items():
+        for (_, nuclei, condition, R), (_, reps) in curves.items():
+            for patient, r in zip(labels, reps, strict=True):
+                size = ps.crossing_size(ms, r, level)
+                parts.append(
+                    pd.DataFrame(
+                        {
+                            "model": name,
+                            "patient": patient,
+                            "nuclei_set": nuclei,
+                            "condition": condition,
+                            "surroundings_replaced": ps.radius_label(config, R),
+                            "quantity": ["critical size", *["recall"] * len(ms)],
+                            "piece_nuclei": [np.nan, *ms],
+                            "value": [size, *r],
+                        }
+                    )
+                )
+    table = pd.concat(parts, ignore_index=True)
+    keys = [c for c in table if c not in ("model", "value")]
+    pairs = []
+    for a, b in ps.model_pairs(config):
+        x, y = (table[table["model"] == m].drop(columns="model") for m in (a, b))
+        both = x.merge(y, on=keys, suffixes=("", "_reference"), validate="1:1")
+        with np.errstate(invalid="ignore"):
+            both["difference"] = both["value"] - both["value_reference"]
+            both["ratio"] = (both["value"] / both["value_reference"]).where(
+                both["quantity"] == "critical size"
+            )
+        pairs.append(both.assign(model=a, reference=b))
+    single = table.assign(reference="")
+    return pd.concat([single, *pairs], ignore_index=True)
+
+
 def stage_analyze(config: DictConfig, test: Test, out: Path) -> None:
     units_dir = ps.sweep_dir(config, "units")
     units = pd.read_parquet(units_dir / "units.parquet")
     members = pd.read_parquet(units_dir / "members.parquet")
     meta, W = ps.load_crops(config), test.weights
-    recall, critical = [], []
+    recall, critical, curves, patients = [], [], {}, {}
+    label, one_hot = patient_rows(config, test)
     for name in ps.model_names(config):
         z, cols, thr = ps.model_logits(config, name, None)
         pt, _ = ps.piece_table(config, ps.seed_mean(z, cols), meta, units, members)
-        scores, crit, _ = ps.recall_tables(
-            config, pt, units, W, {"model": float(np.mean(thr))}
-        )
+        at = {"model": float(np.mean(thr))}
+        scores, crit, curves[name] = ps.recall_tables(config, pt, units, W, at)
         recall.append(scores.drop(columns="head").assign(model=name))
         critical.append(crit.drop(columns="head").assign(model=name))
+        seen = one_hot[:, pt["row"].unique()].any(1)
+        by_patient = ps.recall_tables(config, pt, units, one_hot[seen], at)[2]
+        patients[name] = [x for x, s in zip(label, seen, strict=True) if s], by_patient
     per_seed, gap = ps.per_seed_tables(config, None, meta, units, members, W)
     composition = ps.composition(config, meta)
     tables = {
         "recall_by_size": pd.concat(recall),
         "critical_size": pd.concat(critical),
+        "paired_differences": pd.concat(
+            [
+                ps.paired_differences(config, curves[a], curves[b]).assign(
+                    model=a, reference=b
+                )
+                for a, b in ps.model_pairs(config)
+            ]
+        ),
+        "per_patient": per_patient(config, patients),
         "recall_per_seed": per_seed,
         "donor_gap_per_seed": gap,
         "piece_auroc_near_benign": ps.piece_auroc(config, None, meta, units, W),

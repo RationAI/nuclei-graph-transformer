@@ -239,6 +239,10 @@ sweep:
   # donors within 450 um leave 73 % at 5 nuclei, 66 % at 160 and 39 % at 1,280, tumour donors
   # 47, 31 and 0 %. A comparison of radii is read at a fixed size, between models on the same
   # crops; the factor also carries the fall of this share with the size.
+  # Fixed on 2026-12-24 for the new trainings, before any was read: the change of the recall
+  # between the radii is read at 40, 80, 160 and 320 nuclei, 160 first. There benign donors
+  # within 450 um leave more than half of the crop original (54 % at 640), and at 5 to 20
+  # nuclei most models are at their floor.
   # The logits of the piece next to those of the benign epithelium beside it, in the crops with
   # benign donor tissue (piece_and_neighbours.csv). Both are the same nuclei with the same
   # tissue within 200 um; what changes is the tissue beyond. If a model decides nucleus by

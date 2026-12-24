@@ -1,0 +1,18 @@
+# @package _global_
+# Context paper: test predictions of a `mmci_rpv_positions` training run, used as `mmci_rpv`; the dilation
+# has to be the one of the training run.
+
+defaults:
+  - /experiment/modeling/prediction/nuclei_level/context_paper/mmci_rpv
+  - _self_
+
+data:
+  dataset:
+    embedding_mode: blank
+
+logger:
+  tags:
+    intervention: mmci_rpv_positions
+
+metadata:
+  run_name: "context paper, MMCI: test predictions, positions + RPV, dilation ${data.dilation}"

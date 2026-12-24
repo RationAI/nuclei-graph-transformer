@@ -129,20 +129,20 @@ def register(config: DictConfig, thresholds: dict[str, list[float]]) -> None:
         for R in ab.radii_um:
             name = name_of(R)
             sp.models[name] = {
-                "label": f"outlines without context, averaged within {R:g} um",
+                "label": f"{ab.token} without context, averaged within {R:g} um",
                 "eval_runs": [f"{name}_{k}" for k in seeds],
             }
             sw.comparisons[name] = {
-                "title": f"no context, averaged within {R:g} um",
+                "title": f"{ab.token} without context, averaged within {R:g} um",
                 "eval_runs": [f"{name}_{k}" for k in seeds],
                 "commits": ["average"] * len(seeds),
                 "thresholds": thresholds[name],
             }
             sp.comparisons.append(
-                {"kind": "average", "model": name, "reference": "outline_self"}
+                {"kind": "average", "model": name, "reference": ab.own}
             )
             for model in ab.separation_models:
-                if model != "outline_self":
+                if model != ab.own:
                     sp.comparisons.append(
                         {"kind": "learned", "model": model, "reference": name}
                     )
@@ -165,7 +165,7 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
             p = [sbd.probabilities(config, n, r).astype(np.float64) for r in runs]
             return logit(np.clip(np.stack(p, 1), clip, 1 - clip))
 
-        z = logits(list(config.sweep.reference.eval_runs))
+        z = logits(list(config.separation.models[ab.own].eval_runs))
         main_z = logits(list(config.proposed_model.eval_runs))
         at = float(np.mean(rf.thresholds(config)))
         rate = float((main_z.mean(1)[benign] >= at).mean())
