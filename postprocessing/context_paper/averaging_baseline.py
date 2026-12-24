@@ -126,6 +126,7 @@ def register(config: DictConfig, thresholds: dict[str, list[float]]) -> None:
         sw.comparisons = {k: sw.comparisons[k] for k in ab.sweep_models}
         sw.between = []
         sp.comparisons = []
+        sp.interactions = []  # of the stored models: read by separation_by_distance
         for R in ab.radii_um:
             name = name_of(R)
             sp.models[name] = {
