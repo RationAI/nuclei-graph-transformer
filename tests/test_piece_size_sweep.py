@@ -149,6 +149,7 @@ def test_paired_differences_use_the_same_resamples() -> None:
                 "sizes": [10, 100],
                 "core": 5,
                 "recall_levels": [0.5],
+                "radii_um": [450],
                 "all_radius_um": 100000,
             },
         }
@@ -179,6 +180,48 @@ def test_paired_differences_use_the_same_resamples() -> None:
     # the other model never reaches the reference, so no passing size
     passing = d[d["quantity"] == "passing size"].iloc[0]
     assert np.isinf(passing["value"]) and passing["resamples_compared"] == 0.0
+
+
+def test_growth_beyond_the_last_radius_compares_models() -> None:
+    config = OmegaConf.create(
+        {
+            "rf": {"ci_level": 0.5},
+            "sweep": {
+                "sizes": [10, 100, 1000],
+                "core": 5,
+                "recall_levels": [0.5],
+                "radii_um": [450],
+                "all_radius_um": 100000,
+            },
+        }
+    )
+
+    def curves(near: list[float], far: list[float]) -> dict:
+        values = {
+            ("T2", 450.0): near,
+            ("T2", 100000.0): far,
+            ("S2", 450.0): [1.0] * 3,
+            ("S2", 100000.0): [1.0] * 3,
+        }
+        return {
+            ("model", "piece", *k): (np.array(v), np.array([v, v]))
+            for k, v in values.items()
+        }
+
+    # half is reached at 10 and then at 1,000 nuclei; the other model at 100 and then at 1,000
+    base = curves([0.5, 0.8, 1.0], [0.0, 0.0, 0.5])
+    other = curves([0.0, 0.5, 1.0], [0.0, 0.2, 0.5])
+    d = ps.paired_differences(config, other, base)
+    growth = d[d["quantity"] == "growth of the critical size"]
+    assert len(growth) == 1
+    row = growth.iloc[0]
+    assert row["surroundings_replaced"] == "all against 450 um"
+    assert np.isclose(row["proposed"], 100) and np.isclose(row["value"], 10)
+    assert np.isclose(row["ratio"], 0.1) and np.isclose(row["ratio_lo"], 0.1)
+    change = d[d["quantity"] == "change of the recall"]
+    np.testing.assert_allclose(change["proposed"], [-0.5, -0.8, -0.5])
+    np.testing.assert_allclose(change["value"], [0.0, -0.3, -0.5])
+    np.testing.assert_allclose(change["difference_lo"], [0.5, 0.5, 0.0])
 
 
 def test_token_groups_split_by_both_references() -> None:

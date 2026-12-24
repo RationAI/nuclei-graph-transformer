@@ -13,20 +13,21 @@
 # was trained. Interaction = (texture at 85 - texture at 1) - (outlines at 85 - outlines at 1),
 # three seeds per cell, 95 % interval over the slide resamples:
 # (1) Exchange test, critical piece size with everything else replaced: it grows with the reach
-#     for both tokens, and the interaction is small: a richer token does not protect against the
-#     tissue around it. Small = the interval lies within 60 nuclei of zero; two sets of seeds of
-#     one configuration differ by 13 [-8, 32] (order 16 against the proposed model). An interval
-#     that includes zero and reaches further than 60 decides nothing.
+#     for both tokens, and the interaction is small: texture protects no better than outlines
+#     against the tissue around the piece. Small = the interval lies within 60 nuclei of zero;
+#     two sets of seeds of one configuration differ by 13 [-8, 32] (order 16 against the
+#     proposed model). An interval that includes zero and reaches further than 60 decides nothing.
 # (2) Separation by distance: texture lies above outlines at both reaches, near (25 to 100 um)
 #     and distant (> 450 um). For its interaction nothing is expected; it is reported.
 # (1) and (2) together are the second row of the outcome table of the question: richer tokens
 # discriminate better and leave the sensitivity to the surroundings alike. An interaction of the
 # size above zero means that a longer reach costs texture more, below zero that texture protects.
 #
-# The claim about the token, one-sided, for every pair of a texture and an outline arm with the
+# The claim about texture, one-sided, for every pair of a texture and an outline arm with the
 # same model, reach and cohort (here, radboud_sage_texture, mmci_rpv_texture): texture does not
-# protect, that is it does not lower the critical size by more than a fifth. It holds in a pair
-# when the 95 % interval of the ratio texture / outlines lies above 0.8, fails when it lies below
+# protect better than outlines, that is it does not lower the critical size by more than a fifth.
+# It says nothing about tokens in general: outlines do lower the size against positions only.
+# It holds in a pair when the 95 % interval of the ratio texture / outlines lies above 0.8, fails when it lies below
 # 0.8, and is undecided otherwise. Primary: everything else replaced. Secondary, reported beside
 # it: the other nuclei within 450 um replaced. The margin was fixed on 2026-12-24 before any of
 # these arms was trained, but after the stored block-attention models had been read: 1.09

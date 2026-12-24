@@ -223,6 +223,12 @@ sweep:
     - [order_1, position_knn]
     - [order_16, position_knn]
     - [texture_knn, order_16]
+    - [texture_knn, position_knn]
+  # Both tables also give what the tissue beyond 450 um adds: the critical size with everything
+  # replaced over the one with 450 um replaced, and the change of the recall per piece size, with
+  # paired differences between models. Exploratory: added on 2026-12-24 after the factors had been
+  # seen without intervals (positions 3.0, proposed 3.2, texture 2.1). A smaller factor for
+  # texture is a hypothesis for the trainings of the reach arms, not a finding of this run.
   # The logits of the piece next to those of the benign epithelium beside it, in the crops with
   # benign donor tissue (piece_and_neighbours.csv). Both are the same nuclei with the same
   # tissue within 200 um; what changes is the tissue beyond. If a model decides nucleus by

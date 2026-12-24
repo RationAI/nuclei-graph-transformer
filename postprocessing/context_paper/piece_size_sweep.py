@@ -884,6 +884,39 @@ def paired_differences(
             crossing_size(ms, r - f, 0.0),
             crossings(b - fb, 0.0) - crossings(b0 - fb0, 0.0),
         )
+    # what replacing the tissue beyond the last radius adds, in benign surroundings: the growth
+    # of the critical size (as a factor) and the change of the recall per size
+    near, far = radii(config)[-2:]
+    for key, (r, b) in curves.items():
+        if key[2] != "T2" or key[3] != far:
+            continue
+        inner = (*key[:3], near)
+        (r0, b0), (q, u), (q0, u0) = base[key], curves[inner], base[inner]
+        with np.errstate(invalid="ignore", divide="ignore"):
+            growth, growth0 = (
+                crossings(x, target) / crossings(y, target)
+                for x, y in ((b, u), (b0, u0))
+            )
+            ratio = growth / growth0
+        value, proposed = (
+            crossing_size(ms, x, target) / crossing_size(ms, y, target)
+            for x, y in ((r, q), (r0, q0))
+        )
+        name = "growth of the critical size"
+        row = add(key, name, np.nan, proposed, value, growth - growth0)
+        row["surroundings_replaced"] = beyond = (
+            f"{radius_label(config, far)} against {radius_label(config, near)}"
+        )
+        ok = np.isfinite(ratio)
+        if ok.any():
+            row["ratio"] = value / proposed
+            row["ratio_lo"], row["ratio_hi"] = crossing_interval(ratio[ok], level)
+        for j, m in enumerate(ms):
+            change = (b[:, j] - u[:, j]) - (b0[:, j] - u0[:, j])
+            row = add(
+                key, "change of the recall", m, r0[j] - q0[j], r[j] - q[j], change
+            )
+            row["surroundings_replaced"] = beyond
     return pd.DataFrame(rows)
 
 
