@@ -52,6 +52,26 @@
 # (5) The share of the tokens by compartment is read for texture only if (4) holds. Then (1) is
 #     asked again: texture above outlines with an interval above zero. For outlines the share
 #     stays within 0.05 of 0.86.
+# Read on 2026-12-24 (exp 37 run 984863f0, code 1027b951; proposed, order 16 and texture; mean
+# logit, all sizes):
+# (4) Holds for texture: the order inside the compartments raises the logit by 0.83 [0.73, 0.93]
+#     instead of 2.76 (called carcinoma +0.09 instead of +0.38), so 70 % of the cost was nuclei
+#     of one kind carrying tokens of the other. Fails for outlines: 0.28 [0.17, 0.40] and 0.31
+#     [0.19, 0.43], above 0.2 and of the opposite sign (the order lowers the logit).
+# (5) Read for texture, and (1) fails again by the same amount: share of the tokens 0.43
+#     [0.41, 0.45] against 0.67 [0.65, 0.69] (proposed) and 0.62 [0.60, 0.64] (order 16), paired
+#     differences -0.24 [-0.26, -0.22] and -0.19 [-0.22, -0.17], at every piece size (0.42 to
+#     0.44 against 0.61 to 0.76). The share of outlines does not stay near 0.86: by compartment
+#     the tokens no longer say whether a nucleus is epithelial, and that part moves to the
+#     arrangement. The two designs bracket the share, tokens with and without the kind of
+#     nucleus, and texture lies about 0.2 below outlines in both.
+#     Not predicted, exploratory: the total effect is now alike (5.04 against 4.44 and 4.85) and
+#     the difference sits in one cell. The tumour arrangement with benign tokens of the matching
+#     compartment leaves the piece at 2.20 for texture and at 0.08 and 0.50 for outlines, while
+#     the benign arrangement with tumour tokens gives 1.5 to 1.7 for all three. For the texture
+#     models, benign epithelial nuclei arranged like a tumour still support carcinoma. The
+#     interaction is not small (-0.5 to -1.1), so the shares summarise the two orders of the
+#     exchange and are no additive division.
 
 defaults:
   - /postprocessing/context_paper/piece_size_sweep
