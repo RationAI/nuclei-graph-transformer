@@ -77,7 +77,7 @@ arms:
       - cb9c115ad08b49a28395f05901ff4e41
       - 046350870ebb44b988326b2b9a65cb87
   # The models with explicit neighbor lists (experiment/modeling/training=nuclei_level/
-  # context_paper/<arm>), 300 epochs with the weights of epoch 200 logged; seed 0 of each,
+  # context_paper/<arm>), 300 epochs (positions 600) with the weights of epoch 200 logged,
   # started on 2026-12-24. radboud_sage_positions is not listed: its first run stalled.
   radboud_rpv:
     prediction_config: nuclei_level/context_paper/radboud_rpv
@@ -120,4 +120,12 @@ arms:
     arguments: [data.dilation]
     trained: {logger.tags.intervention: radboud_self_mask}
     runs:
-      - 1efea5ac33674aefa01cf10b35703ec7
+      - 173f272e5ff24b8598e9338bb415e3bc # seed 0, from epoch 25 of 1efea5ac on
+      - 0a50f22689d94ea6b01e80c287019b14
+  radboud_rpv_positions:
+    prediction_config: nuclei_level/context_paper/radboud_rpv_positions
+    role: token_by_reach_test_predictions
+    arguments: [data.dilation]
+    trained: {logger.tags.intervention: radboud_rpv_positions}
+    runs:
+      - 213406861330480782a063634eb2a45b
