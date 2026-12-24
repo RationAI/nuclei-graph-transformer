@@ -21,9 +21,9 @@
 # (2) separation by distance: against dilation 1, dilation 85 lowers the AUROC between carcinoma
 #     and benign epithelium of the same slide more than 450 um apart, and does not raise it
 #     between nuclei 25 to 100 um apart.
-# If (1) fails, reach does not set the scale at which the model decides, and claim 3 of the paper
-# falls. (2) can fail alone: a longer reach may help to tell regions apart, and then reach moves
-# the scale without this cost. Both are reported either way.
+# If (1) fails, the reach does not change how far conflicting tissue moves the model. It is one of
+# several influences: tokens and position encoding change the size too (stored models). (2) can
+# fail alone: a longer reach may help to tell regions apart. Both are reported either way.
 
 defaults:
   - /experiment/modeling/training/nuclei_level/small_foci/_base

@@ -5,7 +5,7 @@
 #   uv run -m nuclei_graph experiment/modeling/training=nuclei_level/context_paper/radboud_sage \
 #     data.dilation=1 seed=0
 # Expectation, stated on 2026-12-24 before any training: the critical piece size is larger with
-# dilation 85 than with 1, as for the attention. If not, claim 3 holds for attention models only.
+# dilation 85 than with 1, as for the attention. If not, the effect of the reach holds for attention models only.
 
 defaults:
   - /experiment/modeling/training/nuclei_level/context_paper/radboud_rpv
