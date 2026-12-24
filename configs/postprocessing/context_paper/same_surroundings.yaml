@@ -14,6 +14,15 @@
 # Known before: outlines 0.574 without and 0.729 with context, texture 0.615 and 0.819, positions
 # 0.658, and the interaction of texture and context 0.050 [0.034, 0.066] (run 6cb834b8). A run on
 # the stored models has to repeat them.
+# Read on 2026-12-24 (exp 37 run 28cdc7c0, code e66f1482): repeats all of them to the third
+# decimal, share as the score 0.515. With the small foci included (all carcinoma, second row; also
+# the first run fd72ce40) the share alone reaches 0.561, so that row does not hold the
+# surroundings fixed; its differences between models agree with the primary row.
+# Beyond the values known before, exploratory: the outline orders do not differ (0.736, 0.741,
+# 0.741 and 0.735 for orders 1, 2, 4 and 16, every difference from order 16 includes zero), so the
+# token acts in two steps, from positions to any outline (+0.071 [0.056, 0.088]) and from outlines
+# to texture (+0.090 [0.078, 0.102]). The exact 24 nearest nuclei lie above the blocks
+# (0.793 against 0.729), and without positions little is left (0.614 blocks, 0.587 dense).
 
 defaults:
   - /postprocessing/context_paper/separation_by_distance
