@@ -29,6 +29,19 @@ defaults:
   - /experiment/modeling/training/nuclei_level/small_foci/_base
   - _self_
 
+# The best checkpoint as in training/base, and the weights after 200 epochs and at the end, to repeat
+# a comparison at equal training length: the best epochs differ between configurations (the three
+# stored outline runs of dilation 1: 196, 215 and 217; outline orders 1 to 4: 265 to 295).
+trainer:
+  callbacks:
+    - _target_: nuclei_graph.callbacks.ResumableModelCheckpoint
+      save_top_k: 1
+      monitor: ${monitor}
+      mode: ${checkpoint_mode}
+      last_every_n_epochs: 5
+    - _target_: nuclei_graph.callbacks.EpochWeights
+      epochs: [200]
+
 data:
   k: 24
   dilation: ???

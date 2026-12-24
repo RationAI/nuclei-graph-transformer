@@ -97,8 +97,12 @@ separation:
       label: outline order 1 (ellipse), k-NN blocks
       eval_runs: [f40ffe34f5944880a5622be2fc67805f, ac6f9553c6634908b333d13a67423ff0, ced64f09b8cc4533a389533af360990d]
     order_2:
-      label: outline order 2, k-NN blocks (two seeds)
-      eval_runs: [424006f8a1eb493c82b483baf36dbe92, 4eb30c9167434b9aa2318eeeceb26dd4]
+      label: outline order 2, k-NN blocks
+      eval_runs: [424006f8a1eb493c82b483baf36dbe92, 4eb30c9167434b9aa2318eeeceb26dd4, 884be01c4baa431696f1bce52038eac0]
+    # order 4: added on 2026-12-24 with the expectation of orders 1 and 2, before any was read
+    order_4:
+      label: outline order 4, k-NN blocks
+      eval_runs: [257682e888f54f7bae54d5ab82f1dd07, 0a99bcc1532044d8a16f925d788f4c41, f0fcb1eeebb04495aebeace51e564f3c]
     order_16:
       label: outline order 16, k-NN blocks (control)
       eval_runs: [f77c20ec5f164e748730f73a5672cbdc, 4f27031e5885454a98ea1f372500558e, a82578e6f60549e692c2a2bf8a0fb999]
@@ -121,6 +125,7 @@ separation:
     - {kind: token, model: positions_blocks, reference: outline_blocks}
     - {kind: token, model: order_1, reference: order_16}
     - {kind: token, model: order_2, reference: order_16}
+    - {kind: token, model: order_4, reference: order_16}
     - {kind: seeds, model: order_16, reference: outline_blocks}
   # how much more a model changes at the first place than at the second
   # The central question since 2026-12-24: does the effect of context depend on what a token

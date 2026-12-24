@@ -115,8 +115,11 @@ def test_mmci_rpv_changes_only_the_attention_and_its_k() -> None:
         if rove.get(k, "<absent>") != rpv.get(k, "<absent>")
         and not k.startswith(("logger.", "metadata."))
     }
-    # the loader workers differ for the speed of the long-reach arm
-    assert changed - {"data.num_workers", "data.eval_num_workers"} == {
+    # the loader workers differ for the speed of the long-reach arm; the callbacks also keep
+    # the weights of a common epoch
+    same_training = {"data.num_workers", "data.eval_num_workers", "trainer.callbacks"}
+    assert rpv["trainer.callbacks"][0] == rove["trainer.callbacks"][0]
+    assert changed - same_training == {
         "data.k",
         "model.net.config.attention_variant",
     }

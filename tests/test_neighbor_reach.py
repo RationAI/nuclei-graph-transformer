@@ -65,7 +65,11 @@ def test_arms_differ_only_in_the_reach() -> None:
         "data.eval_num_workers",
         "model.net.config.attention_variant",
         "foci_table",
+        "trainer.callbacks",
     }
+    best, weights = near["trainer.callbacks"]
+    assert [best] == control["trainer.callbacks"]
+    assert weights["_target_"].endswith("EpochWeights") and weights["epochs"] == [200]
 
 
 TOKENS = {

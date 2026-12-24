@@ -1,6 +1,7 @@
 from nuclei_graph.callbacks.activations import ActivationsCallback
 from nuclei_graph.callbacks.curves import CropCurvesCallback, NucleiCurvesCallback
 from nuclei_graph.callbacks.ema import ParamsEMAWeightAveraging
+from nuclei_graph.callbacks.epoch_weights import EpochWeights
 from nuclei_graph.callbacks.final_checkpoint import FinalModelCheckpoint
 from nuclei_graph.callbacks.masks import (
     AttentionMasksCallback,
@@ -18,6 +19,7 @@ __all__ = [
     "AttentionMasksCallback",
     "CropCurvesCallback",
     "CropPredictionCallback",
+    "EpochWeights",
     "FinalModelCheckpoint",
     "NucleiCurvesCallback",
     "NucleiPredictionCallback",

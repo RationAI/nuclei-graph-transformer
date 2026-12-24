@@ -169,6 +169,15 @@ sweep:
     # checkpoint just as it falls with the order. Orders 4 and 8 are read together with the
     # epochs of their checkpoints. The seeds (donor_gap_per_seed.csv) tell the two apart only
     # if one has a late checkpoint with a low gap or an early checkpoint with a high gap.
+    #
+    # Outcome for order 4 and the third seed of order 2 (2026-12-24, run d65278e9). (1) and (3)
+    # failed for order 4: its gap is that of order 2 (67.7 and 67.8 points, difference -0.1
+    # [-2.6, 2.5]) and 15.9 [11.7, 20.0] above order 16; sizes 305 and 327 nuclei (-22 [-50, 6]).
+    # Order 2 stayed within 5 points of its earlier value. (2) held: AUROC 0.736 for order 4,
+    # -0.009 [-0.017, -0.001] from order 16. So nothing falls between orders 1 and 4, and the
+    # fall lies between 4 and 16. The epoch of the checkpoint is still not separated from it:
+    # order 4 stopped at epochs 275 to 295, as orders 1 and 2, order 16 at 176 to 181. The
+    # validation loss of order 16 turns at about 180, that of orders 2 and 4 falls to the end.
     order_1:
       figure: ladder # no figure yet: drawn when the ladder is complete
       from_training_runs: true
@@ -180,6 +189,7 @@ sweep:
     order_2:
       figure: ladder # no figure yet: drawn when the ladder is complete
       from_training_runs: true
+      predictions_run: d65278e9dbf54f3e9a1a171623be0e0f
       title: outline order 2 with context
       eval_runs: [0f54c6ee793745e89bda7459cb3940e8, ec2baca777da468aaa31418151e0fbdf, b2a57ddefc7b41418f576214417ececf]
       commits: ["81280196", "81280196", "81280196"]
@@ -187,6 +197,7 @@ sweep:
     order_4:
       figure: ladder # no figure yet: drawn when the ladder is complete
       from_training_runs: true
+      predictions_run: d65278e9dbf54f3e9a1a171623be0e0f
       title: outline order 4 with context
       eval_runs: [0cd81224437349c38a4df2bf099bc717, 464c11a446c344d98a3d9e1a992e01a4, d5b894543628457782cd6efd5e9ed5b9]
       commits: ["81280196", "81280196", "81280196"]
