@@ -10,6 +10,7 @@ EMBEDDING_MODES = (
     "efd",
     "bbox",
     "blank",
+    "efd_own_bbox",  # outlines as tokens; the own patch joins after the context layers
 )
 CONTEXT_MODES = ("none", "dense", "knn")  # which nuclei each nucleus attends to
 POOLING_MODES = ("max", "mean", "top_k")  # nuclei-to-tile pooling

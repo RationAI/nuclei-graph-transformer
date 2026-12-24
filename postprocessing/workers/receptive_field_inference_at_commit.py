@@ -50,10 +50,12 @@ class Runner:
             same = {k: v for k, v in c["data"]["dataset"].items() if k != "_target_"}
             assert same == {k: v for k, v in d["dataset"].items() if k != "_target_"}
         # a blank-token model ignores the features, so it is given the EFD features as they are;
-        # a texture model reads stored patches and orientation features given in `batch`
+        # a texture model reads stored patches and orientation features given in `batch`; a
+        # model of outlines with own patches reads stored patches and the EFD features
         mode = d["dataset"]["embedding_mode"]
-        assert mode in ("efd", "blank", "bbox"), "EFD, blank or texture tokens"
-        self.bbox = mode == "bbox"
+        assert mode in ("efd", "blank", "bbox", "efd_own_bbox"), mode
+        self.bbox = mode in ("bbox", "efd_own_bbox")
+        self.orientation_only = mode == "bbox"
         self.models = []
         for r, cfg in zip(job["runs"], cfgs, strict=True):
             model = instantiate(cfg["model"])
@@ -61,7 +63,7 @@ class Runner:
             model.load_state_dict(state["state_dict"])
             self.models.append(model.eval().to(self.device))
         kw = {
-            "embedding_mode": "bbox" if self.bbox else "efd",
+            "embedding_mode": mode if self.bbox else "efd",
             "alpha": float(job["alpha"]),
             "efd_order": d["dataset"]["efd_order"],
         }

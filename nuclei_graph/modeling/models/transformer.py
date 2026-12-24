@@ -130,19 +130,25 @@ class Transformer(nn.Module):
         )
 
         # Projections based on the selected embedding mode
-        if self.embedding_mode == "efd":
+        if self.embedding_mode in ("efd", "efd_own_bbox"):
             self.batch_norm = nn.BatchNorm1d(config.norm_dim)
             self.input_proj = nn.Linear(config.node_features, config.dim)
         elif self.embedding_mode == "blank":
             self.blank_token = nn.Parameter(torch.empty(config.dim))
             nn.init.normal_(self.blank_token, std=0.02)
-        elif self.embedding_mode == "bbox":
+        if self.embedding_mode in ("bbox", "efd_own_bbox"):
             self.patch_content = config.get("patch_content", "stain")
             assert self.patch_content in ("stain", "mask"), self.patch_content
             self.patch_cnn = CNN(out_dim=config.dim)
             # in place, so the state dict keys (and checkpoints) are unchanged
             self.patch_cnn.compile()
+        if self.embedding_mode == "bbox":
             self.angle_proj = nn.Linear(2, config.dim)  # (cos 2ψ, sin 2ψ)
+        elif self.embedding_mode == "efd_own_bbox":
+            # joins each nucleus's own patch after the context layers: the tokens that the
+            # neighbors read hold outlines only
+            self.own_norm = nn.RMSNorm(config.dim)
+            self.own_ffn = GeGLU(dim=config.dim, hidden_dim=config.hidden_dim)
 
         self.final_norm = nn.RMSNorm(config.dim)
         self.class_head = nn.Linear(config.dim, config.num_classes)
@@ -188,8 +194,8 @@ class Transformer(nn.Module):
         real_seq_len: int,
         seq_lens: Tensor,
     ) -> Tensor:
-        if self.embedding_mode == "efd":
-            assert x is not None, "Features cannot be None in 'efd' mode."
+        if self.embedding_mode in ("efd", "efd_own_bbox"):
+            assert x is not None, "Features cannot be None in the 'efd' modes."
             feats = self.embed_efd(x, real_seq_len)
             return self.input_proj(feats)
         elif self.embedding_mode == "blank":
@@ -208,6 +214,18 @@ class Transformer(nn.Module):
         feats = real.new_zeros(pos.shape[0], real.shape[-1])
         feats[:real_seq_len] = real
         return feats
+
+    def add_own_patches(
+        self, x: Tensor, bboxes: Tensor | None, real_seq_len: int
+    ) -> Tensor:
+        """Adds each nucleus's patch to its own output of the context layers (1, tokens, dim).
+
+        The block works on every nucleus alone, so no nucleus sees the patch of another one.
+        """
+        assert bboxes is not None, "Bounding boxes cannot be None with own patches."
+        real = x[:, :real_seq_len] + self.embed_patches(bboxes[:real_seq_len])
+        real = real + self.own_ffn(self.own_norm(real))
+        return torch.cat([real, x[:, real_seq_len:]], dim=1)
 
     def pool(
         self, x: Tensor, attn_scores: Tensor, seq_lens_list: list[int]
@@ -253,6 +271,8 @@ class Transformer(nn.Module):
                 neighbor_mask,
                 use_reentrant=False,
             )
+        if self.embedding_mode == "efd_own_bbox":
+            x = self.add_own_patches(x, bboxes, real_seq_len)
         x = self.final_norm(x)
         x = x.squeeze(0)
 

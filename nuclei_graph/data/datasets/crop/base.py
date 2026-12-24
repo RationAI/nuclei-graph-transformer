@@ -56,8 +56,13 @@ class BaseCropDataset(NucleiFeatureExtractor, Dataset[Sample], ABC):
             f"Invalid embedding_mode: {self.embedding_mode}"
         )
 
-        # precomputed patches (preprocessing/nuclei/patches.py), only used by `bbox`
-        self.patches_path = patches_path if embedding_mode == "bbox" else None
+        # precomputed patches (preprocessing/nuclei/patches.py), only used by the modes
+        # with patches; `efd_own_bbox` has no other way to read them
+        with_patches = embedding_mode in ("bbox", "efd_own_bbox")
+        self.patches_path = patches_path if with_patches else None
+        assert embedding_mode != "efd_own_bbox" or patches_path is not None, (
+            "embedding_mode='efd_own_bbox' needs patches_path"
+        )
         if self.patches_path is not None:
             self.check_patches_params()
 
@@ -142,6 +147,7 @@ class BaseCropDataset(NucleiFeatureExtractor, Dataset[Sample], ABC):
         if self.augmentations is not None or self.embedding_mode in [
             "efd",
             "bbox",
+            "efd_own_bbox",
         ]:
             crop_polygons = np.array(nuclei["polygon"].iloc[crop_indices].tolist())
             crop_polygons = rearrange(crop_polygons, "n (v c) -> n v c", c=2)
@@ -172,12 +178,18 @@ class BaseCropDataset(NucleiFeatureExtractor, Dataset[Sample], ABC):
         themselves are never transformed by the geometric augmentations. Its patches are
         orientation-normalized, so the (augmented) orientations of `polygons` are
         returned alongside them as features. With `patches_path`, the patches are read
-        from the precomputed ones instead of being extracted from the WSI.
+        from the precomputed ones instead of being extracted from the WSI. `efd_own_bbox`
+        returns the `efd` features and the precomputed patches.
         """
         geom_features, bboxes = None, None
 
         if self.embedding_mode == "efd":
             geom_features = self.get_efd_features(polygons, slide.mpp_x, slide.mpp_y)
+        elif self.embedding_mode == "efd_own_bbox":
+            geom_features = self.get_efd_features(polygons, slide.mpp_x, slide.mpp_y)
+            bboxes = self.read_nuclei_bboxes(
+                slide.slide_id, crop_indices, nuclei["id"].to_numpy()
+            )
         elif self.embedding_mode == "blank":
             geom_features = np.zeros((len(centroids), 1), dtype=np.float32)
         elif self.embedding_mode == "bbox":
@@ -216,10 +228,10 @@ class BaseCropDataset(NucleiFeatureExtractor, Dataset[Sample], ABC):
         """The nuclei columns `__getitem__` reads.
 
         The polygons (most of a slide's nuclei table) are needed only by the
-        augmentations and by the `efd` and `bbox` embeddings.
+        augmentations and by the embeddings other than `blank`.
         """
         columns = ["id", "centroid"]
-        if self.augmentations is not None or self.embedding_mode in ["efd", "bbox"]:
+        if self.augmentations is not None or self.embedding_mode != "blank":
             columns.append("polygon")
         return columns
 

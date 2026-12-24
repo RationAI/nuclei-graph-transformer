@@ -60,6 +60,8 @@ def run(job: dict, slides, shard: int) -> None:
     runner = Runner(job, slides)
     for model in runner.models:
         model.requires_grad_(False)
+    # own patches join after the context layers: they are no part of the tokens taken here
+    assert runner.orientation_only == runner.bbox, "a model with own patches"
     patches = Patches(runner, slides, a) if runner.bbox else None
     own = efd_columns(a["feat"].shape[1], int(runner.ds.efd_order))
     edges = torch.tensor(job["distance_bins_um"], device=runner.device)

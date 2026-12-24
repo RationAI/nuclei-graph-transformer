@@ -453,10 +453,11 @@ def test_swapped_crops_pass_the_augmentations_and_the_collator(data: dict) -> No
     assert int(batch["sup_mask"].sum()) == total
 
 
+@pytest.mark.parametrize(("mode", "width"), [("bbox", 2), ("efd_own_bbox", 4 * 4 + 3)])
 def test_texture_patches_of_pasted_nuclei_are_their_own(
-    data: dict, tmp_path: Path
+    data: dict, tmp_path: Path, mode: str, width: int
 ) -> None:
-    """Precomputed patches (`bbox`): each patch holds its slide and nucleus."""
+    """Precomputed patches: each patch holds its slide and nucleus."""
     from nuclei_graph.data.datasets.nuclei_features import (
         IDS_FILE,
         PARAMS_FILE,
@@ -481,7 +482,7 @@ def test_texture_patches_of_pasted_nuclei_are_their_own(
         np.save(folder / IDS_FILE, np.sort(ids.to_numpy().astype(str)))
     ds = NucleiClassificationDataset(
         metadata=data["meta"],
-        embedding_mode="bbox",
+        embedding_mode=mode,
         supervision=data["sup"],
         crop_size_min=200,
         crop_size_max=300,
@@ -497,7 +498,7 @@ def test_texture_patches_of_pasted_nuclei_are_their_own(
         sample = ds[idx]
         n = len(sample["pos"])
         assert sample["bboxes"].shape == (n, 3, 4, 4)
-        assert sample["features"].shape == (n, 2)
+        assert sample["features"].shape == (n, width)
         patches = sample["bboxes"].numpy().astype(int)
         slide = patches[:, 0, 0, 0]
         nucleus = patches[:, 1, 0, 0] + 251 * patches[:, 2, 0, 0]

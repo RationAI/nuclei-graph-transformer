@@ -1,0 +1,45 @@
+# @package _global_
+# Context paper, coupled evidence (PANDA Radboud): each nucleus reads its own texture, but of its
+# neighbors only the outlines. Attention, neighbors, crops and training are those of `radboud_rpv`.
+# The context layers work on outline tokens as there. After them, the embedding of the nucleus's
+# own stored patch (the CNN of `radboud_rpv_texture`) is added to its output, followed by one
+# feed-forward block per nucleus, so no nucleus receives anything of another one's patch.
+#   uv run -m nuclei_graph experiment/modeling/training=nuclei_level/context_paper/radboud_rpv_own_texture \
+#     data.dilation=1 seed=0
+# The stored patches need their ids.npy (nuclei_features.check_ids), as for `radboud_rpv_texture`.
+#
+# The question: a richer token strengthens the evidence of a nucleus and, at once, the evidence
+# that its neighbors send. Is that why a model with richer tokens needs as large a piece as one
+# with outlines? Three arms at dilation 1, three seeds each:
+#   outlines   own outline, neighbors' outlines   radboud_rpv
+#   own        own texture, neighbors' outlines   this arm
+#   texture    own texture, neighbors' texture    radboud_rpv_texture
+# Expectations, stated on 2026-12-24 before this arm or a texture arm with this attention was
+# trained (50 % recovery size of the exchange test, piece_size_sweep, everything else replaced;
+# ratios with 95 % intervals over the slide resamples):
+# (1) Condition: the arm uses the patch. Its AUROC in the same surroundings (same_surroundings)
+#     lies above that of outlines. Otherwise the comparison below says nothing.
+# (2) With coupled evidence, own / outlines lies below 1 and own / texture lies below 1, both
+#     with their intervals. If own / outlines does not lie below 1, better evidence of the
+#     nucleus itself does not lower the size either, and the coupling does not explain it.
+# Limit: the patch joins after the context layers and passes one block, in `radboud_rpv_texture`
+# it passes all of them. A difference between these two arms can come from that as well; own
+# against outlines does not have this limit, but the arm has the CNN and one block more.
+
+defaults:
+  - /experiment/modeling/training/nuclei_level/context_paper/radboud_rpv
+  - _self_
+
+data:
+  dataset:
+    embedding_mode: efd_own_bbox
+    patch_size: 40
+    patches_path: ${dataset.paths.nuclei.patches}
+
+logger:
+  tags:
+    intervention: radboud_rpv_own_texture
+    role: coupled_evidence
+
+metadata:
+  run_name: "context paper, Radboud: own texture, neighbors' outlines + RPV, 24 neighbors, dilation ${data.dilation}"

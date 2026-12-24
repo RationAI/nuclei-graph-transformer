@@ -96,6 +96,7 @@ TOKENS = {
     "mmci_self": ("mmci_rpv", WITHOUT_CONTEXT),
     "mmci_self_texture": ("mmci_self", TEXTURE - {"data.dataset.patch_size"}),
     "radboud_rpv_texture": ("radboud_rpv", TEXTURE),
+    "radboud_rpv_own_texture": ("radboud_rpv", TEXTURE),
     "radboud_sage_texture": ("radboud_sage", TEXTURE),
     "mmci_rpv_texture": ("mmci_rpv", TEXTURE - {"data.dataset.patch_size"}),
     "radboud_rpv_positions": (
@@ -256,3 +257,39 @@ def test_silhouette_token_ignores_the_stain() -> None:
         expected = net.embed_patches(patches)
     torch.testing.assert_close(silhouette, expected)
     assert float((stain[0] - stain[1]).abs().max()) > 1e-3
+
+
+def test_own_texture_reaches_no_other_nucleus() -> None:
+    config = composed(f"{TRAIN}/radboud_rpv_own_texture", "data.dilation=1", "seed=0")
+    torch.manual_seed(0)
+    net = instantiate(OmegaConf.create(config["model"]["net"])).eval()
+    n, source = 400, 200
+    batch = GraphCollator(k=24, build_block_mask=False)(
+        [strip_of_nuclei(n, config["model"]["net"]["config"]["node_features"])]
+    )
+    padded = len(batch["pos"])
+    patches = torch.randint(0, 256, (padded, 3, 40, 40), dtype=torch.uint8)
+
+    def logits(features: torch.Tensor, bboxes: torch.Tensor) -> torch.Tensor:
+        with torch.no_grad():
+            out = net(
+                x=features,
+                pos=batch["pos"],
+                block_mask=None,
+                seq_lens=batch["seq_lens"],
+                neighbor_idx=batch["global_neighbor_idx"],
+                bboxes=bboxes,
+            )
+        return out["nuclei"].squeeze(-1)
+
+    base = logits(batch["features"], patches)
+    others = torch.arange(n) != source
+    changed = patches.clone()
+    changed[source] = 0
+    difference = (logits(batch["features"], changed) - base).abs()
+    assert float(difference[source]) > 1e-4
+    assert float(difference[others].max()) < 1e-6
+    outline = batch["features"].clone()
+    outline[source] += 3.0
+    difference = (logits(outline, patches) - base).abs()
+    assert float(difference[others].max()) > 1e-4  # its outline does

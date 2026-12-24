@@ -25,7 +25,8 @@ class Patches:
 
     The arrays hold each slide's nuclei in `get_nuclei` order, which the patches are stored for;
     the nucleus keys of a slide are compared with the arrays' once. The patches are read with the
-    commit's reader.
+    commit's reader, which takes the slide's number of nuclei or, since the ids are stored with
+    the patches, the ids.
     """
 
     def __init__(self, runner: Runner, slides, a: dict) -> None:
@@ -35,11 +36,12 @@ class Patches:
 
         self.ds = runner.ds
         reader = inspect.signature(self.ds.read_nuclei_bboxes).parameters
-        assert list(reader)[-1] == "n_nuclei", "the reader checks ids: give it the ids"
+        self.by_ids = list(reader)[-1] == "ids"
+        assert self.by_ids or list(reader)[-1] == "n_nuclei", list(reader)
         self.slides = slides.set_index("row")
         self.starts = np.asarray(a["starts"])
         self.key = a["key"]
-        self.checked: set[int] = set()
+        self.ids: dict[int, np.ndarray] = {}  # of the slides whose keys were compared
 
     def read(self, gid):
         import numpy as np
@@ -50,14 +52,16 @@ class Patches:
         for row in np.unique(rows):
             lo, hi = int(self.starts[row]), int(self.starts[row + 1])
             slide = self.slides.loc[int(row)]
-            if row not in self.checked:
+            if row not in self.ids:
                 ids = self.ds.get_nuclei(slide.slide_nuclei_path)["id"].to_numpy()
                 assert np.array_equal(nucleus_keys(ids), self.key[lo:hi]), (
                     slide.slide_id
                 )
-                self.checked.add(row)
+                self.ids[row] = ids
             m = rows == row
-            p = self.ds.read_nuclei_bboxes(slide.slide_id, gid[m] - lo, hi - lo)
+            p = self.ds.read_nuclei_bboxes(
+                slide.slide_id, gid[m] - lo, self.ids[row] if self.by_ids else hi - lo
+            )
             if out is None:
                 out = torch.empty((len(gid), *p.shape[1:]), dtype=p.dtype)
             out[torch.as_tensor(m)] = p
@@ -160,7 +164,9 @@ def run(job: dict, slides, shard: int) -> None:
         assert np.array_equal(f, ref["feat"][:, own]), (
             "EFD features differ from the cache"
         )
-        if runner.bbox:  # a texture token's features: the last two EFD features
+        if (
+            runner.orientation_only
+        ):  # a texture token's features: the last two EFD features
             f = runner.ds.get_orientation_features(ref["polygons"], *mpp)
             assert np.array_equal(f, ref["feat"][:, -2:]), "orientation features"
     out = Path(job["out_dir"])
@@ -195,8 +201,9 @@ def run(job: dict, slides, shard: int) -> None:
             s = {"centroids": xy, "features": np.asarray(a["feat"][tok])}
             if lower:
                 s["features"] = s["features"][:, own]
-            if patches is not None:
+            if runner.orientation_only:
                 s["features"] = s["features"][:, -2:]
+            if patches is not None:
                 s["bboxes"] = patches.read(tok)
             keep = role > 0
             z, zh = runner.head_logits(s, np.arange(len(gid)))

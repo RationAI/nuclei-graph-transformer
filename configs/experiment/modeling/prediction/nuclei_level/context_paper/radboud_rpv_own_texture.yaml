@@ -1,0 +1,21 @@
+# @package _global_
+# Context paper, coupled evidence: test predictions of a `radboud_rpv_own_texture` training run,
+# used as `radboud_rpv`; the dilation has to be the one of the training run.
+
+defaults:
+  - /experiment/modeling/prediction/nuclei_level/context_paper/radboud_rpv
+  - _self_
+
+data:
+  dataset:
+    embedding_mode: efd_own_bbox
+    patch_size: 40
+    patches_path: ${dataset.paths.nuclei.patches}
+
+logger:
+  tags:
+    intervention: radboud_rpv_own_texture
+    role: coupled_evidence_test_predictions
+
+metadata:
+  run_name: "context paper, Radboud: test predictions, own texture, neighbors' outlines + RPV, dilation ${data.dilation}"

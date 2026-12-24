@@ -263,7 +263,7 @@ class NucleiClassificationDataset(BaseCropDataset):
         crop_pos_centered = (crop_pos - crop_pos.mean(axis=0)).astype(np.float32)
 
         features, bboxes = None, None
-        if self.embedding_mode == "efd":
+        if self.embedding_mode in ("efd", "efd_own_bbox"):
             features = self.get_efd_features(crop_polygons, slide.mpp_x, slide.mpp_y)
         elif self.embedding_mode == "blank":
             features = np.zeros((len(crop_pos), 1), dtype=np.float32)
@@ -271,6 +271,7 @@ class NucleiClassificationDataset(BaseCropDataset):
             features = self.get_orientation_features(
                 crop_polygons, slide.mpp_x, slide.mpp_y
             )
+        if self.embedding_mode in ("bbox", "efd_own_bbox"):
             bboxes = torch.cat(
                 [
                     self.read_nuclei_bboxes(
