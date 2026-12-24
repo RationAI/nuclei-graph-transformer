@@ -15,6 +15,13 @@
 # proposed model lies above positions only (PANDA: 0.729 against 0.658 on benign epithelium) and
 # above outlines without context, whose single older seed shows the direction only. Agreement: the
 # interval lies above zero; disagreement: below zero; anything else is undecided.
+# Read on 2026-12-24 (run be9144d8). Context: agrees, 0.662 against 0.481, +0.182 [0.114, 0.230],
+# above zero in all ten patients. Outlines against positions: undecided, 0.662 against 0.636,
+# +0.026 [-0.047, 0.063], and positions are ahead in six of the ten patients. Outlines without
+# context separate nothing here (0.481, one older seed) although stroma is among the benign
+# nuclei. A likely reason, not checked: the polygons also give their stroma the label carcinoma, so inside
+# the same surroundings the label says on which side of a border a nucleus lies. The measure then
+# asks less about the nucleus itself than on PANDA.
 
 defaults:
   - /postprocessing/context_paper/separation_by_distance_mmci
