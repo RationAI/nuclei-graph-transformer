@@ -55,6 +55,8 @@ def main(config: DictConfig) -> None:
     d = cfgs[0]["data"]
     for c in cfgs[1:]:
         assert {k: c["data"][k] for k in DATA_KEYS} == {k: d[k] for k in DATA_KEYS}
+        # the neighbor lists of the first run are built for all of them
+        assert c["data"].get("dilation", 1) == d.get("dilation", 1), "dilations differ"
         assert {k: c["data"]["dataset"].get(k) for k in DATASET_KEYS} == {
             k: d["dataset"].get(k) for k in DATASET_KEYS
         }

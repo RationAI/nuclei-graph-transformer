@@ -371,20 +371,27 @@ def test_validation_stage_predicts_the_missing_runs_per_commit_and_data(
             "validation_split": {"size": 0.1, "stratify_col": "g", "group_col": None},
             "inference": {"device": "cpu"},
             "coupling": {
-                "thresholds_only": {"order_1": ["a", "b"], "order_2": ["c", "d"]},
+                "thresholds_only": {
+                    "order_1": ["a", "b"],
+                    "order_2": ["c", "d"],
+                    "order_1_far": ["e"],
+                },
                 "validation_runs": {"logged": ["d"]},
             },
         }
     )
-    orders = {"a": 1, "b": 1, "c": 2}
-    commits = {"a": "c1", "b": "c2", "c": "c1"}
+    orders = {"a": 1, "b": 1, "c": 2, "e": 1}
+    commits = {"a": "c1", "b": "c2", "c": "c1", "e": "c1"}
 
     def info(client, run: str, tmp) -> dict:
         data = {"split_size": 0.1, "split_stratify_col": "g", "split_group_col": None}
         data |= {"block_size": 128, "k": 24, "context": "knn"}
+        data |= {"dilation": 85} if run == "e" else {}
         data["dataset"] = {"embedding_mode": "efd", "efd_order": orders[run]}
         return {
             "status": "FINISHED",
+            "final": True,
+            "training_run": run,
             "commit": commits[run],
             "checkpoint": "checkpoints/e",
             "train_cfg": {"data": data},
@@ -410,14 +417,16 @@ def test_validation_stage_predicts_the_missing_runs_per_commit_and_data(
     out = tmp_path / "validation"
     out.mkdir()
     ct.stage_validation(config, out)
-    # d has logged predictions; a, b and c differ in commit or outline order: a job each
+    # d has logged predictions; a, b, c and e differ in commit, outline order or dilation of
+    # the neighbors: a job each
     assert [[r["checkpoint"] for r in j["runs"]] for j in jobs] == [
         ["a.ckpt"],
         ["b.ckpt"],
         ["c.ckpt"],
+        ["e.ckpt"],
     ]
     assert jobs[0]["outputs"] == [str(out / "a.parquet")]
-    assert {r: out / f"{r}.parquet" for r in "abc"} == ct.PREDICTED
+    assert {r: out / f"{r}.parquet" for r in "abce"} == ct.PREDICTED
     # the predictions of this process come first, then those of the listed run
     seen = []
     monkeypatch.setattr(

@@ -126,7 +126,9 @@ def comparison_runs(config: DictConfig) -> dict[str, pd.DataFrame]:
 
     Checkpoints and configurations are those of `context_probes_extract`; the commit is the one
     of the run's evaluation. The thresholds are logits. A comparison with `from_training_runs`
-    lists training runs instead: `training_models` fetches their files for a prediction.
+    lists training runs instead: `training_models` fetches their files for a prediction. Such
+    a run is read with the checkpoint it kept, or as `<run>@epoch=<E>` with the weights it logged
+    after that epoch (`small_foci_radboud.training_info`).
     """
     root = Path(config.ct.context_models_dir)
     out = {}
@@ -147,6 +149,12 @@ def comparison_runs(config: DictConfig) -> dict[str, pd.DataFrame]:
     return out
 
 
+def comparison_run_ids(config: DictConfig) -> set[str]:
+    """The MLflow runs of the comparisons, without the epoch of their weights."""
+    runs = comparison_runs(config).values()
+    return {r.partition("@")[0] for t in runs for r in t["eval_run"]}
+
+
 def training_models(
     config: DictConfig, runs: pd.DataFrame, folder: Path
 ) -> pd.DataFrame:
@@ -159,12 +167,12 @@ def training_models(
     client = MlflowClient()
     for i, r in runs[runs["training"]].iterrows():
         info = w1.training_info(client, r.eval_run, folder)
-        assert info["status"] == "FINISHED", f"{r.eval_run}: {info['status']}"
+        assert info["final"], f"{r.eval_run}: {info['status']}"
         assert info["commit"].startswith(r.commit), (
             f"{r.eval_run} was trained at {info['commit']}, listed with {r.commit}"
         )
         checkpoint = w1.download_checkpoint(
-            client, r.eval_run, info["checkpoint"], folder / r.eval_run
+            client, info["training_run"], info["checkpoint"], folder / r.eval_run
         )
         cfg = folder / r.eval_run / "config-remapped.yaml"
         cfg.write_text(yaml.safe_dump(remap(info["train_cfg"], config)))
@@ -2041,8 +2049,7 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
                 stage_predict_comparisons(config, radboud(config), out)
             else:
                 stage_analyze(config, out)
-        runs = {r for t in comparison_runs(config).values() for r in t["eval_run"]}
-        check_private(out, run_ids=ct_mod.run_ids(config) | runs)
+        check_private(out, run_ids=ct_mod.run_ids(config) | comparison_run_ids(config))
 
 
 if __name__ == "__main__":

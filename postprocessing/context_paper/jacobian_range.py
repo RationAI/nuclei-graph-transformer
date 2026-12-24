@@ -236,7 +236,7 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
         W = rf.resample_weights(config, data, ix)
         for name, table in tables(config, meta, found, W).items():
             table.to_csv(out / f"{name}.csv", index=False)
-        runs = {r for t in ps.comparison_runs(config).values() for r in t["eval_run"]}
+        runs = ps.comparison_run_ids(config)
         check_private(out, run_ids=ct_mod.run_ids(config) | runs)
 
 

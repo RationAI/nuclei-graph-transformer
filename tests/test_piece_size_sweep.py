@@ -1,7 +1,11 @@
 """The size sweep of tumour pieces: seed choice, pairing and the critical size."""
 
+from pathlib import Path
+from types import SimpleNamespace
+
 import numpy as np
 import pandas as pd
+import pytest
 from omegaconf import OmegaConf
 
 import postprocessing.context_paper.piece_size_sweep as ps
@@ -480,6 +484,8 @@ def test_training_runs_get_their_files_from_mlflow(monkeypatch, tmp_path) -> Non
     runs = ps.comparison_runs(config)
     info = {
         "status": "FINISHED",
+        "final": True,
+        "training_run": "aa",
         "commit": "c1ffff",
         "checkpoint": "checkpoints/e",
         "train_cfg": {"data": {"k": 24}},
@@ -510,3 +516,44 @@ def test_training_runs_get_their_files_from_mlflow(monkeypatch, tmp_path) -> Non
         assert "trained at d2" in str(e)
     else:
         raise AssertionError("another training commit was accepted")
+
+
+def test_training_run_by_its_checkpoint_or_the_weights_of_an_epoch(
+    tmp_path: Path,
+) -> None:
+    class Client:
+        status = "RUNNING"
+        folders = {  # noqa: RUF012
+            "checkpoints": ["checkpoints/epoch=36-step=8066", "checkpoints/last"],
+            "epoch_weights": ["epoch_weights/epoch=199"],
+        }
+
+        def get_run(self, run_id: str) -> SimpleNamespace:
+            return SimpleNamespace(
+                data=SimpleNamespace(tags={"mlflow.source.git.commit": "c1"}),
+                info=SimpleNamespace(status=self.status, start_time=0, end_time=None),
+            )
+
+        def download_artifacts(self, run_id: str, path: str, dst: str) -> str:
+            (Path(dst) / "config.yaml").write_text("seed: 1\n")
+            return str(Path(dst) / "config.yaml")
+
+        def list_artifacts(self, run_id: str, path: str) -> list:
+            return [SimpleNamespace(path=p) for p in self.folders.get(path, [])]
+
+    client = Client()
+    # a run that still trains: its best checkpoint so far is not final, `last` is left out
+    info = ps.w1.training_info(client, "aa", tmp_path)
+    assert info["checkpoint"] == "checkpoints/epoch=36-step=8066"
+    assert (info["checkpoint_epoch"], info["final"]) == (36, False)
+    # the weights of an epoch are final while the run trains
+    info = ps.w1.training_info(client, "aa@epoch=199", tmp_path)
+    assert info["checkpoint"] == "epoch_weights/epoch=199"
+    assert (info["training_run"], info["checkpoint_epoch"]) == ("aa", 199)
+    assert info["final"] and info["train_cfg"] == {"seed": 1}
+    with pytest.raises(AssertionError, match="no weights of epoch=299"):
+        ps.w1.training_info(client, "aa@epoch=299", tmp_path)
+    with pytest.raises(AssertionError, match="expected"):
+        ps.w1.training_info(client, "aa@last", tmp_path)
+    client.status = "FINISHED"
+    assert ps.w1.training_info(client, "aa", tmp_path)["final"]

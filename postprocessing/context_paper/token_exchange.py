@@ -394,7 +394,7 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
         ]
         checks = {"token_pools": pools, "by_compartment": around.mean().to_dict()}
         (out / "checks.json").write_text(json.dumps(checks, indent=1))
-        runs = {r for t in ps.comparison_runs(config).values() for r in t["eval_run"]}
+        runs = ps.comparison_run_ids(config)
         check_private(out, run_ids=ct_mod.run_ids(config) | runs)
 
 

@@ -66,6 +66,7 @@ from postprocessing.stats import (
 
 
 CKPT_EPOCH = re.compile(r"epoch=(\d+)")
+EPOCH_WEIGHTS = re.compile(r"epoch=\d+")
 # --------------------------------------------------------------------------
 # Slides
 # --------------------------------------------------------------------------
@@ -822,7 +823,14 @@ def stage_fusion(config: DictConfig, out: Path) -> None:
 # --------------------------------------------------------------------------
 
 
-def training_info(client: MlflowClient, run_id: str, tmp: Path) -> dict:
+def training_info(client: MlflowClient, ref: str, tmp: Path) -> dict:
+    """Commit, config and weights of a training run.
+
+    `ref` is a run, read with the checkpoint it kept (final once the run has finished), or
+    `<run>@epoch=<E>`: the weights it logged under `epoch_weights/epoch=<E>` (callback
+    EpochWeights, E counts from 0), which are final while the run still trains.
+    """
+    run_id, _, weights = ref.partition("@")
     run = client.get_run(run_id)
     commit = run.data.tags.get("mlflow.source.git.commit")
     assert commit, f"{run_id}: no commit tag"
@@ -834,10 +842,19 @@ def training_info(client: MlflowClient, run_id: str, tmp: Path) -> dict:
             )
         ).read_text()
     )
-    files = [f.path for f in client.list_artifacts(run_id, "checkpoints")]
-    assert len(files) == 1, f"{run_id}: {len(files)} checkpoints"
+    if weights:
+        assert EPOCH_WEIGHTS.fullmatch(weights), f"{ref}: <run>@epoch=<E> expected"
+        files = [f.path for f in client.list_artifacts(run_id, "epoch_weights")]
+        files = [f for f in files if Path(f).name == weights]
+        assert files, f"{run_id} has logged no weights of {weights} (yet)"
+    else:
+        files = [f.path for f in client.list_artifacts(run_id, "checkpoints")]
+        # a run that still trains also holds `last`, which changes
+        files = [f for f in files if Path(f).name != "last"]
+    assert len(files) == 1, f"{ref}: {len(files)} checkpoints"
     return {
         "training_run": run_id,
+        "final": bool(weights) or run.info.status == "FINISHED",
         "commit": commit,
         "checkpoint": files[0],
         "checkpoint_epoch": int(CKPT_EPOCH.search(files[0]).group(1)),
@@ -898,7 +915,7 @@ def stage_predict(config: DictConfig) -> None:
                 s.stratify_col,
                 s.group_col,
             ), f"{run}: another validation split"
-            assert info["status"] == "FINISHED", f"{run}: {info['status']}"
+            assert info["final"], f"{run}: {info['status']}"
             pending[info["commit"]].append((info, output))
     for commit, items in pending.items():
         runs = []

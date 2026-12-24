@@ -57,7 +57,7 @@ VALIDATION_ARTIFACT = "validation"  # folder of stage validation in its run
 PREDICTED: dict[str, Path] = {}
 # what the models of one inference job share
 JOB_KEYS = {
-    "data": ("block_size", "k", "context"),
+    "data": ("block_size", "k", "context", "dilation"),
     "dataset": ("embedding_mode", "alpha", "efd_order", "patch_size"),
 }
 
@@ -298,12 +298,14 @@ def stage_validation(config: DictConfig, out: Path) -> None:
             if run in have:
                 continue
             info = w1.training_info(client, run, work)
-            assert info["status"] == "FINISHED", f"{run}: {info['status']}"
+            assert info["final"], f"{run}: {info['status']}"
             d = info["train_cfg"]["data"]
             assert (d["split_size"], d["split_stratify_col"], d["split_group_col"]) == (
                 split
             ), f"{run}: another validation split"
-            ckpt = w1.download_checkpoint(client, run, info["checkpoint"], work / run)
+            ckpt = w1.download_checkpoint(
+                client, info["training_run"], info["checkpoint"], work / run
+            )
             cfg = work / run / "config-remapped.yaml"
             cfg.write_text(yaml.safe_dump(remap(info["train_cfg"], config)))
             shared = {k: d.get(k) for k in JOB_KEYS["data"]}
@@ -603,7 +605,8 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
             stages[stage](config, out / stage)
         runs = {r for c in config.coupling.configurations.values() for r in c.eval_runs}
         extra = config.coupling.get("thresholds_only") or {}
-        check_private(out, run_ids=runs | {r for v in extra.values() for r in v})
+        extra = {r.partition("@")[0] for v in extra.values() for r in v}
+        check_private(out, run_ids=runs | extra)
 
 
 if __name__ == "__main__":
