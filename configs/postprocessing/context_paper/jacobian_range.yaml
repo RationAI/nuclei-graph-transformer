@@ -1,0 +1,56 @@
+# @package _global_
+
+# Context paper (postprocessing.context_paper.jacobian_range, E11 of the novelty map): how far does
+# each stored model look? The mean distance to the other nuclei weighted with their influence on
+# the logit of a nucleus (gradient at the token embedding), in um; the influence beyond 200 and
+# 450 um; the same for the positions. PANDA Radboud, no training; needs a GPU.
+#
+#   uv run -m postprocessing.context_paper.jacobian_range
+#
+# Expectations, stated on 2026-12-24 before any of these gradients was computed (influence of the
+# tokens, pieces in their own surroundings, 95 % intervals over the slide resamples):
+# (1) Check of the measure by the attention: the model on its exact 24 neighbours has the shortest
+#     range, the dense model without positions the longest, near the mean distance of the nuclei.
+# (2) Token: the range of texture is within 10 % of that of outlines (ratio to the proposed model
+#     and to order 16 within 0.9 to 1.1 with its interval). In the exchange the tissue beyond
+#     450 um takes as much recall from both at 160 nuclei. A shorter range of texture would say
+#     that a richer token narrows the sensitivity although the exchange does not show it.
+# The range is a local sensitivity and can differ from the effect of replacing the tissue; if the
+# two disagree, both are reported and the exchange decides about the context that matters.
+
+defaults:
+  - /postprocessing/context_paper/piece_size_sweep
+  - _self_
+
+jacobian:
+  models:
+    - proposed
+    - order_16
+    - order_1
+    - texture_knn
+    - position_knn
+    - relpos_knn
+    - rope_knn
+    - nopos_knn
+    - dense_nopos
+  distance_bins_um: [0, 25, 50, 100, 200, 450, 900, 1.0e+6]
+  between:
+    - [texture_knn, proposed]
+    - [texture_knn, order_16]
+    - [order_1, order_16]
+    - [order_16, proposed]
+    - [position_knn, proposed]
+    - [relpos_knn, proposed]
+    - [rope_knn, proposed]
+    - [nopos_knn, proposed]
+    - [dense_nopos, proposed]
+  max_pieces: null # a number: a trial with so many pieces
+
+metadata:
+  run_name: "context paper: Jacobian range of the stored models (PANDA Radboud)"
+  description: >-
+    POST HOC (no training; existing checkpoints). Gradient of the logit of the five core nuclei of
+    each tumour piece with respect to the token embedding and to the position of every nucleus of
+    the 4,096-nucleus crop, in its own surroundings and with benign tissue everywhere else. Range:
+    influence-weighted mean distance to the other nuclei in um; shares of the influence beyond
+    200 and 450 um; slide-resampled intervals, paired differences and ratios between models.
