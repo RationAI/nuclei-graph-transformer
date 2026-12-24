@@ -28,21 +28,22 @@ def influences(model, inputs: dict, targets) -> tuple:
         leaf["x"] = embed(*args, **kwargs).detach().requires_grad_()
         return leaf["x"]
 
-    pos = inputs["pos"].detach().clone().requires_grad_()
     net.prepare_features = embedding
+    rows = []
     try:
-        out = model({**inputs, "pos": pos})["nuclei"].squeeze(-1).ravel()
-        rows = []
+        # The compiled attention allows one backward pass per forward pass.
         for t in targets:
-            g = torch.autograd.grad(
-                out[int(t)], (leaf["x"], pos), retain_graph=True, allow_unused=True
+            pos = inputs["pos"].detach().clone().requires_grad_()
+            out = model({**inputs, "pos": pos})["nuclei"].squeeze(-1).ravel()
+            grads = torch.autograd.grad(
+                out[int(t)], (leaf["x"], pos), allow_unused=True
             )
             rows.append(
                 [
                     torch.zeros(len(out), device=out.device)
-                    if v is None
-                    else v[: len(out)].float().norm(dim=-1)
-                    for v in g
+                    if g is None
+                    else g[: len(out)].float().norm(dim=-1)
+                    for g in grads
                 ]
             )
     finally:
