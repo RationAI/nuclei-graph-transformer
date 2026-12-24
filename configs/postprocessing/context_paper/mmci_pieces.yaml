@@ -45,6 +45,7 @@ remote_project_path: ${project_path}
 local_project_path: ${project_path}
 
 rf: {ci_level: 0.95}
+inference: {device: cuda}
 th: {heads_dir: "${ct.out_dir}/heads"} # no burden-balanced heads on MMCI
 
 ct:
