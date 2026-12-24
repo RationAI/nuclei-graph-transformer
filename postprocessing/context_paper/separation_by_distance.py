@@ -20,6 +20,7 @@ applies to any such model. Two cohorts, one config each (definitions and expecta
 import json
 import multiprocessing as mp
 from collections.abc import Sequence
+from contextlib import nullcontext
 from itertools import pairwise
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -56,6 +57,7 @@ OTHER, FREE = "other slides with carcinoma", "slides without carcinoma"
 SAME = "same slide"
 ALL_SLIDES = "all"
 CELLS = 2 * 10**7  # distances held at once per process
+DOWNLOAD = mp.get_context("fork").Lock()  # held while a run's predictions are fetched
 
 
 class Nuclei(NamedTuple):
@@ -296,14 +298,15 @@ def pooled_parts(
 
 
 def probabilities(config: DictConfig, n: Nuclei, run: str) -> NDArray[np.float32]:
-    """The stored test predictions of an evaluation run, in the order of the nuclei.
+    """The test predictions of an evaluation run for the evaluated nuclei.
 
-    From the first of `test_cache_dirs` that holds them, else from MLflow.
+    From the first of `test_cache_dirs` that holds them, else from MLflow, one run at a time: a
+    run holds a file per slide, and several runs at once slow the server down for everyone.
     """
     files = (f"{run}.parquet", f"{run}.json")
     dirs = [Path(d) for d in config.test_cache_dirs]
     cache = next((d for d in dirs if all((d / f).exists() for f in files)), None)
-    with TemporaryDirectory() as tmp:
+    with TemporaryDirectory() as tmp, nullcontext() if cache else DOWNLOAD:
         df = load_run(
             run, n.slide_ids, cache or Path(tmp), str(config.predictions_artifact)
         )[0]
