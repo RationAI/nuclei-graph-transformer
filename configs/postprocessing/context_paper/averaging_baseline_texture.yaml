@@ -17,6 +17,13 @@
 #     100 um) and against slides without carcinoma, by more than 0.02 with the interval above 0.
 # If (1) holds while the texture model with context needs as many nuclei as the outline model,
 # learning to use the context loses what the richer token gives to plain smoothing.
+# Read on 2026-12-24 (run 6ada1358). (1) was wrong: the texture average within 200 um needs more
+# tumour nuclei than the outline average, 301 [253, 388] against 173 [143, 212], and also at 100 um
+# (92 against 55). The trained texture model needs 176, fewer than its average, while the outline
+# model (162) needs about as many as its own. A likely reason, not checked: texture also makes the
+# benign donor nuclei more clearly benign, and an average counts them fully. (2) held for every
+# radius: near at least 0.123, against slides without carcinoma at least 0.139 better.
+# So the recovery size alone does tell learned context from an average for texture.
 
 defaults:
   - /postprocessing/context_paper/averaging_baseline
