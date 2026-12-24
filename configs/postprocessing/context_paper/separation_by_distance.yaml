@@ -42,6 +42,10 @@
 # +0.02 (order 1 on other slides with carcinoma 0.022, order 2 on slides without 0.021): the
 # coarse outlines separate slightly better than the full one, not worse. The epochs of the
 # checkpoints differ (265 to 293 against 176 to 181).
+# Read on 2026-12-24 (run 4eccb2fd; order 4 and the third seed of order 2): order 4 behaves as
+# orders 1 and 2. Distant minus near is 0.008 [0.002, 0.014], as expected; the differences to
+# order 16 are 0.013 near and 0.021 to 0.022 elsewhere, just above the expected +0.02. Order 2
+# with three seeds: 0.006 near, 0.017 to 0.020 elsewhere. The best epochs still differ.
 
 defaults:
   - /postprocessing/context_paper/piece_size_sweep
