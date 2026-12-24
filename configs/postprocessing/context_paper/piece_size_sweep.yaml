@@ -204,6 +204,26 @@ sweep:
     - [order_1, position_knn]
     - [order_16, position_knn]
     - [texture_knn, order_16]
+  # The logits of the piece next to those of the benign epithelium beside it, in the crops with
+  # benign donor tissue (piece_and_neighbours.csv). Both are the same nuclei with the same
+  # tissue within 200 um; what changes is the tissue beyond. If a model decides nucleus by
+  # nucleus, their difference carries the decision and the tissue beyond 200 um does not
+  # matter. If it decides for the region, both levels move together.
+  #
+  # Explored on 2026-12-23 on these crops for all models except the outline ladder, sizes 40 to
+  # 320 taken together: with the tumour beyond 200 um replaced by benign tissue the five core
+  # tumour nuclei of the proposed model fall by 2.90 logits, the benign epithelium beside the
+  # piece by 2.80, and their difference changes by -0.10 [-0.16, -0.05]. The other models that
+  # read the 128-nucleus blocks or the whole slide fall by 2.9 to 4.5 with a change of the
+  # difference between -0.48 and -0.03. The model on the exact 24 neighbours falls by 0.2 and
+  # 0.5 (+0.35): its region is smaller.
+  # Expected for outline orders 1, 2 and 16, stated on 2026-12-24 before they were read in this
+  # way, for the same four sizes together: both levels fall by more than 2 logits (interval
+  # below -2) and the difference changes by less than 0.3 (interval within -0.3 and 0.3). A
+  # level that falls by less than 1 or a difference that changes by more than half of the fall
+  # of the tumour level would mean that the detail of the outline sets whether the model
+  # decides for a nucleus or for a region.
+  neighbour_sizes: [40, 80, 160, 320]
   # models read also seed by seed, each seed at its own threshold (recall_per_seed.csv,
   # donor_gap_per_seed.csv)
   per_seed: [proposed, position_knn, texture_knn, order_1, order_2, order_16]
@@ -254,4 +274,7 @@ metadata:
     same paired differences are given between them; selected models are also read seed by
     seed at their own thresholds; and for every model the AUROC of each piece's nuclei against
     the benign donor nuclei within 50 um of it (crops with donor tissue everywhere else), mean
-    over pieces with paired differences.
+    over pieces with paired differences. The logits of the five core nuclei of a piece and of
+    the benign epithelium within 50 um of it are followed while the tissue beyond 200 um and
+    450 um is replaced by benign tissue: levels, their difference, shares called carcinoma and
+    the AUROC between them, with the changes between the radii.

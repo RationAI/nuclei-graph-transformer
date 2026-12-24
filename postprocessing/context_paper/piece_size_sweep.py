@@ -13,7 +13,9 @@ read every crop. The foci of the test slides by size are the observational count
 model without context is the reference: it scores a nucleus the same in any surroundings. Other
 models (`sweep.comparisons`, e.g. position only) read the same crops at the same false-positive
 rate; each is compared with the proposed model over the same slide resamples, and a model with
-its own no-context reference also by which nuclei the tokens alone recognise.
+its own no-context reference also by which nuclei the tokens alone recognise. The logits of
+a piece are also set against those of the benign epithelium beside it while the tissue further
+away is replaced: a model that decides for the region moves both together.
 
 Stages: units, build and predict (GPU; crops and logits on disk), predict_comparisons (GPU; the
 logits are logged to the run, and an analysis reads them from the run named by the comparison's
@@ -1319,6 +1321,123 @@ def piece_auroc(
     return pd.DataFrame(rows)
 
 
+def neighbour_values(z: pd.DataFrame, threshold: float) -> pd.DataFrame:
+    """Per crop: its core tumour nuclei and the benign epithelium next to the piece.
+
+    `z` holds the logits z_model of the nuclei of the piece (`core`: those of the smallest
+    piece) and of its benign neighbours (`near`). Mean logits and their difference, the shares
+    at or above the threshold and the AUROC of all nuclei of the piece against the neighbours;
+    crops without neighbours are left out.
+    """
+    crop = z["crop_id"]
+    logit, called = z["z_model"], (z["z_model"] >= threshold).astype(float)
+    out = pd.DataFrame(
+        {
+            f"{kind}{quantity}": values.where(z[column]).groupby(crop).mean()
+            for kind, column in (("tumour", "core"), ("neighbour", "near"))
+            for quantity, values in (("_logit", logit), ("_called", called))
+        }
+    )
+    out["logit_difference"] = out["tumour_logit"] - out["neighbour_logit"]
+    ranks = logit.groupby(crop).rank().where(~z["near"]).groupby(crop)
+    n, near = ranks.count(), z["near"].groupby(crop).sum()
+    out["piece_auroc"] = (ranks.sum() - n * (n + 1) / 2) / (n * near)
+    return out.dropna()
+
+
+def neighbour_table(
+    config: DictConfig,
+    z_main: pd.DataFrame,
+    meta: pd.DataFrame,
+    units: pd.DataFrame,
+    members: pd.DataFrame,
+    W: NDArray,
+) -> pd.DataFrame:
+    """What replacing tumour further away does to a tumour nucleus and to its benign neighbours.
+
+    The crops with benign donor tissue. The tissue within the smallest radius of the piece is
+    the same in all of them; only the tissue beyond it changes from the original tumour to
+    benign as the radius grows. The core tumour nuclei and the benign epithelium within
+    `ct.spill_um` of the piece are the same nuclei at every radius. A model that judges a
+    nucleus by itself or by its nearest neighbours changes neither; a model that judges the
+    region moves both together, so their levels change and their difference does not.
+
+    Means over the pieces per model, piece size and radius, with intervals over the slide
+    resamples. A row with `minus_replaced` is the change from that radius, a row with `base` the
+    difference from that model on the same pieces (the pairs of `piece_auroc`). The rows of
+    `sweep.neighbour_sizes` take the pieces of these sizes together.
+    """
+    level = float(config.rf.ci_level)
+    y, cls = ct_mod.load_array(config, "y"), ct_mod.load_array(config, "cls")
+    Rs = radii(config)
+    crops = meta.loc[(meta["condition"] == "T2") & meta["R_um"].isin(Rs)]
+    crops = crops[["crop_id", "unit", "R_um"]].merge(
+        units[["unit", "seed_index"]], on="unit", validate="m:1"
+    )
+    core = members.loc[members["rank"] < int(config.sweep.core), ["seed_index", "gid"]]
+    core = pd.MultiIndex.from_frame(core)
+    others = list(comparison_runs(config))
+    per = {}
+    for name in ["proposed", *others]:
+        z, cols, thr = model_logits(config, name, z_main)
+        z = seed_mean(z[z["crop_id"].isin(crops["crop_id"])], cols)
+        z = z.merge(crops, on="crop_id", validate="m:1")
+        gid, piece = z["gid"].to_numpy(), z["role"] == TARGET
+        benign = (y[gid] == 0) & (cls[gid] == int(config.ct.benign_donor_class))
+        z["near"] = ~piece & benign
+        z["core"] = piece & pd.MultiIndex.from_frame(z[["seed_index", "gid"]]).isin(
+            core
+        )
+        z = z[piece | z["near"]]
+        z = z[z.groupby(["unit", "gid"])["crop_id"].transform("size") == len(Rs)]
+        values = neighbour_values(z, float(np.mean(thr)))
+        per[name] = (
+            crops.merge(values, left_on="crop_id", right_index=True)
+            .pivot(index="unit", columns="R_um", values=list(values))
+            .dropna()
+        )
+        print(f"  neighbours: {name}", flush=True)
+
+    pooled = [int(m) for m in config.sweep.neighbour_sizes]
+    groups = {str(m): [m] for m in sizes(config)}
+    groups[" + ".join(map(str, pooled))] = pooled
+    pairs = [(name, "") for name in per] + [(name, "proposed") for name in others]
+    pairs += [(str(a), str(b)) for a, b in config.sweep.get("between") or []]
+    labels = {R: radius_label(config, R) for R in Rs}
+    steps = [(R, None) for R in Rs]
+    steps += [(R, S) for i, S in enumerate(Rs) for R in Rs[i + 1 :]]
+    info = units.set_index("unit")
+    rows = []
+    for a, b in pairs:
+        wide = (per[a] - per[b]).dropna() if b else per[a]
+        pieces = info.loc[wide.index]
+        for size, ms in groups.items():
+            at = pieces["m"].isin(ms).to_numpy()
+            if not at.any():
+                continue
+            w = W[:, pieces["row"].to_numpy()[at]]
+            for quantity in wide.columns.unique(0):
+                v = wide.loc[at, quantity]
+                for R, S in steps:
+                    d = (v[R] if S is None else v[R] - v[S]).to_numpy()
+                    lo, hi = percentile_interval((w @ d) / w.sum(1), level)
+                    rows.append(
+                        {
+                            "model": a,
+                            "base": b,
+                            "piece_nuclei": size,
+                            "pieces": len(d),
+                            "quantity": quantity,
+                            "surroundings_replaced": labels[R],
+                            "minus_replaced": "" if S is None else labels[S],
+                            "value": float(d.mean()),
+                            "lo": lo,
+                            "hi": hi,
+                        }
+                    )
+    return pd.DataFrame(rows)
+
+
 def near_table(
     config: DictConfig,
     logits: pd.DataFrame,
@@ -1781,6 +1900,8 @@ def stage_analyze(config: DictConfig, out: Path) -> None:
         gap.to_csv(out / "donor_gap_per_seed.csv", index=False)
     aurocs = piece_auroc(config, z, meta, units, W)
     aurocs.to_csv(out / "piece_auroc_near_benign.csv", index=False)
+    neighbours = neighbour_table(config, z, meta, units, members, W)
+    neighbours.to_csv(out / "piece_and_neighbours.csv", index=False)
 
     info = json.loads((units_dir / "units.json").read_text())
     for name in ("timing_build", "timing_predict"):

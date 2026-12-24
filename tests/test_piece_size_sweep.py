@@ -320,6 +320,95 @@ def test_piece_auroc_is_per_piece_and_paired(monkeypatch) -> None:
     assert np.isclose(t.loc[("b", "proposed"), "hi"], -0.0125)
 
 
+def test_neighbour_table_follows_the_same_nuclei(monkeypatch) -> None:
+    # two pieces of two nuclei on two slides, each in a crop with benign tissue within 200 um
+    # and in one with benign tissue everywhere. Per crop: the core nucleus and another nucleus
+    # of the piece, two benign epithelial neighbours, a stroma nucleus (never counted) and a
+    # benign neighbour that only the first crop holds (never counted)
+    gid = np.array([0, 1, 2, 3, 4, 5, 0, 1, 2, 3, 4])
+    keys = pd.DataFrame(
+        {
+            "crop_id": np.repeat([0, 1, 2, 3], [6, 5, 6, 5]),
+            "gid": np.concatenate([gid, gid + 6]),
+            "src": 0,
+            "role": np.tile([1, 1, 2, 2, 2, 2, 1, 1, 2, 2, 2], 2),
+        }
+    )
+    arrays = {
+        "y": np.array([1, 1, 0, 0, 0, 0] * 2),
+        "cls": np.array([3, 3, 2, 2, 1, 2] * 2),
+    }
+    near, far = [3.0, 1.0, 2.0, 0.0, 9.0, 9.0], [1.0, 0.0, 0.5, -2.5, 9.0]
+    # benign tissue further away lowers piece 0 and its neighbours by 2 and leaves piece 1;
+    # model b scores everything one higher while the tissue further away is the original
+    a = np.array([*near, *far, *near, *near[:5]])
+    z = {"proposed": a, "b": a + np.isin(keys["crop_id"], [0, 2])}
+    config = OmegaConf.create(
+        {
+            "rf": {"ci_level": 0.95},
+            "ct": {"benign_donor_class": 2},
+            "sweep": {
+                "sizes": [2],
+                "neighbour_sizes": [2],
+                "core": 1,
+                "radii_um": [200],
+                "all_radius_um": 1.0e6,
+            },
+        }
+    )
+    monkeypatch.setattr(ps.ct_mod, "load_array", lambda config, name: arrays[name])
+    monkeypatch.setattr(ps, "comparison_runs", lambda config: {"b": None})
+    monkeypatch.setattr(
+        ps,
+        "model_logits",
+        lambda config, name, z_main: (keys.assign(s=z[name]), ["s"], [1.5]),
+    )
+    meta = pd.DataFrame(
+        {
+            "crop_id": [0, 1, 2, 3],
+            "unit": [0, 0, 1, 1],
+            "condition": "T2",
+            "R_um": [200.0, 1.0e6] * 2,
+        }
+    )
+    units = pd.DataFrame(
+        {"unit": [0, 1], "m": [2, 2], "seed_index": [0, 1], "row": [0, 1]}
+    )
+    members = pd.DataFrame(
+        {"seed_index": [0, 0, 1, 1], "gid": [0, 1, 6, 7], "rank": [0, 1, 0, 1]}
+    )
+    W = np.array([[1.0, 1.0], [2.0, 0.0], [0.0, 2.0]])
+    t = ps.neighbour_table(config, None, meta, units, members, W)
+    assert (t["pieces"] == 2).all()
+    t = t.set_index(
+        ["model", "base", "quantity", "surroundings_replaced", "minus_replaced"]
+    )
+
+    def value(quantity: str, at: str, minus: str = "", model=("proposed", "")) -> float:
+        return t.loc[(*model, quantity, at, minus), "value"]
+
+    # the piece holds the logits 3 and 1, its neighbours 2 and 0
+    assert value("tumour_logit", "200 um") == 3.0
+    assert value("neighbour_logit", "200 um") == 1.0
+    assert value("logit_difference", "200 um") == 2.0
+    assert value("piece_auroc", "200 um") == 0.75
+    assert value("tumour_called", "200 um") == 1.0
+    assert value("neighbour_called", "200 um") == 0.5
+    # piece 0 and its neighbours fall by 2 together, piece 1 stays
+    assert value("tumour_logit", "all", "200 um") == -1.0
+    assert value("neighbour_logit", "all", "200 um") == -1.0
+    assert value("logit_difference", "all", "200 um") == 0.0
+    assert value("piece_auroc", "all", "200 um") == 0.0
+    # resamples: both slides (-1), slide 0 alone (-2) and slide 1 alone (0)
+    change = t.loc[("proposed", "", "tumour_logit", "all", "200 um")]
+    assert np.allclose([change["lo"], change["hi"]], [-1.95, -0.05])
+    # paired with the proposed model on the same pieces
+    b = ("b", "proposed")
+    assert value("tumour_logit", "200 um", model=b) == 1.0
+    assert value("tumour_logit", "all", model=b) == 0.0
+    assert value("tumour_logit", "all", "200 um", model=b) == -1.0
+
+
 def test_training_runs_get_their_files_from_mlflow(monkeypatch, tmp_path) -> None:
     config = OmegaConf.create(
         {
