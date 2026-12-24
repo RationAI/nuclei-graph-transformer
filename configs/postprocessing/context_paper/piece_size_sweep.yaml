@@ -229,6 +229,16 @@ sweep:
   # paired differences between models. Exploratory: added on 2026-12-24 after the factors had been
   # seen without intervals (positions 3.0, proposed 3.2, texture 2.1). A smaller factor for
   # texture is a hypothesis for the trainings of the reach arms, not a finding of this run.
+  # Read on 2026-12-24 (run d7e333e4). The factor of texture is smaller, 0.66 [0.50, 0.86] of that
+  # of order 16 and 0.68 [0.57, 0.82] of that of positions, but at fixed sizes the tissue beyond
+  # 450 um takes as much recall from texture as from outlines: 21 against 20 points at 160 nuclei
+  # (difference -1 [-7, 5]), 23 against 27 at 80 (4 [-3, 11]); only at 40 less, 15 against 28
+  # (13 [8, 19]). So the smaller factor mostly says that texture finds fewer nuclei of small pieces
+  # already with 450 um replaced. Positions lose more than outlines from 160 nuclei on.
+  # Original tissue left in the crops (median share of the nuclei outside the piece): benign
+  # donors within 450 um leave 73 % at 5 nuclei, 66 % at 160 and 39 % at 1,280, tumour donors
+  # 47, 31 and 0 %. A comparison of radii is read at a fixed size, between models on the same
+  # crops; the factor also carries the fall of this share with the size.
   # The logits of the piece next to those of the benign epithelium beside it, in the crops with
   # benign donor tissue (piece_and_neighbours.csv). Both are the same nuclei with the same
   # tissue within 200 um; what changes is the tissue beyond. If a model decides nucleus by

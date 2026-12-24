@@ -644,6 +644,10 @@ def composition_table(
                     g["targets_in_crop"].sum() / g["n_target"].sum()
                 ),
                 "inserted_in_crop_median": float(g["n_inserted_in_crop"].median()),
+                # of the nuclei outside the piece, the share that is original tissue
+                "original_share_median": float(
+                    1 - (g["n_inserted_in_crop"] / g["others"].clip(lower=1)).median()
+                ),
                 "others_carcinoma_share_median": float(
                     g["others_carcinoma_share"].median()
                 ),

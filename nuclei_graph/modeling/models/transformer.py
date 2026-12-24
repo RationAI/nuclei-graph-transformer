@@ -53,6 +53,7 @@ class Layer(nn.Module):
         attention_variant = config.get("attention_variant", "standard")
         context = config.get("context", "knn")
         use_rope = config.get("use_rope", True)
+        offset_scale = config.get("offset_scale", 1.0)
         assert context in CONTEXT_MODES, f"Invalid context: {context}"
         assert context != "none" or attention_variant == "standard", (
             f"context='none' requires attention_variant='standard', got '{attention_variant}'"
@@ -75,10 +76,10 @@ class Layer(nn.Module):
             )
         elif attention_variant == "rel_value":
             self.self_attn = RelativePositionValueAttention(
-                dim=config.dim, num_heads=config.num_heads
+                dim=config.dim, num_heads=config.num_heads, offset_scale=offset_scale
             )
         elif attention_variant == "sage":
-            self.self_attn = NeighborMean(dim=config.dim)
+            self.self_attn = NeighborMean(dim=config.dim, offset_scale=offset_scale)
         else:
             raise ValueError(f"Unknown attention_variant: {attention_variant}")
 

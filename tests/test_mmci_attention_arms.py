@@ -122,7 +122,11 @@ def test_mmci_rpv_changes_only_the_attention_and_its_k() -> None:
     assert changed - same_training == {
         "data.k",
         "model.net.config.attention_variant",
+        "model.net.config.offset_scale",  # 1 at the dilation of these arms: no effect
+        "offset_scales.1",
+        "offset_scales.85",
     }
+    assert rpv["model.net.config.offset_scale"] == 1.0
     assert rpv["data.k"] == 24
     assert rpv["model.net.config.attention_variant"] == "rel_value"
     assert rpv["logger.tags.intervention"] == "mmci_rpv"

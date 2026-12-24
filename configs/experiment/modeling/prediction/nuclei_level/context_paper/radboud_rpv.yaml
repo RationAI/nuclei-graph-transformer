@@ -17,10 +17,13 @@ data:
   dataset:
     efd_order: 16
 
+offset_scales: {"1": 1.0, "9": 1.95, "85": 7.3} # as the training
+
 model:
   net:
     config:
       attention_variant: rel_value
+      offset_scale: ${oc.select:offset_scales.${data.dilation}}
 
 logger:
   tags:

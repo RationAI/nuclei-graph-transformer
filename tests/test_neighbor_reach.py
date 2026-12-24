@@ -45,6 +45,7 @@ def test_arms_differ_only_in_the_reach() -> None:
     changed = {k for k in near if near[k] != far[k]}
     assert changed == {
         "data.dilation",
+        "model.net.config.offset_scale",  # keeps the size of the offsets alike
         "metadata.hyperparams.dilation",
         "metadata.run_name",
         "logger.run_name",
@@ -64,10 +65,13 @@ def test_arms_differ_only_in_the_reach() -> None:
         "data.num_workers",
         "data.eval_num_workers",
         "model.net.config.attention_variant",
+        "model.net.config.offset_scale",
+        *(f"offset_scales.{d}" for d in (1, 9, 85)),
         "foci_table",
         "trainer.callbacks",
     }
     best, weights = near["trainer.callbacks"]
+    assert near["model.net.config.offset_scale"] == 1.0  # the stored runs of dilation 1
     assert [best] == control["trainer.callbacks"]
     assert weights["_target_"].endswith("EpochWeights") and weights["epochs"] == [200]
 
@@ -133,6 +137,7 @@ def test_prediction_repeats_the_training(arm: str) -> None:
     ]
     assert {k: pred.get(k) for k in repeated} == {k: train[k] for k in repeated}
     assert train["data.dilation"] == 85
+    assert train["model.net.config.offset_scale"] in (7.3, 8.0)
 
 
 @pytest.mark.parametrize("arm", ["radboud_rpv", "radboud_sage"])
@@ -166,3 +171,25 @@ def test_model_sees_its_neighbors_and_no_other_sample(arm: str) -> None:
     assert bool(sees[source]) and 12 < int(sees.sum()) < 60
     assert float(difference[~sees].max()) == 0.0
     assert float(difference[sees].min()) > 1e-6
+
+
+@pytest.mark.parametrize("arm", ["radboud_rpv", "radboud_sage"])
+def test_offsets_enter_the_messages_on_the_scale_of_the_reach(arm: str) -> None:
+    config = composed(f"{TRAIN}/{arm}", "data.dilation=85", "seed=0")["model"]["net"]
+    assert config["config"]["offset_scale"] == 7.3
+    torch.manual_seed(0)
+    layer = instantiate(OmegaConf.create(config)).layers[0].self_attn
+    if hasattr(layer, "rope"):  # the attention weights read the unscaled positions
+        torch.nn.init.zeros_(layer.rope.freqs)
+    n = 60
+    x = torch.ones(1, n, config["config"]["dim"])  # tokens without content
+    pos = torch.rand(1, n, 2) * 400
+    links = torch.as_tensor(nearest_neighbors(pos[0].numpy(), 24)).long()
+    valid = torch.ones_like(links, dtype=torch.bool)
+    with torch.no_grad():
+        far = layer(x, pos, links, valid)
+        assert float(far.std(dim=1).max()) > 1e-3  # it sees where the neighbors lie
+        layer.offset_scale = 1.0
+        torch.testing.assert_close(
+            layer(x, pos / 7.3, links, valid), far, atol=1e-4, rtol=1e-3
+        )

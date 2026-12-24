@@ -14,7 +14,7 @@ model:
   net:
     config:
       attention_variant: sage
-      use_rope: false # no positions
+      use_rope: false # no attention weights to rotate
 
 logger:
   tags:

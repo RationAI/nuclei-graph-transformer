@@ -2,7 +2,7 @@
 # Context paper, token and reach crossed (PANDA Radboud): the reach arms of `radboud_rpv` with
 # texture tokens (the stained interior of each nucleus, as the stored texture models 2cea190b,
 # 0f28da4a and ed4a6c81) in place of outlines. Attention, number of neighbors and training are
-# those of `radboud_rpv`. Dilations and distances as there.
+# those of `radboud_rpv`. Dilations, distances and offset scales as there.
 #   uv run -m nuclei_graph experiment/modeling/training=nuclei_level/context_paper/radboud_rpv_texture \
 #     data.dilation=85 seed=0
 # The stored patches need their ids.npy (nuclei_features.check_ids); the folder was extracted
@@ -27,14 +27,19 @@
 # same model, reach and cohort (here, radboud_sage_texture, mmci_rpv_texture): texture does not
 # protect better than outlines, that is it does not lower the critical size by more than a fifth.
 # It says nothing about tokens in general: outlines do lower the size against positions only.
-# It holds in a pair when the 95 % interval of the ratio texture / outlines lies above 0.8, fails when it lies below
-# 0.8, and is undecided otherwise. Primary: everything else replaced. Secondary, reported beside
+# It holds in a pair when the 95 % interval of the ratio texture / outlines lies above 0.8, fails
+# when it lies below 0.8, and is undecided otherwise. Primary: everything else replaced. Secondary, reported beside
 # it: the other nuclei within 450 um replaced. The margin was fixed on 2026-12-24 before any of
 # these arms was trained, but after the stored block-attention models had been read: 1.09
 # [0.89, 1.30] and 1.72 [1.35, 2.25]; two sets of seeds of the outline model give 1.08
 # [0.96, 1.22]. Where a model reaches half of the piece at no size, or at every size, the ratio
 # does not exist and the recall at 160 nuclei is compared instead: texture is not more than 10
 # points higher. The pairs are read a second time at equal training length (weights at epoch 200).
+#
+# The radius, for the same pairs, stated on 2026-12-24 before any of these arms was trained: the
+# recall at 160 nuclei falls from "450 um replaced" to "everything replaced" by the same number
+# of points for texture and outlines, the interval of the difference within 10 points of zero. On
+# the stored PANDA models it is -1 [-7, 5] (piece_size_sweep, exploratory).
 
 defaults:
   - /experiment/modeling/training/nuclei_level/context_paper/radboud_rpv

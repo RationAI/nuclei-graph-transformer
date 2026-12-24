@@ -4,6 +4,13 @@
 # farther 12 changes. Every nucleus attends to its 12 nearest nuclei (itself among them) and to
 # every `data.dilation`-th nucleus after them. Tokens, number of neighbors, parameters and
 # training are the same, so a difference between the arms is an effect of the reach.
+# The offset of a neighbor (um) enters its value through an MLP whose output grows with the
+# offset. In the trained runs of dilation 1 this part is 2 to 7 times as large as the part of the
+# token; at the distances of dilation 85 the same weights would make it 18 to 62 times as large,
+# so a longer reach would also hide the token. The offsets are therefore divided by
+# `offset_scales`: the root mean square distance of the neighbors in the training crops (38, 74
+# and 278 um) over that of dilation 1, which stays as it was. The attention weights (RoPE) read
+# the positions unscaled. Added on 2026-12-24 before any arm with a dilation above 1 was trained.
 #   data.dilation   farthest neighbor (rank, median distance on the test slides)
 #   1               24th nucleus, 47 um; the RPV model of the thesis (exp 37)
 #   9               120th nucleus, about 135 um
@@ -13,7 +20,7 @@
 #   uv run -m nuclei_graph experiment/modeling/training=nuclei_level/context_paper/radboud_rpv \
 #     data.dilation=85 seed=0
 # The three thesis runs are the seeds of dilation 1 (f8867708, 090ac786, d2205401): their resolved
-# configs differ from this one in no value that the model or its data use.
+# configs differ from this one in no value that changes the model or its data.
 #
 # Expectations, stated on 2026-12-24 before any arm with a dilation above 1 was trained:
 # (1) exchange test (piece_size_sweep): the critical piece size grows with the reach, in the
@@ -48,10 +55,13 @@ data:
   num_workers: 20 # the far neighbors take 0.1 ms per nucleus, half of the loading time of a crop
   eval_num_workers: 8
 
+offset_scales: {"1": 1.0, "9": 1.95, "85": 7.3} # by dilation; another dilation needs its own
+
 model:
   net:
     config:
       attention_variant: rel_value
+      offset_scale: ${oc.select:offset_scales.${data.dilation}}
 
 foci_table: null
 

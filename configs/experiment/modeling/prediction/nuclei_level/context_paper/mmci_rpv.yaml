@@ -10,10 +10,13 @@ defaults:
 data:
   k: 24
 
+offset_scales: {"1": 1.0, "85": 8.0} # as the training
+
 model:
   net:
     config:
       attention_variant: rel_value
+      offset_scale: ${oc.select:offset_scales.${data.dilation}}
 
 logger:
   tags:

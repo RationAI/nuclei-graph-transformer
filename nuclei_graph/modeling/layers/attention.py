@@ -82,9 +82,25 @@ class RelativePositionValueAttention(nn.Module):
         "RoVE: Rotary Value Embeddings Attention for Relative Position-dependent Value Pathways" (https://arxiv.org/pdf/2606.11275)
     """
 
-    def __init__(self, dim: int, num_heads: int, mlp_hidden: int = 64) -> None:
+    def __init__(
+        self,
+        dim: int,
+        num_heads: int,
+        mlp_hidden: int = 64,
+        offset_scale: float = 1.0,
+    ) -> None:
+        """Initialize the attention module.
+
+        Args:
+            dim: Model dimension.
+            num_heads: Number of attention heads.
+            mlp_hidden: Hidden dimension of the MLP on the neighbor offsets.
+            offset_scale: The offsets (µm) are divided by it before the MLP. The MLP's output
+                grows with the offsets, so far neighbors would otherwise drown the values.
+        """
         super().__init__()
         assert dim % num_heads == 0
+        self.offset_scale = offset_scale
         self.head_dim = dim // num_heads
         self.num_heads = num_heads
 
@@ -120,7 +136,7 @@ class RelativePositionValueAttention(nn.Module):
         v_neighbors = v[:, :, safe_idx, :]
 
         pos0 = pos[0]
-        rel_pos = pos0[safe_idx] - pos0.unsqueeze(1)
+        rel_pos = (pos0[safe_idx] - pos0.unsqueeze(1)) / self.offset_scale
 
         delta = self.gate(self.pos_mlp(rel_pos))
         delta = repeat(delta, "n k d -> 1 h n k d", h=self.num_heads)
@@ -140,17 +156,26 @@ class RelativePositionValueAttention(nn.Module):
 class NeighborMean(nn.Module):
     """GraphSAGE with the mean aggregator, in place of the attention.
 
-    Every neighbor counts the same and no positions are used, so the neighbor list alone sets
-    what a nucleus sees.
+    Every neighbor counts the same. Its offset from the nucleus is added to it as in the values
+    of `RelativePositionValueAttention`, so what is missing is the attention weights, and
+    tokens without content (positions only) still see where their neighbors lie.
 
     Reference:
         "Inductive Representation Learning on Large Graphs" (https://arxiv.org/abs/1706.02216)
     """
 
-    def __init__(self, dim: int) -> None:
+    def __init__(
+        self, dim: int, mlp_hidden: int = 64, offset_scale: float = 1.0
+    ) -> None:
         super().__init__()
+        self.offset_scale = offset_scale
         self.own = nn.Linear(dim, dim, bias=False)
         self.neighbors = nn.Linear(dim, dim, bias=False)
+        self.pos_mlp = nn.Sequential(
+            nn.Linear(2, mlp_hidden),
+            nn.ReLU(inplace=True),
+            nn.Linear(mlp_hidden, dim),
+        )
 
     def forward(
         self, x: Tensor, pos: Tensor, neighbor_idx: Tensor, neighbor_mask: Tensor
@@ -159,6 +184,8 @@ class NeighborMean(nn.Module):
         # the lists hold the nucleus itself, which has its own weights
         itself = torch.arange(n, device=x.device)[:, None]
         mask = (neighbor_mask & (neighbor_idx != itself)).unsqueeze(-1).to(x.dtype)
-        gathered = x[:, neighbor_idx.clamp(min=0)] * mask
+        safe_idx = neighbor_idx.clamp(min=0)
+        offsets = (pos[0][safe_idx] - pos[0].unsqueeze(1)) / self.offset_scale
+        gathered = (x[:, safe_idx] + self.pos_mlp(offsets)) * mask
         mean = gathered.sum(dim=2) / mask.sum(dim=1).clamp(min=1)
         return self.own(x) + self.neighbors(mean)

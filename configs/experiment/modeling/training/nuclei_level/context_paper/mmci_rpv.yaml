@@ -40,10 +40,13 @@ data:
   num_workers: 20 # the far neighbors take 0.1 ms per nucleus, half of the loading time of a crop
   eval_num_workers: 8
 
+offset_scales: {"1": 1.0, "85": 8.0} # by dilation, as in radboud_rpv: neighbors at 30 and 245 um (root mean square)
+
 model:
   net:
     config:
       attention_variant: rel_value
+      offset_scale: ${oc.select:offset_scales.${data.dilation}}
 
 logger:
   tags:
