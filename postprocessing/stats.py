@@ -5,7 +5,7 @@ Bootstrap replicates of AUPRC and AUROC are computed from per-slide histograms o
 """
 
 import math
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import NamedTuple
 
 import numpy as np
@@ -295,6 +295,46 @@ def percentile_interval(reps: NDArray, level: float) -> tuple[float, float]:
 def bootstrap_p(diff: NDArray) -> float:
     """Two-sided p of a difference from its replicates."""
     return float(min(1.0, 2 * min(np.mean(diff <= 0), np.mean(diff >= 0))))
+
+
+def log_odds(x: NDArray) -> NDArray:
+    with np.errstate(divide="ignore"):
+        return np.log(x) - np.log1p(-x)
+
+
+def interaction_rows(
+    cells: Mapping[str, NDArray],
+    step: Sequence[str | None],
+    against: Sequence[str | None],
+    level: float,
+) -> list[dict]:
+    """How much more a step in the context changes the AUROC of one token than of another.
+
+    `cells` holds per model its AUROC, the point value first and then the paired resamples.
+    `step` and `against` name two steps [from, to] of the context; the interaction is the change
+    along `step` minus the change along `against`. A step from None starts at 0.5, the AUROC of a
+    score that is the same for every nucleus (positions only, no context). An interaction depends
+    on the scale, so it is given for the AUROC and for its log odds.
+    """
+    names = {"step": step, "against": against}
+    info = {k: " to ".join(str(m) for m in v) for k, v in names.items()}
+    size = len(next(iter(cells.values())))
+    rows = []
+    for scale, f in (("AUROC", np.asarray), ("log odds of the AUROC", log_odds)):
+        change = {}
+        for k, (before, after) in names.items():
+            start = np.full(size, 0.5) if before is None else cells[before]
+            change[k] = f(cells[after]) - f(start)
+        values = {
+            "change along step": change["step"],
+            "change along against": change["against"],
+            "interaction": change["step"] - change["against"],
+        }
+        for quantity, v in values.items():
+            lo, hi = percentile_interval(v[1:], level)
+            row = {"scale": scale, "quantity": quantity, "value": float(v[0])}
+            rows.append({**info, **row, "lo": lo, "hi": hi})
+    return rows
 
 
 def holm(p: NDArray) -> NDArray:

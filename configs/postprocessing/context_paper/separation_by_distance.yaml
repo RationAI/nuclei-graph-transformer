@@ -123,6 +123,19 @@ separation:
     - {kind: token, model: order_2, reference: order_16}
     - {kind: seeds, model: order_16, reference: outline_blocks}
   # how much more a model changes at the first place than at the second
+  # The central question since 2026-12-24: does the effect of context depend on what a token
+  # carries? The change along `step` minus the change along `against` (postprocessing.stats
+  # .interaction_rows); null is a model of positions without context, which gives every nucleus
+  # the same score and so separates 0.5 of the pairs. The point values of the four outline and
+  # texture models were known when this was written, their interactions and intervals were not.
+  # Expected: context adds more to texture than to outlines at every place (interval above zero
+  # for the near and the distant window), on both scales. A sign that differs between the two
+  # scales is not read as an interaction. The seeds entry is the same contrast between two sets
+  # of seeds of one configuration; a token effect has to be larger.
+  interactions:
+    - {name: texture against outlines, step: [texture_self, texture_blocks], against: [outline_self, outline_blocks]}
+    - {name: outlines against positions, step: [outline_self, outline_blocks], against: [null, positions_blocks]}
+    - {name: "seeds, outlines", step: [outline_self, order_16], against: [outline_self, outline_blocks]}
   contrasts:
     - [distant, near]
     - [slides without carcinoma, distant]

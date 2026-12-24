@@ -164,6 +164,14 @@ ea:
   # ADDED AFTER THE FIRST RESULTS (2026-12-22), a sensitivity without a prediction: the AUROC of
   # the same-bin pairs of the primary pair with narrower bins of equal width (scores binned at
   # quantiles inside each bin)
+  # Does the effect of context depend on what a token carries? For the same-bin AUROC, the
+  # change along `step` minus the change along `against` (postprocessing.stats.interaction_rows).
+  # Added on 2026-12-24; the point values of the four models were known, the intervals were not.
+  # Expected for 100 bins and 450 um: context adds more to texture (interval above zero), on the
+  # scale of the AUROC and of its log odds.
+  interactions:
+    - {name: texture against outlines, step: [texture_self, texture_context], against: [outline_self, outline_context]}
+
   narrow_bins: [10, 20, 50, 100]
   narrow_score_bins: 1024
   narrow_note: >-

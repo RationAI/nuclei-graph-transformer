@@ -50,7 +50,7 @@ from postprocessing.predictions import (
     nucleus_keys,
 )
 from postprocessing.privacy import check_private
-from postprocessing.stats import percentile_interval
+from postprocessing.stats import interaction_rows, percentile_interval
 
 
 OTHER, FREE = "other slides with carcinoma", "slides without carcinoma"
@@ -445,6 +445,7 @@ def tables(
         t: [] for t in ("separation", "by_carcinoma_share", "seeds", "pooled")
     }
     diff: list[dict] = []
+    crossed: list[dict] = []
     for name, role in sp.negatives.items():
         base = {"benign_nuclei": name, "role": role}
         means: dict[str, dict[tuple[str, str], Value]] = {}
@@ -489,11 +490,13 @@ def tables(
                 for part in results[r][name]["pooled"]
             ]
         diff += differences(config, means, base, level)
+        crossed += interactions(config, means, base, level)
     return {
         "separation": pd.DataFrame(rows["separation"]),
         "separation_by_carcinoma_share": pd.DataFrame(rows["by_carcinoma_share"]),
         "separation_per_seed": pd.DataFrame(rows["seeds"]),
         "differences": pd.DataFrame(diff),
+        "interactions": pd.DataFrame(crossed),
         "pooled_auroc_parts": pd.DataFrame(rows["pooled"]),
     }
 
@@ -529,6 +532,26 @@ def differences(
                         "hi": hi,
                     }
                 )
+    return out
+
+
+def interactions(
+    config: DictConfig,
+    means: dict[str, dict[tuple[str, str], Value]],
+    base: dict,
+    level: float,
+) -> list[dict]:
+    """Whether a step in the context changes one token more than another, at every place."""
+    out = []
+    specs = config.separation.get("interactions") or []
+    for at in next(iter(means.values())) if specs else []:
+        group, place = at
+        if group != ALL_SLIDES:
+            continue
+        cells = {m: np.r_[v[at].point, v[at].reps] for m, v in means.items()}
+        for c in specs:
+            rows = interaction_rows(cells, c.step, c.against, level)
+            out += [{**base, "name": c.name, "place": place, **row} for row in rows]
     return out
 
 

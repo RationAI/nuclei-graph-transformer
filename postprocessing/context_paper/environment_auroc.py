@@ -33,6 +33,7 @@ import postprocessing.transplants.context_transplant_analysis as cta
 from postprocessing.common import results_folder
 from postprocessing.context_paper.transplant_concepts import md_table
 from postprocessing.privacy import check_private
+from postprocessing.stats import interaction_rows
 
 
 ALL_CARCINOMA, ALL_OTHER = "all carcinoma", "all other nuclei"
@@ -650,12 +651,16 @@ def same_bin_vectors(
 
 def narrow_rows(
     config: DictConfig, nuc: dict, pops: dict, W: NDArray, models: dict
-) -> list[dict]:
-    """ADDED AFTER THE FIRST RESULTS: the same-bin AUROC of the primary pair with narrower bins."""
+) -> tuple[list[dict], list[dict]]:
+    """ADDED AFTER THE FIRST RESULTS: the same-bin AUROC of the primary pair with narrower bins.
+
+    The second table holds its interactions of token and context (config `ea.interactions`).
+    """
     ea, level = config.ea, float(config.rf.ci_level)
     pair = OmegaConf.to_container(ea.pairs[0], resolve=True)
     nq = int(ea.narrow_score_bins)
-    rows = []
+    rows: list[dict] = []
+    crossed: list[dict] = []
     for r in map(float, config.ut.radii_um):
         share = nuc["share"][r].astype(np.float64)
         scores = {m["label"]: m["p"] for m in models.values()} | {SHARE_SCORE: share}
@@ -675,8 +680,17 @@ def narrow_rows(
                     uc.row({**info, "quantity": q}, v[0], v[1:], level)
                     for q, v in by_quantity.items()
                 ]
+            cells = {
+                k: vectors[str(m.label)][SAME_BIN_AUROC] for k, m in ea.models.items()
+            }
+            for c in ea.interactions:
+                info = {"radius_um": r, **pair, "bins": n_bins, "bin_width": 1 / n_bins}
+                crossed += [
+                    {**info, "name": c.name, **row}
+                    for row in interaction_rows(cells, c.step, c.against, level)
+                ]
             print(f"{r:g} um, {n_bins} bins: same-bin AUROC done", flush=True)
-    return rows
+    return rows, crossed
 
 
 # --------------------------------------------------------------------------
@@ -1392,7 +1406,8 @@ def stage_analyze(config: DictConfig, out: Path) -> None:
 
     t = {k: pd.DataFrame(v) for k, v in rows.items()}
     t["seeds"] = pd.DataFrame(seed_rows(config, nuc, pops, models))
-    t["narrow"] = pd.DataFrame(narrow_rows(config, nuc, pops, W, models))
+    narrow, crossed = narrow_rows(config, nuc, pops, W, models)
+    t["narrow"], t["interactions"] = pd.DataFrame(narrow), pd.DataFrame(crossed)
     checks["narrow_bins_against_the_ten_bins"] = narrow_check(config, t)
     checks["calls_against_the_untouched_tissue_run"] = reference_check(
         config, t["calls"], models
@@ -1405,6 +1420,7 @@ def stage_analyze(config: DictConfig, out: Path) -> None:
         "matched": "matched_false_positive_rate.csv",
         "seeds": "seeds.csv",
         "narrow": "same_bin_auroc_by_bin_width.csv",
+        "interactions": "same_bin_auroc_interactions.csv",
     }
     for key, name in files.items():
         t[key].to_csv(out / name, index=False)
