@@ -1,0 +1,58 @@
+# @package _global_
+
+# Context paper (postprocessing.context_paper.late_fusion): a pilot of `radboud_rpv_own_texture`
+# with stored models. The logit of a model with context and the logit of a model without context
+# are joined by a logistic regression on the validation nuclei. PANDA Radboud, no training of a
+# model, no GPU.
+#
+#   uv run -m postprocessing.context_paper.late_fusion
+#
+# Models, all read at the proposed model's rate on benign epithelium (as
+# piece_size_sweep_epithelium):
+#   outlines            outlines with context
+#   own_texture         outlines with context + own texture: neighbours send outlines only
+#   own_outline         outlines with context + own outline: the same addition, nothing new
+#   texture             texture with context
+#   texture_own         texture with context + own texture: neighbours send texture
+#
+# Expectations, stated on 2026-12-24 before any fused score was computed (50 % recovery size,
+# everything replaced, ratios with 95 % intervals over the slide resamples):
+# (1) own_texture / outlines lies below 1 with its interval, and own_texture / own_outline too:
+#     a nucleus's own texture lowers the size when the neighbours send outlines.
+# (2) own_texture / texture_own lies below 1: texture in the neighbours costs a part of it. This
+#     is the comparison of coupled evidence, since the two differ only in the neighbours' tokens.
+# If (1) fails, that is no result against the trained arm: the part with context was trained
+# without texture and leans on the surroundings as much as before. If (1) holds and (2) does not,
+# the own evidence is what counts and the neighbours' texture does not take it away.
+# The scores are joined, not the representations: those of the texture model without context are
+# not stored.
+
+defaults:
+  - /postprocessing/context_paper/coupling_table
+  - /postprocessing/context_paper/piece_size_sweep_epithelium
+  - _self_
+
+stages: null # no stages: one pass
+
+late_fusion:
+  # context, own: names of coupling.configurations; sweep: the context model's name in the sweep
+  fusions:
+    outlines: {context: shape_knn, sweep: proposed, own: null}
+    own_texture: {context: shape_knn, sweep: proposed, own: texture_self}
+    own_outline: {context: shape_knn, sweep: proposed, own: shape_self}
+    texture: {context: texture_knn, sweep: texture_knn, own: null}
+    texture_own: {context: texture_knn, sweep: texture_knn, own: texture_self}
+  between:
+    - [own_texture, outlines]
+    - [own_texture, own_outline]
+    - [own_texture, texture_own]
+    - [own_texture, texture]
+    - [texture_own, texture]
+    - [own_outline, outlines]
+
+metadata:
+  run_name: "context paper: own score joined to a frozen model with context (PANDA Radboud)"
+  description: >-
+    POST HOC pilot (no training of a model). Logistic regression of a stored model with context
+    and a stored model without context, fitted on validation nuclei; recovery sizes of the tumour
+    pieces of the size sweep at a matched false-positive rate on benign epithelium.
