@@ -1,17 +1,22 @@
-"""Test predictions of the outline ladder: the command for every training run.
+"""Test predictions of the trained arms: the command for every training run.
 
-The ladder is the control model trained with the outline of each nucleus cut to K elliptic
-Fourier harmonics (K = 1, 2, 4, 8, 16, three seeds each, PANDA Radboud). For every training
-run of the config this reads its state, its seed and the checkpoint it stored from MLflow.
-A finished run without test predictions gets its prediction command, after a check that the
-prediction config repeats the model of the run's stored config. The commands are printed, or
-run here one after another with `run=true`. Runs that still train are listed and left out,
-so the call can be repeated as the trainings end.
+An arm is a configuration trained for the paper on PANDA Radboud, with its seeds: the rungs
+of the outline ladder (the control model with the outline of each nucleus cut to K elliptic
+Fourier harmonics) and the models with explicit neighbor lists. For every training run of
+the config this reads its state, its seed and the weights it stored from MLflow. A run whose
+weights are final and that has no test predictions of them gets its prediction command, after
+a check that the prediction config repeats the model of the run's stored config. The commands
+are printed, or run here one after another with `run=true`. The other runs are listed and
+left out, so the call can be repeated as the trainings go on.
+
+The weights are the checkpoint a finished run kept, or those a run logged after a fixed epoch
+(`epoch`), which are final while the run still trains.
 
 No analysis and no MLflow run of its own: each prediction is a child run of its training run.
 
-    python -m postprocessing.context_paper.outline_ladder_predictions
-    python -m postprocessing.context_paper.outline_ladder_predictions run=true
+    python -m postprocessing.context_paper.arm_predictions
+    python -m postprocessing.context_paper.arm_predictions epoch=199
+    python -m postprocessing.context_paper.arm_predictions run=true
 """
 
 import os
@@ -42,9 +47,15 @@ MODEL_KEYS = (
     "data.k",
     "data.context",
     "data.block_size",
+    "data.dilation",
     "data.dataset.efd_order",
     "data.dataset.embedding_mode",
+    "data.dataset.patch_size",
 )
+KEPT = "checkpoint"  # the checkpoint a finished run kept
+# options added to the code since: a stored config without them was trained at these values
+ADDED_DEFAULTS = {"data.dilation": 1}
+UNUSED_BY_OUTLINES = ("data.dataset.patch_size",)  # read only with the patches
 # options deleted from the code since the control of 2026-11-18 (slide-level pooling, self
 # head): a stored config may hold them, but only at these defaults, which left the model as
 # it is now
@@ -57,14 +68,17 @@ REMOVED_DEFAULTS = {
 
 
 class TrainingRun(NamedTuple):
-    order: int
+    arm: str
     seed: int
     run_id: str
     experiment_id: str
     status: str
-    checkpoint: str | None  # folder of the stored checkpoint, of a finished run
+    checkpoint: str | None  # artifact folder of the weights, once they are final
     model: dict  # MODEL_KEYS of the stored config
-    predictions: dict[str, str]  # status of its prediction runs, by run id
+    arguments: dict  # values of the stored config that the prediction config asks for
+    predictions: dict[
+        str, str
+    ]  # status of its prediction runs of these weights, by run id
 
 
 def flat(d: Mapping, prefix: str = "") -> dict:
@@ -87,32 +101,44 @@ def stored_checkpoint(folders: Iterable[str]) -> str:
     return kept[0]
 
 
+def weights_name(config: DictConfig) -> str:
+    """The weights to predict with: `KEPT`, or the folder of a fixed epoch."""
+    return KEPT if config.epoch is None else f"epoch={int(config.epoch)}"
+
+
 def model_differences(trained: Mapping, predicted: Mapping) -> dict[str, tuple]:
     """Keys of the model that differ: (value of the training run, value of the prediction)."""
     absent = "<absent>"
+    outlines = trained.get("data.dataset.embedding_mode") == "efd"
     return {
         k: (trained.get(k, absent), predicted.get(k, absent))
         for k in sorted(set(trained) | set(predicted))
         if trained.get(k, absent) != predicted.get(k, absent)
         and not (k not in predicted and trained[k] == REMOVED_DEFAULTS.get(k, absent))
+        and not (k not in trained and predicted[k] == ADDED_DEFAULTS.get(k, absent))
+        and not (outlines and k in UNUSED_BY_OUTLINES)
     }
 
 
 def prediction_arguments(run: TrainingRun, config: DictConfig) -> list[str]:
-    """The arguments of `nuclei_graph` for the test predictions of a finished run."""
-    assert run.checkpoint is not None, f"{run.run_id} stored no checkpoint yet"
+    """The arguments of `nuclei_graph` for the test predictions of a run with final weights."""
+    assert run.checkpoint is not None, (
+        f"{run.run_id} stored no weights of this kind yet"
+    )
     checkpoint = (
-        f"mlflow-artifacts:/{run.experiment_id}/{run.run_id}/artifacts/checkpoints/"
+        f"mlflow-artifacts:/{run.experiment_id}/{run.run_id}/artifacts/"
         f"{run.checkpoint}/checkpoint.ckpt"
     )
     arguments = [
         "~experiment/modeling/training",
-        f"+experiment/modeling/prediction={config.prediction_config}",
-        f"data.dataset.efd_order={run.order}",
+        f"+experiment/modeling/prediction={config.arms[run.arm].prediction_config}",
+        *(f"{k}={v}" for k, v in run.arguments.items()),
         # the checkpoint folder holds equals signs: Hydra needs the value in quotes
         f'checkpoint="{checkpoint}"',
         f"mlflow_parent_run_id={run.run_id}",
     ]
+    if config.epoch is not None:  # tells them from those of the kept checkpoint
+        arguments.append(f'+logger.tags.weights="{weights_name(config)}"')
     return arguments + ([] if config.masks else ["~trainer.callbacks.nuclei_masks"])
 
 
@@ -122,12 +148,12 @@ def command(arguments: Iterable[str]) -> str:
 
 
 @cache
-def composed_prediction(prediction_config: str, order: int) -> dict:
-    """Model keys and role tag of the prediction config at an outline order (own process)."""
+def composed_prediction(prediction_config: str, *arguments: str) -> dict:
+    """Model keys and role tag of the prediction config with its arguments (own process)."""
     composed = composed_config(
         "~experiment/modeling/training",
         f"+experiment/modeling/prediction={prediction_config}",
-        f"data.dataset.efd_order={order}",
+        *arguments,
     )
     return {
         "role": composed["logger"]["tags"].get("role"),
@@ -136,61 +162,76 @@ def composed_prediction(prediction_config: str, order: int) -> dict:
 
 
 def read_run(
-    client: MlflowClient, config: DictConfig, order: int, run_id: str, tmp: Path
+    client: MlflowClient, config: DictConfig, arm: str, run_id: str, tmp: Path
 ) -> TrainingRun:
     run = client.get_run(run_id)
     stored = run_config(client, run_id, tmp)
     assert stored["mode"] == "fit", f"{run_id} is not a training run"
-    assert stored["data"]["dataset"]["efd_order"] == order, (
-        f"{run_id} was trained with order {stored['data']['dataset']['efd_order']}, "
-        f"listed under {order}"
-    )
+    values = flat(stored)
+    for key, value in config.arms[arm].trained.items():
+        assert values.get(key) == value, (
+            f"{run_id} was trained with {key} = {values.get(key)}, "
+            f"listed under {arm} ({value})"
+        )
+    weights = weights_name(config)
     children = client.search_runs(
         [run.info.experiment_id],
         f"tags.mlflow.parentRunId = '{run_id}' "
-        f"and tags.role = '{config.prediction_role}'",
+        f"and tags.role = '{config.arms[arm].role}'",
     )
     checkpoint = None
-    if run.info.status == "FINISHED":
+    if weights != KEPT:
+        folders = client.list_artifacts(run_id, "epoch_weights")
+        if weights in {Path(f.path).name for f in folders}:  # not before the epoch
+            checkpoint = f"epoch_weights/{weights}"
+    elif run.info.status == "FINISHED":
         folders = client.list_artifacts(run_id, "checkpoints")
-        checkpoint = stored_checkpoint(Path(f.path).name for f in folders)
+        kept = stored_checkpoint(Path(f.path).name for f in folders)
+        checkpoint = f"checkpoints/{kept}"
     return TrainingRun(
-        order=order,
+        arm=arm,
         seed=int(stored["seed"]),
         run_id=run_id,
         experiment_id=run.info.experiment_id,
         status=run.info.status,
         checkpoint=checkpoint,
         model=model_keys(stored),
-        predictions={c.info.run_id: c.info.status for c in children},
+        arguments={k: values[k] for k in config.arms[arm].arguments},
+        predictions={
+            c.info.run_id: c.info.status
+            for c in children
+            if c.data.tags.get("weights", KEPT) == weights
+        },
     )
 
 
 def pending(runs: Iterable[TrainingRun]) -> list[TrainingRun]:
-    """Finished training runs with no finished and no running test predictions."""
+    """Training runs with final weights and no finished and no running test predictions."""
     return [
         r
         for r in runs
-        if r.status == "FINISHED"
+        if r.checkpoint is not None
         and not {"FINISHED", "RUNNING"} & set(r.predictions.values())
     ]
 
 
 def table(runs: Iterable[TrainingRun]) -> str:
+    runs = list(runs)
+    width = max(len(r.arm) for r in runs)
     lines = [
-        f"{'K':>2}  seed  {'training run':32}  {'state':8}  checkpoint, predictions"
+        f"{'arm':{width}}  seed  {'training run':32}  {'state':8}  weights, predictions"
     ]
     for r in runs:
         done = [f"{i} ({s.lower()})" for i, s in r.predictions.items()]
         notes = [r.checkpoint or "", f"test predictions: {', '.join(done) or 'none'}"]
         lines.append(
-            f"{r.order:>2}  {r.seed:>4}  {r.run_id:32}  {r.status:8}  "
+            f"{r.arm:{width}}  {r.seed:>4}  {r.run_id:32}  {r.status:8}  "
             + ", ".join(n for n in notes if n)
         )
     return "\n".join(lines)
 
 
-@with_cli_args(["+postprocessing=context_paper/outline_ladder_predictions"])
+@with_cli_args(["+postprocessing=context_paper/arm_predictions"])
 @hydra.main(
     config_path="../../configs", config_name="postprocessing", version_base=None
 )
@@ -198,27 +239,29 @@ def main(config: DictConfig) -> None:
     client = MlflowClient()
     with TemporaryDirectory() as tmp:
         runs = [
-            read_run(client, config, int(order), run_id, Path(tmp))
-            for order, run_ids in config.ladder.items()
-            for run_id in run_ids
+            read_run(client, config, str(arm), run_id, Path(tmp))
+            for arm, settings in config.arms.items()
+            for run_id in settings.runs
         ]
-    rungs = [(r.order, r.seed) for r in runs]
-    assert len(set(rungs)) == len(rungs), "two runs of one order share a seed"
-    print(table(runs))
+    seeds = [(r.arm, r.seed) for r in runs]
+    assert len(set(seeds)) == len(seeds), "two runs of one arm share a seed"
+    print(f"weights: {weights_name(config)}\n{table(runs)}")
 
     todo = pending(runs)
     for run in todo:
-        prediction = composed_prediction(str(config.prediction_config), run.order)
-        assert prediction["role"] == config.prediction_role, prediction["role"]
+        arm = config.arms[run.arm]
+        arguments = (f"{k}={v}" for k, v in run.arguments.items())
+        prediction = composed_prediction(str(arm.prediction_config), *arguments)
+        assert prediction["role"] == arm.role, prediction["role"]
         differ = model_differences(run.model, prediction["model"])
         assert not differ, f"{run.run_id}: the prediction config differs in {differ}"
     print(
-        f"\n{len(todo)} of {len(runs)} training runs are finished and have no test "
-        "predictions; the prediction config repeats the model of each."
+        f"\n{len(todo)} of {len(runs)} training runs have final weights and no test "
+        "predictions of them; the prediction config repeats the model of each."
     )
     for run in todo:
         arguments = prediction_arguments(run, config)
-        print(f"\n# K = {run.order}, seed {run.seed}\n{command(arguments)}", flush=True)
+        print(f"\n# {run.arm}, seed {run.seed}\n{command(arguments)}", flush=True)
         if config.run:
             subprocess.run(
                 [sys.executable, "-m", "nuclei_graph", *arguments],

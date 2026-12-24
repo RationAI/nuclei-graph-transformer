@@ -11,7 +11,7 @@
 #     'checkpoint="mlflow-artifacts:/37/<training run>/artifacts/checkpoints/<epoch=E-step=S>/checkpoint.ckpt"' \
 #     mlflow_parent_run_id=<training run> '~trainer.callbacks.nuclei_masks'
 # The checkpoint folder holds equals signs, so the value needs both pairs of quotes. The last
-# argument skips the viewer masks. postprocessing.context_paper.outline_ladder_predictions
+# argument skips the viewer masks. postprocessing.context_paper.arm_predictions
 # prints this command for every finished training run of the ladder, with the checkpoint the
 # run stored, and checks that the values below repeat the model of that run.
 

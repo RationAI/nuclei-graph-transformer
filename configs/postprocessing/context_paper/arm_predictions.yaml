@@ -1,0 +1,122 @@
+# @package _global_
+
+# Context paper (postprocessing.context_paper.arm_predictions): the training runs of every arm
+# and the command that makes the test predictions of each.
+#
+#   uv run -m postprocessing.context_paper.arm_predictions                     # table, commands
+#   uv run -m postprocessing.context_paper.arm_predictions epoch=199           # at epoch 200
+#   uv run -m postprocessing.context_paper.arm_predictions run=true            # predicts here
+#
+# A run whose weights can still change is listed and left out, and so is a run with finished
+# or running test predictions of these weights (a child run with the role of its prediction
+# config), so the call can be repeated as the trainings go on. The seed of every run and the
+# arguments of its prediction are read from its stored config, which has to hold the values
+# of `trained` of the arm the run is listed under.
+
+# null: the checkpoint a finished run kept (its best validation loss).
+# <E>: the weights the run logged after that epoch (callback epoch_weights of the trainings of
+#   300 epochs, 199 = after 200 epochs), final while the run still trains; the reading at an
+#   equal length of training. Their predictions carry the tag weights.
+epoch: null
+masks: false # true also writes the viewer masks of every test slide
+run: false # true runs the commands here, one after another
+
+# Per arm: the prediction config (experiment/modeling/prediction), the role tag of its runs,
+# the keys of the stored training config it takes as arguments, the values that config has to
+# hold, and the training runs (MLflow experiment 37) in the order of their seeds.
+arms:
+  # The outline ladder: the control configuration (experiment/modeling/training=nuclei_level/
+  # small_foci/control: outlines, block-sparse k-NN attention with rotated values, k = 24)
+  # with the outline of each nucleus cut to K elliptic Fourier harmonics, seeds 0 to 2.
+  # K = 16 is the control itself. Its seed 0 was trained on 2026-11-18; the stored configs of
+  # the other runs differ from one another only in the order, the seed, the run name and the
+  # tags (checked on 2026-12-23).
+  efd_order_1:
+    prediction_config: nuclei_level/context_paper/outline_ladder
+    role: ladder_test_predictions
+    arguments: [data.dataset.efd_order]
+    trained: {data.dataset.efd_order: 1}
+    runs:
+      - b6be19488c5649aa9cc34cffaac30526
+      - 5188f0b917b94ddf995afaaa777ad568
+      - a0ea53712913455694fbc8b2837d88bd
+  efd_order_2:
+    prediction_config: nuclei_level/context_paper/outline_ladder
+    role: ladder_test_predictions
+    arguments: [data.dataset.efd_order]
+    trained: {data.dataset.efd_order: 2}
+    runs:
+      - 0f54c6ee793745e89bda7459cb3940e8
+      - ec2baca777da468aaa31418151e0fbdf
+      - b2a57ddefc7b41418f576214417ececf
+  efd_order_4:
+    prediction_config: nuclei_level/context_paper/outline_ladder
+    role: ladder_test_predictions
+    arguments: [data.dataset.efd_order]
+    trained: {data.dataset.efd_order: 4}
+    runs:
+      - 0cd81224437349c38a4df2bf099bc717
+      - 464c11a446c344d98a3d9e1a992e01a4
+      - d5b894543628457782cd6efd5e9ed5b9
+  efd_order_8:
+    prediction_config: nuclei_level/context_paper/outline_ladder
+    role: ladder_test_predictions
+    arguments: [data.dataset.efd_order]
+    trained: {data.dataset.efd_order: 8}
+    runs:
+      - cc81ba82efda48189691642e0a6c03c5 # seed 0
+      - 63c8f6251ab444c8aebc5956c635a9ee # seed 2; no run of seed 1 on 2026-12-23
+  efd_order_16:
+    prediction_config: nuclei_level/context_paper/outline_ladder
+    role: ladder_test_predictions
+    arguments: [data.dataset.efd_order]
+    trained: {data.dataset.efd_order: 16}
+    runs:
+      - 1fcc9be8d4af49ddaa2bd366241a0080
+      - cb9c115ad08b49a28395f05901ff4e41
+      - 046350870ebb44b988326b2b9a65cb87
+  # The models with explicit neighbor lists (experiment/modeling/training=nuclei_level/
+  # context_paper/<arm>), 300 epochs with the weights of epoch 200 logged; seed 0 of each,
+  # started on 2026-12-24. radboud_sage_positions is not listed: its first run stalled.
+  radboud_rpv:
+    prediction_config: nuclei_level/context_paper/radboud_rpv
+    role: reach_test_predictions
+    arguments: [data.dilation]
+    trained: {logger.tags.intervention: radboud_rpv}
+    runs:
+      - cb595a38457d4f97bbb1809118d1686b
+  radboud_sage:
+    prediction_config: nuclei_level/context_paper/radboud_sage
+    role: reach_test_predictions
+    arguments: [data.dilation]
+    trained: {logger.tags.intervention: radboud_sage}
+    runs:
+      - 0f7e23573f4841959023fd5b3f2b47e7
+  radboud_rpv_texture:
+    prediction_config: nuclei_level/context_paper/radboud_rpv_texture
+    role: token_by_reach_test_predictions
+    arguments: [data.dilation]
+    trained: {logger.tags.intervention: radboud_rpv_texture}
+    runs:
+      - 0fbbf17150fb4990b81f938d1808c3ca
+  radboud_rpv_own_texture:
+    prediction_config: nuclei_level/context_paper/radboud_rpv_own_texture
+    role: coupled_evidence_test_predictions
+    arguments: [data.dilation]
+    trained: {logger.tags.intervention: radboud_rpv_own_texture}
+    runs:
+      - bdc6f1ea7f1640b0bd36faa108d5c881
+  radboud_rpv_mask:
+    prediction_config: nuclei_level/context_paper/radboud_rpv_mask
+    role: token_by_reach_test_predictions
+    arguments: [data.dilation]
+    trained: {logger.tags.intervention: radboud_rpv_mask}
+    runs:
+      - 1a80f7de6160410ca61dae9e972d958f
+  radboud_self_mask:
+    prediction_config: nuclei_level/context_paper/radboud_self_mask
+    role: token_by_reach_test_predictions
+    arguments: [data.dilation]
+    trained: {logger.tags.intervention: radboud_self_mask}
+    runs:
+      - 1efea5ac33674aefa01cf10b35703ec7
