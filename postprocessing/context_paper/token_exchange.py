@@ -27,6 +27,7 @@ from tempfile import TemporaryDirectory
 import hydra
 import numpy as np
 import pandas as pd
+import yaml
 from numpy.typing import NDArray
 from omegaconf import DictConfig
 from rationai.mlkit import autolog, with_cli_args
@@ -37,6 +38,7 @@ import postprocessing.context_paper.transplant_heads as th_mod
 import postprocessing.foci.receptive_field_radboud as rf
 import postprocessing.transplants.context_transplant as ct_mod
 from postprocessing.common import results_folder
+from postprocessing.predictions import remap
 from postprocessing.privacy import check_private
 from postprocessing.run_at_commit import run_worker
 from postprocessing.stats import percentile_interval
@@ -162,6 +164,17 @@ def model_runs(config: DictConfig, name: str) -> tuple[pd.DataFrame, list[float]
     return runs, [float(t) for t in runs["threshold"]]
 
 
+def mounted(config: DictConfig, runs: pd.DataFrame, folder: Path) -> pd.DataFrame:
+    """`runs` with configs whose paths (texture patches) are those of this machine."""
+    runs = runs.copy()
+    for i, r in runs.iterrows():
+        path = folder / f"{r['name']}.yaml"
+        stored = yaml.safe_load(Path(r["config"]).read_text())
+        path.write_text(yaml.safe_dump(remap(stored, config)))
+        runs.loc[i, "config"] = str(path)
+    return runs
+
+
 def predict(
     config: DictConfig, cohort: ps.Cohort, name: str, crops: Path, folder: Path
 ) -> pd.DataFrame:
@@ -173,6 +186,7 @@ def predict(
         work.mkdir()
         if "training" in group:
             group = ps.training_models(config, group, work)
+        group = mounted(config, group, work)
         job = ps.predict_job(config, cohort, group, work, heads=False, work=folder)
         job["build_dir"] = str(crops)
         run_worker(
