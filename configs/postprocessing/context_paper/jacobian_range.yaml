@@ -17,6 +17,15 @@
 #     that a richer token narrows the sensitivity although the exchange does not show it.
 # The range is a local sensitivity and can differ from the effect of replacing the tissue; if the
 # two disagree, both are reported and the exchange decides about the context that matters.
+#
+# First reading (run 8de7a51a, 2026-12-24; mean of the seeds, 274 pieces in their own surroundings):
+# (1) held: 101 um with exact 24 neighbours, 619 um dense, where the nuclei lie 611 um away on
+#     average; between them 248 (proposed), 267 (weights only) and 341 um (no positions).
+# (2) held: texture 237 um against 248 (proposed) and 249 um (order 16), ratios 0.955
+#     [0.933, 0.978] and 0.951 [0.932, 0.969].
+# Not covered by an expectation: positions look farther than outlines (297 um, ratio 1.20
+#     [1.15, 1.24]). For the smallest piece in benign tissue the range of texture is clearly
+#     shorter, 365 against 456 um, ratio 0.80 [0.78, 0.82]; exploratory until the new models.
 
 defaults:
   - /postprocessing/context_paper/piece_size_sweep
