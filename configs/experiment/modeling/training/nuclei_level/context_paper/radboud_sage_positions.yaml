@@ -1,0 +1,27 @@
+# @package _global_
+# Context paper, positions against outlines in the second model family (PANDA Radboud): the GraphSAGE
+# of `radboud_sage` with the blank tokens of `radboud_rpv_positions`. Every message holds an MLP of the
+# neighbor's offset, so equal tokens still see the local arrangement: the mean of that MLP over
+# the 24 neighbors in the first layer, wider arrangements in the later ones. Dilation 1 and 85.
+#   uv run -m nuclei_graph experiment/modeling/training=nuclei_level/context_paper/radboud_sage_positions \
+#     data.dilation=85 seed=0
+# Supporting token contrast, read at equal training length beside the best checkpoint. Expected,
+# stated on 2026-12-24 before any GraphSAGE model was trained: positions need more tumour nuclei
+# than outlines at the long reach, as in the transformer.
+
+defaults:
+  - /experiment/modeling/training/nuclei_level/context_paper/radboud_rpv_positions
+  - _self_
+
+model:
+  net:
+    config:
+      attention_variant: sage
+      use_rope: false
+
+logger:
+  tags:
+    intervention: radboud_sage_positions
+
+metadata:
+  run_name: "context paper, Radboud: positions + GraphSAGE, 24 neighbors, dilation ${data.dilation}"

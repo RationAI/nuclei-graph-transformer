@@ -1,0 +1,20 @@
+# @package _global_
+# Context paper: test predictions of a `mmci_sage_positions` training run, used as `mmci_rpv`; the
+# dilation has to be the one of the training run.
+
+defaults:
+  - /experiment/modeling/prediction/nuclei_level/context_paper/mmci_rpv_positions
+  - _self_
+
+model:
+  net:
+    config:
+      attention_variant: sage
+      use_rope: false
+
+logger:
+  tags:
+    intervention: mmci_sage_positions
+
+metadata:
+  run_name: "context paper, MMCI: test predictions, positions + GraphSAGE, dilation ${data.dilation}"

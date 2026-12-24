@@ -87,6 +87,8 @@ WITHOUT_CONTEXT = {
     "model.net.config.context",
     "model.net.config.attention_variant",
 }
+BLANK = {"data.dataset.embedding_mode", "model.net.config.embedding_mode"}
+SAGE = {"model.net.config.attention_variant", "model.net.config.use_rope"}
 # arm with another token or without context: the arm it repeats, and what may differ
 TOKENS = {
     "radboud_rpv_mask": ("radboud_rpv_texture", {"model.net.config.patch_content"}),
@@ -104,6 +106,18 @@ TOKENS = {
             "trainer.max_epochs",
         },
     ),
+    "radboud_sage_positions": (
+        "radboud_sage",
+        {
+            "data.dataset.embedding_mode",
+            "model.net.config.embedding_mode",
+            "trainer.max_epochs",
+        },
+    ),
+    "mmci_rpv_positions": ("mmci_rpv", BLANK),
+    "mmci_sage": ("mmci_rpv", SAGE),
+    "mmci_sage_positions": ("mmci_sage", BLANK),
+    "mmci_sage_texture": ("mmci_sage", TEXTURE - {"data.dataset.patch_size"}),
 }
 
 
@@ -202,6 +216,29 @@ def test_offsets_enter_the_messages_on_the_scale_of_the_reach(arm: str) -> None:
         torch.testing.assert_close(
             layer(x, pos / 7.3, links, valid), far, atol=1e-4, rtol=1e-3
         )
+
+
+def test_equal_tokens_see_the_arrangement_only_by_the_offsets() -> None:
+    config = composed(f"{TRAIN}/radboud_sage_positions", "data.dilation=1", "seed=0")
+    net = instantiate(OmegaConf.create(config["model"]["net"])).eval()
+    nodes = config["model"]["net"]["config"]["node_features"]
+    batch = GraphCollator(k=24, build_block_mask=False)([strip_of_nuclei(400, nodes)])
+
+    def spread() -> float:
+        with torch.no_grad():
+            out = net(
+                x=batch["features"],
+                pos=batch["pos"],
+                block_mask=None,
+                seq_lens=batch["seq_lens"],
+                neighbor_idx=batch["global_neighbor_idx"],
+            )
+        return float(out["nuclei"].squeeze(-1)[:400].std())
+
+    assert spread() > 1e-3
+    for layer in net.layers:
+        layer.self_attn.offset_scale = 1e12  # no offsets: every nucleus looks the same
+    assert spread() < 1e-5
 
 
 def test_silhouette_token_ignores_the_stain() -> None:
