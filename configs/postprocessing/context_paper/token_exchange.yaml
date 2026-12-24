@@ -72,6 +72,21 @@
 #     models, benign epithelial nuclei arranged like a tumour still support carcinoma. The
 #     interaction is not small (-0.5 to -1.1), so the shares summarise the two orders of the
 #     exchange and are no additive division.
+#
+# The model on its exact 24 nearest neighbors (relative-position values, two seeds) was not among
+# the models read above. It is the short-reach reference of the trainings with dilated neighbor
+# lists, which have the same attention. Expectations, stated on 2026-12-24 before it was read on
+# these crops, on the exchange within the compartments, against the proposed model:
+# (6) Its share of the tokens is lower, with the interval of the paired difference below zero:
+#     the offset of a neighbor enters its value next to the token, and in the trained models of
+#     dilation 1 that part is 2 to 7 times as large as the part of the token.
+# (7) The surroundings act less on it: the effect of tokens and arrangement together, tumour
+#     against benign, is smaller than the 4.44 of the proposed model. It reads 24 neighbors per
+#     layer instead of about 810.
+# If (6) fails, a large offset part in the values does not mean that the model relies on the
+# arrangement. The dilated arms are then read against this model, not against the proposed one:
+#   ... token_exchange 'token_exchange.models=[proposed,relpos_knn]' \
+#       'token_exchange.between=[[relpos_knn,proposed]]'
 
 defaults:
   - /postprocessing/context_paper/piece_size_sweep
