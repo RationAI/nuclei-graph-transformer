@@ -1,0 +1,31 @@
+# @package _global_
+# Context paper, the reach of the context: test predictions of a `radboud_rpv` training run (every
+# nucleus of the PANDA Radboud test slides). The dilation has to be the one of the training run: a
+# model evaluated with other neighbors runs without an error.
+#   uv run -m nuclei_graph '~experiment/modeling/training' \
+#     +experiment/modeling/prediction=nuclei_level/context_paper/radboud_rpv data.dilation=<D> \
+#     'checkpoint="mlflow-artifacts:/37/<training run>/artifacts/checkpoints/<epoch=E-step=S>/checkpoint.ckpt"' \
+#     mlflow_parent_run_id=<training run> '~trainer.callbacks.nuclei_masks'
+
+defaults:
+  - /experiment/modeling/prediction/nuclei_level/context_paper/outline_ladder
+  - _self_
+
+data:
+  k: 24
+  dilation: ???
+  dataset:
+    efd_order: 16
+
+model:
+  net:
+    config:
+      attention_variant: rel_value
+
+logger:
+  tags:
+    intervention: radboud_rpv
+    role: reach_test_predictions
+
+metadata:
+  run_name: "context paper, Radboud: test predictions, outlines + RPV, dilation ${data.dilation}"

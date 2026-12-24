@@ -20,4 +20,4 @@ logger:
     intervention: mmci_rpv
 
 metadata:
-  run_name: "context paper, MMCI: test predictions, outlines + RPV (exact 24 neighbors)"
+  run_name: "context paper, MMCI: test predictions, outlines + RPV (exact 24 neighbors, dilation ${data.dilation})"

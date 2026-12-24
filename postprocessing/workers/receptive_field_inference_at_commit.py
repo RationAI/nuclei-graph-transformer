@@ -73,8 +73,15 @@ class Runner:
         )
         assert self.ds.alpha == float(job["alpha"])
         self.ds.full_slide = False  # crops: get_crop_indices grows a component
+        # commits before the dilated neighbor lists do not know the argument
+        spread = d.get("dilation", 1)
+        assert all(c["data"].get("dilation", 1) == spread for c in cfgs)
         self.collate = GraphCollator(
-            block_size=d["block_size"], k=d["k"], predict=True, context=d["context"]
+            block_size=d["block_size"],
+            k=d["k"],
+            predict=True,
+            context=d["context"],
+            **({"dilation": spread} if spread != 1 else {}),
         )
         self.block_size = int(d["block_size"])
 

@@ -89,6 +89,7 @@ class BaseDataModule(LightningDataModule):
         split_size: float | None = None,
         sampler: DictConfig | None = None,
         context: str = "knn",
+        dilation: int = 1,
     ) -> None:
         super().__init__()
         check_system_allocator()  # see `ReleaseMemory`
@@ -96,6 +97,7 @@ class BaseDataModule(LightningDataModule):
         self.batch_size = batch_size
         self.block_size = block_size
         self.k = k
+        self.dilation = dilation
         self.num_workers = num_workers
         self.eval_num_workers = eval_num_workers
         self.split_stratify_col = split_stratify_col

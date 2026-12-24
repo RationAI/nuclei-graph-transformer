@@ -92,6 +92,8 @@ def main() -> None:
         collate_kwargs["context"] = d["context"]
     else:  # commits before the context option build the k-NN mask only
         assert d.get("context", "knn") == "knn", "this commit's collator is k-NN only"
+    if d.get("dilation", 1) != 1:  # unknown to commits before the dilated lists
+        collate_kwargs["dilation"] = d["dilation"]
     collate = GraphCollator(**collate_kwargs)
 
     frames = [[] for _ in models]

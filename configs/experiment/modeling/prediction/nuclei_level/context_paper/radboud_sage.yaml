@@ -1,0 +1,20 @@
+# @package _global_
+# Context paper: test predictions of a `radboud_sage` training run; the command of `radboud_rpv`
+# with this name.
+
+defaults:
+  - /experiment/modeling/prediction/nuclei_level/context_paper/radboud_rpv
+  - _self_
+
+model:
+  net:
+    config:
+      attention_variant: sage
+      use_rope: false
+
+logger:
+  tags:
+    intervention: radboud_sage
+
+metadata:
+  run_name: "context paper, Radboud: test predictions, outlines + GraphSAGE, dilation ${data.dilation}"

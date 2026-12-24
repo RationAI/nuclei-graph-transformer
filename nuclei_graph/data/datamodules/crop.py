@@ -157,6 +157,7 @@ class CropDataModule(BaseDataModule):
                     predict=False,
                     context=self.context,
                     build_block_mask=False,  # built on the GPU (ensure_block_mask)
+                    dilation=self.dilation,
                 )
             ),
             drop_last=True,
@@ -179,6 +180,7 @@ class CropDataModule(BaseDataModule):
                     predict=False,
                     context=self.context,
                     build_block_mask=False,  # built on the GPU (ensure_block_mask)
+                    dilation=self.dilation,
                 )
             ),
         )
@@ -197,6 +199,7 @@ class CropDataModule(BaseDataModule):
                     predict=False,
                     context=self.context,
                     build_block_mask=False,  # built on the GPU (ensure_block_mask)
+                    dilation=self.dilation,
                 )
             ),
         )
@@ -215,6 +218,7 @@ class CropDataModule(BaseDataModule):
                     predict=True,
                     context=self.context,
                     build_block_mask=False,  # built on the GPU (ensure_block_mask)
+                    dilation=self.dilation,
                 )
             ),
         )

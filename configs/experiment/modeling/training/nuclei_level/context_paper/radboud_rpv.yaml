@@ -1,0 +1,51 @@
+# @package _global_
+# Context paper, the reach of the context (PANDA Radboud): the exact-neighbor attention of the
+# thesis (RPV, relative-position values) with 24 neighbors, of which only the distance of the
+# farther 12 changes. Every nucleus attends to its 12 nearest nuclei (itself among them) and to
+# every `data.dilation`-th nucleus after them. Tokens, number of neighbors, parameters and
+# training are the same, so a difference between the arms is an effect of the reach.
+#   data.dilation   farthest neighbor (rank, median distance on the test slides)
+#   1               24th nucleus, 47 um; the RPV model of the thesis (f8867708 / d2205401, exp 37)
+#   9               120th nucleus, about 135 um
+#   85              1,032nd nucleus, about 400 um
+# (the last two distances are scaled from the measured 370 um of the 900th nucleus). A crop with
+# fewer than 1,032 nuclei takes the largest dilation that fits, so the number of neighbors stays.
+#   uv run -m nuclei_graph experiment/modeling/training=nuclei_level/context_paper/radboud_rpv \
+#     data.dilation=85 seed=0
+# The two thesis runs count as seeds of dilation 1: their resolved configs differ from this one
+# in no value that the model or its data use.
+#
+# Expectations, stated on 2026-12-24 before any arm with a dilation above 1 was trained:
+# (1) exchange test (piece_size_sweep): the critical piece size grows with the reach, in the
+#     order of the three dilations; dilation 85 against 1 with an interval above zero.
+# (2) separation by distance: against dilation 1, dilation 85 lowers the AUROC between carcinoma
+#     and benign epithelium of the same slide more than 450 um apart, and does not raise it
+#     between nuclei 25 to 100 um apart.
+# If (1) fails, reach does not set the scale at which the model decides, and claim 3 of the paper
+# falls. (2) can fail alone: a longer reach may help to tell regions apart, and then reach moves
+# the scale without this cost. Both are reported either way.
+
+defaults:
+  - /experiment/modeling/training/nuclei_level/small_foci/_base
+  - _self_
+
+data:
+  k: 24
+  dilation: ???
+  eval_num_workers: 8 # the far neighbors of whole slides take 0.1 ms per nucleus
+
+model:
+  net:
+    config:
+      attention_variant: rel_value
+
+foci_table: null
+
+logger:
+  tags:
+    study: context_paper
+    intervention: radboud_rpv
+    role: reach
+
+metadata:
+  run_name: "context paper, Radboud: outlines + RPV, 24 neighbors, dilation ${data.dilation}"

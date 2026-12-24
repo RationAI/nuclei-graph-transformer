@@ -6,7 +6,10 @@ from torch.utils.checkpoint import checkpoint
 
 from nuclei_graph.configuration import Config
 from nuclei_graph.modeling.layers import GeGLU, RotarySparseAttention
-from nuclei_graph.modeling.layers.attention import RelativePositionValueAttention
+from nuclei_graph.modeling.layers.attention import (
+    NeighborMean,
+    RelativePositionValueAttention,
+)
 from nuclei_graph.nuclei_graph_typing import (
     CONTEXT_MODES,
     EMBEDDING_MODES,
@@ -74,6 +77,8 @@ class Layer(nn.Module):
             self.self_attn = RelativePositionValueAttention(
                 dim=config.dim, num_heads=config.num_heads
             )
+        elif attention_variant == "sage":
+            self.self_attn = NeighborMean(dim=config.dim)
         else:
             raise ValueError(f"Unknown attention_variant: {attention_variant}")
 
@@ -96,7 +101,7 @@ class Layer(nn.Module):
         neighbor_mask: Tensor | None,
     ) -> Tensor:
         y = self.pre_attn_norm(x)
-        if self.attention_variant == "rel_value":
+        if self.attention_variant in ("rel_value", "sage"):  # exact neighbor lists
             attn_out = self.self_attn(y, pos, neighbor_idx, neighbor_mask)
         else:
             attn_out = self.self_attn(y, pos, block_mask)

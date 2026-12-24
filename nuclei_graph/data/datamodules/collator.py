@@ -3,6 +3,7 @@ from typing import Any, Final, cast
 
 import numpy as np
 import torch
+from scipy.spatial import cKDTree
 from sklearn.neighbors import NearestNeighbors
 from torch import Tensor
 
@@ -22,6 +23,30 @@ from nuclei_graph.nuclei_graph_typing import (
 )
 
 
+def neighbor_ranks(k: int, dilation: int, n: int) -> np.ndarray:
+    """Which of the `n` nuclei, by distance rank (0: the nucleus itself), are neighbors.
+
+    The nearest k/2 are always kept; the other k/2 are every `dilation`-th nucleus after them
+    (dilated k-NN), so the dilation changes the reach and not the number of neighbors. In a
+    graph too small for it, the largest dilation that fits is used.
+    """
+    near = k // 2
+    dilation = min(dilation, (n - near) // (k - near))
+    far = near - 1 + dilation * np.arange(1, k - near + 1)
+    return np.concatenate([np.arange(near), far])
+
+
+def nearest_neighbors(pos: np.ndarray, k: int, dilation: int = 1) -> np.ndarray:
+    """The neighbor indices of every nucleus, (n, min(k, n)), itself among them."""
+    n = len(pos)
+    if dilation == 1 or n <= k:
+        nbrs = NearestNeighbors(n_neighbors=min(k, n), metric="euclidean")
+        return nbrs.fit(pos).kneighbors(pos)[1]
+    # only the wanted ranks are returned: all of them would take GBs on a whole slide
+    ranks = neighbor_ranks(k, dilation, n)
+    return cKDTree(pos).query(pos, k=ranks + 1)[1].astype(np.int64)
+
+
 class GraphCollator:
     BUCKETS: Final[tuple[int, ...]] = (4096, 8192, 16384, 32768, 49152)
 
@@ -32,6 +57,7 @@ class GraphCollator:
         predict: bool = True,
         context: str = "knn",
         build_block_mask: bool = True,
+        dilation: int = 1,
     ):
         """Initializes the collator.
 
@@ -45,13 +71,17 @@ class GraphCollator:
                 of the batch: whole slides can have millions of nuclei, and a mask
                 built in a dataloader worker is held in host memory by every worker
                 and passed through shared memory.
+            dilation: Spread the farther half of the `k` neighbors (see `neighbor_ranks`);
+                1 takes the `k` nearest.
         """
+        assert dilation >= 1
         assert context in CONTEXT_MODES, f"Invalid context: {context}"
         self.block_size = block_size
         self.k = k
         self.predict = predict
         self.context = context
         self.build_block_mask = build_block_mask
+        self.dilation = dilation
 
     def _pick_bucket(self, seq_len: int) -> int:
         for b in self.BUCKETS:
@@ -126,11 +156,9 @@ class GraphCollator:
 
             actual_k = min(self.k, n_nodes)
 
-            sorted_pos_np = sorted_pos.numpy()
-            nbrs = NearestNeighbors(n_neighbors=actual_k, metric="euclidean")
-            _, knn_np = nbrs.fit(sorted_pos_np).kneighbors(sorted_pos_np)
-
-            knn = torch.from_numpy(knn_np)
+            knn = torch.from_numpy(
+                nearest_neighbors(sorted_pos.numpy(), self.k, self.dilation)
+            )
 
             if actual_k < self.k:
                 pad = torch.full(

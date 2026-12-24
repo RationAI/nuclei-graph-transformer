@@ -14,6 +14,7 @@ trainer:
 data:
   batch_size: 1
   block_size: 128
+  dilation: 1 # as the training run
   supervision:
     train_strategy: null
 
@@ -34,3 +35,4 @@ metadata:
     prediction_supervision_mode: ${data.supervision.eval_strategy.mode}
     embedding_mode: ${model.net.config.embedding_mode}
     attention_variant: ${oc.select:model.net.config.attention_variant,standard}
+    dilation: ${data.dilation}

@@ -135,3 +135,30 @@ class RelativePositionValueAttention(nn.Module):
         out = torch.einsum("bhnk,bhnkd->bhnd", attn, v_ij)
         out = rearrange(out, "b h n d -> b n (h d)")
         return self.wo(out)
+
+
+class NeighborMean(nn.Module):
+    """GraphSAGE with the mean aggregator, in place of the attention.
+
+    Every neighbor counts the same and no positions are used, so the neighbor list alone sets
+    what a nucleus sees.
+
+    Reference:
+        "Inductive Representation Learning on Large Graphs" (https://arxiv.org/abs/1706.02216)
+    """
+
+    def __init__(self, dim: int) -> None:
+        super().__init__()
+        self.own = nn.Linear(dim, dim, bias=False)
+        self.neighbors = nn.Linear(dim, dim, bias=False)
+
+    def forward(
+        self, x: Tensor, pos: Tensor, neighbor_idx: Tensor, neighbor_mask: Tensor
+    ) -> Tensor:
+        n = x.shape[1]
+        # the lists hold the nucleus itself, which has its own weights
+        itself = torch.arange(n, device=x.device)[:, None]
+        mask = (neighbor_mask & (neighbor_idx != itself)).unsqueeze(-1).to(x.dtype)
+        gathered = x[:, neighbor_idx.clamp(min=0)] * mask
+        mean = gathered.sum(dim=2) / mask.sum(dim=1).clamp(min=1)
+        return self.own(x) + self.neighbors(mean)

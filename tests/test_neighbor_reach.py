@@ -1,0 +1,125 @@
+"""The neighbor lists of growing reach and the models that read them (context paper)."""
+
+import numpy as np
+import pytest
+import torch
+from hydra.utils import instantiate
+from omegaconf import OmegaConf
+from test_mmci_attention_arms import composed, flat, strip_of_nuclei
+
+from nuclei_graph.data.datamodules.collator import (
+    GraphCollator,
+    nearest_neighbors,
+    neighbor_ranks,
+)
+
+
+TRAIN = "experiment/modeling/training=nuclei_level/context_paper"
+
+
+def test_dilation_keeps_the_near_half_and_the_number_of_neighbors() -> None:
+    assert neighbor_ranks(24, 1, 5000).tolist() == list(range(24))
+    for dilation, last in ((9, 119), (85, 1031)):
+        ranks = neighbor_ranks(24, dilation, 5000)
+        assert ranks[:12].tolist() == list(range(12))
+        assert set(np.diff(ranks[11:])) == {dilation} and ranks[-1] == last
+    for n in (24, 25, 40, 512, 1031, 1032):  # small graphs: as far as they allow
+        ranks = neighbor_ranks(24, 85, n)
+        assert len(set(ranks)) == 24 and ranks[-1] < n <= ranks[-1] + 12 + 1
+
+
+@pytest.mark.parametrize("dilation", [1, 9, 85])
+def test_neighbors_have_the_wanted_ranks(dilation: int) -> None:
+    pos = np.random.default_rng(0).random((1500, 2)) * 1000
+    order = np.argsort(((pos[:, None] - pos[None]) ** 2).sum(-1), axis=1)
+    expected = order[:, neighbor_ranks(24, dilation, len(pos))]
+    assert np.array_equal(nearest_neighbors(pos, 24, dilation), expected)
+    assert nearest_neighbors(pos[:10], 24, dilation).shape == (10, 10)
+
+
+def test_arms_differ_only_in_the_reach() -> None:
+    near, far = (
+        flat(composed(f"{TRAIN}/radboud_rpv", f"data.dilation={d}", "seed=0"))
+        for d in (1, 85)
+    )
+    changed = {k for k in near if near[k] != far[k]}
+    assert changed == {
+        "data.dilation",
+        "metadata.hyperparams.dilation",
+        "metadata.run_name",
+        "logger.run_name",
+    }
+    control = flat(
+        composed(
+            "experiment/modeling/training=nuclei_level/small_foci/control", "seed=0"
+        )
+    )
+    changed = {
+        k
+        for k in near
+        if near[k] != control.get(k, "<absent>")
+        and not k.startswith(("logger.", "metadata."))
+    }
+    assert changed == {
+        "data.eval_num_workers",
+        "model.net.config.attention_variant",
+        "foci_table",
+    }
+
+
+@pytest.mark.parametrize("arm", ["radboud_rpv", "radboud_sage", "mmci_rpv"])
+def test_prediction_repeats_the_training(arm: str) -> None:
+    train = flat(composed(f"{TRAIN}/{arm}", "data.dilation=85", "seed=0"))
+    pred = flat(
+        composed(
+            "~experiment/modeling/training",
+            f"+experiment/modeling/prediction=nuclei_level/context_paper/{arm}",
+            "data.dilation=85",
+            "checkpoint=x",
+            "mlflow_parent_run_id=y",
+            "~trainer.callbacks.nuclei_masks",
+        )
+    )
+    repeated = [k for k in train if k.startswith("model.net.")] + [
+        "data.k",
+        "data.dilation",
+        "data.context",
+        "data.block_size",
+        "data.dataset.efd_order",
+        "data.dataset.embedding_mode",
+    ]
+    assert {k: pred.get(k) for k in repeated} == {k: train[k] for k in repeated}
+    assert train["data.dilation"] == 85
+
+
+@pytest.mark.parametrize("arm", ["radboud_rpv", "radboud_sage"])
+def test_model_sees_its_neighbors_and_no_other_sample(arm: str) -> None:
+    config = composed(f"{TRAIN}/{arm}", "data.dilation=9", "seed=0")["model"]["net"]
+    config["config"]["num_layers"] = 1
+    torch.manual_seed(0)
+    net = instantiate(OmegaConf.create(config)).eval()
+    n = 400
+    samples = [strip_of_nuclei(n, config["config"]["node_features"]) for _ in range(2)]
+    collate = GraphCollator(k=24, dilation=9, build_block_mask=False)
+    batch = collate(samples)
+    links = batch["global_neighbor_idx"]
+
+    def logits(features: torch.Tensor) -> torch.Tensor:
+        with torch.no_grad():
+            out = net(
+                x=features,
+                pos=batch["pos"],
+                block_mask=None,
+                seq_lens=batch["seq_lens"],
+                neighbor_idx=links,
+            )
+        return out["nuclei"].squeeze(-1)
+
+    source = n // 2
+    features = batch["features"].clone()
+    features[source] += 3.0
+    difference = (logits(features) - logits(batch["features"])).abs()
+    sees = (links[: 2 * n] == source).any(dim=1)
+    assert bool(sees[source]) and 12 < int(sees.sum()) < 60
+    assert float(difference[~sees].max()) == 0.0
+    assert float(difference[sees].min()) > 1e-6

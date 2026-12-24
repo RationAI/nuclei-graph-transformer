@@ -1,0 +1,25 @@
+# @package _global_
+# Context paper, a second model family (PANDA Radboud): GraphSAGE with the mean aggregator on the
+# nuclei, tokens and neighbor lists of `radboud_rpv`. The attention of each of the eight blocks is
+# replaced by the mean over the 24 neighbors; there are no positions. Dilation 1 and 85.
+#   uv run -m nuclei_graph experiment/modeling/training=nuclei_level/context_paper/radboud_sage \
+#     data.dilation=1 seed=0
+# Expectation, stated on 2026-12-24 before any training: the critical piece size is larger with
+# dilation 85 than with 1, as for the attention. If not, claim 3 holds for attention models only.
+
+defaults:
+  - /experiment/modeling/training/nuclei_level/context_paper/radboud_rpv
+  - _self_
+
+model:
+  net:
+    config:
+      attention_variant: sage
+      use_rope: false # no positions
+
+logger:
+  tags:
+    intervention: radboud_sage
+
+metadata:
+  run_name: "context paper, Radboud: outlines + GraphSAGE, 24 neighbors, dilation ${data.dilation}"

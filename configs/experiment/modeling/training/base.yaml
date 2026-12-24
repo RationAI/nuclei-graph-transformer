@@ -22,6 +22,7 @@ trainer:
 data:
   block_size: 128
   context: knn # none, dense, knn
+  dilation: 1 # of the farther half of the k neighbors (1: the k nearest)
   split_size: ???
   split_stratify_col: ???
   split_group_col: ???
@@ -60,6 +61,7 @@ metadata:
     crop_size_max: ${oc.select:data.dataset.crop_size_max,null}
     alpha: ${oc.select:data.dataset.alpha,null}
     k: ${oc.select:data.k,null}
+    dilation: ${data.dilation}
     efd_order: ${oc.select:data.dataset.efd_order,null}
 
     # model

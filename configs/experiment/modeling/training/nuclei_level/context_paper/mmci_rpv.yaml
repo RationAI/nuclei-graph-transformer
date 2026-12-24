@@ -14,6 +14,9 @@
 # slide without gradients takes 0.083 GiB per 1,000 nuclei (31 GiB for the largest MMCI slide of
 # 376,000 nuclei, against 8 GiB for the block-sparse attention).
 #   uv run -m nuclei_graph experiment/modeling/training=nuclei_level/context_paper/mmci_rpv seed=0
+# The long reach of `radboud_rpv` (the same ranks; the nuclei are denser here, so the farthest
+# neighbor of dilation 85 lies at about 250 um, median of four test slides, against 31 um) adds
+#   data.dilation=85
 
 defaults:
   - /experiment/modeling/training/nuclei_level/context_paper/mmci_rove
@@ -21,6 +24,7 @@ defaults:
 
 data:
   k: 24
+  eval_num_workers: 8 # the far neighbors of whole slides take 0.1 ms per nucleus
 
 model:
   net:
@@ -32,4 +36,4 @@ logger:
     intervention: mmci_rpv
 
 metadata:
-  run_name: "context paper, MMCI: outlines + RPV (exact 24 neighbors)"
+  run_name: "context paper, MMCI: outlines + RPV (exact 24 neighbors, dilation ${data.dilation})"
