@@ -64,8 +64,9 @@ arms:
     arguments: [data.dataset.efd_order]
     trained: {data.dataset.efd_order: 8}
     runs:
-      - cc81ba82efda48189691642e0a6c03c5 # seed 0
-      - 63c8f6251ab444c8aebc5956c635a9ee # seed 2; no run of seed 1 on 2026-12-23
+      - cc81ba82efda48189691642e0a6c03c5
+      - b0959f3a5e74462991cd359fbccd30d8
+      - 63c8f6251ab444c8aebc5956c635a9ee
   efd_order_16:
     prediction_config: nuclei_level/context_paper/outline_ladder
     role: ladder_test_predictions
