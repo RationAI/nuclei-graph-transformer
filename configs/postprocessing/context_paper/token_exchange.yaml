@@ -23,6 +23,20 @@
 # act through. Order 16 is the proposed configuration with other seeds: its distance from the
 # proposed model is what two sets of seeds differ by. The outline tokens hold the orientation of
 # the nucleus; a drawn token brings the orientation of its own nucleus.
+#
+# First reading, 2026-12-24 (exp 37 run 92881352, code 99877fd1; mean logit, all sizes):
+# (1) The first half holds: share of the tokens 0.86 [0.85, 0.88] for outlines (both sets of
+#     seeds). The second half fails: texture 0.68 [0.64, 0.71], paired difference -0.19
+#     [-0.22, -0.16]. It is no measure of what texture neighbours do in tissue, though: benign
+#     texture tokens drawn in random order on their own positions raise the logit by 2.76 [2.58,
+#     2.94] (0.76 instead of 0.38 called carcinoma), against 0.07 for outlines. The texture
+#     models read where the benign nuclei of a kind lie, and the random order takes that away.
+# (2) The first half fails: share of the piece's own tokens 0.22 for texture and 0.23 for
+#     outlines, difference -0.01 [-0.02, 0.01]. The second half holds. Texture strengthens the
+#     piece's own tokens (1.89 against 1.62, +0.27 [0.16, 0.38]) and the surroundings as they
+#     are (6.56 against 5.38, +1.18 [1.01, 1.36]) about alike. That agrees with coupled evidence;
+#     larger logits in general would look the same.
+# (3) Holds, all exchanges of tokens 0.
 
 defaults:
   - /postprocessing/context_paper/piece_size_sweep
