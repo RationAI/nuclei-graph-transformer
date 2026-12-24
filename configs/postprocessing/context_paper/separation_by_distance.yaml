@@ -1,0 +1,137 @@
+# @package _global_
+
+# Context paper (postprocessing.context_paper.separation_by_distance), PANDA Radboud: how well
+# each model separates carcinoma from benign nuclei, by where the two nuclei lie. Stored test
+# predictions; no training and no forward pass. The second cohort has its own config
+# (separation_by_distance_mmci) with the same definitions.
+#
+#   uv run -m postprocessing.context_paper.separation_by_distance
+#
+# The paper asks at what scale a model with one output per nucleus and access to the
+# neighbourhood decides, and what sets that scale. Its two tests are the exchange of
+# surroundings (piece_size_sweep: what moves the score of nuclei that stay the same) and this
+# one (what the scores can and cannot tell apart on untouched slides). Both can be applied to
+# any model of this kind, so later models (other neighbour lists, a message-passing network) are
+# read with the definitions below.
+#
+# Separation: the share of pairs of a carcinoma and a benign nucleus in which the carcinoma
+# nucleus gets the higher score (ties half; 0.5 is guessing). It needs no threshold.
+# Places of a pair: eight distances within one slide; two different slides with carcinoma; a
+# slide with and a slide without carcinoma.
+#
+# What was known when this was written (2026-12-23). The outline and texture models with and
+# without context, the positions-only model and the control of the ladder (order 16) had been
+# read in exploratory form with nearly the same definitions, so for them the run documents and
+# does not test. Read there, with benign epithelium: context adds about 0.1
+# between nearby nuclei with positions in the attention, 0.01 without and 0.00 when dense, and
+# about 0.31 against slides without carcinoma for every design; dense attention adds nothing
+# within a slide. A better token (texture) lies 0.05 to 0.07 higher at every place. With all
+# benign nuclei the separation hardly depends on the distance: most of them are stroma, which
+# the outline alone tells apart from epithelium. Only the gap to slides without carcinoma
+# remains there.
+# Not read before: outline orders 1 and 2 (later 4 and 8) and every MMCI model.
+#
+# Expectation for the outline orders (claim: the description of the nucleus sets the level of
+# the separation, not the scale at which context acts). For order 1 minus order 16 and order 2
+# minus order 16, with benign epithelium: the difference lies between -0.05 and +0.02 near,
+# distant, on other slides with carcinoma and on slides without carcinoma, and distant minus
+# near lies within +-0.03. If distant minus near is beyond +-0.03 with an interval that excludes
+# zero, the description of the nucleus does change the scale and the claim is dropped.
+
+defaults:
+  - /postprocessing/context_paper/piece_size_sweep
+  - _self_
+
+stages: null # no stages: one pass
+
+separation:
+  cohort: radboud
+  # benign population: its role. Benign epithelium is the population in which the nucleus has to
+  # decide; all benign nuclei (stroma included) is what the pooled test AUROC uses and what a
+  # cohort without epithelium labels can offer.
+  negatives:
+    benign epithelium: primary
+    all benign nuclei: secondary
+
+  # ---- pairs within a slide -----------------------------------------------------------------
+  distance_edges_um: [0, 25, 50, 100, 200, 450, 800, 1600, .inf]
+  # near: next to each other, without the first 25 um, where the border of the annotated region
+  # is uncertain. distant: beyond what the exact-neighbour model can see (450 um, exchange test).
+  windows:
+    near: [25, 100]
+    distant: [450, .inf]
+  near_um: 100 # carcinoma nuclei with a benign nucleus this close are drawn separately (rare)
+  per_bin: 500 # pairs per slide and distance bin at most
+  min_nuclei: 30 # carcinoma and benign nuclei a slide must hold
+  min_pairs: 20 # pairs a slide must hold in a bin (or window) to count there
+  # ---- pairs between slides -----------------------------------------------------------------
+  between: {carcinoma: 250, benign: 300} # sampled nuclei per slide
+  # ---- reading ------------------------------------------------------------------------------
+  # Every slide counts once within slides, every pair of slides once between slides. A model is
+  # the mean of the separations of its seeds. Intervals: the canonical slide resamples, both
+  # slides of a pair resampled; differences are paired on the same pairs and resamples.
+  # Carcinoma share of the slide: the same values for the slides of each bin of the share.
+  burden_edges: [0.0, 0.05, 0.2, 0.5, 1.0]
+  ci_level: 0.95
+  seed: 20261224
+  workers: 16 # slides at once
+  run_workers: 8 # evaluation runs at once
+
+  models:
+    outline_self: {label: "outlines, no context", eval_runs: "${sweep.reference.eval_runs}"}
+    # three seeds: the exchange test leaves out seed 1 for want of a validation threshold, which
+    # is not needed here
+    outline_exact24:
+      label: outlines, exact 24 nearest nuclei (relative-position values)
+      eval_runs: [4dda120e5f154736866cb6c7d8cbf5b6, e72e2d6e84074c2ebc78f50caba82dcf, 27960cda928943eb95256d6f5b40844f]
+    outline_blocks: {label: "outlines, k-NN blocks of about 800 nuclei (proposed model)", eval_runs: "${proposed_model.eval_runs}"}
+    outline_blocks_rope: {label: "outlines, k-NN blocks, positions in the attention weights only", eval_runs: "${sweep.comparisons.rope_knn.eval_runs}"}
+    outline_blocks_nopos: {label: "outlines, k-NN blocks, no positions", eval_runs: "${sweep.comparisons.nopos_knn.eval_runs}"}
+    outline_dense_nopos: {label: "outlines, all nuclei of the slide, no positions", eval_runs: "${sweep.comparisons.dense_nopos.eval_runs}"}
+    texture_self: {label: "texture, no context", eval_runs: "${sweep.comparisons.texture_knn.reference.eval_runs}"}
+    texture_blocks: {label: "texture, k-NN blocks", eval_runs: "${sweep.comparisons.texture_knn.eval_runs}"}
+    positions_blocks: {label: "positions only, k-NN blocks", eval_runs: "${sweep.comparisons.position_knn.eval_runs}"}
+    # test predictions of the outline ladder (children of its training runs); order 16 is the
+    # proposed configuration trained again
+    order_1:
+      label: outline order 1 (ellipse), k-NN blocks
+      eval_runs: [f40ffe34f5944880a5622be2fc67805f, ac6f9553c6634908b333d13a67423ff0, ced64f09b8cc4533a389533af360990d]
+    order_2:
+      label: outline order 2, k-NN blocks (two seeds)
+      eval_runs: [424006f8a1eb493c82b483baf36dbe92, 4eb30c9167434b9aa2318eeeceb26dd4]
+    order_16:
+      label: outline order 16, k-NN blocks (control)
+      eval_runs: [f77c20ec5f164e748730f73a5672cbdc, 4f27031e5885454a98ea1f372500558e, a82578e6f60549e692c2a2bf8a0fb999]
+
+  # model minus reference. context: the same tokens without context; reach: more nuclei in the
+  # attention (the stored designs change the number of nuclei and their distance together);
+  # token: the same attention with another description of the nucleus.
+  comparisons:
+    - {kind: context, model: outline_exact24, reference: outline_self}
+    - {kind: context, model: outline_blocks, reference: outline_self}
+    - {kind: context, model: outline_blocks_rope, reference: outline_self}
+    - {kind: context, model: outline_blocks_nopos, reference: outline_self}
+    - {kind: context, model: outline_dense_nopos, reference: outline_self}
+    - {kind: context, model: order_16, reference: outline_self}
+    - {kind: context, model: texture_blocks, reference: texture_self}
+    - {kind: reach, model: outline_blocks, reference: outline_exact24}
+    - {kind: reach, model: order_16, reference: outline_exact24}
+    - {kind: reach, model: outline_dense_nopos, reference: outline_blocks_nopos}
+    - {kind: token, model: texture_blocks, reference: outline_blocks}
+    - {kind: token, model: positions_blocks, reference: outline_blocks}
+    - {kind: token, model: order_1, reference: order_16}
+    - {kind: token, model: order_2, reference: order_16}
+    - {kind: seeds, model: order_16, reference: outline_blocks}
+  # how much more a model changes at the first place than at the second
+  contrasts:
+    - [distant, near]
+    - [slides without carcinoma, distant]
+
+metadata:
+  run_name: "context paper: separation of carcinoma and benign nuclei by distance (PANDA Radboud)"
+  description: >-
+    POST HOC (no training; stored test predictions). Share of pairs of a carcinoma and a benign
+    nucleus that each model ranks correctly, by the distance of the two nuclei within a slide
+    and between slides with and without carcinoma: context designs, tokens and the outline
+    ladder, with paired differences and slide-bootstrap intervals; and the pooled AUROC split
+    into the same places.

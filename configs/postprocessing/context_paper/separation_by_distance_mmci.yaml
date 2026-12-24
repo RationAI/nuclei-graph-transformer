@@ -1,0 +1,88 @@
+# @package _global_
+
+# Context paper (postprocessing.context_paper.separation_by_distance), MMCI: the second cohort,
+# with the definitions of the PANDA config (separation_by_distance) and its own expectations.
+# Stored test predictions; no training and no forward pass. Runs on the cluster of the MMCI data
+# and logs to its MLflow.
+#
+#   uv run -m postprocessing.context_paper.separation_by_distance \
+#     postprocessing=context_paper/separation_by_distance_mmci
+#
+# Differences from PANDA. The annotations hold no benign epithelium, so the benign nuclei are
+# all nuclei labelled 0 (stroma included) under the final test rule of the thesis; PANDA is read
+# on the same population as its secondary analysis. The test set has 87 slides of 10 patients,
+# so the intervals resample patients. The labels are polygons drawn by a pathologist. Only the
+# proposed and the positions-only model have three seeds; the other models have one seed and
+# were trained earlier, before the last changes of the labels and the code, so they show the
+# direction only.
+#
+# What this population can show. On PANDA (trial run of 2026-12-24, before any MMCI model was
+# read in this way) the separation from all benign nuclei hardly depends on the distance,
+# because most of them are stroma: the gain of context is the same near and distant (0.12 and
+# 0.13 for the proposed model). What remains visible there is the gap to slides without
+# carcinoma, where context gains 0.08 more than within a slide with carcinoma. So this run can
+# test the slide part of the claim and not its distance part. The distance part needs benign
+# epithelial nuclei, which have to be picked out on MMCI first.
+#
+# Expectations, stated on 2026-12-24 before any MMCI model was read in this way.
+# (1) The gain of the proposed model over the model without context is larger against slides
+#     without carcinoma than against distant nuclei of the same slide (PANDA: +0.08).
+# (2) Without positions in the attention context gains less near than with them: near, the
+#     model without positions minus the proposed model is below zero (PANDA: -0.13).
+# The second cohort agrees with a statement if its 95 % interval lies on the stated side of
+# zero and disagrees if it lies on the other side. Anything else is undecided: ten patients.
+
+defaults:
+  - /postprocessing/context_paper/mmci_attention_patients
+  - _self_
+
+test_cache_dirs: ["${cache_dir}"]
+
+separation:
+  cohort: mmci
+  negatives: {all benign nuclei: primary}
+  distance_edges_um: [0, 25, 50, 100, 200, 450, 800, 1600, .inf]
+  windows:
+    near: [25, 100]
+    distant: [450, .inf]
+  near_um: 100
+  per_bin: 1000 # fewer slides with carcinoma than PANDA, so more pairs of each
+  min_nuclei: 30
+  min_pairs: 20
+  between: {carcinoma: 1000, benign: 1000}
+  burden_edges: [0.0, 0.05, 0.2, 0.5, 1.0]
+  ci_level: 0.95
+  seed: 20261224
+  workers: 12
+  run_workers: 6
+
+  models:
+    outline_blocks: {label: "outlines, k-NN blocks (proposed model, k = 44)", eval_runs: "${thesis.eval_runs}"}
+    outline_blocks_rope:
+      label: outlines, k-NN blocks, positions in the attention weights only (k = 44, one seed)
+      eval_runs: [986620a2bc5d4748b4b5580cd54f018f]
+    outline_blocks_nopos:
+      label: outlines, k-NN blocks, no positions (k = 44, one seed)
+      eval_runs: [a5020eaf747e4ad3bcdaff764de136e3]
+    outline_self:
+      label: outlines, no context (one seed)
+      eval_runs: [e382e2ebb3d14eb6beabe84dfec7d514]
+    positions_blocks:
+      label: positions only, k-NN blocks (k = 28)
+      eval_runs: [cab51bf62e534606b13c63eb789e57a6, d94d8dae3d634d9b9f551e2460102ce7, cc2dbb2ffee74c5fac06f7194fde3424]
+  comparisons:
+    - {kind: context, model: outline_blocks, reference: outline_self}
+    - {kind: context, model: outline_blocks_rope, reference: outline_self}
+    - {kind: context, model: outline_blocks_nopos, reference: outline_self}
+    - {kind: token, model: positions_blocks, reference: outline_blocks}
+    - {kind: positions, model: outline_blocks_nopos, reference: outline_blocks}
+  contrasts:
+    - [distant, near]
+    - [slides without carcinoma, distant]
+
+metadata:
+  run_name: "context paper: separation of carcinoma and benign nuclei by distance (MMCI)"
+  description: >-
+    POST HOC (no training; stored test predictions). Share of pairs of a carcinoma and a benign
+    nucleus that each model ranks correctly, by the distance of the two nuclei within a slide
+    and between slides with and without carcinoma, with patient-bootstrap intervals.
