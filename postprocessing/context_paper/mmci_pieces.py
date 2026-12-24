@@ -146,11 +146,11 @@ def whole_slide_check(
     return out
 
 
-def patient_rows(config: DictConfig, test: Test) -> tuple[list[str], NDArray]:
+def patient_rows(config: DictConfig, slides: pd.DataFrame) -> tuple[list[str], NDArray]:
     """The thesis label of every patient and its slides as a row of weights (one of each)."""
     mapping = pd.read_csv(config.patient_label_mapping, dtype=str)
     label_of = dict(zip(mapping["patient_id"], mapping["thesis_label"], strict=True))
-    label = test.cohort.data["slides"]["patient_id"].map(label_of)
+    label = slides["patient_id"].map(label_of)
     assert label.notna().all(), "a patient without a thesis label"
     labels = sorted(label.unique(), key=lambda x: int(x[1:]))
     return labels, np.stack([(label == x).to_numpy(np.float64) for x in labels])
@@ -204,7 +204,7 @@ def stage_analyze(config: DictConfig, test: Test, out: Path) -> None:
     members = pd.read_parquet(units_dir / "members.parquet")
     meta, W = ps.load_crops(config), test.weights
     recall, critical, curves, patients = [], [], {}, {}
-    label, one_hot = patient_rows(config, test)
+    label, one_hot = patient_rows(config, test.cohort.data["slides"])
     for name in ps.model_names(config):
         z, cols, thr = ps.model_logits(config, name, None)
         pt, _ = ps.piece_table(config, ps.seed_mean(z, cols), meta, units, members)

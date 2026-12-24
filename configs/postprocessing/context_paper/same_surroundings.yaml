@@ -1,0 +1,33 @@
+# @package _global_
+
+# Context paper (postprocessing.context_paper.same_surroundings), PANDA Radboud: AUROC among nuclei
+# whose surroundings hold the same share of carcinoma, the discrimination measure of the paper (H1:
+# richer tokens separate nuclei in similar surroundings better). The measure of environment_auroc
+# (its narrow bins) for any list of models: new trainings are added to `separation.models`,
+# `comparisons` and `interactions`. Stored test predictions; the shares need a GPU for minutes.
+#
+#   uv run -m postprocessing.context_paper.same_surroundings
+#
+# Primary: 450 um, 100 bins, benign epithelium, scale of the AUROC; d' as a sensitivity (fixed on
+# 2026-12-24). A model is the mean probability of its seeds. The surroundings share as the score
+# has to stay near 0.5, or the bins are too wide.
+# Known before: outlines 0.574 without and 0.729 with context, texture 0.615 and 0.819, positions
+# 0.658, and the interaction of texture and context 0.050 [0.034, 0.066] (run 6cb834b8). A run on
+# the stored models has to repeat them.
+
+defaults:
+  - /postprocessing/context_paper/separation_by_distance
+  - _self_
+
+same_surroundings:
+  radii_um: [450, 200]
+  bins: 100
+  score_bins: 1024
+
+metadata:
+  run_name: "context paper: AUROC in the same surroundings (PANDA Radboud)"
+  description: >-
+    POST HOC (no training; stored test predictions). AUROC of the pairs of a carcinoma and a
+    benign nucleus whose surroundings hold the same carcinoma share (100 bins), per model, with
+    differences between models and interactions of token and context, on the scale of the AUROC
+    and of d'. Slide-bootstrap intervals.

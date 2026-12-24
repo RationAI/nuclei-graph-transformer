@@ -1,0 +1,34 @@
+# @package _global_
+
+# Context paper (postprocessing.context_paper.same_surroundings), MMCI: the measure and the settings
+# of same_surroundings on the second cohort, with every patient alone beside the intervals.
+#
+#   uv run -m postprocessing.context_paper.same_surroundings \
+#     postprocessing=context_paper/same_surroundings_mmci
+#
+# Differences from PANDA: no benign epithelium labels, so the benign nuclei are all nuclei labelled
+# 0, stroma included. Telling carcinoma from stroma is easier than from benign epithelium, so the
+# values are to be compared with those of "all benign nuclei" on PANDA. The surroundings count the
+# evaluated nuclei only. The intervals resample ten patients.
+#
+# Expectations, stated on 2026-12-24 before any MMCI model was read in this way, for 450 um: the
+# proposed model lies above positions only (PANDA: 0.729 against 0.658 on benign epithelium) and
+# above outlines without context, whose single older seed shows the direction only. Agreement: the
+# interval lies above zero; disagreement: below zero; anything else is undecided.
+
+defaults:
+  - /postprocessing/context_paper/separation_by_distance_mmci
+  - _self_
+
+same_surroundings:
+  radii_um: [450, 200]
+  bins: 100
+  score_bins: 1024
+
+metadata:
+  run_name: "context paper: AUROC in the same surroundings (MMCI)"
+  description: >-
+    POST HOC (no training; stored test predictions). AUROC of the pairs of a carcinoma and a
+    benign nucleus whose surroundings hold the same carcinoma share (100 bins), per model, with
+    differences between models, on the scale of the AUROC and of d'. Patient-bootstrap intervals
+    and the values of every patient.

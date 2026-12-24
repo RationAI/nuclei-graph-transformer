@@ -278,19 +278,22 @@ def feature_check_file(config: DictConfig, data: dict) -> str:
     return str(path)
 
 
-def write_shares(config: DictConfig, xy: NDArray, y: NDArray, slide: NDArray) -> None:
-    """Per nucleus: carcinoma share among the other nuclei within each radius (exact, GPU)."""
-    out = arrays_dir(config)
-    radii_um = [float(r) for r in config.ct.share_radii_um]
+def shares_within(
+    xy: NDArray, y: NDArray, slide: NDArray, radii_um: list[float], device: str = "cuda"
+) -> tuple[NDArray[np.float32], NDArray[np.int32]]:
+    """(nuclei, radii): carcinoma share among the other nuclei within a radius, their number.
+
+    Exact, slide by slide; `slide` is sorted. NaN without another nucleus.
+    """
     starts = np.r_[0, np.cumsum(np.bincount(slide))]
-    radii = torch.as_tensor(radii_um, dtype=torch.float64, device="cuda")
+    radii = torch.as_tensor(radii_um, dtype=torch.float64, device=device)
     share = np.full((len(y), len(radii_um)), np.nan, np.float32)
     others = np.zeros((len(y), len(radii_um)), np.int32)
     for lo, hi in tqdm(list(pairwise(starts.tolist())), desc="shares"):
-        pts = torch.as_tensor(xy[lo:hi], device="cuda")
-        lab = torch.as_tensor(y[lo:hi] == 1, device="cuda")
+        pts = torch.as_tensor(xy[lo:hi], device=device)
+        lab = torch.as_tensor(y[lo:hi] == 1, device=device)
         for q0 in range(0, hi - lo, 2048):
-            q = torch.arange(q0, min(q0 + 2048, hi - lo), device="cuda")
+            q = torch.arange(q0, min(q0 + 2048, hi - lo), device=device)
             d = torch.cdist(pts[q], pts)
             n_in = torch.stack([(d <= r).sum(1) for r in radii], 1) - 1
             c_in = torch.stack([((d <= r) & lab).sum(1) for r in radii], 1)
@@ -298,10 +301,19 @@ def write_shares(config: DictConfig, xy: NDArray, y: NDArray, slide: NDArray) ->
             sh = torch.where(n_in > 0, c_in.double() / n_in.clamp(min=1), torch.nan)
             share[lo + q0 : lo + q0 + len(q)] = sh.float().cpu().numpy()
             others[lo + q0 : lo + q0 + len(q)] = n_in.int().cpu().numpy()
+    if device == "cuda":
+        torch.cuda.empty_cache()  # the workers of the later stages need the memory
+    return share, others
+
+
+def write_shares(config: DictConfig, xy: NDArray, y: NDArray, slide: NDArray) -> None:
+    """Per nucleus: carcinoma share among the other nuclei within each radius (exact, GPU)."""
+    out = arrays_dir(config)
+    radii_um = [float(r) for r in config.ct.share_radii_um]
+    share, others = shares_within(xy, y, slide, radii_um)
     for j, r in enumerate(radii_um):
         np.save(out / f"share_{r:g}.npy", share[:, j])
         np.save(out / f"others_{r:g}.npy", others[:, j])
-    torch.cuda.empty_cache()  # the workers of the later stages need the memory
 
 
 def carcinoma_shares(config: DictConfig, data: dict) -> None:
