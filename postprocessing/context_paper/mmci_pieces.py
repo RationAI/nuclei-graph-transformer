@@ -1,0 +1,215 @@
+"""Tumour pieces in exchanged surroundings on the MMCI test set (context paper).
+
+The second cohort of `postprocessing.context_paper.piece_size_sweep`, with its pieces, donors,
+workers and tables. Labels follow the final MMCI rule of the thesis, donors come from other
+patients, and the intervals resample patients. Definitions and expectations: the config.
+
+Stages: prepare (features, labels and carcinoma shares of every test nucleus, on disk), units,
+build and predict_comparisons as in the size sweep (the logits are logged to the run, which the
+config then names), analyze (tables).
+
+    python -m postprocessing.context_paper.mmci_pieces
+"""
+
+import json
+from pathlib import Path
+from typing import NamedTuple
+
+import hydra
+import numpy as np
+import pandas as pd
+from numpy.typing import NDArray
+from omegaconf import DictConfig, open_dict
+from rationai.mlkit import autolog, with_cli_args
+from rationai.mlkit.lightning.loggers import MLFlowLogger
+from scipy.special import logit
+
+import postprocessing.context_paper.piece_size_sweep as ps
+import postprocessing.context_paper.separation_by_distance as sbd
+import postprocessing.transplants.context_transplant as ct_mod
+from postprocessing.common import results_folder
+from postprocessing.privacy import check_private
+
+
+class Test(NamedTuple):
+    """Every nucleus of the test slides in the order of the arrays (y = -1: not evaluated)."""
+
+    cohort: ps.Cohort
+    slide_ids: list[str]
+    y: NDArray[np.int8]
+    weights: NDArray[np.float64]  # patient resamples x slides
+    private: list[str]
+
+
+def load_test(config: DictConfig) -> Test:
+    n = sbd.mmci_nuclei(config)
+    slides = sbd.mmci_slides(config)
+    first = next(iter(config.sweep.comparisons.values())).test_runs[0]
+    every = sbd.mmci_predictions(config, n.slide_ids, first)
+    assert every.groupby("slide")["key"].is_monotonic_increasing.all()
+    y = np.full(len(every), -1, np.int8)
+    y[n.kept] = n.y
+    data = {
+        "slides": slides,
+        "slide": every["slide"].to_numpy(np.int64),
+        "key": every["key"].to_numpy(),
+        "y": y,
+    }
+    params = {
+        "embedding_mode": "efd",
+        "efd_order": int(config.ct.efd_order),
+        "alpha": float(config.ct.alpha),
+        "device": str(config.inference.device),
+    }
+    patient = pd.factorize(slides["patient_id"])[0]
+    cohort = ps.Cohort(data, patient, params)
+    return Test(cohort, n.slide_ids, y, n.weights, n.private)
+
+
+def stage_prepare(config: DictConfig, test: Test) -> None:
+    done = ct_mod.arrays_dir(config) / "done.json"
+    if done.exists():
+        return
+    data = test.cohort.data
+    features = ct_mod.base_dir(config, "cache", "features")
+    job = {
+        "mode": "features",
+        "slides": ct_mod.slides_table(config, data),
+        "out_dir": str(features),
+        **test.cohort.params,
+    }
+    shards = int(config.ct.shards_cpu)
+    secs = ct_mod.run_shards(config, str(config.ct.commit), job, "features", shards)
+    info = ct_mod.write_arrays(config, data, features)
+    xy = ct_mod.load_array(config, "xy", mmap=False)
+    ct_mod.write_shares(config, xy, data["y"], data["slide"])
+    done.write_text(json.dumps(info | {"features_s": secs}, indent=1))
+
+
+def operating_points(config: DictConfig, test: Test) -> pd.DataFrame:
+    """The threshold (logit) of every seed of every model, also set in the config.
+
+    All seeds are read at the same false-positive rate over the evaluated benign test nuclei:
+    the one of the thesis model's seed-mean score at its validation threshold.
+    """
+
+    def scores(run: str) -> NDArray:
+        p = sbd.mmci_predictions(config, test.slide_ids, run)["p"].to_numpy(np.float64)
+        return p[test.y == 0]
+
+    thesis = np.mean([scores(r) for r in config.thesis.eval_runs], axis=0)
+    rate = float((thesis >= float(config.thesis.validation_threshold)).mean())
+    clip = float(config.probability_clip)
+    rows = []
+    for name, c in config.sweep.comparisons.items():
+        at = [np.quantile(scores(r), 1 - rate) for r in c.test_runs]
+        thresholds = [float(logit(np.clip(t, clip, 1 - clip))) for t in at]
+        with open_dict(config):
+            c.thresholds = thresholds
+        for seed, (run, t) in enumerate(zip(c.test_runs, thresholds, strict=True), 1):
+            rows.append(
+                {
+                    "model": name,
+                    "seed": seed,
+                    "evaluation_run": run,
+                    "false_positive_rate": rate,
+                    "threshold_logit": t,
+                }
+            )
+    return pd.DataFrame(rows)
+
+
+def whole_slide_check(
+    config: DictConfig, test: Test, meta: pd.DataFrame
+) -> dict[str, dict[str, float]]:
+    """Per model the logits of the pieces in their own surroundings against the stored ones.
+
+    A crop of the original tissue gives almost the score of the whole slide, so a low
+    correlation would mean a wrong checkpoint, feature or code version.
+    """
+    own = meta.loc[meta["condition"] == "none", "crop_id"]
+    clip = float(config.probability_clip)
+    out = {}
+    for name, c in config.sweep.comparisons.items():
+        z, cols, _ = ps.comparison_logits(config, name)
+        z = z[z["crop_id"].isin(own) & (z["role"] == ps.TARGET)]
+        z = z.drop_duplicates("gid", keep="last")  # the largest piece of the seed
+        for col, run in zip(cols, c.test_runs, strict=True):
+            p = sbd.mmci_predictions(config, test.slide_ids, run)["p"].to_numpy(float)
+            stored = logit(np.clip(p[z["gid"].to_numpy()], clip, 1 - clip))
+            crop = z[col].to_numpy(np.float64)
+            out[col] = {
+                "nuclei": len(z),
+                "pearson_r": float(np.corrcoef(crop, stored)[0, 1]),
+                "median_abs_difference": float(np.median(np.abs(crop - stored))),
+            }
+    return out
+
+
+def stage_analyze(config: DictConfig, test: Test, out: Path) -> None:
+    units_dir = ps.sweep_dir(config, "units")
+    units = pd.read_parquet(units_dir / "units.parquet")
+    members = pd.read_parquet(units_dir / "members.parquet")
+    meta, W = ps.load_crops(config), test.weights
+    recall, critical = [], []
+    for name in ps.model_names(config):
+        z, cols, thr = ps.model_logits(config, name, None)
+        pt, _ = ps.piece_table(config, ps.seed_mean(z, cols), meta, units, members)
+        scores, crit, _ = ps.recall_tables(
+            config, pt, units, W, {"model": float(np.mean(thr))}
+        )
+        recall.append(scores.drop(columns="head").assign(model=name))
+        critical.append(crit.drop(columns="head").assign(model=name))
+    per_seed, gap = ps.per_seed_tables(config, None, meta, units, members, W)
+    composition = ps.composition(config, meta)
+    tables = {
+        "recall_by_size": pd.concat(recall),
+        "critical_size": pd.concat(critical),
+        "recall_per_seed": per_seed,
+        "donor_gap_per_seed": gap,
+        "piece_auroc_near_benign": ps.piece_auroc(config, None, meta, units, W),
+        "piece_and_neighbours": ps.neighbour_table(
+            config, None, meta, units, members, W
+        ),
+        "crop_composition": ps.composition_table(config, composition, units),
+    }
+    for name, table in tables.items():
+        table.to_csv(out / f"{name}.csv", index=False)
+    slide = units.drop_duplicates("seed_index")["row"].to_numpy()
+    seeds = np.bincount(np.unique(test.cohort.patient[slide], return_inverse=True)[1])
+    checks = {
+        "units": json.loads((units_dir / "units.json").read_text()),
+        "seeds_per_patient": sorted(seeds.tolist(), reverse=True),
+        "own_surroundings_against_stored_predictions": whole_slide_check(
+            config, test, meta
+        ),
+    }
+    (out / "checks.json").write_text(json.dumps(checks, indent=1))
+
+
+@with_cli_args(["+postprocessing=context_paper/mmci_pieces"])
+@hydra.main(
+    config_path="../../configs", config_name="postprocessing", version_base=None
+)
+@autolog
+def main(config: DictConfig, logger: MLFlowLogger) -> None:
+    with results_folder(logger) as out:
+        test = load_test(config)
+        operating_points(config, test).to_csv(out / "thresholds.csv", index=False)
+        for stage in config.stages:
+            print(f"== {stage}", flush=True)
+            if stage == "prepare":
+                stage_prepare(config, test)
+            elif stage == "units":
+                ps.stage_units(config, test.cohort)
+            elif stage == "build":
+                ps.stage_build(config, test.cohort)
+            elif stage == "predict_comparisons":
+                ps.stage_predict_comparisons(config, test.cohort, out)
+            else:
+                stage_analyze(config, test, out)
+        check_private(out, test.private)
+
+
+if __name__ == "__main__":
+    main()

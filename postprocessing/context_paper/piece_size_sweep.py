@@ -30,6 +30,7 @@ import time
 from functools import cache
 from pathlib import Path
 from tempfile import TemporaryDirectory, mkdtemp
+from typing import NamedTuple
 
 import hydra
 import numpy as np
@@ -62,6 +63,33 @@ DONOR_KIND = {"T2": "benign", "S2": "carcinoma"}
 TARGET = 1  # member role of the workers
 # logits of comparisons predicted by this process: (name, commit) -> folder
 PREDICTED: dict[tuple[str, str], Path] = {}
+
+
+class Cohort(NamedTuple):
+    """The slides the pieces are cut from.
+
+    `data`: the slide table `slides` and the slide row of every nucleus `slide`; `patient`: the
+    patient of every slide row (a donor comes from another patient); `params`: the dataset
+    parameters of the workers.
+    """
+
+    data: dict
+    patient: NDArray
+    params: dict
+
+
+def radboud(config: DictConfig) -> Cohort:
+    """The PANDA Radboud test slides, one per patient as far as known."""
+    data, _ = rf.test_data(config)
+    return Cohort(data, np.arange(len(data["slides"])), ct_mod.dataset_params(config))
+
+
+def donor_class(config: DictConfig) -> NDArray[np.bool_]:
+    """The nuclei of the tissue class of the benign donors (null: every nucleus)."""
+    kind = config.ct.benign_donor_class
+    if kind is None:
+        return np.ones(len(ct_mod.load_array(config, "y")), bool)
+    return ct_mod.load_array(config, "cls", mmap=False) == int(kind)
 
 
 def sweep_dir(config: DictConfig, *parts: str) -> Path:
@@ -223,14 +251,12 @@ def accept_seeds(
     return out
 
 
-def stage_units(config: DictConfig) -> None:
+def stage_units(config: DictConfig, cohort: Cohort) -> None:
     ct, sw = config.ct, config.sweep
     out = sweep_dir(config, "units")
     assert not (out / "units.parquet").exists(), f"{out}: units exist"
-    data, _ = rf.test_data(config)
     y = ct_mod.load_array(config, "y", mmap=False)
     slide = ct_mod.load_array(config, "slide", mmap=False)
-    cls = ct_mod.load_array(config, "cls", mmap=False)
     xy = ct_mod.load_array(config, "xy", mmap=False)
     share = ct_mod.load_array(
         config, f"share_{float(ct.piece_seed_radius_um):g}", mmap=False
@@ -246,13 +272,13 @@ def stage_units(config: DictConfig) -> None:
     for f in nested.glob("*.parquet"):
         f.unlink()
     job = {
-        "slides": ct_mod.slides_table(config, data),
+        "slides": ct_mod.slides_table(config, cohort.data),
         "arrays": str(ct_mod.arrays_dir(config)),
         "candidates": str(out / "candidates.parquet"),
         "max_size": ms[-1],
         "grow_size": int(sw.grow_size),
         "out_dir": str(nested),
-        **ct_mod.dataset_params(config),
+        **cohort.params,
     }
     ct_mod.run_shards(
         config,
@@ -306,25 +332,31 @@ def stage_units(config: DictConfig) -> None:
     # donors: one benign and one carcinoma donor per seed, for all its sizes
     shares = ct_mod.Shares(config)
     finite = [float(r) for r in sw.radii_um]
-    negative = ~data["slides"]["is_carcinoma"].to_numpy(bool)
+    negative = ~cohort.data["slides"]["is_carcinoma"].to_numpy(bool)
+    patient = cohort.patient[slide]  # of every nucleus
     pools = {
         "carcinoma": np.flatnonzero(
             (y == 1) & (share >= float(ct.donor_prefilter_share))
         ),
-        "benign": np.flatnonzero(
-            (cls == int(ct.benign_donor_class)) & negative[slide] & (y == 0)
-        ),
+        "benign": np.flatnonzero(donor_class(config) & negative[slide] & (y == 0)),
     }
     label = {"carcinoma": 1, "benign": 0}
+    density = sw.get("benign_donor_density")
+    if density is not None:  # nuclei within the seed radius, relative to the seed's
+        others = ct_mod.load_array(config, f"others_{float(ct.piece_seed_radius_um):g}")
+        others = np.asarray(others)
     per_seed = []
     for s in tqdm(seeds.itertuples(), total=len(seeds), desc="donors"):
         for code, cond in enumerate(CONDITIONS):
             kind = DONOR_KIND[cond]
+            pool = pools[kind]
+            if density is not None and kind == "benign":
+                pool = pool[others[pool] >= float(density) * others[s.piece_seed]]
             d = ct_mod.pick_donor(
                 shares,
-                pools[kind],
-                slide,
-                int(s.piece_row),
+                pool,
+                patient,
+                int(cohort.patient[s.piece_row]),
                 [R + r_largest[s.seed_index] for R in finite],
                 label[kind],
                 float(ct.donor_share),
@@ -395,15 +427,14 @@ def stage_units(config: DictConfig) -> None:
 # --------------------------------------------------------------------------
 
 
-def stage_build(config: DictConfig) -> None:
+def stage_build(config: DictConfig, cohort: Cohort) -> None:
     ct = config.ct
     units_dir = sweep_dir(config, "units")
     out = sweep_dir(config, "build")
     assert not any(out.glob("crops_*.parquet")), f"{out}: crops exist"
-    data, _ = rf.test_data(config)
     job = {
         "mode": "build",
-        "slides": ct_mod.slides_table(config, data),
+        "slides": ct_mod.slides_table(config, cohort.data),
         "arrays": str(ct_mod.arrays_dir(config)),
         "targets": str(units_dir / "units.parquet"),
         "target_members": str(units_dir / "target_members.parquet"),
@@ -413,7 +444,7 @@ def stage_build(config: DictConfig) -> None:
         "spill_um": float(ct.spill_um),
         "d_min_factor": float(ct.d_min_factor),
         "out_dir": str(out),
-        **ct_mod.dataset_params(config),
+        **cohort.params,
     }
     secs = ct_mod.run_shards(
         config, str(ct.commit), job, "sweep_build", int(ct.shards_cpu)
@@ -424,6 +455,7 @@ def stage_build(config: DictConfig) -> None:
 
 def predict_job(
     config: DictConfig,
+    cohort: Cohort,
     runs: pd.DataFrame,
     out: Path,
     heads: bool = True,
@@ -434,9 +466,8 @@ def predict_job(
     `work`: the folder for the slide table of the workers (default: the transplants' cache).
     """
     ct = config.ct
-    data, _ = rf.test_data(config)
     return {
-        "slides": ct_mod.slides_table(config, data, folder=work),
+        "slides": ct_mod.slides_table(config, cohort.data, folder=work),
         "arrays": str(ct_mod.arrays_dir(config)),
         "build_dir": str(sweep_dir(config, "build")),
         "build_shards": int(ct.shards_cpu),
@@ -450,17 +481,16 @@ def predict_job(
             for r in runs.itertuples()
         ],
         "heads": [str(h) for h in config.sweep.heads] if heads else [],
-        "feature_check": ct_mod.feature_check_file(config, data),
+        "feature_check": ct_mod.feature_check_file(config, cohort.data),
         "out_dir": str(out),
-        **ct_mod.dataset_params(config),
+        **cohort.params,
     }
 
 
-def stage_predict(config: DictConfig) -> None:
+def stage_predict(config: DictConfig, cohort: Cohort) -> None:
     ct = config.ct
-    job = predict_job(
-        config, th_mod.main_models(config), sweep_dir(config, "predictions")
-    )
+    out = sweep_dir(config, "predictions")
+    job = predict_job(config, cohort, th_mod.main_models(config), out)
     secs = ct_mod.run_shards(
         config,
         str(ct.commit),
@@ -475,7 +505,7 @@ def stage_predict(config: DictConfig) -> None:
     print(f"predict: {secs:.0f} s")
 
 
-def stage_predict_comparisons(config: DictConfig, out: Path) -> None:
+def stage_predict_comparisons(config: DictConfig, cohort: Cohort, out: Path) -> None:
     """The stored crops predicted by the other models, each with the code of its commit.
 
     The burden-balanced heads exist for the models of `balanced_head` only; the other models are
@@ -498,7 +528,7 @@ def stage_predict_comparisons(config: DictConfig, out: Path) -> None:
                 folder = out / comparison_artifact(name, str(commit))
                 folder.mkdir(parents=True)
                 group = training_models(config, group, Path(tmp))
-                job = predict_job(config, group, folder, heads, Path(tmp))
+                job = predict_job(config, cohort, group, folder, heads, Path(tmp))
                 start = time.time()
                 run_worker(
                     "context_transplant_heads_at_commit",
@@ -552,17 +582,21 @@ def crossing_interval(reps: NDArray, level: float) -> tuple[float, float]:
     return float(lo), float(hi)
 
 
+def load_crops(config: DictConfig) -> pd.DataFrame:
+    """One row per crop of the pieces."""
+    b = sweep_dir(config, "build")
+    parts = [f"crops_{j}.parquet" for j in range(int(config.ct.shards_cpu))]
+    meta = pd.concat([pd.read_parquet(b / f) for f in parts], ignore_index=True)
+    assert meta["crop_id"].is_unique
+    return meta
+
+
 def load_sweep(config: DictConfig) -> tuple[pd.DataFrame, pd.DataFrame]:
-    n = int(config.ct.shards_cpu)
-    b, p = sweep_dir(config, "build"), sweep_dir(config, "predictions")
-    meta = pd.concat(
-        [pd.read_parquet(b / f"crops_{j}.parquet") for j in range(n)], ignore_index=True
-    )
-    z = pd.concat(
-        [pd.read_parquet(p / f"heads_{j}.parquet") for j in range(n)], ignore_index=True
-    )
-    assert meta["crop_id"].is_unique and not z.duplicated(th_mod.KEYS).any()
-    return meta, z
+    p = sweep_dir(config, "predictions")
+    parts = [f"heads_{j}.parquet" for j in range(int(config.ct.shards_cpu))]
+    z = pd.concat([pd.read_parquet(p / f) for f in parts], ignore_index=True)
+    assert not z.duplicated(th_mod.KEYS).any()
+    return load_crops(config), z
 
 
 def composition(config: DictConfig, meta: pd.DataFrame) -> pd.DataFrame:
@@ -1196,11 +1230,26 @@ def seed_mean(z: pd.DataFrame, cols: list[str]) -> pd.DataFrame:
 def model_logits(
     config: DictConfig, name: str, z_main: pd.DataFrame
 ) -> tuple[pd.DataFrame, list[str], list[float]]:
-    """Stored logits, seed columns and thresholds of a comparison or of "proposed"."""
-    if name == "proposed":
+    """Stored logits, seed columns and thresholds of a comparison or of "proposed".
+
+    The proposed model has its own predictions on PANDA (`z_main`) and is one of the
+    comparisons on another cohort.
+    """
+    if name not in (config.sweep.get("comparisons") or {}):
         cols = list(th_mod.main_models(config)["name"])
         return z_main, cols, [float(t) for t in rf.thresholds(config)]
     return comparison_logits(config, name)
+
+
+def model_names(config: DictConfig) -> list[str]:
+    """All models that read the pieces, the proposed model first."""
+    return ["proposed", *(n for n in comparison_runs(config) if n != "proposed")]
+
+
+def model_pairs(config: DictConfig) -> list[tuple[str, str]]:
+    """The pairs compared on the same pieces: with the proposed model, and `sweep.between`."""
+    pairs = [(name, "proposed") for name in model_names(config)[1:]]
+    return pairs + [(str(a), str(b)) for a, b in config.sweep.get("between") or []]
 
 
 def per_seed_tables(
@@ -1285,7 +1334,7 @@ def piece_auroc(
         return auroc(z[pos], z[neg])
 
     per = {}
-    for name in ["proposed", *comparison_runs(config)]:
+    for name in model_names(config):
         z, cols, _ = model_logits(config, name, z_main)
         t = seed_mean(z, cols)
         t = t[t["crop_id"].isin(crops["crop_id"])]
@@ -1308,9 +1357,7 @@ def piece_auroc(
                 {"model": name, "base": "", "condition": cond, "piece_nuclei": m}
                 | summary(g["auroc"], g["row"])
             )
-    pairs = [(name, "proposed") for name in comparison_runs(config)]
-    pairs += [(str(a), str(b)) for a, b in config.sweep.get("between") or []]
-    for a, b in pairs:
+    for a, b in model_pairs(config):
         d = per[a].copy()
         d["auroc"] = per[a]["auroc"] - per[b]["auroc"].reindex(per[a].index)
         for (cond, m), g in d.groupby(["condition", "m"]):
@@ -1358,7 +1405,8 @@ def neighbour_table(
     The crops with benign donor tissue. The tissue within the smallest radius of the piece is
     the same in all of them; only the tissue beyond it changes from the original tumour to
     benign as the radius grows. The core tumour nuclei and the benign epithelium within
-    `ct.spill_um` of the piece are the same nuclei at every radius. A model that judges a
+    `ct.spill_um` of the piece (all benign nuclei of a cohort without tissue classes) are the
+    same nuclei at every radius. A model that judges a
     nucleus by itself or by its nearest neighbours changes neither; a model that judges the
     region moves both together, so their levels change and their difference does not.
 
@@ -1368,7 +1416,7 @@ def neighbour_table(
     `sweep.neighbour_sizes` take the pieces of these sizes together.
     """
     level = float(config.rf.ci_level)
-    y, cls = ct_mod.load_array(config, "y"), ct_mod.load_array(config, "cls")
+    benign = (ct_mod.load_array(config, "y") == 0) & donor_class(config)
     Rs = radii(config)
     crops = meta.loc[(meta["condition"] == "T2") & meta["R_um"].isin(Rs)]
     crops = crops[["crop_id", "unit", "R_um"]].merge(
@@ -1376,15 +1424,13 @@ def neighbour_table(
     )
     core = members.loc[members["rank"] < int(config.sweep.core), ["seed_index", "gid"]]
     core = pd.MultiIndex.from_frame(core)
-    others = list(comparison_runs(config))
     per = {}
-    for name in ["proposed", *others]:
+    for name in model_names(config):
         z, cols, thr = model_logits(config, name, z_main)
         z = seed_mean(z[z["crop_id"].isin(crops["crop_id"])], cols)
         z = z.merge(crops, on="crop_id", validate="m:1")
-        gid, piece = z["gid"].to_numpy(), z["role"] == TARGET
-        benign = (y[gid] == 0) & (cls[gid] == int(config.ct.benign_donor_class))
-        z["near"] = ~piece & benign
+        piece = z["role"] == TARGET
+        z["near"] = ~piece & benign[z["gid"].to_numpy()]
         z["core"] = piece & pd.MultiIndex.from_frame(z[["seed_index", "gid"]]).isin(
             core
         )
@@ -1401,8 +1447,7 @@ def neighbour_table(
     pooled = [int(m) for m in config.sweep.neighbour_sizes]
     groups = {str(m): [m] for m in sizes(config)}
     groups[" + ".join(map(str, pooled))] = pooled
-    pairs = [(name, "") for name in per] + [(name, "proposed") for name in others]
-    pairs += [(str(a), str(b)) for a, b in config.sweep.get("between") or []]
+    pairs = [(name, "") for name in per] + model_pairs(config)
     labels = {R: radius_label(config, R) for R in Rs}
     steps = [(R, None) for R in Rs]
     steps += [(R, S) for i, S in enumerate(Rs) for R in Rs[i + 1 :]]
@@ -1954,9 +1999,9 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
         for stage in config.stages:
             print(f"== {stage}", flush=True)
             if stage in STAGES:
-                STAGES[stage](config)
+                STAGES[stage](config, radboud(config))
             elif stage == "predict_comparisons":
-                stage_predict_comparisons(config, out)
+                stage_predict_comparisons(config, radboud(config), out)
             else:
                 stage_analyze(config, out)
         runs = {r for t in comparison_runs(config).values() for r in t["eval_run"]}

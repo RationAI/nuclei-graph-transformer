@@ -21,6 +21,7 @@ The first four stages write per-nucleus data to disk (`ct.out_dir`), the others 
 
 import json
 import time
+from itertools import pairwise
 from pathlib import Path
 
 import hydra
@@ -212,11 +213,12 @@ def dataset_params(config: DictConfig) -> dict:
     }
 
 
-def build_arrays(config: DictConfig, data: dict, feat_dir: Path) -> None:
-    """Global arrays in split order from the per-slide feature files (keys asserted)."""
+def write_arrays(config: DictConfig, data: dict, feat_dir: Path) -> dict:
+    """Global arrays in split order from the per-slide feature files (keys asserted).
+
+    `data`: slides, and per nucleus slide, key, y and, if known, the tissue class cls.
+    """
     out = arrays_dir(config)
-    if (out / "done.json").exists():
-        return
     n = len(data["key"])
     starts = np.r_[
         0, np.cumsum(np.bincount(data["slide"], minlength=len(data["slides"])))
@@ -238,19 +240,20 @@ def build_arrays(config: DictConfig, data: dict, feat_dir: Path) -> None:
     np.save(out / "y.npy", data["y"].astype(np.int8))
     np.save(out / "starts.npy", starts.astype(np.int64))
     np.save(out / "slide.npy", data["slide"].astype(np.int16))
-    np.save(out / "cls.npy", data["cls"])
+    if data.get("cls") is not None:
+        np.save(out / "cls.npy", data["cls"])
+    return {"nuclei": n, "feature_dim": int(dim)}
+
+
+def build_arrays(config: DictConfig, data: dict, feat_dir: Path) -> None:
+    out = arrays_dir(config)
+    if (out / "done.json").exists():
+        return
+    info = write_arrays(config, data, feat_dir)
     # the receptive-field run's centroids (float64 mpp) against the dataset's (float32 mpp)
-    xy_rf = rf.centroids(config, data)
-    (out / "done.json").write_text(
-        json.dumps(
-            {
-                "nuclei": n,
-                "feature_dim": int(dim),
-                "max_abs_centroid_diff_um_vs_rf": float(np.abs(xy - xy_rf).max()),
-            },
-            indent=1,
-        )
-    )
+    diff = np.abs(load_array(config, "xy") - rf.centroids(config, data)).max()
+    info["max_abs_centroid_diff_um_vs_rf"] = float(diff)
+    (out / "done.json").write_text(json.dumps(info, indent=1))
 
 
 def feature_check_file(config: DictConfig, data: dict) -> str:
@@ -275,23 +278,15 @@ def feature_check_file(config: DictConfig, data: dict) -> str:
     return str(path)
 
 
-def carcinoma_shares(config: DictConfig, data: dict) -> None:
-    """Per nucleus: carcinoma share among the other nuclei within each radius (exact, GPU).
-
-    Centroids of the receptive-field run (its radius curve used the same), itself excluded.
-    """
+def write_shares(config: DictConfig, xy: NDArray, y: NDArray, slide: NDArray) -> None:
+    """Per nucleus: carcinoma share among the other nuclei within each radius (exact, GPU)."""
     out = arrays_dir(config)
     radii_um = [float(r) for r in config.ct.share_radii_um]
-    if all((out / f"share_{r:g}.npy").exists() for r in radii_um):
-        return
-    xy = rf.centroids(config, data)
-    y, slide = data["y"], data["slide"]
-    starts = np.r_[0, np.cumsum(np.bincount(slide, minlength=len(data["slides"])))]
+    starts = np.r_[0, np.cumsum(np.bincount(slide))]
     radii = torch.as_tensor(radii_um, dtype=torch.float64, device="cuda")
     share = np.full((len(y), len(radii_um)), np.nan, np.float32)
     others = np.zeros((len(y), len(radii_um)), np.int32)
-    for s in tqdm(range(len(data["slides"])), desc="shares"):
-        lo, hi = int(starts[s]), int(starts[s + 1])
+    for lo, hi in tqdm(list(pairwise(starts.tolist())), desc="shares"):
         pts = torch.as_tensor(xy[lo:hi], device="cuda")
         lab = torch.as_tensor(y[lo:hi] == 1, device="cuda")
         for q0 in range(0, hi - lo, 2048):
@@ -306,11 +301,24 @@ def carcinoma_shares(config: DictConfig, data: dict) -> None:
     for j, r in enumerate(radii_um):
         np.save(out / f"share_{r:g}.npy", share[:, j])
         np.save(out / f"others_{r:g}.npy", others[:, j])
+
+
+def carcinoma_shares(config: DictConfig, data: dict) -> None:
+    """The shares of `write_shares` with the centroids of the receptive-field run.
+
+    Its radius curve used the same shares, which are compared.
+    """
+    out = arrays_dir(config)
+    radii_um = [float(r) for r in config.ct.share_radii_um]
+    if all((out / f"share_{r:g}.npy").exists() for r in radii_um):
+        return
+    y = data["y"]
+    write_shares(config, rf.centroids(config, data), y, data["slide"])
     # the receptive-field run's shares of the carcinoma nuclei (200 um column) reproduced
     rf_share = np.load(Path(config.rf.tmp_dir) / "radius_share.npy")
     col = [float(r) for r in config.rf.radii_um].index(200.0)
     car = np.flatnonzero(y == 1)
-    a, b = share[car, radii_um.index(200.0)], rf_share[:, col]
+    a, b = load_array(config, "share_200")[car], rf_share[:, col]
     same = np.isclose(a, b, atol=1e-6) | (np.isnan(a) & np.isnan(b))
     assert same.all(), (
         f"200 um shares differ from the receptive-field run: {(~same).sum()}"

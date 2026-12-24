@@ -1,0 +1,117 @@
+# @package _global_
+
+# Context paper (postprocessing.context_paper.mmci_pieces): tumour pieces of growing size with
+# their surroundings replaced, on the MMCI test set. The second cohort of piece_size_sweep (PANDA
+# Radboud): the same pieces, radii, crop size, workers and tables. No training; the stored
+# checkpoints with the code of their commit. Runs on the cluster of the MMCI data and logs to
+# its MLflow.
+#
+#   uv run -m postprocessing.context_paper.mmci_pieces
+#
+# Differences from PANDA. (1) Labels: polygons drawn by a pathologist, under the final test rule
+# of the thesis; nuclei of other pathology or excluded regions have no label and count against a
+# donor. (2) There is no benign epithelium label. Benign donors are centred on any benign nucleus
+# of a slide without carcinoma, and the benign neighbours of a piece are all inserted nuclei
+# within 50 um, stroma included. Tumour is dense here (median 3,088 nuclei within 450 um around
+# the possible seeds, 1,394 around benign nuclei), so a benign donor needs at least half the
+# nuclei of the seed within 450 um; without a rule the ratio of the medians is 0.64 on PANDA,
+# whose donors are centred on benign epithelium. (3) Donors come from another patient. (4) The
+# large enough tumours lie on 27 slides of 6 of the 10 patients; the intervals resample patients.
+# (5) Thresholds: every seed is read at the false-positive rate over the benign test nuclei that
+# the thesis model has at its validation threshold (set on the test nuclei, so an operating point
+# for comparing models).
+#
+# Expectations, stated on 2026-12-24 before any MMCI model was read on the pieces: for the
+# proposed and for the positions-only model, over the pieces of 40 to 320 nuclei together, when
+# the tumour beyond 200 um is replaced by benign tissue
+# (1) the five core tumour nuclei fall by more than 1 logit, and the benign nuclei beside the
+#     piece, whose own surroundings within 200 um stay the same, fall too;
+# (2) the difference between the two changes by less than half of the fall of the tumour nuclei.
+# PANDA with the same kind of neighbours (all benign donor nuclei, not only epithelium): fall of
+# the tumour nuclei 2.90 (proposed) and 3.10 (positions only), change of the difference -0.38
+# and -0.17; beside stroma alone -0.93 and -0.44.
+# MMCI agrees if both hold with their patient-bootstrap intervals. It contradicts the claim that
+# the model decides for a region if the tumour nuclei fall by less than 1 logit, or if the
+# difference takes up more than half of the fall. Anything between is undecided: six patients.
+
+defaults:
+  - /postprocessing/context_paper/separation_by_distance_mmci
+  - _self_
+
+stages: [prepare, units, build, predict_comparisons, analyze]
+
+# the MMCI project folder is mounted here as in the training configs
+remote_project_path: ${project_path}
+local_project_path: ${project_path}
+
+rf: {ci_level: 0.95}
+th: {heads_dir: "${ct.out_dir}/heads"} # no burden-balanced heads on MMCI
+
+ct:
+  out_dir: ${project_path}/evaluation/mmci_test/context_transplant
+  commit: 54bee4ce # crop growth and features: the training commit of the thesis models
+  context_models_dir: ${ct.out_dir}/models # unused: the files come from the training runs
+  efd_order: 16
+  alpha: 0.8
+  shards_cpu: 12
+  shards_gpu: 6
+  threads_per_shard: 1
+  crop_size: 4096
+  piece_seed_radius_um: 450
+  piece_seed_share: 0.9
+  share_radii_um: [450]
+  donor_share: 0.9
+  donor_prefilter_share: 0.8
+  donor_max_draws: 2000
+  d_min_factor: 0.8
+  spill_um: 50
+  benign_donor_class: null # every benign nucleus
+
+sweep:
+  out: size_sweep
+  sizes: [5, 10, 20, 40, 80, 160, 320, 640, 1280]
+  core: 5
+  grow_size: 8192
+  candidates_per_slide: 40
+  seeds_per_slide: 8 # PANDA: 3, on 136 slides
+  min_seed_distance_um: 500
+  benign_donor_density: 0.5
+  radii_um: [200, 450]
+  all_radius_um: 1.0e+6
+  seeds:
+    candidates: 20261225
+    donors: 20261226
+  heads: []
+  recall_levels: [0.5, 0.9]
+  neighbour_sizes: [40, 80, 160, 320]
+  predict_only: null
+  # eval_runs: training runs (checkpoint and config); commits: their training commits;
+  # test_runs: their evaluation runs (stored test predictions); thresholds: operating_points
+  comparisons:
+    proposed:
+      title: "outlines, k-NN blocks (proposed model, k = 44)"
+      from_training_runs: true
+      eval_runs: [683f7f695aeb4be7ab8de7c5838e8ece, 1d9b8a0c7cc74000832ff935e0d475d0, fc47d8d1949547bd8498765b4d0542a0]
+      commits: ["54bee4ce", "54bee4ce", "54bee4ce"]
+      test_runs: ${thesis.eval_runs}
+      thresholds: [.nan, .nan, .nan]
+    position_knn:
+      title: positions only, k-NN blocks (k = 28)
+      from_training_runs: true
+      eval_runs: [5862556eba9a45479d4698a7133e405e, 9698d1060ea443e98fa1d571451c06bf, f2e573b304694d10b0871c8e86286151]
+      commits: ["54bee4ce", "54bee4ce", "06675f38"]
+      test_runs: ${separation.models.positions_blocks.eval_runs}
+      thresholds: [.nan, .nan, .nan]
+  between: []
+  per_seed: [proposed, position_knn]
+
+metadata:
+  run_name: "context paper: size sweep of tumour pieces in benign surroundings (MMCI)"
+  description: >-
+    POST HOC (no training; stored checkpoints). Tumour seeds with at least 90 % carcinoma among
+    the nuclei within 450 um, up to eight per test slide and 500 um apart; nested pieces of 5 to
+    1,280 carcinoma nuclei; each piece predicted in a 4,096-nucleus crop in its own surroundings
+    and with the other nuclei within 200 um, 450 um or everywhere replaced by tissue of another
+    patient, benign (T2) or carcinoma (S2). Recall by size, critical size, donor gap, and the
+    logits of the core tumour nuclei beside those of the benign nuclei within 50 um of the piece
+    while the tissue further away changes. Patient-bootstrap intervals.

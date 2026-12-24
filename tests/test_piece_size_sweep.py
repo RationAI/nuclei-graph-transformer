@@ -356,7 +356,9 @@ def test_neighbour_table_follows_the_same_nuclei(monkeypatch) -> None:
             },
         }
     )
-    monkeypatch.setattr(ps.ct_mod, "load_array", lambda config, name: arrays[name])
+    monkeypatch.setattr(
+        ps.ct_mod, "load_array", lambda config, name, mmap=True: arrays[name]
+    )
     monkeypatch.setattr(ps, "comparison_runs", lambda config: {"b": None})
     monkeypatch.setattr(
         ps,

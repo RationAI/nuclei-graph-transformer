@@ -576,16 +576,27 @@ def positions(
     return xy
 
 
+def mmci_slides(config: DictConfig) -> pd.DataFrame:
+    """The MMCI test slides in the order of the analyses."""
+    meta = pd.read_parquet(download_artifacts(config.metadata_uri))
+    meta = meta.sort_values("slide_id", ignore_index=True)
+    return meta.assign(patient_id=meta["patient_id"].astype(str))
+
+
+def mmci_predictions(
+    config: DictConfig, slide_ids: list[str], run: str
+) -> pd.DataFrame:
+    """(slide, key, p) of every nucleus of the MMCI test slides by an evaluation run."""
+    cache = Path(config.test_cache_dirs[-1])
+    return load_run(run, slide_ids, cache, str(config.predictions_artifact))[0]
+
+
 def mmci_nuclei(config: DictConfig) -> Nuclei:
     """The labelled MMCI test nuclei under the final rule of the thesis, with patient resamples."""
-    meta = pd.read_parquet(download_artifacts(config.metadata_uri)).sort_values(
-        "slide_id", ignore_index=True
-    )
-    meta["patient_id"] = meta["patient_id"].astype(str)
+    meta = mmci_slides(config)
     slide_ids = meta["slide_id"].tolist()
     first = next(iter(config.separation.models.values())).eval_runs[0]
-    cache = Path(config.test_cache_dirs[-1])
-    nuclei = load_run(first, slide_ids, cache, config.predictions_artifact)[0]
+    nuclei = mmci_predictions(config, slide_ids, first)
     labels = load_labels(meta, Path(config.supervision_dir), config.label_column)
     y, _ = label_predictions(nuclei, labels, meta["is_carcinoma"].to_numpy(bool))
     ignored = load_ignore(meta, Path(config.test_ignore_dir))
