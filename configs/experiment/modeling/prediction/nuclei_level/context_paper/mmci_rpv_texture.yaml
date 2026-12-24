@@ -1,0 +1,20 @@
+# @package _global_
+# Context paper, texture against outlines on MMCI: test predictions of a `mmci_rpv_texture`
+# training run, used as `mmci_rpv`; the dilation has to be the one of the training run.
+
+defaults:
+  - /experiment/modeling/prediction/nuclei_level/context_paper/mmci_rpv
+  - _self_
+
+data:
+  dataset:
+    embedding_mode: bbox
+    patch_size: 40
+    patches_path: ${dataset.paths.nuclei_patches}
+
+logger:
+  tags:
+    intervention: mmci_rpv_texture
+
+metadata:
+  run_name: "context paper, MMCI: test predictions, texture + RPV (exact 24 neighbors, dilation ${data.dilation})"

@@ -22,6 +22,18 @@
 # (1) and (2) together are the second row of the outcome table of the question: richer tokens
 # discriminate better and leave the sensitivity to the surroundings alike. An interaction of the
 # size above zero means that a longer reach costs texture more, below zero that texture protects.
+#
+# The claim about the token, one-sided, for every pair of a texture and an outline arm with the
+# same model, reach and cohort (here, radboud_sage_texture, mmci_rpv_texture): texture does not
+# protect, that is it does not lower the critical size by more than a fifth. It holds in a pair
+# when the 95 % interval of the ratio texture / outlines lies above 0.8, fails when it lies below
+# 0.8, and is undecided otherwise. Primary: everything else replaced. Secondary, reported beside
+# it: the other nuclei within 450 um replaced. The margin was fixed on 2026-12-24 before any of
+# these arms was trained, but after the stored block-attention models had been read: 1.09
+# [0.89, 1.30] and 1.72 [1.35, 2.25]; two sets of seeds of the outline model give 1.08
+# [0.96, 1.22]. Where a model reaches half of the piece at no size, or at every size, the ratio
+# does not exist and the recall at 160 nuclei is compared instead: texture is not more than 10
+# points higher. The pairs are read a second time at equal training length (weights at epoch 200).
 
 defaults:
   - /experiment/modeling/training/nuclei_level/context_paper/radboud_rpv

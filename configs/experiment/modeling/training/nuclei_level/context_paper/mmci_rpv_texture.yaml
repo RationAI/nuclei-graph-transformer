@@ -1,0 +1,28 @@
+# @package _global_
+# Context paper, texture against outlines on the second cohort (MMCI): `mmci_rpv` with texture
+# tokens (the stained interior of each nucleus) in place of outlines, the patches cut as those of
+# PANDA (18 um, 40 px, stored by preprocessing/nuclei/patches.py). Dilation 1 and 85.
+#   uv run -m nuclei_graph experiment/modeling/training=nuclei_level/context_paper/mmci_rpv_texture \
+#     data.dilation=85 seed=0
+# Claim, margin and reading: radboud_rpv_texture. Expected, stated on 2026-12-24 before any arm
+# of this cohort with this attention was trained: the ratio texture / outlines is not below 0.8 at
+# either reach with everything else replaced. The pieces come from 26 slides of 6 patients and the
+# intervals are over patients, so an undecided pair is likely; it is then reported as undecided.
+
+defaults:
+  - /experiment/modeling/training/nuclei_level/context_paper/mmci_rpv
+  - _self_
+
+data:
+  dataset:
+    embedding_mode: bbox
+    patch_size: 40
+    patches_path: ${dataset.paths.nuclei_patches}
+
+logger:
+  tags:
+    intervention: mmci_rpv_texture
+    role: token_by_reach
+
+metadata:
+  run_name: "context paper, MMCI: texture + RPV (exact 24 neighbors, dilation ${data.dilation})"

@@ -1,0 +1,20 @@
+# @package _global_
+# Context paper, texture against outlines: test predictions of a `radboud_sage_texture` training
+# run, used as `radboud_rpv`; the dilation has to be the one of the training run.
+
+defaults:
+  - /experiment/modeling/prediction/nuclei_level/context_paper/radboud_rpv_texture
+  - _self_
+
+model:
+  net:
+    config:
+      attention_variant: sage
+      use_rope: false
+
+logger:
+  tags:
+    intervention: radboud_sage_texture
+
+metadata:
+  run_name: "context paper, Radboud: test predictions, texture + GraphSAGE, dilation ${data.dilation}"

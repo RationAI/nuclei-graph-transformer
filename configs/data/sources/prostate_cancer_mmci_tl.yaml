@@ -14,6 +14,8 @@ dataset:
 
     # preprocessing/nuclei/segmentation.py
     nuclei_seg: ${project_path}/nuclei_segmentation
+    # preprocessing/nuclei/patches.py (texture patches of embedding_mode=bbox, geometry as PANDA's)
+    nuclei_patches: ${project_path}/nuclei_patches/MMCI_TL_45deg_18um_40px
 
     supervision:
       # preprocessing/labels/unipolar_heatmap.py

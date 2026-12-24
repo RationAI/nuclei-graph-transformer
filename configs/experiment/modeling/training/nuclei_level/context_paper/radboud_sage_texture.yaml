@@ -1,0 +1,24 @@
+# @package _global_
+# Context paper, texture against outlines in the second model family (PANDA Radboud): the
+# GraphSAGE of `radboud_sage` with the texture tokens of `radboud_rpv_texture`. Dilation 1 and 85.
+#   uv run -m nuclei_graph experiment/modeling/training=nuclei_level/context_paper/radboud_sage_texture \
+#     data.dilation=1 seed=0
+# Claim, margin and reading: radboud_rpv_texture. Expected, stated on 2026-12-24 before any
+# GraphSAGE model was trained: the claim holds at both reaches with everything else replaced.
+
+defaults:
+  - /experiment/modeling/training/nuclei_level/context_paper/radboud_rpv_texture
+  - _self_
+
+model:
+  net:
+    config:
+      attention_variant: sage
+      use_rope: false # no positions
+
+logger:
+  tags:
+    intervention: radboud_sage_texture
+
+metadata:
+  run_name: "context paper, Radboud: texture + GraphSAGE, 24 neighbors, dilation ${data.dilation}"

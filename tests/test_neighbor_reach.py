@@ -72,26 +72,34 @@ def test_arms_differ_only_in_the_reach() -> None:
     assert weights["_target_"].endswith("EpochWeights") and weights["epochs"] == [200]
 
 
+TEXTURE = {
+    "data.dataset.embedding_mode",
+    "data.dataset.patch_size",
+    "data.dataset.patches_path",
+    "model.net.config.embedding_mode",
+}
+# arm with another token: the outline arm it repeats, and what may differ
 TOKENS = {
-    "radboud_rpv_texture": {
-        "data.dataset.embedding_mode",
-        "data.dataset.patch_size",
-        "data.dataset.patches_path",
-        "model.net.config.embedding_mode",
-    },
-    "radboud_rpv_positions": {
-        "data.dataset.embedding_mode",
-        "model.net.config.embedding_mode",
-        "trainer.max_epochs",
-    },
+    "radboud_rpv_texture": ("radboud_rpv", TEXTURE),
+    "radboud_sage_texture": ("radboud_sage", TEXTURE),
+    "mmci_rpv_texture": ("mmci_rpv", TEXTURE - {"data.dataset.patch_size"}),
+    "radboud_rpv_positions": (
+        "radboud_rpv",
+        {
+            "data.dataset.embedding_mode",
+            "model.net.config.embedding_mode",
+            "trainer.max_epochs",
+        },
+    ),
 }
 
 
 @pytest.mark.parametrize("arm", TOKENS)
 def test_token_arms_differ_from_outlines_only_in_the_token(arm: str) -> None:
+    base, expected = TOKENS[arm]
     outlines, token = (
         flat(composed(f"{TRAIN}/{a}", "data.dilation=85", "seed=0"))
-        for a in ("radboud_rpv", arm)
+        for a in (base, arm)
     )
     changed = {
         k
@@ -99,7 +107,7 @@ def test_token_arms_differ_from_outlines_only_in_the_token(arm: str) -> None:
         if outlines.get(k, "<absent>") != token.get(k, "<absent>")
         and not k.startswith(("logger.", "metadata."))
     }
-    assert changed == TOKENS[arm]
+    assert changed == expected
 
 
 @pytest.mark.parametrize("arm", ["radboud_rpv", "radboud_sage", "mmci_rpv", *TOKENS])
