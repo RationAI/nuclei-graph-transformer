@@ -6,6 +6,7 @@
 # model, no GPU.
 #
 #   uv run -m postprocessing.context_paper.late_fusion
+# (with project_path=${public_project_path} where the project folder holds no PANDA evaluation)
 #
 # Models, all read at the proposed model's rate on benign epithelium (as
 # piece_size_sweep_epithelium):
@@ -24,6 +25,17 @@
 # If (1) fails, that is no result against the trained arm: the part with context was trained
 # without texture and leans on the surroundings as much as before. If (1) holds and (2) does not,
 # the own evidence is what counts and the neighbours' texture does not take it away.
+#
+# First reading on 2026-12-24 (run 08703d7b; everything replaced unless noted):
+# (1) held: 162 nuclei for outlines, 140 for own_texture, ratio 0.86 [0.81, 0.92]; against
+#     own_outline 0.88 [0.83, 0.93]. The gain is small.
+# (2) not decided at the recovery size: own_texture / texture_own 0.88 [0.74, 1.08]. It is there
+#     for small pieces (40 nuclei: +9 points [4, 13]; 80: +9 [4, 14]), not from 160 nuclei on, and
+#     with 450 um replaced (0.39 [0.24, 0.56]).
+# The joined own_texture score separates carcinoma from benign epithelium slightly worse than the
+# outline model on validation (AUROC 0.936 against 0.945), so the gain at the matched rate is not
+# bought by a better score in general.
+#
 # The scores are joined, not the representations: those of the texture model without context are
 # not stored.
 
