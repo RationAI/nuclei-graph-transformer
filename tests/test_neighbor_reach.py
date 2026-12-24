@@ -68,7 +68,37 @@ def test_arms_differ_only_in_the_reach() -> None:
     }
 
 
-@pytest.mark.parametrize("arm", ["radboud_rpv", "radboud_sage", "mmci_rpv"])
+TOKENS = {
+    "radboud_rpv_texture": {
+        "data.dataset.embedding_mode",
+        "data.dataset.patch_size",
+        "data.dataset.patches_path",
+        "model.net.config.embedding_mode",
+    },
+    "radboud_rpv_positions": {
+        "data.dataset.embedding_mode",
+        "model.net.config.embedding_mode",
+        "trainer.max_epochs",
+    },
+}
+
+
+@pytest.mark.parametrize("arm", TOKENS)
+def test_token_arms_differ_from_outlines_only_in_the_token(arm: str) -> None:
+    outlines, token = (
+        flat(composed(f"{TRAIN}/{a}", "data.dilation=85", "seed=0"))
+        for a in ("radboud_rpv", arm)
+    )
+    changed = {
+        k
+        for k in outlines.keys() | token.keys()
+        if outlines.get(k, "<absent>") != token.get(k, "<absent>")
+        and not k.startswith(("logger.", "metadata."))
+    }
+    assert changed == TOKENS[arm]
+
+
+@pytest.mark.parametrize("arm", ["radboud_rpv", "radboud_sage", "mmci_rpv", *TOKENS])
 def test_prediction_repeats_the_training(arm: str) -> None:
     train = flat(composed(f"{TRAIN}/{arm}", "data.dilation=85", "seed=0"))
     pred = flat(

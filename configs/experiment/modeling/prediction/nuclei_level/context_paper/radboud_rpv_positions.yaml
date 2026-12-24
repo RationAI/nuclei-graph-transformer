@@ -1,0 +1,19 @@
+# @package _global_
+# Context paper, token and reach crossed: test predictions of a `radboud_rpv_positions` training run,
+# used as `radboud_rpv`; the dilation has to be the one of the training run.
+
+defaults:
+  - /experiment/modeling/prediction/nuclei_level/context_paper/radboud_rpv
+  - _self_
+
+data:
+  dataset:
+    embedding_mode: blank
+
+logger:
+  tags:
+    intervention: radboud_rpv_positions
+    role: token_by_reach_test_predictions
+
+metadata:
+  run_name: "context paper, Radboud: test predictions, positions + RPV, dilation ${data.dilation}"

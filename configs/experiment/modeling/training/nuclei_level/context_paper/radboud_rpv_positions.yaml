@@ -1,0 +1,33 @@
+# @package _global_
+# Context paper, token and reach crossed (PANDA Radboud): the reach arms of `radboud_rpv` with
+# blank tokens, so the model knows only where the nuclei lie. Attention and number of neighbors
+# are those of `radboud_rpv`. Dilations and distances as there.
+#   uv run -m nuclei_graph experiment/modeling/training=nuclei_level/context_paper/radboud_rpv_positions \
+#     data.dilation=85 seed=0
+# 600 epochs as the stored positions-only models: their best epochs lie between 477 and 596, so
+# 300 would compare an unfinished model with finished ones (outlines: best epochs 155 to 198).
+# The rule for the checkpoint, the best validation loss, is the same for every token.
+#
+# Expectations, stated on 2026-12-24 before any of these arms was trained: positions lie below
+# outlines at both reaches, and the longer reach helps them at least as much as it helps outlines
+# (interaction outlines - positions of the separation by distance at or below zero in the distant
+# window), because positions carry nothing about the single nucleus.
+
+defaults:
+  - /experiment/modeling/training/nuclei_level/context_paper/radboud_rpv
+  - _self_
+
+trainer:
+  max_epochs: 600
+
+data:
+  dataset:
+    embedding_mode: blank
+
+logger:
+  tags:
+    intervention: radboud_rpv_positions
+    role: token_by_reach
+
+metadata:
+  run_name: "context paper, Radboud: positions + RPV, 24 neighbors, dilation ${data.dilation}"
