@@ -78,6 +78,11 @@ coupling:
       - 1fcc9be8d4af49ddaa2bd366241a0080
       - cb9c115ad08b49a28395f05901ff4e41
       - 046350870ebb44b988326b2b9a65cb87
+    "4ae083677fd241e6a46f961d868c579b": # K = 2 (third seed), 4
+      - b2a57ddefc7b41418f576214417ececf
+      - 0cd81224437349c38a4df2bf099bc717
+      - 464c11a446c344d98a3d9e1a992e01a4
+      - d5b894543628457782cd6efd5e9ed5b9
   # paired differences of the coupling (sum of weight x seed mean, within each resample); exploratory
   comparisons:
     - {name: position_vs_shape, label: "Position only − shape (k-NN)", weights: {position_knn: 1, shape_knn: -1}}

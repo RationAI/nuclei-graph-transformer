@@ -180,11 +180,17 @@ sweep:
     order_2:
       figure: ladder # no figure yet: drawn when the ladder is complete
       from_training_runs: true
-      predictions_run: a88ab2fe11824f4087902d9f0acf7da8
-      title: outline order 2 with context (two seeds)
-      eval_runs: [0f54c6ee793745e89bda7459cb3940e8, ec2baca777da468aaa31418151e0fbdf]
-      commits: ["81280196", "81280196"]
-      thresholds: [-0.5361575484275818, -0.5250291228294373]
+      title: outline order 2 with context
+      eval_runs: [0f54c6ee793745e89bda7459cb3940e8, ec2baca777da468aaa31418151e0fbdf, b2a57ddefc7b41418f576214417ececf]
+      commits: ["81280196", "81280196", "81280196"]
+      thresholds: [-0.5361575484275818, -0.5250291228294373, -0.5496023893356323]
+    order_4:
+      figure: ladder # no figure yet: drawn when the ladder is complete
+      from_training_runs: true
+      title: outline order 4 with context
+      eval_runs: [0cd81224437349c38a4df2bf099bc717, 464c11a446c344d98a3d9e1a992e01a4, d5b894543628457782cd6efd5e9ed5b9]
+      commits: ["81280196", "81280196", "81280196"]
+      thresholds: [-0.5668142437934875, -0.5871355533599854, -0.5647473335266113]
     order_16:
       figure: ladder # no figure yet: drawn when the ladder is complete
       from_training_runs: true
@@ -201,6 +207,8 @@ sweep:
     - [order_1, order_16]
     - [order_2, order_16]
     - [order_2, order_1]
+    - [order_4, order_16]
+    - [order_4, order_2]
     - [order_1, position_knn]
     - [order_16, position_knn]
     - [texture_knn, order_16]
@@ -223,10 +231,12 @@ sweep:
   # level that falls by less than 1 or a difference that changes by more than half of the fall
   # of the tumour level would mean that the detail of the outline sets whether the model
   # decides for a nucleus or for a region.
+  # Read on 2026-12-24 (run 9b2d55a2): falls of 3.0 to 3.7 logits, changes of -0.20, -0.17 and
+  # -0.10. The same is expected for order 4, stated before it was predicted.
   neighbour_sizes: [40, 80, 160, 320]
   # models read also seed by seed, each seed at its own threshold (recall_per_seed.csv,
   # donor_gap_per_seed.csv)
-  per_seed: [proposed, position_knn, texture_knn, order_1, order_2, order_16]
+  per_seed: [proposed, position_knn, texture_knn, order_1, order_2, order_4, order_16]
 
 metadata:
   run_name: "context paper: size sweep of tumour pieces in benign surroundings (PANDA Radboud)"
