@@ -173,7 +173,11 @@ def tables(
         labels = crop.index.get_level_values("crop_id").map(meta["condition"])
         piece = crop.reset_index().assign(surroundings=labels.map(SURROUNDINGS))
         per_piece.append(
-            piece.assign(model=name, piece=piece["crop_id"].map(meta["row"]))
+            piece.assign(
+                model=name,
+                piece=piece["crop_id"].map(meta["unit"]),
+                slide_row=piece["crop_id"].map(meta["row"]),
+            )
         )
         for kind in crop.index.levels[0]:
             one = crop.loc[kind]

@@ -58,7 +58,12 @@ def test_tables_average_seeds_and_pieces() -> None:
         }
     )
     meta = pd.DataFrame(
-        {"crop_id": [0, 1], "condition": ["none", "none"], "row": [0, 1]}
+        {
+            "crop_id": [0, 1],
+            "unit": [5, 6],
+            "condition": ["none", "none"],
+            "row": [0, 1],
+        }
     )
 
     def found(value: float) -> pd.DataFrame:
@@ -79,6 +84,7 @@ def test_tables_average_seeds_and_pieces() -> None:
     assert np.isclose(b["range of the influence of others (um)", "ratio"], 2.0)
     assert len(out["per_seed"]) == 4
     assert len(out["per_piece"]) == 4  # two pieces of two models
+    assert out["per_piece"]["piece"].tolist() == [5, 6, 5, 6]
     assert out["between_surroundings"].empty  # one kind of surroundings
 
 

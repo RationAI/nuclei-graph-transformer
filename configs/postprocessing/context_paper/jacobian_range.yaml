@@ -39,6 +39,22 @@
 # (4) Token and surroundings: the change from tumour to benign tissue is smaller for texture than
 #     for outlines (ratio of the changes below 1 with its interval; 0.83 from the logged means),
 #     also against the tumour of another slide.
+# Read on 2026-12-24 (exp 37 run 77eaee4a, code e66f1482; tokens, relative range):
+# (3) The first half holds: the tumour of another slide changes no model by more than 10 %
+#     (proposed 1.04, order 16 1.05, texture 0.98; the largest, exact 24 neighbours, 1.099). The
+#     second half fails narrowly: texture against outlines 0.88 [0.86, 0.89] (order 16) and 0.88
+#     [0.87, 0.90] (proposed), below 0.9, against 0.94 in its own tumour and 0.79 in benign
+#     tissue. The exchange as such takes part of the range of texture.
+# (4) Holds: from its own tumour to benign tissue the relative range of texture changes by 0.94
+#     [0.89, 1.00] and that of outlines by 1.13 [1.06, 1.20], ratio 0.84 [0.81, 0.86]; against
+#     the tumour of another slide 0.90 [0.87, 0.92].
+#     Post hoc, not logged: the donor tumour is denser (other nuclei 459 um away, 611 in the own
+#     tumour, 1,000 in benign tissue), and the ratio falls with density. At an equal extent of
+#     600 um (log ratio per slide on the surroundings and the log extent, slides resampled)
+#     texture against order 16 is 0.95 [0.93, 0.96] in its own tumour, 0.89 [0.87, 0.91] in that
+#     of another slide and 0.77 [0.74, 0.80] in benign tissue. So replacing tissue costs texture
+#     about 6 %, and benign tissue a further 14 % [9, 18].
+#     The run's per_piece.csv names the slide `piece`; later runs hold the piece and the slide.
 
 defaults:
   - /postprocessing/context_paper/piece_size_sweep
