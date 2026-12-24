@@ -19,6 +19,18 @@
 # outlines. (3) The models without context find clearly fewer piece nuclei than the 55 to 58 %
 # (outlines) and 71 to 74 % (texture) of the main reading, and still more of the pieces of 5
 # nuclei than the models with context.
+#
+# First reading, 2026-12-24 (exp 37 run 2a115068, code 93130182; 50 % recovery sizes, everything
+# replaced unless stated). All three hold:
+# (1) Texture 164 [138, 201], outlines 162 [128, 210] and 167 [136, 204] (order 16); ratio
+#     texture / order 16 0.98 [0.84, 1.17], in the main reading 1.00 [0.85, 1.18].
+# (2) Positions only 236 [205, 276]; ratio order 16 / positions 0.71 [0.59, 0.84], in the main
+#     reading 0.41 [0.34, 0.48]: more than half of the gap in nuclei came from the threshold.
+# (3) Without context 35 to 39 % (outlines) and 43 to 48 % (texture) of the piece nuclei, of the
+#     pieces of 5 nuclei 35 % and 43 % against 12 % and 8 % with context.
+# Not expected: with only 450 um replaced, positions need fewer nuclei than outlines (5 [5, 7]
+# against 51 [35, 72]; at 160 nuclei 81 % against 69 % found), the reverse of the main reading
+# (143 against 56). The order of positions and outlines within 450 um depends on the threshold.
 
 defaults:
   - /postprocessing/context_paper/piece_size_sweep
