@@ -37,6 +37,11 @@
 # distant, on other slides with carcinoma and on slides without carcinoma, and distant minus
 # near lies within +-0.03. If distant minus near is beyond +-0.03 with an interval that excludes
 # zero, the description of the nucleus does change the scale and the claim is dropped.
+# Read on 2026-12-24 (run 95b00b40; order 2 with two seeds): distant minus near is 0.013 and
+# 0.012, as expected. The differences are 0.006 to 0.022, two of them just above the expected
+# +0.02 (order 1 on other slides with carcinoma 0.022, order 2 on slides without 0.021): the
+# coarse outlines separate slightly better than the full one, not worse. The epochs of the
+# checkpoints differ (265 to 293 against 176 to 181).
 
 defaults:
   - /postprocessing/context_paper/piece_size_sweep
