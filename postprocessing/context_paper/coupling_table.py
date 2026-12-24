@@ -232,19 +232,23 @@ def metric_rows(
     return pd.DataFrame(rows)
 
 
-def thresholds_only(config: DictConfig, val: dict, target_all: float) -> pd.DataFrame:
-    """Validation threshold of every run of `coupling.thresholds_only` at `target_all`.
+def thresholds_only(
+    config: DictConfig, val: dict, target: float, target_all: float
+) -> pd.DataFrame:
+    """Validation thresholds of every run of `coupling.thresholds_only` at the baseline's rates.
 
-    `target_all` is the baseline's false-positive rate over all benign nuclei; the threshold is
-    a logit. Also the run's validation sensitivity at it and its validation AUROC.
+    `target_all` is the baseline's false-positive rate over all benign nuclei, `target` the one
+    over benign epithelium; the thresholds are logits. Also the run's validation sensitivity at
+    them and its validation AUROC.
     """
-    y = val["data"]["y"]
+    y, epithelium = val["data"]["y"], val["g"]["benign_epi"]
     rows = []
     for name, runs in (config.coupling.get("thresholds_only") or {}).items():
         for seed, run in enumerate(runs, start=1):
             z = validation_logits(config, val["data"], run)
             assert z is not None, f"{name} {run[:8]}: no validation predictions"
             t = lp.threshold_at_fpr(z[y == 0], target_all)
+            t_epi = lp.threshold_at_fpr(z[epithelium], target)
             rows.append(
                 {
                     "configuration": name,
@@ -252,7 +256,14 @@ def thresholds_only(config: DictConfig, val: dict, target_all: float) -> pd.Data
                     "eval_run": run,
                     "threshold_at_benign": t,
                     "benign_fpr_validation": float((z[y == 0] >= t).mean()),
+                    "benign_epithelium_fpr_validation": float(
+                        (z[epithelium] >= t).mean()
+                    ),
                     "sensitivity_validation": float((z[y == 1] >= t).mean()),
+                    "threshold_at_benign_epithelium": t_epi,
+                    "sensitivity_at_benign_epithelium": float(
+                        (z[y == 1] >= t_epi).mean()
+                    ),
                     "auroc_validation": lp.auroc(z[y == 1], z[y == 0]),
                 }
             )
@@ -325,7 +336,7 @@ def stage_thresholds(config: DictConfig, out: Path) -> None:
         f"== thresholds (baseline FPR: all benign {target_all:.6f})",
         flush=True,
     )
-    t = thresholds_only(config, val, target_all)
+    t = thresholds_only(config, val, target, target_all)
     t.to_csv(out / "thresholds_only.csv", index=False)
     (out / "settings.json").write_text(
         json.dumps(

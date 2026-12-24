@@ -1,0 +1,57 @@
+# @package _global_
+
+# Context paper: the readings of piece_size_sweep at a matched rate on benign epithelium. The same
+# stored logits; only the thresholds differ.
+#
+#   uv run -m postprocessing.context_paper.piece_size_sweep \
+#     postprocessing=context_paper/piece_size_sweep_epithelium
+#
+# Why. The main thresholds give every model the proposed model's false-positive rate over all
+# benign nuclei, most of which are stroma. The rates on benign epithelium then differ (test, run
+# d03c8c2c): 16 % proposed, 14 % texture, 7 % positions only, 31 % outlines and 41 % texture
+# without context. Here every seed is read at its validation threshold with the proposed model's
+# rate on benign epithelium (14.7 % on validation; column threshold_at_benign_epithelium of
+# postprocessing.context_paper.coupling_table, stage thresholds). The proposed model is unchanged.
+#
+# Expectations, stated on 2026-12-24 after these rates and before any recovery size at the new
+# thresholds: (1) texture against outlines stays: the ratio of the critical sizes is not below
+# 0.8. (2) Positions only need fewer nuclei than the 433 of the main reading and still more than
+# outlines. (3) The models without context find clearly fewer piece nuclei than the 55 to 58 %
+# (outlines) and 71 to 74 % (texture) of the main reading, and still more of the pieces of 5
+# nuclei than the models with context.
+
+defaults:
+  - /postprocessing/context_paper/piece_size_sweep
+  - _self_
+
+stages: [analyze]
+
+sweep:
+  reference:
+    thresholds: [0.7142826914787292, 0.7195051908493042, 0.721847653388977]
+  comparisons:
+    position_knn:
+      thresholds: [-1.2975597381591797, -1.237808108329773, -1.259947657585144]
+    texture_knn:
+      thresholds: [-1.0088390111923218, -1.0125073194503784, -1.4273650646209717]
+      reference:
+        thresholds: [0.9430436491966248, 1.120003342628479, 1.113990306854248]
+    relpos_knn:
+      thresholds: [-0.4885258972644806, -0.754930317401886]
+    rope_knn:
+      thresholds: [-0.6449571847915649, -0.5980720520019531, -0.6191216111183167]
+    nopos_knn:
+      thresholds: [-0.4722148478031158, -0.4252959489822387, -0.370754987001419]
+    dense_nopos:
+      thresholds: [0.1503381580114364, 0.1438626199960708, 0.2305980324745178]
+    order_1:
+      thresholds: [-0.9771413207054138, -1.192573070526123, -1.018961787223816]
+    order_2:
+      thresholds: [-0.95604145526886, -1.0650410652160645, -0.9615736603736876]
+    order_4:
+      thresholds: [-1.1219639778137207, -1.125205159187317, -0.9950663447380066]
+    order_16:
+      thresholds: [-0.5943657755851746, -0.260209858417511, -0.5579088926315308]
+
+metadata:
+  run_name: "context paper: size sweep of tumour pieces, thresholds matched on benign epithelium (PANDA Radboud)"
