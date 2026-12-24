@@ -214,7 +214,7 @@ def test_model_differences() -> None:
     }
     # the patch size matters only where patches are read
     patch = "data.dataset.patch_size"
-    for mode, differ in (("efd", {}), ("bbox", {patch: (48, 40)})):
+    for mode, differ in (("efd", {}), ("blank", {}), ("bbox", {patch: (48, 40)})):
         shared = {"data.dataset.embedding_mode": mode}
         assert model_differences(shared | {patch: 48}, shared | {patch: 40}) == differ
 

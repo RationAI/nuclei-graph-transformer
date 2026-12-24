@@ -55,7 +55,8 @@ MODEL_KEYS = (
 KEPT = "checkpoint"  # the checkpoint a finished run kept
 # options added to the code since: a stored config without them was trained at these values
 ADDED_DEFAULTS = {"data.dilation": 1}
-UNUSED_BY_OUTLINES = ("data.dataset.patch_size",)  # read only with the patches
+WITHOUT_PATCHES = ("efd", "blank")  # tokens that read no patches: outlines, positions
+PATCH_KEYS = ("data.dataset.patch_size",)
 # options deleted from the code since the control of 2026-11-18 (slide-level pooling, self
 # head): a stored config may hold them, but only at these defaults, which left the model as
 # it is now
@@ -109,14 +110,14 @@ def weights_name(config: DictConfig) -> str:
 def model_differences(trained: Mapping, predicted: Mapping) -> dict[str, tuple]:
     """Keys of the model that differ: (value of the training run, value of the prediction)."""
     absent = "<absent>"
-    outlines = trained.get("data.dataset.embedding_mode") == "efd"
+    no_patches = trained.get("data.dataset.embedding_mode") in WITHOUT_PATCHES
     return {
         k: (trained.get(k, absent), predicted.get(k, absent))
         for k in sorted(set(trained) | set(predicted))
         if trained.get(k, absent) != predicted.get(k, absent)
         and not (k not in predicted and trained[k] == REMOVED_DEFAULTS.get(k, absent))
         and not (k not in trained and predicted[k] == ADDED_DEFAULTS.get(k, absent))
-        and not (outlines and k in UNUSED_BY_OUTLINES)
+        and not (no_patches and k in PATCH_KEYS)
     }
 
 
