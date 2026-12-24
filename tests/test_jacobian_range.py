@@ -74,6 +74,30 @@ def test_tables_average_seeds_and_pieces() -> None:
     assert r["a", "range of the influence of others (um)"] == 101
     assert np.isclose(r["a", "share of the influence of others beyond 200 um"], 0.3)
     assert np.isclose(r["a", "share of the influence of others beyond 450 um"], 0.1)
+    assert np.isclose(r["a", jr.RELATIVE], 101 / 500)
     b = out["between_models"].set_index(["quantity", "comparison"])["value"]
     assert np.isclose(b["range of the influence of others (um)", "ratio"], 2.0)
     assert len(out["per_seed"]) == 4
+    assert len(out["per_piece"]) == 4  # two pieces of two models
+    assert out["between_surroundings"].empty  # one kind of surroundings
+
+
+def test_changes_between_surroundings_and_models() -> None:
+    q, tokens = "range", "tokens"
+    own, benign, other = (jr.SURROUNDINGS[c] for c in ("none", "T2", "S2"))
+    reps = {
+        ("a", tokens, own, q): np.array([100.0, 100.0, 200.0]),
+        ("a", tokens, benign, q): np.array([200.0, 100.0, 200.0]),
+        ("a", tokens, other, q): np.array([100.0, 100.0, 100.0]),
+        ("b", tokens, own, q): np.array([100.0, 50.0, 100.0]),
+        ("b", tokens, benign, q): np.array([150.0, 100.0, 100.0]),
+    }
+    out = jr.between_surroundings(reps, [["b", "a"]], 0.5)
+    t = out.set_index(["model", "against", "surroundings"])["value"]
+    assert t["a", "", f"{benign} / {own}"] == 2.0
+    assert t["a", "", f"{benign} / {other}"] == 2.0
+    assert t["b", "", f"{benign} / {own}"] == 1.5
+    assert t["b", "a", f"{benign} / {own}"] == 0.75  # 1.5 / 2
+    assert len(out) == 5  # b has no crops in the tumour of another slide
+    row = out[(out["model"] == "b") & (out["against"] == "a")].iloc[0]
+    assert row["lo"] <= row["hi"]

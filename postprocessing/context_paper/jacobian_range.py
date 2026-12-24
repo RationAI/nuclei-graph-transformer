@@ -10,8 +10,11 @@ gradient with respect to the positions is reported beside it, as positions enter
 attention and the position-only model has nothing but them.
 
 The origins are the five core carcinoma nuclei of the pieces of `piece_size_sweep`, in their own
-surroundings and with benign tissue everywhere else. The range is a local sensitivity: it says
-where small changes of the input reach the decision, not what replacing the tissue does.
+surroundings, with benign tissue everywhere else, and with the tumour of another slide everywhere
+else (the control of the operation). Benign tissue is sparser, so its crop of as many nuclei is
+wider: the range is also given relative to the mean distance of the other nuclei of the crop. The
+range is a local sensitivity: it says where small changes of the input reach the decision, not
+what replacing the tissue does.
 
     python -m postprocessing.context_paper.jacobian_range
 """
@@ -41,16 +44,29 @@ from postprocessing.run_at_commit import run_worker
 from postprocessing.stats import percentile_interval
 
 
-SURROUNDINGS = {"none": "its own (tumour)", "T2": "benign tissue"}
+SURROUNDINGS = {
+    "none": "its own (tumour)",
+    "T2": "benign tissue",
+    "S2": "tumour of another slide",
+}
+# numerator / denominator of the changes between the surroundings
+CHANGES = (("T2", "none"), ("S2", "none"), ("T2", "S2"))
+RELATIVE = "range relative to the mean distance of the other nuclei"
 
 
 def chosen_crops(config: DictConfig) -> pd.DataFrame:
-    """The crops of the smallest piece in its own surroundings and in benign tissue."""
+    """The crops of one piece size, in its own surroundings and with all the rest replaced."""
     meta = ps.load_crops(config)
-    meta = meta[meta["n_target"] == ps.sizes(config)[0]]
+    size = config.jacobian.piece_nuclei
+    size = ps.sizes(config)[0] if size is None else int(size)
+    assert size in ps.sizes(config), f"no pieces of {size} nuclei in the sweep"
+    conditions = [str(c) for c in config.jacobian.conditions]
+    assert set(conditions) <= set(SURROUNDINGS), conditions
     everything = meta["R_um"] == float(config.sweep.all_radius_um)
     meta = meta[
-        (meta["condition"] == "none") | ((meta["condition"] == "T2") & everything)
+        (meta["n_target"] == size)
+        & meta["condition"].isin(conditions)
+        & ((meta["condition"] == "none") | everything)
     ]
     if config.jacobian.max_pieces is not None:  # trial
         meta = meta[
@@ -58,7 +74,7 @@ def chosen_crops(config: DictConfig) -> pd.DataFrame:
                 np.sort(meta["unit"].unique())[: config.jacobian.max_pieces]
             )
         ]
-    assert (meta.groupby("unit").size() == 2).all()
+    assert (meta.groupby("unit").size() == len(conditions)).all()
     return meta
 
 
@@ -100,7 +116,41 @@ def measures(z: pd.DataFrame, edges: list[float]) -> pd.DataFrame:
         beyond = bins[:, edges.index(radius) :].sum(1)
         out[f"share of the influence of others beyond {radius:g} um"] = beyond
     out["mean distance of the other nuclei (um)"] = z["mean_distance_um"]
+    out[RELATIVE] = z["range_others_um"] / z["mean_distance_um"]
     return out
+
+
+def between_surroundings(
+    reps: dict[tuple[str, str, str, str], NDArray], pairs: list, level: float
+) -> pd.DataFrame:
+    """How a quantity changes from one kind of surroundings to another, and between models.
+
+    `reps` holds the value and its resamples per (model, input, surroundings, quantity). The
+    change is the ratio of two surroundings; between two models it is the ratio of their changes
+    (1 = the surroundings change both alike).
+    """
+    change = {}
+    for (name, kind, label, q), v in reps.items():
+        for a, b in CHANGES:
+            base = (name, kind, SURROUNDINGS[b], q)
+            if label == SURROUNDINGS[a] and base in reps:
+                pair = f"{SURROUNDINGS[a]} / {SURROUNDINGS[b]}"
+                change[name, kind, pair, q] = v / reps[base]
+    rows = []
+
+    def add(key: tuple[str, str, str, str], against: str, d: NDArray) -> None:
+        lo, hi = percentile_interval(d[1:], level)
+        row = {"model": key[0], "against": against, "influence_of": key[1]}
+        row |= {"surroundings": key[2], "quantity": key[3]}
+        rows.append({**row, "value": d[0], "lo": lo, "hi": hi})
+
+    for key, d in change.items():
+        add(key, "", d)
+    for a, b in pairs:
+        for key, d in change.items():
+            if key[0] == a and (b, *key[1:]) in change:
+                add(key, b, d / change[b, *key[1:]])
+    return pd.DataFrame(rows)
 
 
 def tables(
@@ -109,7 +159,7 @@ def tables(
     level = float(config.rf.ci_level)
     edges = [float(e) for e in config.jacobian.distance_bins_um]
     meta = meta.set_index("crop_id")
-    rows, per_seed, reps = [], [], {}
+    rows, per_seed, per_piece, reps = [], [], [], {}
     for name, z in found.items():
         m = measures(z, edges)
         quantities = list(m.columns[3:])
@@ -120,6 +170,11 @@ def tables(
                 per_seed.append({**info, "surroundings": SURROUNDINGS[str(c)], **v})
         # the mean over the seeds and the nuclei of a piece
         crop = m.groupby(["influence_of", "crop_id"])[quantities].mean()
+        labels = crop.index.get_level_values("crop_id").map(meta["condition"])
+        piece = crop.reset_index().assign(surroundings=labels.map(SURROUNDINGS))
+        per_piece.append(
+            piece.assign(model=name, piece=piece["crop_id"].map(meta["row"]))
+        )
         for kind in crop.index.levels[0]:
             one = crop.loc[kind]
             for c, label in SURROUNDINGS.items():
@@ -150,7 +205,11 @@ def tables(
     return {
         "ranges": pd.DataFrame(rows),
         "per_seed": pd.DataFrame(per_seed),
+        "per_piece": pd.concat(per_piece, ignore_index=True).drop(columns="crop_id"),
         "between_models": pd.DataFrame(between),
+        "between_surroundings": between_surroundings(
+            reps, list(config.jacobian.between), level
+        ),
     }
 
 

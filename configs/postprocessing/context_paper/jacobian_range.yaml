@@ -26,12 +26,27 @@
 # Not covered by an expectation: positions look farther than outlines (297 um, ratio 1.20
 #     [1.15, 1.24]). For the smallest piece in benign tissue the range of texture is clearly
 #     shorter, 365 against 456 um, ratio 0.80 [0.78, 0.82]; exploratory until the new models.
+#
+# Control of the surroundings (added 2026-12-24 after that reading; the tumour of another slide
+# and the ranges per crop were not computed before). Known from the logged means: the other
+# nuclei lie 611 um away in tumour and 1,000 um in benign tissue, so most of the longer range in
+# benign tissue is the wider crop (relative range 0.41 to 0.46 for outlines, 0.39 to 0.36 for
+# texture). Expectations, stated before the run:
+# (3) The operation: with the tumour of another slide the relative range of every model stays
+#     within 10 % of that in its own surroundings, and texture against outlines stays above 0.9.
+#     If texture falls to about 0.8 there as well, the shorter range in benign tissue belongs to
+#     exchanged tissue as such and not to surroundings that contradict the nuclei.
+# (4) Token and surroundings: the change from tumour to benign tissue is smaller for texture than
+#     for outlines (ratio of the changes below 1 with its interval; 0.83 from the logged means),
+#     also against the tumour of another slide.
 
 defaults:
   - /postprocessing/context_paper/piece_size_sweep
   - _self_
 
 jacobian:
+  conditions: [none, T2, S2] # own surroundings, benign tissue, tumour of another slide
+  piece_nuclei: null # the smallest piece of the sweep; a number: another of its sizes
   models:
     - proposed
     - order_16
@@ -60,6 +75,8 @@ metadata:
   description: >-
     POST HOC (no training; existing checkpoints). Gradient of the logit of the five core nuclei of
     each tumour piece with respect to the token embedding and to the position of every nucleus of
-    the 4,096-nucleus crop, in its own surroundings and with benign tissue everywhere else. Range:
-    influence-weighted mean distance to the other nuclei in um; shares of the influence beyond
-    200 and 450 um; slide-resampled intervals, paired differences and ratios between models.
+    the 4,096-nucleus crop, in its own surroundings, with benign tissue everywhere else and with
+    the tumour of another slide everywhere else. Range: influence-weighted mean distance to the
+    other nuclei in um, also relative to their mean distance; shares of the influence beyond 200
+    and 450 um; slide-resampled intervals, paired differences and ratios between models, changes
+    between the surroundings and their ratio between models.
