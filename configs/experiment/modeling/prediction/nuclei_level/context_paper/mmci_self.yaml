@@ -1,0 +1,21 @@
+# @package _global_
+# Context paper: test predictions of a `mmci_self` training run, used as `mmci_rpv`.
+
+defaults:
+  - /experiment/modeling/prediction/nuclei_level/context_paper/mmci_rpv
+  - _self_
+
+data:
+  context: none
+
+model:
+  net:
+    config:
+      attention_variant: standard
+
+logger:
+  tags:
+    intervention: mmci_self
+
+metadata:
+  run_name: "context paper, MMCI: test predictions, outlines without context"

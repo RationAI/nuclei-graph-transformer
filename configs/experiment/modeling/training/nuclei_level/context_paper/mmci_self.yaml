@@ -1,0 +1,27 @@
+# @package _global_
+# Context paper, the token alone on MMCI: `mmci_rpv` without context. Every nucleus attends only to
+# itself (a per-nucleus MLP), as the stored models without context on PANDA Radboud. The other
+# half of the contrast "what does context add to a token" (texture: mmci_self_texture), and the
+# reference of the exchange test: its score of a nucleus does not depend on the surroundings.
+# It serves both model families, since neither the attention nor the mean has neighbors to read.
+#   uv run -m nuclei_graph experiment/modeling/training=nuclei_level/context_paper/mmci_self seed=0
+
+defaults:
+  - /experiment/modeling/training/nuclei_level/context_paper/mmci_rpv
+  - _self_
+
+data:
+  context: none
+
+model:
+  net:
+    config:
+      attention_variant: standard # the only variant with a mode without context
+
+logger:
+  tags:
+    intervention: mmci_self
+    role: token_alone
+
+metadata:
+  run_name: "context paper, MMCI: outlines without context (per-nucleus MLP)"

@@ -1,0 +1,25 @@
+# @package _global_
+# Context paper, encoder control without context (PANDA Radboud): the silhouette tokens of
+# `radboud_rpv_mask`, every nucleus attending only to itself (a per-nucleus MLP), beside the stored
+# models without context for outlines and texture. Question and expectations: radboud_rpv_mask.
+#   uv run -m nuclei_graph experiment/modeling/training=nuclei_level/context_paper/radboud_self_mask seed=0
+
+defaults:
+  - /experiment/modeling/training/nuclei_level/context_paper/radboud_rpv_mask
+  - _self_
+
+data:
+  context: none
+  dilation: 1 # unused without context
+
+model:
+  net:
+    config:
+      attention_variant: standard # the only variant with a mode without context
+
+logger:
+  tags:
+    intervention: radboud_self_mask
+
+metadata:
+  run_name: "context paper, Radboud: silhouette through the CNN without context (per-nucleus MLP)"

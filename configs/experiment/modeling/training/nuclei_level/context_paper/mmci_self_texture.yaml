@@ -1,0 +1,24 @@
+# @package _global_
+# Context paper, the token alone on MMCI: `mmci_self` with the texture tokens of `mmci_rpv_texture`.
+#   uv run -m nuclei_graph experiment/modeling/training=nuclei_level/context_paper/mmci_self_texture seed=0
+# Expected, stated on 2026-12-24 before any texture model of this cohort was trained: texture
+# separates carcinoma from benign nuclei better than outlines without context, and context adds
+# at least as much to texture as to outlines among nuclei with the same surroundings (AUROC; on
+# PANDA the difference is 0.050 [0.034, 0.066]). Read per patient, ten patients.
+
+defaults:
+  - /experiment/modeling/training/nuclei_level/context_paper/mmci_self
+  - _self_
+
+data:
+  dataset:
+    embedding_mode: bbox
+    patch_size: 40
+    patches_path: ${dataset.paths.nuclei_patches}
+
+logger:
+  tags:
+    intervention: mmci_self_texture
+
+metadata:
+  run_name: "context paper, MMCI: texture without context (per-nucleus MLP)"

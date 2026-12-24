@@ -4,10 +4,12 @@
 # PANDA (18 um, 40 px, stored by preprocessing/nuclei/patches.py). Dilation 1 and 85.
 #   uv run -m nuclei_graph experiment/modeling/training=nuclei_level/context_paper/mmci_rpv_texture \
 #     data.dilation=85 seed=0
-# Claim, margin and reading: radboud_rpv_texture. Expected, stated on 2026-12-24 before any arm
+# Main result, additional margin and reading: radboud_rpv_texture. Expected, stated on 2026-12-24 before any arm
 # of this cohort with this attention was trained: the ratio texture / outlines is not below 0.8 at
 # either reach with everything else replaced. The pieces come from 26 slides of 6 patients and the
 # intervals are over patients, so an undecided pair is likely; it is then reported as undecided.
+# The effect of every patient is shown beside the interval. Texture and its radius profile have not
+# been read on this cohort; outlines and positions have (exchange run 5d97bb63).
 
 defaults:
   - /experiment/modeling/training/nuclei_level/context_paper/mmci_rpv

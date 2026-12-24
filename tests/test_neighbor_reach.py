@@ -82,8 +82,17 @@ TEXTURE = {
     "data.dataset.patches_path",
     "model.net.config.embedding_mode",
 }
-# arm with another token: the outline arm it repeats, and what may differ
+WITHOUT_CONTEXT = {
+    "data.context",
+    "model.net.config.context",
+    "model.net.config.attention_variant",
+}
+# arm with another token or without context: the arm it repeats, and what may differ
 TOKENS = {
+    "radboud_rpv_mask": ("radboud_rpv_texture", {"model.net.config.patch_content"}),
+    "radboud_self_mask": ("radboud_rpv_mask", WITHOUT_CONTEXT),
+    "mmci_self": ("mmci_rpv", WITHOUT_CONTEXT),
+    "mmci_self_texture": ("mmci_self", TEXTURE - {"data.dataset.patch_size"}),
     "radboud_rpv_texture": ("radboud_rpv", TEXTURE),
     "radboud_sage_texture": ("radboud_sage", TEXTURE),
     "mmci_rpv_texture": ("mmci_rpv", TEXTURE - {"data.dataset.patch_size"}),
@@ -193,3 +202,20 @@ def test_offsets_enter_the_messages_on_the_scale_of_the_reach(arm: str) -> None:
         torch.testing.assert_close(
             layer(x, pos / 7.3, links, valid), far, atol=1e-4, rtol=1e-3
         )
+
+
+def test_silhouette_token_ignores_the_stain() -> None:
+    config = composed(f"{TRAIN}/radboud_rpv_mask", "data.dilation=1", "seed=0")
+    net = instantiate(OmegaConf.create(config["model"]["net"])).eval()
+    patches = torch.full((2, 3, 40, 40), 255, dtype=torch.uint8)
+    inside = (slice(None), slice(10, 30), slice(12, 28))
+    patches[0][inside] = torch.randint(0, 250, (3, 20, 16), dtype=torch.uint8)
+    patches[1][inside] = 90
+    with torch.no_grad():
+        silhouette = net.embed_patches(patches)
+        net.patch_content = "stain"
+        stain = net.embed_patches(patches)
+        patches[:, :, 10:30, 12:28] = 0  # black on white: what the silhouette is
+        expected = net.embed_patches(patches)
+    torch.testing.assert_close(silhouette, expected)
+    assert float((stain[0] - stain[1]).abs().max()) > 1e-3

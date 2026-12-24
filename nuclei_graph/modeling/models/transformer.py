@@ -137,6 +137,8 @@ class Transformer(nn.Module):
             self.blank_token = nn.Parameter(torch.empty(config.dim))
             nn.init.normal_(self.blank_token, std=0.02)
         elif self.embedding_mode == "bbox":
+            self.patch_content = config.get("patch_content", "stain")
+            assert self.patch_content in ("stain", "mask"), self.patch_content
             self.patch_cnn = CNN(out_dim=config.dim)
             # in place, so the state dict keys (and checkpoints) are unchanged
             self.patch_cnn.compile()
@@ -161,12 +163,19 @@ class Transformer(nn.Module):
         return torch.cat([norm_full, not_to_norm], dim=-1)
 
     def embed_patches(self, bboxes: Tensor, chunk_size: int = 1024) -> Tensor:
-        """Embeds nuclei image patches via CNN."""
+        """Embeds nuclei image patches via CNN.
+
+        With `patch_content: mask` only the silhouette is left of the stained patch: the
+        nucleus black on the white that the patches have around it.
+        """
         outputs = []
 
         # process in chunks to avoid memory issues with large batches
         for i in range(0, bboxes.size(0), chunk_size):
             chunk = bboxes[i : i + chunk_size].float()
+            if self.patch_content == "mask":
+                white = (chunk == 255).all(dim=1, keepdim=True)
+                chunk = (white * 255.0).expand_as(chunk)
             chunk = (chunk / 127.5) - 1.0
             outputs.append(self.patch_cnn(chunk))
         return torch.cat(outputs, dim=0)

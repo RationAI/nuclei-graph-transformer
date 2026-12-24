@@ -1,0 +1,19 @@
+# @package _global_
+# Context paper: test predictions of a `mmci_self_texture` training run, used as `mmci_self`.
+
+defaults:
+  - /experiment/modeling/prediction/nuclei_level/context_paper/mmci_self
+  - _self_
+
+data:
+  dataset:
+    embedding_mode: bbox
+    patch_size: 40
+    patches_path: ${dataset.paths.nuclei_patches}
+
+logger:
+  tags:
+    intervention: mmci_self_texture
+
+metadata:
+  run_name: "context paper, MMCI: test predictions, texture without context"

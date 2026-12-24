@@ -1,0 +1,19 @@
+# @package _global_
+# Context paper: test predictions of a `radboud_rpv_mask` training run, used as `radboud_rpv_texture`; the dilation has to be the
+# one of the training run.
+
+defaults:
+  - /experiment/modeling/prediction/nuclei_level/context_paper/radboud_rpv_texture
+  - _self_
+
+model:
+  net:
+    config:
+      patch_content: mask
+
+logger:
+  tags:
+    intervention: radboud_rpv_mask
+
+metadata:
+  run_name: "context paper, Radboud: test predictions, silhouette through the CNN + RPV, dilation ${data.dilation}"

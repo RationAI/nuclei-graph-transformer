@@ -1,0 +1,34 @@
+# @package _global_
+# Context paper, encoder control (PANDA Radboud): `radboud_rpv_texture` with the stained interior
+# removed. The CNN reads the silhouette of the nucleus, black on white, from the same patches; the
+# encoder, its size and the training stay. Outlines enter through a linear layer and texture
+# through this CNN, so texture against outlines changes the encoder with the information.
+#   texture against mask   the stained interior, same encoder
+#   mask against outlines  the encoder, (nearly) the same information
+# Without context: radboud_self_mask. Dilation 85, as the arms it is compared with.
+#   uv run -m nuclei_graph experiment/modeling/training=nuclei_level/context_paper/radboud_rpv_mask \
+#     data.dilation=85 seed=0
+# The silhouette is every pixel of the patch that is not white: the polygon with its margin.
+#
+# Expectations, stated on 2026-12-24 before any mask model was trained: the mask lies nearer to
+# outlines than to texture in the AUROC among nuclei with the same surroundings, so the gain of
+# texture is information and not the encoder. If the mask reaches texture (paired interval of the
+# difference includes zero and lies within 0.02), the gain belongs to the encoder. For the
+# exchange test nothing is expected; the ratios to both arms are reported with their intervals.
+
+defaults:
+  - /experiment/modeling/training/nuclei_level/context_paper/radboud_rpv_texture
+  - _self_
+
+model:
+  net:
+    config:
+      patch_content: mask
+
+logger:
+  tags:
+    intervention: radboud_rpv_mask
+    role: encoder_control
+
+metadata:
+  run_name: "context paper, Radboud: silhouette through the CNN + RPV, 24 neighbors, dilation ${data.dilation}"

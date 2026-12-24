@@ -1,0 +1,22 @@
+# @package _global_
+# Context paper: test predictions of a `radboud_self_mask` training run, used as `radboud_rpv_mask`.
+
+defaults:
+  - /experiment/modeling/prediction/nuclei_level/context_paper/radboud_rpv_mask
+  - _self_
+
+data:
+  context: none
+  dilation: 1
+
+model:
+  net:
+    config:
+      attention_variant: standard
+
+logger:
+  tags:
+    intervention: radboud_self_mask
+
+metadata:
+  run_name: "context paper, Radboud: test predictions, silhouette through the CNN without context"
