@@ -132,6 +132,11 @@ separation:
   # for the near and the distant window), on both scales. A sign that differs between the two
   # scales is not read as an interaction. The seeds entry is the same contrast between two sets
   # of seeds of one configuration; a token effect has to be larger.
+  # Read on 2026-12-24 (run ec172216, without the seeds entry): held for texture against
+  # outlines, near 0.043 [0.032, 0.053] and distant 0.018 [0.012, 0.025], same sign on the log
+  # odds. Below 25 um the interval includes zero, and against slides without carcinoma the two
+  # scales differ in sign. Context adds less to outlines than to positions, -0.026 near and
+  # -0.106 distant, so the effect of context does not grow with the detail of the token.
   interactions:
     - {name: texture against outlines, step: [texture_self, texture_blocks], against: [outline_self, outline_blocks]}
     - {name: outlines against positions, step: [outline_self, outline_blocks], against: [null, positions_blocks]}

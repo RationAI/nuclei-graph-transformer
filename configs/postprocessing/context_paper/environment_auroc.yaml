@@ -168,7 +168,8 @@ ea:
   # change along `step` minus the change along `against` (postprocessing.stats.interaction_rows).
   # Added on 2026-12-24; the point values of the four models were known, the intervals were not.
   # Expected for 100 bins and 450 um: context adds more to texture (interval above zero), on the
-  # scale of the AUROC and of its log odds.
+  # scale of the AUROC and of its log odds. Read on 2026-12-24 (run 6cb834b8): 0.050
+  # [0.034, 0.066] and 0.354 [0.274, 0.432].
   interactions:
     - {name: texture against outlines, step: [texture_self, texture_context], against: [outline_self, outline_context]}
 
