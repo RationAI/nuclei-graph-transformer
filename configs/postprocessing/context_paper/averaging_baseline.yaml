@@ -1,0 +1,48 @@
+# @package _global_
+
+# Context paper (postprocessing.context_paper.averaging_baseline), PANDA Radboud: the model
+# without context (outlines), its logits averaged over all nuclei within a radius, read by the
+# two tests of the paper. Stored test predictions and the stored crops; no training, no GPU.
+#
+#   uv run -m postprocessing.context_paper.averaging_baseline
+#
+# Question: how much of what the models with context do is plain smoothing? An average has a
+# regional part and no more than the nucleus's own share of an individual part.
+#
+# Expectations, stated on 2026-12-24 before any average was read:
+# (1) Exchange. Averages within 200 um or more move the tumour nuclei and their benign neighbours
+#     together, as the models with context do. This is close to true by construction, so the
+#     exchange alone does not tell a learned model from an average.
+# (2) Separation, benign epithelium. Averaging raises the separation of nuclei more than 450 um
+#     apart and against slides without carcinoma, and does not raise it between nuclei 25 to
+#     100 um apart, where the thesis model gains about 0.1 over no context.
+# Reading: if one radius comes within 0.02 of the thesis model near, distant and against slides
+# without carcinoma, the learned context is no more than smoothing at this scale, and the paper
+# is about smoothing. If the thesis model is better by more than 0.02 near (interval above zero),
+# it uses the neighbourhood for the single nucleus in a way an average cannot.
+# All radii are reported. The thresholds in the exchange test give every seed and radius the
+# false-positive rate of the thesis model over all benign test nuclei.
+
+defaults:
+  - /postprocessing/context_paper/separation_by_distance
+  - _self_
+
+probability_clip: 1.0e-6 # before the logit
+
+averaging:
+  radii_um: [25, 50, 100, 200, 450, 800]
+  cell_um: 5 # grid of the sums over whole slides; sums in the crops are exact
+  workers: 6
+  # stored models beside the averages (the thesis model is always in the exchange tables)
+  separation_models: [outline_self, outline_exact24, outline_blocks, outline_blocks_nopos]
+  sweep_models: [relpos_knn, nopos_knn]
+
+separation: {workers: 6, run_workers: 6}
+
+metadata:
+  run_name: "context paper: averaging baseline (PANDA Radboud)"
+  description: >-
+    POST HOC (no training). Logits of the model without context averaged over the nuclei within
+    25 to 800 um, against the stored models with context: separation of carcinoma and benign
+    nuclei by distance, and tumour pieces with their benign neighbours in exchanged
+    surroundings. Also the radius of the pieces in um.

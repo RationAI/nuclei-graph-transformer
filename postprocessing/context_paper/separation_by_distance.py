@@ -320,7 +320,8 @@ def probabilities(config: DictConfig, n: Nuclei, run: str) -> NDArray[np.float32
 
 def _run_job(run: str) -> tuple[str, dict]:
     config, n, d = _G["config"], _G["nuclei"], _G["design"]
-    p = probabilities(config, n, run)
+    given = _G["scores"].get(run)
+    p = probabilities(config, n, run) if given is None else np.load(given)
     n_slides, n_bins = len(n.slide_ids), len(config.separation.distance_edges_um) - 1
     out: dict = {}
     for name, mask in n.negatives.items():
@@ -629,13 +630,23 @@ COHORTS = {"radboud": radboud_nuclei, "mmci": mmci_nuclei}
 # --------------------------------------------------------------------------
 
 
-def compute(config: DictConfig, out: Path) -> Nuclei:
+def compute(
+    config: DictConfig,
+    out: Path,
+    n: Nuclei | None = None,
+    scores: dict[str, Path] | None = None,
+) -> Nuclei:
+    """The tables of the config's models.
+
+    `scores`: files with a score per nucleus of `n`, by the name listed under `eval_runs`, for
+    models that are no evaluation run.
+    """
     sp = config.separation
-    n = COHORTS[sp.cohort](config)
+    n = COHORTS[sp.cohort](config) if n is None else n
     assert (np.diff(n.slide) >= 0).all(), "nuclei not sorted by slide"
     assert set(sp.negatives) == set(n.negatives), "benign populations of the config"
     design = build_design(config, n)
-    _G.update(nuclei=n, config=config, design=design)
+    _G.update(nuclei=n, config=config, design=design, scores=scores or {})
     runs = list(dict.fromkeys(r for m in sp.models.values() for r in m.eval_runs))
     with mp.get_context("fork").Pool(min(int(sp.run_workers), len(runs))) as pool:
         jobs = pool.imap_unordered(_run_job, runs)
