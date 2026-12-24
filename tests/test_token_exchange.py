@@ -14,10 +14,22 @@ def test_only_the_wanted_tokens_change() -> None:
         te.BENIGN: (np.r_[benign, piece], np.arange(9) >= 6),
     }
     pools = {te.TUMOUR: tumour[:2], te.BENIGN: benign[:4]}
+    compartment = np.zeros(300, np.int8)
+    compartment[[100, 101, 102, 200, 201]] = 1  # the epithelium of the two donors
     for name, cell in te.CELLS.items():
         gid, target = crops[cell[0]]
-        token = te.exchanged_tokens(np.random.default_rng(0), crops, pools, cell)
-        assert len(token) == len(gid), name
+        token, unmatched = te.exchanged_tokens(
+            np.random.default_rng(0), crops, pools, cell, compartment
+        )
+        assert len(token) == len(gid) and unmatched == 0, name
+        if cell[3]:
+            assert np.array_equal(compartment[token], compartment[gid]), name
+            for k in (0, 1):  # evenly drawn inside the compartment
+                source = crops[cell[1]][0][~crops[cell[1]][1]]
+                source = source[compartment[source] == k]
+                uses = np.bincount(token[~target], minlength=300)[source]
+                assert uses.max() - uses.min() <= 1, name
+            continue
         for members, source, pool in (
             (~target, cell[1], {k: v[0][~v[1]] for k, v in crops.items()}),
             (target, cell[2], pools),
@@ -31,16 +43,33 @@ def test_only_the_wanted_tokens_change() -> None:
             assert uses.max() - uses.min() <= 1, name
 
 
+def test_a_donor_without_the_compartment_gives_any_token() -> None:
+    crops = {
+        te.TUMOUR: (np.arange(6), np.arange(6) < 2),
+        te.BENIGN: (np.arange(10, 16), np.arange(6) < 2),
+    }
+    compartment = np.zeros(20, np.int8)
+    compartment[[2, 3]] = 1  # the benign donor has no epithelium
+    cell = te.CELLS[f"tumour arrangement, benign tokens{te.BY_COMPARTMENT}"]
+    token, unmatched = te.exchanged_tokens(
+        np.random.default_rng(0), crops, {}, cell, compartment
+    )
+    assert unmatched == 2 and np.isin(token[2:], np.arange(12, 16)).all()
+    assert np.array_equal(token[:2], [0, 1])
+
+
 def test_effects_of_an_additive_model() -> None:
     # logit = 2 x (tumour arrangement) + 3 x (tumour tokens around) + 1 x (own tumour tokens)
-    def logit(cell: tuple[str, str, str]) -> float:
-        arrangement, around, piece = cell
+    def logit(cell: tuple[str, str, str, bool]) -> float:
+        arrangement, around, piece, matched = cell
+        any_order = around != "own" and not matched  # the fully random order costs 0.5
         around = arrangement if around == "own" else around
         own = te.TUMOUR if piece == "own" else piece
         return (
             2.0 * (arrangement == te.TUMOUR)
             + 3.0 * (around == te.TUMOUR)
             + (own == te.TUMOUR)
+            - 0.5 * any_order
         )
 
     values = np.array([[logit(c) for c in te.CELLS.values()]] * 4)
@@ -52,8 +81,12 @@ def test_effects_of_an_additive_model() -> None:
         "surroundings: effect of the arrangement": 2.0,
         "surroundings: share of the tokens": 0.6,
         "surroundings: interaction": 0.0,
-        "cost of the random order in tumour": 0.0,
-        "cost of the random order in benign tissue": 0.0,
+        "cost of the random order in tumour": 0.5,
+        "cost of the random order in benign tissue": 0.5,
+        "surroundings: total effect, by compartment": 5.0,
+        "surroundings: share of the tokens, by compartment": 0.6,
+        "cost of the random order in tumour, by compartment": 0.0,
+        "cost of the random order in benign tissue, by compartment": 0.0,
         "piece: effect of its own tokens": 1.0,
         "piece: effect of the surroundings": 5.0,
         "piece: share of its own tokens": 1 / 6,

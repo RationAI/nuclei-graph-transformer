@@ -37,6 +37,21 @@
 #     are (6.56 against 5.38, +1.18 [1.01, 1.36]) about alike. That agrees with coupled evidence;
 #     larger logits in general would look the same.
 # (3) Holds, all exchanges of tokens 0.
+#
+# Tokens kept in their compartment (added 2026-12-24 after that reading; these cells were not
+# computed before). The two by two of the surroundings a second time: a nucleus of the epithelium
+# (benign epithelium or annotated carcinoma) takes the token of an epithelial nucleus of the
+# donor, any other nucleus that of another one. In the benign crops 53 % of the surroundings are
+# epithelial, in the tumour crops 94 % (the annotation of carcinoma includes the stroma between
+# its glands), so there the two orders hardly differ. Expectations, stated before the run:
+# (4) The cost of the order in benign tissue. If the texture models read where the kinds of
+#     nuclei lie, keeping the tokens in their compartment removes most of the 2.76: below 1.38
+#     with its interval for texture, and below 0.2 for outlines. If more than half of it stays,
+#     the texture models read which nucleus sits where inside the epithelium (the glands), and no
+#     exchange of tokens between positions measures their tokens alone.
+# (5) The share of the tokens by compartment is read for texture only if (4) holds. Then (1) is
+#     asked again: texture above outlines with an interval above zero. For outlines the share
+#     stays within 0.05 of 0.86.
 
 defaults:
   - /postprocessing/context_paper/piece_size_sweep
@@ -59,7 +74,8 @@ metadata:
   description: >-
     POST HOC (no training; existing checkpoints and labels). Tumour pieces of the size sweep with
     all other nuclei replaced by tumour or benign donor tissue; positions fixed, tokens of the
-    surroundings drawn from the tumour or the benign donor (two by two, all in random order), and
-    tokens of the piece replaced by carcinoma or benign epithelial ones. Effects on the piece's
+    surroundings drawn from the tumour or the benign donor (two by two, all in random order, and
+    a second time with the tokens kept in their compartment, epithelium or other), and tokens of
+    the piece replaced by carcinoma or benign epithelial ones. Effects on the piece's
     mean logit and on the share called carcinoma, divided between tokens and arrangement, with
     slide-resampled intervals and paired differences between models.

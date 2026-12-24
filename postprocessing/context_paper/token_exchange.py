@@ -9,6 +9,10 @@ nucleus outside the piece replaced: tumour (S2) or benign (T2) donor tissue arou
 Surroundings, two by two: arrangement (positions of the tumour or of the benign donor) and tokens
 (drawn from the tumour or from the benign donor). All four cells hold tokens in random order, so
 they differ in nothing else; the two crops as they are show what the random order costs.
+The same two by two a second time with the order random only inside a compartment: a nucleus of
+the epithelium (benign epithelium, or annotated carcinoma, which includes the stroma between its
+glands) takes the token of an epithelial nucleus, any other nucleus that of another one. The
+tissue keeps where its kinds of nuclei lie, and only which nucleus of a kind sits where is lost.
 Piece, two by two: surroundings as they are (tumour or benign donor) and the piece's tokens,
 replaced by those of carcinoma nuclei of the tumour donor or of benign epithelium of the benign
 donor.
@@ -44,20 +48,26 @@ from postprocessing.run_at_commit import run_worker
 from postprocessing.stats import percentile_interval
 
 
-# cell -> (arrangement: whose crop, tokens of the surroundings, tokens of the piece);
-# "own" = as they are, else drawn at random from the nuclei of that donor
+# cell -> (arrangement: whose crop, tokens of the surroundings, tokens of the piece, whether the
+# surroundings' tokens stay in their compartment); "own" = as they are, else drawn at random from
+# the nuclei of that donor
 TUMOUR, BENIGN = "S2", "T2"
+ANY_ORDER, BY_COMPARTMENT = "", ", by compartment"
 CELLS = {
-    "tumour as it is": (TUMOUR, "own", "own"),
-    "benign as it is": (BENIGN, "own", "own"),
-    "tumour arrangement, tumour tokens": (TUMOUR, TUMOUR, "own"),
-    "tumour arrangement, benign tokens": (TUMOUR, BENIGN, "own"),
-    "benign arrangement, tumour tokens": (BENIGN, TUMOUR, "own"),
-    "benign arrangement, benign tokens": (BENIGN, BENIGN, "own"),
-    "piece with tumour tokens in tumour": (TUMOUR, "own", TUMOUR),
-    "piece with benign tokens in tumour": (TUMOUR, "own", BENIGN),
-    "piece with tumour tokens in benign": (BENIGN, "own", TUMOUR),
-    "piece with benign tokens in benign": (BENIGN, "own", BENIGN),
+    "tumour as it is": (TUMOUR, "own", "own", False),
+    "benign as it is": (BENIGN, "own", "own", False),
+    "tumour arrangement, tumour tokens": (TUMOUR, TUMOUR, "own", False),
+    "tumour arrangement, benign tokens": (TUMOUR, BENIGN, "own", False),
+    "benign arrangement, tumour tokens": (BENIGN, TUMOUR, "own", False),
+    "benign arrangement, benign tokens": (BENIGN, BENIGN, "own", False),
+    "piece with tumour tokens in tumour": (TUMOUR, "own", TUMOUR, False),
+    "piece with benign tokens in tumour": (TUMOUR, "own", BENIGN, False),
+    "piece with tumour tokens in benign": (BENIGN, "own", TUMOUR, False),
+    "piece with benign tokens in benign": (BENIGN, "own", BENIGN, False),
+    f"tumour arrangement, tumour tokens{BY_COMPARTMENT}": (TUMOUR, TUMOUR, "own", True),
+    f"tumour arrangement, benign tokens{BY_COMPARTMENT}": (TUMOUR, BENIGN, "own", True),
+    f"benign arrangement, tumour tokens{BY_COMPARTMENT}": (BENIGN, TUMOUR, "own", True),
+    f"benign arrangement, benign tokens{BY_COMPARTMENT}": (BENIGN, BENIGN, "own", True),
 }
 
 
@@ -72,22 +82,35 @@ def exchanged_tokens(
     rng: np.random.Generator,
     crops: dict[str, tuple[NDArray, NDArray]],
     pools: dict[str, NDArray],
-    cell: tuple[str, str, str],
-) -> NDArray:
+    cell: tuple[str, str, str, bool],
+    compartment: NDArray | None = None,
+) -> tuple[NDArray, int]:
     """The nucleus whose token every member of the cell's crop carries.
 
     `crops`: per donor the members (nucleus, whether of the piece) of the crop in its tissue;
-    `pools`: per donor the nuclei whose tokens a piece may take.
+    `pools`: per donor the nuclei whose tokens a piece may take; `compartment`: that of every
+    nucleus, for the cells whose tokens stay in their compartment. Also returns how many nuclei
+    took a token of any compartment because the donor has none of their own.
     """
-    arrangement, around, piece = cell
+    arrangement, around, piece, matched = cell
     gid, target = crops[arrangement]
-    token = gid.copy()
+    token, unmatched = gid.copy(), 0
     if around != "own":
         other, other_target = crops[around]
-        token[~target] = draw(rng, other[~other_target], int((~target).sum()))
+        source = other[~other_target]
+        if matched:
+            assert compartment is not None
+            for k in np.unique(compartment[gid[~target]]):
+                slots = ~target & (compartment[gid] == k)
+                of_kind = source[compartment[source] == k]
+                unmatched += 0 if len(of_kind) else int(slots.sum())
+                pool = of_kind if len(of_kind) else source
+                token[slots] = draw(rng, pool, int(slots.sum()))
+        else:
+            token[~target] = draw(rng, source, int((~target).sum()))
     if piece != "own":
         token[target] = draw(rng, pools[piece], int(target.sum()))
-    return token
+    return token, unmatched
 
 
 def build(config: DictConfig, folder: Path) -> pd.DataFrame:
@@ -95,6 +118,7 @@ def build(config: DictConfig, folder: Path) -> pd.DataFrame:
     y = ct_mod.load_array(config, "y", mmap=False)
     epithelium = ps.donor_class(config)
     allowed = {TUMOUR: y == 1, BENIGN: (y == 0) & epithelium}
+    compartment = ((y == 1) | epithelium).astype(np.int8)
     source = ps.sweep_dir(config, "build")
     te = config.token_exchange
     sizes = [int(m) for m in te.sizes]
@@ -127,7 +151,9 @@ def build(config: DictConfig, folder: Path) -> pd.DataFrame:
             }
             for i, (name, cell) in enumerate(CELLS.items()):
                 rng = np.random.default_rng([int(te.seed), int(unit), i])
-                token = exchanged_tokens(rng, nuclei, pools, cell)
+                token, unmatched = exchanged_tokens(
+                    rng, nuclei, pools, cell, compartment
+                )
                 c, m = by[cell[0]], cut[cell[0]]
                 rows.append(
                     {
@@ -142,6 +168,10 @@ def build(config: DictConfig, folder: Path) -> pd.DataFrame:
                         "length": int(c.length),
                         "pool_tumour": len(pools[TUMOUR]),
                         "pool_benign": len(pools[BENIGN]),
+                        "epithelial_around": int(
+                            compartment[m["gid"][~nuclei[cell[0]][1]]].sum()
+                        ),
+                        "without_own_compartment": unmatched,
                     }
                 )
                 members.append({**m, "tok": token})
@@ -227,13 +257,26 @@ def cell_means(values: NDArray, w: NDArray) -> NDArray:
     return (w @ values) / w.sum(1, keepdims=True)
 
 
+def surroundings(c: dict[str, NDArray], order: str) -> dict[str, NDArray]:
+    """The two by two of arrangement and tokens, with the tokens in any order or by compartment."""
+    tt, tb = (c[f"tumour arrangement, {k} tokens{order}"] for k in ("tumour", "benign"))
+    bt, bb = (c[f"benign arrangement, {k} tokens{order}"] for k in ("tumour", "benign"))
+    total = tt - bb
+    tokens = ((tt - tb) + (bt - bb)) / 2
+    return {
+        f"surroundings: total effect{order}": total,
+        f"surroundings: effect of the tokens{order}": tokens,
+        f"surroundings: effect of the arrangement{order}": total - tokens,
+        f"surroundings: share of the tokens{order}": tokens / total,
+        f"surroundings: interaction{order}": (tt - tb) - (bt - bb),
+        f"cost of the random order in tumour{order}": c["tumour as it is"] - tt,
+        f"cost of the random order in benign tissue{order}": c["benign as it is"] - bb,
+    }
+
+
 def contrasts(means: NDArray) -> dict[str, NDArray]:
     """The quantities of the two-by-two tables from the means of the cells."""
     c = dict(zip(CELLS, means.T, strict=True))
-    tt, tb = (c[f"tumour arrangement, {k} tokens"] for k in ("tumour", "benign"))
-    bt, bb = (c[f"benign arrangement, {k} tokens"] for k in ("tumour", "benign"))
-    total = tt - bb
-    tokens = ((tt - tb) + (bt - bb)) / 2
     own = {
         k: c[f"piece with tumour tokens in {k}"] - c[f"piece with benign tokens in {k}"]
         for k in ("tumour", "benign")
@@ -245,13 +288,8 @@ def contrasts(means: NDArray) -> dict[str, NDArray]:
     own_effect = (own["tumour"] + own["benign"]) / 2
     around_effect = (around["tumour"] + around["benign"]) / 2
     return {
-        "surroundings: total effect": total,
-        "surroundings: effect of the tokens": tokens,
-        "surroundings: effect of the arrangement": total - tokens,
-        "surroundings: share of the tokens": tokens / total,
-        "surroundings: interaction": (tt - tb) - (bt - bb),
-        "cost of the random order in tumour": c["tumour as it is"] - tt,
-        "cost of the random order in benign tissue": c["benign as it is"] - bb,
+        **surroundings(c, ANY_ORDER),
+        **surroundings(c, BY_COMPARTMENT),
         "piece: effect of its own tokens": own_effect,
         "piece: effect of the surroundings": around_effect,
         "piece: share of its own tokens": own_effect / (own_effect + around_effect),
@@ -350,7 +388,12 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
         for name, table in analyze(config, meta, logits, W).items():
             table.to_csv(out / f"{name}.csv", index=False)
         pools = meta[["pool_tumour", "pool_benign"]].describe().to_dict()
-        (out / "checks.json").write_text(json.dumps({"token_pools": pools}, indent=1))
+        matched = meta[meta["cell"].str.endswith(BY_COMPARTMENT)]
+        around = matched.groupby("cell")[
+            ["epithelial_around", "without_own_compartment"]
+        ]
+        checks = {"token_pools": pools, "by_compartment": around.mean().to_dict()}
+        (out / "checks.json").write_text(json.dumps(checks, indent=1))
         runs = {r for t in ps.comparison_runs(config).values() for r in t["eval_run"]}
         check_private(out, run_ids=ct_mod.run_ids(config) | runs)
 
