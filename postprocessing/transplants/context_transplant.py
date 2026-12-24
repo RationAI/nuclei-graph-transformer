@@ -301,6 +301,7 @@ def write_shares(config: DictConfig, xy: NDArray, y: NDArray, slide: NDArray) ->
     for j, r in enumerate(radii_um):
         np.save(out / f"share_{r:g}.npy", share[:, j])
         np.save(out / f"others_{r:g}.npy", others[:, j])
+    torch.cuda.empty_cache()  # the workers of the later stages need the memory
 
 
 def carcinoma_shares(config: DictConfig, data: dict) -> None:
