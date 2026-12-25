@@ -78,6 +78,10 @@ coupling:
       - 1fcc9be8d4af49ddaa2bd366241a0080
       - cb9c115ad08b49a28395f05901ff4e41
       - 046350870ebb44b988326b2b9a65cb87
+    "a2cc05737630443ebd41e81b276f9b32": # K = 8, first seed
+      - cc81ba82efda48189691642e0a6c03c5
+    "aa1991126e224231b73e1d41f1142eee": # K = 8, third seed
+      - 63c8f6251ab444c8aebc5956c635a9ee
     "4ae083677fd241e6a46f961d868c579b": # K = 2 (third seed), 4
       - b2a57ddefc7b41418f576214417ececf
       - 0cd81224437349c38a4df2bf099bc717
