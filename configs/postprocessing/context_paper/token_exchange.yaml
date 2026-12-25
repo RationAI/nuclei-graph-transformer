@@ -87,6 +87,18 @@
 # arrangement. The dilated arms are then read against this model, not against the proposed one:
 #   ... token_exchange 'token_exchange.models=[proposed,relpos_knn]' \
 #       'token_exchange.between=[[relpos_knn,proposed]]'
+# Read on 2026-12-25 (exp 37 run cff9b38a, code 59612c7e; mean logit, all sizes; the proposed
+# model repeats the values of 984863f0):
+# (6) Holds: share of the tokens by compartment 0.60 [0.58, 0.63] against 0.67 [0.65, 0.69],
+#     paired difference -0.07 [-0.09, -0.04]. It comes from pieces of 5 and 40 nuclei (-0.11 and
+#     -0.09); at 160 the shares are equal, and at 640 little is left to divide (total 0.74).
+# (7) Holds: total effect 2.69 [2.53, 2.86] against 4.44 [4.25, 4.65], difference -1.75
+#     [-1.90, -1.61]. The tokens lose more (1.63 against 2.98) than the arrangement (1.07
+#     against 1.46).
+#     Not predicted: the share of the piece's own tokens against its surroundings is the same,
+#     0.24 [0.23, 0.26] and 0.23 [0.22, 0.25].
+#     The two models differ in the kind of attention as well as in its reach, so this is no
+#     effect of the reach alone. The dilated arms against this model are.
 
 defaults:
   - /postprocessing/context_paper/piece_size_sweep
