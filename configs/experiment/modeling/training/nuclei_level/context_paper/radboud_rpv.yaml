@@ -21,8 +21,13 @@
 # fewer than 1,032 nuclei takes the largest dilation that fits, so the number of neighbors stays.
 #   uv run -m nuclei_graph experiment/modeling/training=nuclei_level/context_paper/radboud_rpv \
 #     data.dilation=85 seed=0
-# The three thesis runs are the seeds of dilation 1 (f8867708, 090ac786, d2205401): their resolved
-# configs differ from this one in no value that changes the model or its data.
+# Dilation 1 is trained anew with this config (data.dilation=1, seeds 0 to 2), from the same code
+# as the other arms. The three thesis runs of this model (f8867708, 090ac786, d2205401) are no
+# reference for it (audit of 2026-12-25): their resolved configs differ in no value that changes
+# the model or its data, but they were trained in September and October 2026, 85 commits to
+# nuclei_graph before the arms; d2205401 stopped at epoch 256 of 300; the predictions of 090ac786
+# are repeated only approximately; and none has the weights of a fixed epoch. They stay the
+# models of the readings made so far.
 #
 # Expectations, stated on 2026-12-24 before any arm with a dilation above 1 was trained:
 # (1) exchange test (piece_size_sweep): the critical piece size grows with the reach, in the
@@ -51,6 +56,18 @@
 #     model has learned to leave its far neighbors aside, and equal sizes decide nothing.
 #     Equal sizes with a longer range do not show that any use of context costs the same either:
 #     attention weights, the layers and a ceiling of the test remain as explanations.
+# (d) Training crops. The lists are built inside the crop (512 to 8,192 nuclei), at test on the
+#     whole slide. Measured on 14 training slides: the farthest neighbor lies 386 um away on the
+#     whole slide (median; 10th to 90th percentile 281 to 670, and beyond 800 um, across a gap in
+#     the tissue, for 6 % of the nuclei), 403 um in crops of 8,192 nuclei, 439 in 4,096, 486 in
+#     2,048 and 803 in 1,024; below 1,032 nuclei the dilation is cut. The model is thus trained on
+#     somewhat longer and less even reaches than it is tested on; at dilation 1 there is no such
+#     difference (45 um). The crops of the exchange test hold 4,096 nuclei with the piece in
+#     their middle, and the pieces go up to 1,280 nuclei, beyond the farthest rank.
+# (e) Weights of epoch 200. The learning rate follows a cosine over max_epochs: after 200 of 300
+#     epochs it is 26 % of its peak, after 200 of 600 (the position arms) 76 %. The weights of
+#     epoch 200 are a first look, alike only among the arms of 300 epochs. The readings that
+#     count use the best checkpoint and, for equal length, the weights of the last epoch.
 # If (1) fails, the reach does not change how far conflicting tissue moves the model. It is one of
 # several influences: tokens and position encoding change the size too (stored models). (2) can
 # fail alone: a longer reach may help to tell regions apart. Both are reported either way.

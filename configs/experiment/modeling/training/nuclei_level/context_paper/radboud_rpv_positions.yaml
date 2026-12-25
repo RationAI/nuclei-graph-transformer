@@ -7,6 +7,8 @@
 # 600 epochs as the stored positions-only models: their best epochs lie between 477 and 596, so
 # 300 would compare an unfinished model with finished ones (outlines: best epochs 155 to 198).
 # The rule for the checkpoint, the best validation loss, is the same for every token.
+# The weights of epoch 200 are not comparable with those of the arms of 300 epochs (the learning
+# rate is at 76 % of its peak here, at 26 % there): these arms are read at their best checkpoint.
 #
 # Expectations, stated on 2026-12-24 before any of these arms was trained: positions lie below
 # outlines at both reaches, and the longer reach helps them at least as much as it helps outlines
