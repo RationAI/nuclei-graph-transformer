@@ -15,6 +15,20 @@
 # Expectation, stated on 2026-12-25 before any training: as for `radboud_sage`, the critical
 # piece size is larger with dilation 85 than with 1. If not, the effect of the reach holds for
 # attention models only. Not known in advance: how much of the gap to the attention it closes.
+# Why GraphSAGE trails is not settled: its training loss is higher at equal epochs, which may be
+# the missing pairing, the equal weight of near and far neighbors at dilation 85, slower
+# convergence or its size (7.5 M weights against 8.5 M; 8.0 M here). `radboud_sage` at dilation 1
+# and this arm at dilation 85 tell the first two apart.
+# Choice of the second model family, fixed on 2026-12-25 before any model of this arm was
+# trained and before the exchange test, the piece size sweep or the Jacobian range of any
+# GraphSAGE or message passing model was read as a result: this arm is the second family of the
+# paper (outlines and texture, dilation 1 and 85), and `radboud_sage` is reported beside it as
+# the plain mean. The only fallback: if this arm's validation AUROC at epoch 80 (dilation 85,
+# seed 0) is below that of `radboud_sage` (0.911), it did not train properly and `radboud_sage`
+# takes its place. Neither has to match the attention; the question is whether the relation
+# between token, discrimination and critical piece size repeats. Both share the blocks of
+# `radboud_rpv` (feed-forward part, norms, residuals), so this is a replication across two ways
+# of aggregating the neighbors within one architecture.
 
 defaults:
   - /experiment/modeling/training/nuclei_level/context_paper/radboud_rpv
