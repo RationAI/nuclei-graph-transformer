@@ -1,0 +1,18 @@
+# @package _global_
+
+# Texture patches of the MMCI slides (training and test), with the geometry of PANDA's, for the
+# texture arms of the context paper (mmci_rpv_texture, mmci_self_texture). Runs on the sensitive
+# cluster: about 61 M nuclei, 290 GB, 47 core-hours. Slides that are done are skipped on a restart.
+#   uv run -m preprocessing.nuclei.patches +experiment=preprocessing/nuclei/patches/mmci
+
+defaults:
+  - /data/sources/prostate_cancer_mmci_tl
+  - _self_
+
+metadata_uris:
+  - ${dataset.mlflow_uris.metadata.train}
+  - ${dataset.mlflow_uris.metadata.test}
+output_path: ${dataset.paths.nuclei_patches}
+
+metadata:
+  run_name: "🧩 Nuclei Texture Patches: ${dataset.name}"
