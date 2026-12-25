@@ -30,6 +30,27 @@
 # (2) separation by distance: against dilation 1, dilation 85 lowers the AUROC between carcinoma
 #     and benign epithelium of the same slide more than 450 um apart, and does not raise it
 #     between nuclei 25 to 100 um apart.
+# What the dilation changes beside the reach (noted on 2026-12-25, before any arm with a dilation
+# above 1 was read; a review of the design). The arms vary where the 24 neighbors are sampled, at
+# a fixed number of neighbors and with normalized offsets; "the reach alone" is too strong:
+# (a) Local sampling. Dilation 85 gives up the neighbors of ranks 13 to 24. A nucleus in the
+#     middle of a tumour piece of 160 nuclei has 13 of its 24 neighbors inside the piece (640
+#     nuclei: 19), with dilation 1 all 24. A larger critical size at dilation 85 is thus partly
+#     geometry and can also come from the lost near neighbors. Control, only if the effect is
+#     large: the 12 nearest alone (data.k=12 data.dilation=1), outlines.
+# (b) Offsets. `offset_scales` divides the offsets of all neighbors, the 12 nearest included, so
+#     a neighbor 30 um away enters the MLP as 30 at dilation 1 and as 4.1 at dilation 85. The
+#     first layer of the MLP can undo a constant factor, so both arms can express the same
+#     functions; they differ in the scale at the start of training. After training, the size of
+#     the offset part against the token part of the values is measured for every arm. A common
+#     transformation of the distance at both dilations is a sensitivity run for a large effect.
+# (c) Reading rule. The neighbors of dilation 1 reach 47 um, but through 8 layers the model on
+#     them has a Jacobian range of 101 um (jacobian_range, run 8de7a51a). The Jacobian range of
+#     the arms of dilation 85 is therefore read first. Only if it lies above that of dilation 1
+#     with its interval are the critical sizes read as the effect of a longer reach; if not, the
+#     model has learned to leave its far neighbors aside, and equal sizes decide nothing.
+#     Equal sizes with a longer range do not show that any use of context costs the same either:
+#     attention weights, the layers and a ceiling of the test remain as explanations.
 # If (1) fails, the reach does not change how far conflicting tissue moves the model. It is one of
 # several influences: tokens and position encoding change the size too (stored models). (2) can
 # fail alone: a longer reach may help to tell regions apart. Both are reported either way.
