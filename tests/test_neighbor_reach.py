@@ -98,6 +98,7 @@ TOKENS = {
     "radboud_rpv_texture": ("radboud_rpv", TEXTURE),
     "radboud_rpv_own_texture": ("radboud_rpv", TEXTURE),
     "radboud_sage_texture": ("radboud_sage", TEXTURE),
+    "radboud_mpnn_texture": ("radboud_mpnn", TEXTURE),
     "mmci_rpv_texture": ("mmci_rpv", TEXTURE - {"data.dataset.patch_size"}),
     "radboud_rpv_positions": (
         "radboud_rpv",
@@ -138,7 +139,9 @@ def test_token_arms_differ_from_outlines_only_in_the_token(arm: str) -> None:
     assert changed == expected
 
 
-@pytest.mark.parametrize("arm", ["radboud_rpv", "radboud_sage", "mmci_rpv", *TOKENS])
+@pytest.mark.parametrize(
+    "arm", ["radboud_rpv", "radboud_sage", "radboud_mpnn", "mmci_rpv", *TOKENS]
+)
 def test_prediction_repeats_the_training(arm: str) -> None:
     train = flat(composed(f"{TRAIN}/{arm}", "data.dilation=85", "seed=0"))
     pred = flat(
@@ -164,7 +167,7 @@ def test_prediction_repeats_the_training(arm: str) -> None:
     assert train["model.net.config.offset_scale"] in (7.3, 8.0)
 
 
-@pytest.mark.parametrize("arm", ["radboud_rpv", "radboud_sage"])
+@pytest.mark.parametrize("arm", ["radboud_rpv", "radboud_sage", "radboud_mpnn"])
 def test_model_sees_its_neighbors_and_no_other_sample(arm: str) -> None:
     config = composed(f"{TRAIN}/{arm}", "data.dilation=9", "seed=0")["model"]["net"]
     config["config"]["num_layers"] = 1
@@ -197,7 +200,7 @@ def test_model_sees_its_neighbors_and_no_other_sample(arm: str) -> None:
     assert float(difference[sees].min()) > 1e-6
 
 
-@pytest.mark.parametrize("arm", ["radboud_rpv", "radboud_sage"])
+@pytest.mark.parametrize("arm", ["radboud_rpv", "radboud_sage", "radboud_mpnn"])
 def test_offsets_enter_the_messages_on_the_scale_of_the_reach(arm: str) -> None:
     config = composed(f"{TRAIN}/{arm}", "data.dilation=85", "seed=0")["model"]["net"]
     assert config["config"]["offset_scale"] == 7.3
@@ -217,6 +220,31 @@ def test_offsets_enter_the_messages_on_the_scale_of_the_reach(arm: str) -> None:
         torch.testing.assert_close(
             layer(x, pos / 7.3, links, valid), far, atol=1e-4, rtol=1e-3
         )
+
+
+@pytest.mark.parametrize(
+    ("arm", "pairs"), [("radboud_sage", False), ("radboud_mpnn", True)]
+)
+def test_only_the_messages_tell_which_neighbor_lies_where(
+    arm: str, pairs: bool
+) -> None:
+    config = composed(f"{TRAIN}/{arm}", "data.dilation=1", "seed=0")["model"]["net"]
+    torch.manual_seed(0)
+    layer = instantiate(OmegaConf.create(config)).layers[0].self_attn
+    n = 60
+    x = torch.randn(1, n, config["config"]["dim"])
+    pos = torch.rand(1, n, 2) * 100
+    links = torch.as_tensor(nearest_neighbors(pos[0].numpy(), 24)).long()
+    valid = torch.ones_like(links, dtype=torch.bool)
+    first, second = links[0, 1].item(), links[0, 2].item()  # two neighbors of nucleus 0
+    swapped = x.clone()
+    swapped[0, [first, second]] = x[0, [second, first]]
+    with torch.no_grad():
+        change = (layer(swapped, pos, links, valid) - layer(x, pos, links, valid))[0, 0]
+    # the mean of (features + offset code) is the same when two neighbors trade features
+    assert (float(change.abs().max()) > 1e-3) == pairs
+    if not pairs:
+        assert float(change.abs().max()) < 1e-5
 
 
 def test_equal_tokens_see_the_arrangement_only_by_the_offsets() -> None:

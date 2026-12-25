@@ -1,0 +1,20 @@
+# @package _global_
+# Context paper: test predictions of a `radboud_mpnn` training run; the command of `radboud_rpv`
+# with this name.
+
+defaults:
+  - /experiment/modeling/prediction/nuclei_level/context_paper/radboud_rpv
+  - _self_
+
+model:
+  net:
+    config:
+      attention_variant: mpnn
+      use_rope: false
+
+logger:
+  tags:
+    intervention: radboud_mpnn
+
+metadata:
+  run_name: "context paper, Radboud: test predictions, outlines + message passing, dilation ${data.dilation}"

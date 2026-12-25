@@ -189,3 +189,47 @@ class NeighborMean(nn.Module):
         gathered = (x[:, safe_idx] + self.pos_mlp(offsets)) * mask
         mean = gathered.sum(dim=2) / mask.sum(dim=1).clamp(min=1)
         return self.own(x) + self.neighbors(mean)
+
+
+class NeighborMessages(nn.Module):
+    """Message passing with an MLP on every neighbor, in place of the attention.
+
+    The message of a neighbor is an MLP of its features together with its offset from the
+    nucleus, and the messages are averaged, so every neighbor still counts the same. In
+    `NeighborMean` the mean of (features + offset code) splits into the mean features and the
+    mean offset code, and the layer cannot tell which neighbor lies where; here the
+    nonlinearity before the mean pairs the two. The output layer of the MLP is applied after
+    the mean, with which it commutes.
+
+    Reference:
+        "Neural Message Passing for Quantum Chemistry" (https://arxiv.org/abs/1704.01212)
+    """
+
+    def __init__(
+        self, dim: int, mlp_hidden: int = 64, offset_scale: float = 1.0
+    ) -> None:
+        super().__init__()
+        self.offset_scale = offset_scale
+        self.own = nn.Linear(dim, dim, bias=False)
+        self.features = nn.Linear(dim, dim, bias=False)
+        self.pos_mlp = nn.Sequential(
+            nn.Linear(2, mlp_hidden),
+            nn.ReLU(inplace=True),
+            nn.Linear(mlp_hidden, dim),
+        )
+        self.activation = nn.GELU()
+        self.neighbors = nn.Linear(dim, dim, bias=False)
+
+    def forward(
+        self, x: Tensor, pos: Tensor, neighbor_idx: Tensor, neighbor_mask: Tensor
+    ) -> Tensor:
+        n = x.shape[1]
+        # the lists hold the nucleus itself, which has its own weights
+        itself = torch.arange(n, device=x.device)[:, None]
+        mask = (neighbor_mask & (neighbor_idx != itself)).unsqueeze(-1).to(x.dtype)
+        safe_idx = neighbor_idx.clamp(min=0)
+        offsets = (pos[0][safe_idx] - pos[0].unsqueeze(1)) / self.offset_scale
+        hidden = self.features(x)[:, safe_idx] + self.pos_mlp(offsets)
+        messages = self.activation(hidden) * mask
+        mean = messages.sum(dim=2) / mask.sum(dim=1).clamp(min=1)
+        return self.own(x) + self.neighbors(mean)

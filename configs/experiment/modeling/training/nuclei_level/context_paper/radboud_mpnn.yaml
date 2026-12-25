@@ -1,0 +1,34 @@
+# @package _global_
+# Context paper, the second model family (PANDA Radboud): message passing on the nuclei, tokens
+# and neighbor lists of `radboud_rpv`. The attention of each of the eight blocks is replaced by
+# the mean of the messages of the 24 neighbors, and the message of a neighbor is an MLP of its
+# features together with its offset (same `offset_scales`). Every neighbor counts the same, as
+# in `radboud_sage`, but the layer can tell which neighbor lies where.
+# Dilation 1 and 85.
+#   uv run -m nuclei_graph experiment/modeling/training=nuclei_level/context_paper/radboud_mpnn \
+#     data.dilation=1 seed=0
+# Why beside `radboud_sage`: that model underfits (validation AUROC 0.911 against 0.934 of
+# `radboud_rpv` at epoch 80 of dilation 85, training loss 0.404 against 0.346; positions 0.772
+# against 0.840 at epoch 100), with about one eighth fewer weights. Its mean of (features +
+# offset code) is the mean features plus the mean offset code, so a disagreement with the
+# attention could come from the weak aggregation alone. `radboud_sage` stays as the plain mean.
+# Expectation, stated on 2026-12-25 before any training: as for `radboud_sage`, the critical
+# piece size is larger with dilation 85 than with 1. If not, the effect of the reach holds for
+# attention models only. Not known in advance: how much of the gap to the attention it closes.
+
+defaults:
+  - /experiment/modeling/training/nuclei_level/context_paper/radboud_rpv
+  - _self_
+
+model:
+  net:
+    config:
+      attention_variant: mpnn
+      use_rope: false # no attention weights to rotate
+
+logger:
+  tags:
+    intervention: radboud_mpnn
+
+metadata:
+  run_name: "context paper, Radboud: outlines + message passing, 24 neighbors, dilation ${data.dilation}"

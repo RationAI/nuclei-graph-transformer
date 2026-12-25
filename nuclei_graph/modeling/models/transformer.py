@@ -8,6 +8,7 @@ from nuclei_graph.configuration import Config
 from nuclei_graph.modeling.layers import GeGLU, RotarySparseAttention
 from nuclei_graph.modeling.layers.attention import (
     NeighborMean,
+    NeighborMessages,
     RelativePositionValueAttention,
 )
 from nuclei_graph.nuclei_graph_typing import (
@@ -47,6 +48,9 @@ class CNN(nn.Module):
         return self.head(self.features(x))
 
 
+EXACT_NEIGHBORS = ("rel_value", "sage", "mpnn")  # variants that read the neighbor lists
+
+
 class Layer(nn.Module):
     def __init__(self, config: Config, drop_path_rate: float = 0.0) -> None:
         super().__init__()
@@ -80,6 +84,8 @@ class Layer(nn.Module):
             )
         elif attention_variant == "sage":
             self.self_attn = NeighborMean(dim=config.dim, offset_scale=offset_scale)
+        elif attention_variant == "mpnn":
+            self.self_attn = NeighborMessages(dim=config.dim, offset_scale=offset_scale)
         else:
             raise ValueError(f"Unknown attention_variant: {attention_variant}")
 
@@ -102,7 +108,7 @@ class Layer(nn.Module):
         neighbor_mask: Tensor | None,
     ) -> Tensor:
         y = self.pre_attn_norm(x)
-        if self.attention_variant in ("rel_value", "sage"):  # exact neighbor lists
+        if self.attention_variant in EXACT_NEIGHBORS:
             attn_out = self.self_attn(y, pos, neighbor_idx, neighbor_mask)
         else:
             attn_out = self.self_attn(y, pos, block_mask)
