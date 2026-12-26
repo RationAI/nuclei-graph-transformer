@@ -56,6 +56,12 @@
 #     model has learned to leave its far neighbors aside, and equal sizes decide nothing.
 #     Equal sizes with a longer range do not show that any use of context costs the same either:
 #     attention weights, the layers and a ceiling of the test remain as explanations.
+#     First look (2026-12-26, run ea5b7bff: seed 0 of dilation 85 at the weights of epoch 200,
+#     against the stored runs of dilation 1, which are no clean reference): the range is 273 um
+#     [247, 310] against 101 [96, 106], ratio 2.7 [2.5, 3.1]; 57 % of the influence of the other
+#     nuclei comes from beyond 200 um (15 %) and 15 % from beyond 450 um (0.1 %). The model uses
+#     its far neighbors. It is close to the block-sparse model of the thesis (248 um, ratio 1.10
+#     [1.02, 1.21]). To be repeated with the final weights and the new runs of dilation 1.
 # (d) Training crops. The lists are built inside the crop (512 to 8,192 nuclei), at test on the
 #     whole slide. Measured on 14 training slides: the farthest neighbor lies 386 um away on the
 #     whole slide (median; 10th to 90th percentile 281 to 670, and beyond 800 um, across a gap in
