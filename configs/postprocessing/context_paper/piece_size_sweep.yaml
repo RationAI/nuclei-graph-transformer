@@ -202,6 +202,14 @@ sweep:
       eval_runs: [0cd81224437349c38a4df2bf099bc717, 464c11a446c344d98a3d9e1a992e01a4, d5b894543628457782cd6efd5e9ed5b9]
       commits: ["81280196", "81280196", "81280196"]
       thresholds: [-0.5668142437934875, -0.5871355533599854, -0.5647473335266113]
+    order_8:
+      figure: ladder # no figure yet: drawn when the ladder is complete
+      from_training_runs: true
+      predictions_run: 88d743edc89f4bcbbc51f8daceb51dbe
+      title: outline order 8 with context
+      eval_runs: [cc81ba82efda48189691642e0a6c03c5, b0959f3a5e74462991cd359fbccd30d8, 63c8f6251ab444c8aebc5956c635a9ee]
+      commits: ["81280196", "81280196", "81280196"]
+      thresholds: [-0.41416144371032715, -0.5714284181594849, -0.4447338879108429] # MLflow d27c9250
     order_16:
       figure: ladder # no figure yet: drawn when the ladder is complete
       from_training_runs: true
@@ -220,6 +228,8 @@ sweep:
     - [order_2, order_1]
     - [order_4, order_16]
     - [order_4, order_2]
+    - [order_8, order_16]
+    - [order_8, order_4]
     - [order_1, position_knn]
     - [order_16, position_knn]
     - [texture_knn, order_16]
@@ -267,7 +277,7 @@ sweep:
   neighbour_sizes: [40, 80, 160, 320]
   # models read also seed by seed, each seed at its own threshold (recall_per_seed.csv,
   # donor_gap_per_seed.csv)
-  per_seed: [proposed, position_knn, texture_knn, order_1, order_2, order_4, order_16]
+  per_seed: [proposed, position_knn, texture_knn, order_1, order_2, order_4, order_8, order_16]
 
 metadata:
   run_name: "context paper: size sweep of tumour pieces in benign surroundings (PANDA Radboud)"
