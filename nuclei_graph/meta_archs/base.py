@@ -13,7 +13,10 @@ from torchmetrics.classification import (
     BinaryRecall,
 )
 
-from nuclei_graph.data.datamodules.collator import ensure_block_mask
+from nuclei_graph.data.datamodules.collator import (
+    ensure_block_mask,
+    ensure_neighbors,
+)
 from nuclei_graph.nuclei_graph_typing import Batch, Outputs
 
 
@@ -40,6 +43,7 @@ class BaseMetaArch(LightningModule):
         self.bce = nn.BCEWithLogitsLoss()
 
     def forward(self, inputs: Batch) -> Outputs:
+        ensure_neighbors(inputs)
         ensure_block_mask(inputs)
         return self.net(
             x=inputs["features"],

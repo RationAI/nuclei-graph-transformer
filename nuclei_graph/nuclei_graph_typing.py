@@ -102,8 +102,10 @@ class BatchMetadata(TypedDict):
 
 
 class Batch(TypedDict):
-    all_knns: list[Tensor]
-    global_neighbor_idx: Tensor
+    # None with `neighbors` (k, dilation): found on device by `ensure_neighbors`
+    all_knns: list[Tensor] | None
+    global_neighbor_idx: Tensor | None
+    neighbors: NotRequired[tuple[int, int]]
     block_size: int
     block_mask: BlockMask | None  # None: built on device by `ensure_block_mask`
     context: NotRequired[str]

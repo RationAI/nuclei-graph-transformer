@@ -23,6 +23,9 @@ from nuclei_graph.nuclei_graph_typing import (
 )
 
 
+ROWS_AT_ONCE: Final[int] = 2**25  # pairs of nuclei whose distances are held at once
+
+
 def neighbor_ranks(k: int, dilation: int, n: int) -> np.ndarray:
     """Which of the `n` nuclei, by distance rank (0: the nucleus itself), are neighbors.
 
@@ -47,6 +50,40 @@ def nearest_neighbors(pos: np.ndarray, k: int, dilation: int = 1) -> np.ndarray:
     return cKDTree(pos).query(pos, k=ranks + 1)[1].astype(np.int64)
 
 
+@torch.no_grad()
+def nearest_neighbors_on_device(pos: Tensor, k: int, dilation: int = 1) -> Tensor:
+    """The lists of `nearest_neighbors`, found by brute force on the device of `pos`.
+
+    For crops: on a GPU one of 4,500 nuclei takes 7 ms, while the k-d tree of
+    `nearest_neighbors` takes half a second of a dataloader worker at dilation 85, half
+    of its time for the crop. The lists are the same unless two neighbors lie exactly
+    equally far from a nucleus. The squared distances are held for `ROWS_AT_ONCE / n`
+    nuclei at a time (0.5 GB).
+    """
+    n = len(pos)
+    plain = dilation == 1 or n <= k
+    ranks = np.arange(min(k, n)) if plain else neighbor_ranks(k, dilation, n)
+    wanted = torch.from_numpy(ranks).to(pos.device)
+    # as the k-d tree: float64 differences (float32 or a matrix product swap close ranks)
+    x, y = pos.double().unbind(dim=1)
+    found = []
+    for rows in torch.arange(n, device=pos.device).split(max(1, ROWS_AT_ONCE // n)):
+        squared = (x[rows, None] - x[None, :]).square_()
+        squared += (y[rows, None] - y[None, :]).square_()
+        nearest = squared.topk(int(ranks[-1]) + 1, dim=1, largest=False).indices
+        found.append(nearest[:, wanted])
+    return torch.cat(found)
+
+
+def pad_neighbors(knn: Tensor, k: int) -> Tensor:
+    """Fills the lists of a graph with fewer than `k` nuclei up to `k` with -1."""
+    n, found = knn.shape
+    if found == k:
+        return knn
+    pad = torch.full((n, k - found), -1, dtype=knn.dtype, device=knn.device)
+    return torch.cat([knn, pad], dim=1)
+
+
 class GraphCollator:
     BUCKETS: Final[tuple[int, ...]] = (4096, 8192, 16384, 32768, 49152)
 
@@ -58,6 +95,7 @@ class GraphCollator:
         context: str = "knn",
         build_block_mask: bool = True,
         dilation: int = 1,
+        build_neighbors: bool = True,
     ):
         """Initializes the collator.
 
@@ -73,8 +111,14 @@ class GraphCollator:
                 and passed through shared memory.
             dilation: Spread the farther half of the `k` neighbors (see `neighbor_ranks`);
                 1 takes the `k` nearest.
+            build_neighbors: Find the neighbors here. Otherwise the batch leaves them
+                `None` and `ensure_neighbors` finds them later, on the device of the
+                batch (see `nearest_neighbors_on_device`; for crops, not whole slides).
         """
         assert dilation >= 1
+        assert build_neighbors or not build_block_mask, (
+            "the block mask is built from the neighbors"
+        )
         assert context in CONTEXT_MODES, f"Invalid context: {context}"
         self.block_size = block_size
         self.k = k
@@ -82,6 +126,7 @@ class GraphCollator:
         self.context = context
         self.build_block_mask = build_block_mask
         self.dilation = dilation
+        self.build_neighbors = build_neighbors
 
     def _pick_bucket(self, seq_len: int) -> int:
         for b in self.BUCKETS:
@@ -147,27 +192,19 @@ class GraphCollator:
 
         current_global_idx = 0
         for b in batch:
-            n_nodes = len(b["pos"])
             pos_tensor = b["pos"]
 
             sort_indices = self.sort_order(b, current_global_idx)
             all_sort_indices.append(sort_indices)
             sorted_pos = pos_tensor[sort_indices]
 
-            actual_k = min(self.k, n_nodes)
-
-            knn = torch.from_numpy(
-                nearest_neighbors(sorted_pos.numpy(), self.k, self.dilation)
-            )
-
-            if actual_k < self.k:
-                pad = torch.full(
-                    (n_nodes, self.k - actual_k), -1, dtype=knn.dtype, device=knn.device
+            if self.build_neighbors:
+                knn = torch.from_numpy(
+                    nearest_neighbors(sorted_pos.numpy(), self.k, self.dilation)
                 )
-                knn = torch.cat([knn, pad], dim=1)
+                all_knns.append(pad_neighbors(knn, self.k))
 
             all_pos.append(sorted_pos)
-            all_knns.append(knn)
             all_sup_masks.append(b["sup_mask"][sort_indices])
 
             if has_features:
@@ -217,12 +254,21 @@ class GraphCollator:
             else None
         )
 
-        global_neighbor_idx = pack_and_shift_knn_indices(all_knns, target_seq_len)
+        global_neighbor_idx = (
+            pack_and_shift_knn_indices(all_knns, target_seq_len)
+            if self.build_neighbors
+            else None
+        )
 
         return Batch(
             {
-                "all_knns": all_knns,
+                "all_knns": all_knns if self.build_neighbors else None,
                 "global_neighbor_idx": global_neighbor_idx,  # (target_seq_len, k), -1 = invalid
+                **(
+                    {}
+                    if self.build_neighbors
+                    else {"neighbors": (self.k, self.dilation)}
+                ),
                 "block_size": self.block_size,
                 "block_mask": block_mask,
                 "context": self.context,
@@ -265,6 +311,30 @@ def build_block_mask(
     return None
 
 
+def ensure_neighbors(batch: Batch) -> Batch:
+    """Finds the neighbors of a batch whose collator left them out, in place.
+
+    On the device the batch is on (see `nearest_neighbors_on_device`), once: later
+    calls with the same batch reuse them.
+    """
+    if batch["global_neighbor_idx"] is None and "neighbors" in batch:
+        k, dilation = batch["neighbors"]
+        samples = batch["pos"].split(
+            [
+                *batch["seq_lens"].tolist(),
+                len(batch["pos"]) - int(batch["seq_lens"].sum()),
+            ]
+        )[:-1]  # the last part is the padding of the bucket
+        batch["all_knns"] = [
+            pad_neighbors(nearest_neighbors_on_device(pos, k, dilation), k)
+            for pos in samples
+        ]
+        batch["global_neighbor_idx"] = pack_and_shift_knn_indices(
+            batch["all_knns"], len(batch["pos"])
+        )
+    return batch
+
+
 def ensure_block_mask(batch: Batch) -> Batch:
     """Builds the block mask of a batch whose collator left it out, in place.
 
@@ -273,10 +343,12 @@ def ensure_block_mask(batch: Batch) -> Batch:
     """
     context = batch.get("context")
     if batch["block_mask"] is None and context in ("knn", "dense"):
+        ensure_neighbors(batch)
+        assert batch["all_knns"] is not None
         batch["block_mask"] = build_block_mask(
             batch["all_knns"],
             batch["block_size"],
             context,
-            total_seq_len=len(batch["global_neighbor_idx"]),
+            total_seq_len=len(batch["pos"]),
         )
     return batch

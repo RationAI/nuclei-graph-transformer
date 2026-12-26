@@ -90,6 +90,7 @@ class BaseDataModule(LightningDataModule):
         sampler: DictConfig | None = None,
         context: str = "knn",
         dilation: int = 1,
+        train_neighbors_on_device: bool = False,
     ) -> None:
         super().__init__()
         check_system_allocator()  # see `ReleaseMemory`
@@ -98,6 +99,7 @@ class BaseDataModule(LightningDataModule):
         self.block_size = block_size
         self.k = k
         self.dilation = dilation
+        self.train_neighbors_on_device = train_neighbors_on_device
         self.num_workers = num_workers
         self.eval_num_workers = eval_num_workers
         self.split_stratify_col = split_stratify_col

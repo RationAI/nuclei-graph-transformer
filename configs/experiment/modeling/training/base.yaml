@@ -23,6 +23,12 @@ data:
   block_size: 128
   context: knn # none, dense, knn
   dilation: 1 # of the farther half of the k neighbors (1: the k nearest)
+  # true: the neighbors of the training crops are found on the GPU and not by the dataloader
+  # workers. The lists are the same (tests/test_neighbor_reach.py; all 388,992 nuclei of
+  # real Radboud crops at dilations 1 and 85). At dilation 85 the search is half of a worker's
+  # time for a crop (0.45 s; 7 ms on the GPU, 0.6 GB of its memory), and the GPU waits for
+  # the workers. Validation and prediction on whole slides keep the search of the workers.
+  train_neighbors_on_device: false
   split_size: ???
   split_stratify_col: ???
   split_group_col: ???
@@ -62,6 +68,7 @@ metadata:
     alpha: ${oc.select:data.dataset.alpha,null}
     k: ${oc.select:data.k,null}
     dilation: ${data.dilation}
+    train_neighbors_on_device: ${data.train_neighbors_on_device}
     efd_order: ${oc.select:data.dataset.efd_order,null}
 
     # model

@@ -7,9 +7,13 @@ from hydra.utils import instantiate
 from omegaconf import OmegaConf
 from test_mmci_attention_arms import composed, flat, strip_of_nuclei
 
+from nuclei_graph.data.datamodules import collator
 from nuclei_graph.data.datamodules.collator import (
     GraphCollator,
+    ensure_block_mask,
+    ensure_neighbors,
     nearest_neighbors,
+    nearest_neighbors_on_device,
     neighbor_ranks,
 )
 
@@ -35,6 +39,46 @@ def test_neighbors_have_the_wanted_ranks(dilation: int) -> None:
     expected = order[:, neighbor_ranks(24, dilation, len(pos))]
     assert np.array_equal(nearest_neighbors(pos, 24, dilation), expected)
     assert nearest_neighbors(pos[:10], 24, dilation).shape == (10, 10)
+
+
+@pytest.mark.parametrize("dilation", [1, 9, 85])
+@pytest.mark.parametrize("n", [10, 24, 25, 40, 600, 1032, 3000])
+def test_neighbors_found_on_the_device_are_those_of_the_tree(
+    n: int, dilation: int
+) -> None:
+    # float32 positions centred on the crop, in um, as the collator passes them
+    pos = (np.random.default_rng(n).random((n, 2)) * 700 - 350).astype(np.float32)
+    found = nearest_neighbors_on_device(torch.from_numpy(pos), 24, dilation)
+    assert np.array_equal(found.numpy(), nearest_neighbors(pos, 24, dilation))
+
+
+def test_neighbors_found_in_parts_are_the_same(monkeypatch: pytest.MonkeyPatch) -> None:
+    pos = torch.from_numpy(np.random.default_rng(0).random((1500, 2)) * 700).float()
+    whole = nearest_neighbors_on_device(pos, 24, 85)
+    monkeypatch.setattr(collator, "ROWS_AT_ONCE", 1500 * 64)  # 64 nuclei at a time
+    assert torch.equal(nearest_neighbors_on_device(pos, 24, 85), whole)
+
+
+@pytest.mark.parametrize("context", ["knn", "none"])
+def test_batch_without_neighbors_gets_the_same_ones_later(context: str) -> None:
+    # crops of unequal size, one of them smaller than its number of neighbors
+    samples = [strip_of_nuclei(n, 4) for n in (1500, 20, 700)]
+    kwargs = {"k": 24, "dilation": 85, "build_block_mask": False, "context": context}
+    built = GraphCollator(**kwargs)(samples)
+    left_out = GraphCollator(**kwargs, build_neighbors=False)(samples)
+    assert left_out["global_neighbor_idx"] is None and left_out["all_knns"] is None
+    assert "neighbors" not in built
+    for batch in (built, left_out):
+        ensure_block_mask(ensure_neighbors(batch))
+    assert torch.equal(left_out["global_neighbor_idx"], built["global_neighbor_idx"])
+    assert len(left_out["all_knns"]) == 3
+    for ours, theirs in zip(left_out["all_knns"], built["all_knns"], strict=True):
+        assert torch.equal(ours, theirs)
+    if context == "knn":
+        mask, expected = left_out["block_mask"], built["block_mask"]
+        assert torch.equal(mask.to_dense(), expected.to_dense())
+    for key in ("pos", "features", "seq_lens", "sup_mask"):
+        assert torch.equal(left_out[key], built[key])
 
 
 def test_arms_differ_only_in_the_reach() -> None:

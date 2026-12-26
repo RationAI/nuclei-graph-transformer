@@ -158,6 +158,9 @@ class CropDataModule(BaseDataModule):
                     context=self.context,
                     build_block_mask=False,  # built on the GPU (ensure_block_mask)
                     dilation=self.dilation,
+                    # found on the GPU if asked for (ensure_neighbors): the same lists,
+                    # without half of the loading time of a crop at dilation 85
+                    build_neighbors=not self.train_neighbors_on_device,
                 )
             ),
             drop_last=True,
