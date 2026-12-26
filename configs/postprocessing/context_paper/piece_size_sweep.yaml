@@ -178,6 +178,16 @@ sweep:
     # fall lies between 4 and 16. The epoch of the checkpoint is still not separated from it:
     # order 4 stopped at epochs 275 to 295, as orders 1 and 2, order 16 at 176 to 181. The
     # validation loss of order 16 turns at about 180, that of orders 2 and 4 falls to the end.
+    #
+    # Outcome for order 8 (2026-12-26, run 1a0f4ff5, three seeds). All three held. (1) Gap 56.5
+    # points, 4.6 [0.6, 8.9] above order 16 and 11.3 [7.0, 15.4] below order 4. (2) AUROC 0.746,
+    # +0.001 [-0.005, 0.008] from order 16. (3) Size 210 nuclei [169, 266], 35 [8, 68] above
+    # order 16 (ratio 1.20 [1.04, 1.39]) and 95 [61, 134] below order 4. By the rule stated in
+    # (1) the fall belongs to harmonics 5 to 8; a rest of it lies between orders 8 and 16.
+    # The epoch of the checkpoint does not explain it: the checkpoints of order 8 are from
+    # epochs 260, 191 and 237, and the gaps of these seeds are 54.6, 62.0 and 52.2 points, so
+    # the two late checkpoints have the low gaps (orders 1 to 4, epochs 265 to 295: 64 to 72).
+    # The validation AUROC of all five orders lies between 0.949 and 0.955.
     order_1:
       figure: ladder # no figure yet: drawn when the ladder is complete
       from_training_runs: true
