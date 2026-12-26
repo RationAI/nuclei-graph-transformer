@@ -171,10 +171,12 @@ def training_models(
         assert info["commit"].startswith(r.commit), (
             f"{r.eval_run} was trained at {info['commit']}, listed with {r.commit}"
         )
+        target = folder / r.eval_run  # of `<run>@epoch=<E>` too: weights of one epoch
+        target.mkdir(parents=True, exist_ok=True)
         checkpoint = w1.download_checkpoint(
-            client, info["training_run"], info["checkpoint"], folder / r.eval_run
+            client, info["training_run"], info["checkpoint"], target
         )
-        cfg = folder / r.eval_run / "config-remapped.yaml"
+        cfg = target / "config-remapped.yaml"
         cfg.write_text(yaml.safe_dump(remap(info["train_cfg"], config)))
         runs.loc[i, ["checkpoint", "config"]] = [str(checkpoint), str(cfg)]
     return runs

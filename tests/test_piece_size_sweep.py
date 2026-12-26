@@ -467,7 +467,7 @@ def test_training_runs_get_their_files_from_mlflow(monkeypatch, tmp_path) -> Non
                     "order_1": {
                         "title": "ellipse",
                         "from_training_runs": True,
-                        "eval_runs": ["aa", "bb"],
+                        "eval_runs": ["aa", "bb@epoch=199"],
                         "commits": ["c1", "c1"],
                         "thresholds": [0.0, 0.1],
                     },
@@ -495,16 +495,18 @@ def test_training_runs_get_their_files_from_mlflow(monkeypatch, tmp_path) -> Non
     monkeypatch.setattr(ps.w1, "training_info", lambda client, run, tmp: info)
 
     def checkpoint(client, run: str, path: str, dst):
-        dst.mkdir(parents=True)
+        assert dst.is_dir()  # MLflow downloads into an existing folder only
         return dst / "checkpoint.ckpt"
 
     monkeypatch.setattr(ps.w1, "download_checkpoint", checkpoint)
     fetched = ps.training_models(config, runs["order_1"], tmp_path)
     assert list(fetched["checkpoint"]) == [
-        str(tmp_path / r / "checkpoint.ckpt") for r in ("aa", "bb")
+        str(tmp_path / r / "checkpoint.ckpt") for r in ("aa", "bb@epoch=199")
     ]
     assert (tmp_path / "aa" / "config-remapped.yaml").read_text() == "data:\n  k: 24\n"
-    assert list(fetched["config"])[1] == str(tmp_path / "bb" / "config-remapped.yaml")
+    assert list(fetched["config"])[1] == str(
+        tmp_path / "bb@epoch=199" / "config-remapped.yaml"
+    )
     # an evaluation run keeps the files of context_probes_extract
     kept = ps.training_models(config, runs["position_knn"], tmp_path)
     assert list(kept["checkpoint"]) == ["/models/cc/checkpoint.ckpt"]
