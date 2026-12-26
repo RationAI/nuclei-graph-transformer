@@ -78,28 +78,31 @@ arms:
       - 046350870ebb44b988326b2b9a65cb87
   # The models with explicit neighbor lists (experiment/modeling/training=nuclei_level/
   # context_paper/<arm>), 300 epochs (positions 600) with the weights of epoch 200 logged,
-  # started on 2026-12-24. radboud_sage_positions is not listed: its first run stalled.
+  # started on 2026-12-24. An arm holds its runs of both dilations; the dilation of a run is
+  # read from its stored config.
   radboud_rpv:
     prediction_config: nuclei_level/context_paper/radboud_rpv
     role: reach_test_predictions
     arguments: [data.dilation]
     trained: {logger.tags.intervention: radboud_rpv}
     runs:
-      - cb595a38457d4f97bbb1809118d1686b
+      - cb595a38457d4f97bbb1809118d1686b # dilation 85, seed 0
+      - 7e9686f904c04896870ab2dc0c5e540f # dilation 1, seed 0
   radboud_sage:
     prediction_config: nuclei_level/context_paper/radboud_sage
     role: reach_test_predictions
     arguments: [data.dilation]
     trained: {logger.tags.intervention: radboud_sage}
     runs:
-      - 0f7e23573f4841959023fd5b3f2b47e7
+      - f62589a3f2ba4470a7e99ae56fa50fc1 # dilation 85, seed 0, from epoch 30 of 0f7e2357 on
   radboud_rpv_texture:
     prediction_config: nuclei_level/context_paper/radboud_rpv_texture
     role: token_by_reach_test_predictions
     arguments: [data.dilation]
     trained: {logger.tags.intervention: radboud_rpv_texture}
     runs:
-      - 0fbbf17150fb4990b81f938d1808c3ca
+      - 0fbbf17150fb4990b81f938d1808c3ca # dilation 85, seed 0
+      - 1507e9f4e45a42ae8df351969474347c # dilation 1, seed 0
   radboud_rpv_own_texture:
     prediction_config: nuclei_level/context_paper/radboud_rpv_own_texture
     role: coupled_evidence_test_predictions
@@ -122,6 +125,14 @@ arms:
     runs:
       - 173f272e5ff24b8598e9338bb415e3bc # seed 0, from epoch 25 of 1efea5ac on
       - 0a50f22689d94ea6b01e80c287019b14
+      - a51f6df7e44d422ba7db5e14894d3865
+  radboud_sage_positions:
+    prediction_config: nuclei_level/context_paper/radboud_sage_positions
+    role: token_by_reach_test_predictions
+    arguments: [data.dilation]
+    trained: {logger.tags.intervention: radboud_sage_positions}
+    runs:
+      - 800120d1c73f4eb7be4d99f78eb1dba8
   radboud_rpv_positions:
     prediction_config: nuclei_level/context_paper/radboud_rpv_positions
     role: token_by_reach_test_predictions

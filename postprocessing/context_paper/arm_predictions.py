@@ -224,7 +224,11 @@ def table(runs: Iterable[TrainingRun]) -> str:
     ]
     for r in runs:
         done = [f"{i} ({s.lower()})" for i, s in r.predictions.items()]
-        notes = [r.checkpoint or "", f"test predictions: {', '.join(done) or 'none'}"]
+        notes = [
+            *(f"{k.rsplit('.', 1)[-1]} {v}" for k, v in r.arguments.items()),
+            r.checkpoint or "",
+            f"test predictions: {', '.join(done) or 'none'}",
+        ]
         lines.append(
             f"{r.arm:{width}}  {r.seed:>4}  {r.run_id:32}  {r.status:8}  "
             + ", ".join(n for n in notes if n)
@@ -244,8 +248,10 @@ def main(config: DictConfig) -> None:
             for arm, settings in config.arms.items()
             for run_id in settings.runs
         ]
-    seeds = [(r.arm, r.seed) for r in runs]
-    assert len(set(seeds)) == len(seeds), "two runs of one arm share a seed"
+    seeds = [(r.arm, *sorted(r.arguments.items()), r.seed) for r in runs]
+    assert len(set(seeds)) == len(seeds), (
+        "two runs of one arm share their arguments and their seed"
+    )
     print(f"weights: {weights_name(config)}\n{table(runs)}")
 
     todo = pending(runs)

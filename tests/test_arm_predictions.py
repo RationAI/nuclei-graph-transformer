@@ -252,7 +252,9 @@ def test_arms_of_the_config() -> None:
     runs = [run for settings in arms.values() for run in settings["runs"]]
     assert all(re.fullmatch(r"[0-9a-f]{32}", run) for run in runs)
     assert len(set(runs)) == len(runs)
-    assert all(1 <= len(settings["runs"]) <= 3 for settings in arms.values())
+    for settings in arms.values():  # three seeds, of each dilation where there are two
+        most = 6 if "data.dilation" in settings["arguments"] else 3
+        assert 1 <= len(settings["runs"]) <= most
 
 
 class Client:
