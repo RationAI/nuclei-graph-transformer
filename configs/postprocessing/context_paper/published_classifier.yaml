@@ -54,6 +54,13 @@
 # failed, the head is better than expected. With the hidden layer, which is kept, the AUROC is
 # 0.898 and 79 % of the carcinoma is found; without it 0.860 and 71 %. It is still weaker than our
 # models with context (0.93 to 0.97 on the validation slides).
+#
+# Outcome of (5) (2026-12-27, run bb9f8526 at code 8047295e; 89 small tumours of 71 slides): failed.
+# Of the tumours' nuclei CellViT finds 0.38 [0.33, 0.43] in their own surroundings and 0.25 with
+# benign tissue within 450 um, which costs it 0.13 [0.07, 0.18] with the own slide's tissue and as
+# much with another slide's (0.00 [-0.05, 0.06] between them). So it leans on the tissue around a
+# tumour, and the stain of that tissue does not matter to it. The seams of the pasted tissue could
+# cost the same: (2) decides that.
 
 defaults:
   - /postprocessing/context_paper/same_slide_exchange # with natural_foci_exchange
