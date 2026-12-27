@@ -231,10 +231,11 @@ def rate_threshold(
 def with_differences(
     config: DictConfig, of_model: dict[str, NDArray]
 ) -> dict[tuple[str, str], NDArray]:
-    """The vectors of the models, then of the comparisons: (model, reference subtracted)."""
+    """The vectors of the models, then of their comparisons: (model, reference subtracted)."""
     out = {(name, ""): x for name, x in of_model.items()}
     for c in config.natural.comparisons:
-        out[c.model, c.reference] = of_model[c.model] - of_model[c.reference]
+        if {c.model, c.reference} <= of_model.keys():
+            out[c.model, c.reference] = of_model[c.model] - of_model[c.reference]
     return out
 
 

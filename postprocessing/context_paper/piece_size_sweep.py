@@ -437,18 +437,25 @@ def stage_units(config: DictConfig, cohort: Cohort) -> None:
 # --------------------------------------------------------------------------
 
 
-def stage_build(config: DictConfig, cohort: Cohort) -> None:
+def build_job(
+    config: DictConfig,
+    cohort: Cohort,
+    units: Path,
+    out: Path,
+    work: Path | None = None,
+) -> dict:
+    """The job of the build workers for the units, their nuclei and donors in the folder `units`.
+
+    `work`: the folder for the slide table of the workers (default: the transplants' cache).
+    """
     ct = config.ct
-    units_dir = sweep_dir(config, "units")
-    out = sweep_dir(config, "build")
-    assert not any(out.glob("crops_*.parquet")), f"{out}: crops exist"
-    job = {
+    return {
         "mode": "build",
-        "slides": ct_mod.slides_table(config, cohort.data),
+        "slides": ct_mod.slides_table(config, cohort.data, folder=work),
         "arrays": str(ct_mod.arrays_dir(config)),
-        "targets": str(units_dir / "units.parquet"),
-        "target_members": str(units_dir / "target_members.parquet"),
-        "donors": str(units_dir / "donors.parquet"),
+        "targets": str(units / "units.parquet"),
+        "target_members": str(units / "target_members.parquet"),
+        "donors": str(units / "donors.parquet"),
         "radii_um": radii(config),
         "crop_size": int(ct.crop_size),
         "spill_um": float(ct.spill_um),
@@ -456,6 +463,13 @@ def stage_build(config: DictConfig, cohort: Cohort) -> None:
         "out_dir": str(out),
         **cohort.params,
     }
+
+
+def stage_build(config: DictConfig, cohort: Cohort) -> None:
+    ct = config.ct
+    out = sweep_dir(config, "build")
+    assert not any(out.glob("crops_*.parquet")), f"{out}: crops exist"
+    job = build_job(config, cohort, sweep_dir(config, "units"), out)
     secs = ct_mod.run_shards(
         config, str(ct.commit), job, "sweep_build", int(ct.shards_cpu)
     )

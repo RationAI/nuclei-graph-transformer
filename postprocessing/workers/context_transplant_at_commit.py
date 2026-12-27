@@ -8,7 +8,8 @@ Modes (`mode` in the job):
     features  keys, centroids and EFD features of every nucleus, per slide
     pieces    tumour pieces grown from the piece seeds, cut at the carcinoma count of their focus
     build     unmodified and modified crops: the non-target nuclei within R of the target are
-              replaced by donor nuclei, not closer than d_min; no rotation
+              replaced by donor nuclei, not closer than d_min; no rotation. Donors are of another
+              slide unless their column `own_slide` says so
     predict   logits of the target nuclei and those within `spill_um`
 """
 
@@ -253,7 +254,7 @@ def run_build(job: dict, slides, shard: int) -> None:
         for c_i, d in enumerate(mine.itertuples()):
             sd = int(d.donor_row)
             dlo, dhi = int(starts[sd]), int(starts[sd + 1])
-            assert sd != s
+            assert (sd == s) == bool(getattr(d, "own_slide", False))
             xy_d = np.asarray(a["xy"][dlo:dhi])
             y_d = np.asarray(a["y"][dlo:dhi])
             offset = centre - np.asarray(a["xy"][int(d.donor_gid)])

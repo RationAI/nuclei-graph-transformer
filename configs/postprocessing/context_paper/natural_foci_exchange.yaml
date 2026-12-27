@@ -1,0 +1,63 @@
+# @package _global_
+
+# Context paper (postprocessing.context_paper.natural_foci_exchange), PANDA Radboud: where does the
+# gain of texture on small tumours come from? Existing checkpoints and labels; no training.
+#
+#   uv run -m postprocessing.context_paper.natural_foci_exchange
+# on the CPU: inference.device=cpu ct.shards_gpu=2 ct.threads_per_shard=4 (3 to 4 s per crop and
+# model) with foci_exchange.work_dir=<folder>, so that an interrupted run goes on
+#
+# Why. On untouched slides texture finds 0.19 more of small tumours than outlines, in the exchange
+# test 0.00 (natural_foci, run d9e9de87). The two differ in three things: the pieces of the
+# exchange test come from the inside of large tumours (90 % carcinoma within 450 um of their
+# seed), the tissue around them is benign tissue without any tumour near it, and it comes from
+# another slide with its own stain. Here the isolated foci of natural_foci (57 to 1,810 nuclei, no
+# other carcinoma within 450 um) keep their nuclei, and the tissue within 200 or 450 um is replaced
+# by benign tissue from their own slide or from a slide without carcinoma, alike in the number of
+# nuclei. With the other slide also everything is replaced, as in the exchange test.
+#
+# Known before: the recall of these foci in the stored predictions of the whole slides (texture
+# 0.72, order 16 0.54, proposed 0.54, exact 24 0.60), the counts of foci and places (122 of 136
+# foci have a place on their own slide), and the logits of four crops of the exchange test that
+# were predicted on the CPU to test it (largest difference from the GPU 0.10, mean 0.01).
+#
+# Expectations, stated on 2026-12-27 before any crop of these foci was predicted. The gain is the
+# recall of texture minus that of outlines (order 16), `left` its share of the gain in the foci's
+# own surroundings:
+# (1) In the own surroundings the crops repeat the whole slides: a gain between 0.10 and 0.27.
+# (2) With 450 um of the other slide's tissue at most a third of the gain is left, as the exchange
+#     test sees none.
+# (3) With 450 um of the own slide's tissue: open. Two thirds or more left: texture reads the tumour
+#     against tissue with the same stain, and the exchange test hides it because its donors are
+#     other slides. A third or less: texture reads the tissue around small tumours.
+# (4) Exact 24 changes by less than 0.05 with either tissue at 450 um: what it replaces is benign
+#     by its labels, too.
+# If (2) fails and two thirds are left with the other slide's tissue, too, the gain comes from the
+# nuclei of small tumours, and the pieces of large tumours do not stand for them.
+# What follows for the paper: the first case of (3) calls for own-slide donors wherever tokens are
+# compared by an exchange; the second keeps the exchange test and turns the gain into a finding of
+# its own (a richer token reads more in the surroundings of small tumours); if the nuclei carry the
+# gain, tokens have to be compared on natural small tumours.
+
+defaults:
+  - /postprocessing/context_paper/natural_foci
+  - _self_
+
+foci_exchange:
+  work_dir: null # keeps the crops and the logits of an interrupted run; null: a temporary folder
+  draws: 64 # candidate places per donor
+  tissue_ratio: 1.5 # largest ratio between the numbers of nuclei around a focus and its donors
+  seed: 20261227
+  models: # name in natural.models: name in the exchange test (sweep.comparisons)
+    texture_blocks: texture_knn
+    order_16: order_16
+    outline_blocks: proposed
+    outline_exact24: relpos_knn
+
+metadata:
+  run_name: "context paper: the tissue around natural small tumours exchanged (PANDA Radboud)"
+  description: >-
+    POST HOC (no training; existing checkpoints and labels). Isolated foci of 57 to 1,810
+    carcinoma nuclei in their own surroundings, in benign tissue of their own slide and in benign
+    tissue of a slide without carcinoma. Recall of every model at the thresholds of the exchange
+    test, and the gain of texture over outlines in every tissue, with slide-bootstrap intervals.
