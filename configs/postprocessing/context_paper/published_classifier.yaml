@@ -44,6 +44,11 @@
 # small tumours at the same scale, and the exchange test says how it behaves on untouched slides.
 # If the loss of (3) is below 0.1, the claims are limited to classifiers trained on the regions of
 # slides, and CellViT is shown as the exception with this explanation.
+#
+# Outcome of (1) (2026-12-27, run ad7f9ec6 at code 97721c11; 1,353 tiles of 330 validation slides):
+# failed, the head is better than expected. With the hidden layer, which is kept, the AUROC is
+# 0.898 and 79 % of the carcinoma is found; without it 0.860 and 71 %. It is still weaker than our
+# models with context (0.93 to 0.97 on the validation slides).
 
 defaults:
   - /postprocessing/context_paper/natural_foci_exchange

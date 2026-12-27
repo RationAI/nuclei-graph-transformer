@@ -81,13 +81,12 @@ def test_stored_crops_with_the_same_radius() -> None:
 
 
 def test_every_piece_counts_once_and_slides_are_resampled() -> None:
-    config = config_of("sweep.sizes=[10,20]", "same_slide.mean_sizes=[10,20]")
     units = pd.DataFrame(
         {"unit": [0, 1, 2, 3], "m": [10, 20, 10, 20], "row": [0, 0, 1, 1]}
     )
     recall = pd.DataFrame({OWN: [0.0, 0.5, 1.0, 1.0]}, index=[0, 1, 2, 3])
     W = np.array([[2.0, 0.0], [0.0, 2.0]])
-    curve = sse.size_curves(config, recall, units, W)[OWN]
+    curve = sse.size_curves([10, 20], recall, units, W)[OWN]
     assert curve.tolist() == [[0.5, 0.75], [0.0, 0.5], [1.0, 1.0]]
 
 

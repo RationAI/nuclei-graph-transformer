@@ -9,6 +9,7 @@ from hydra import compose, initialize_config_dir
 from omegaconf import DictConfig
 
 import postprocessing.context_paper.natural_foci as nf
+import postprocessing.context_paper.natural_foci_exchange as nx
 import postprocessing.context_paper.piece_size_sweep as ps
 import postprocessing.context_paper.reach_by_token as rbt
 from postprocessing.common import REPO
@@ -111,6 +112,30 @@ def test_readings_of_a_model() -> None:
     # 0.4 is half of the recall in the own surroundings, one doubling below one half
     assert read[rbt.RELATIVE, "all"] == pytest.approx([80] * 4)
     assert read["recall at 160", "all minus 450 um"] == pytest.approx([-0.1] * 4)
+
+
+def test_the_tissue_of_another_slide_has_a_cost() -> None:
+    config = config_of("reach_by_token.mean_sizes=[20,40]")
+    own, other = (f"{t}, 450 um" for t in (nx.OWN, nx.OTHER))
+    curves = {own: [0.2, 0.5, 0.9], other: [0.1, 0.3, 0.5]}
+    curves = {t: np.tile(np.array(r), (3, 1)) for t, r in curves.items()}
+    read = rbt.same_slide_readings(config, [10, 20, 40], curves)
+    assert read[rbt.SIZE, own] == pytest.approx([20] * 3)
+    assert read[rbt.SIZE, other] == pytest.approx([40] * 3)
+    assert read["recall at 40", f"{own} minus {other}"] == pytest.approx([0.4] * 3)
+    assert read["mean recall of 20 to 40", own] == pytest.approx([0.7] * 3)
+    cost = read["mean recall of 20 to 40", f"{own} minus {other}"]
+    assert cost == pytest.approx([0.3] * 3)
+
+
+def test_seeds_are_averaged_by_nucleus() -> None:
+    a = pd.DataFrame({"crop_id": [0, 0, 1], "gid": [5, 6, 5], "z": [1.0, 2.0, 3.0]})
+    b = a.assign(z=[3.0, 2.0, 0.0]).iloc[::-1]
+    mean = rbt.mean_logit([a, b], ["crop_id", "gid"])
+    assert mean["z_model"].tolist() == [2.0, 2.0, 1.5]
+    assert rbt.mean_logit([a], ["crop_id", "gid"])["z_model"].tolist() == [1, 2, 3]
+    with pytest.raises(AssertionError):
+        rbt.mean_logit([a.iloc[:2], b], ["crop_id", "gid"])
 
 
 def test_natural_carcinoma_counts_by_slide_and_by_focus() -> None:

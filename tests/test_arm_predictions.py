@@ -269,21 +269,23 @@ def test_analyses_predict_one_model(epoch: int | None) -> None:
             resolve=False,
         )
 
-    pieces = composed_for("pieces")
-    assert pieces["stages"] == ["predict_comparisons"]
-    model = pieces["sweep"]["comparisons"].pop("radboud_rpv_dilation_85")
-    assert pieces["sweep"]["comparisons"] == {}
-    assert (model["from_training_runs"], model["eval_runs"]) == (True, [ref])
-    # a commit of digits alone stays a string
-    assert (model["commits"], model["thresholds"]) == (["81280196"], [0.0])
-    assert pieces["ct"]["shards_gpu"] == 5
+    all_made = {kind: composed_for(kind) for kind in ROLES}
+    for kind in ("pieces", "same_slide"):
+        pieces = all_made[kind]
+        assert pieces["stages"] == ["predict_comparisons"]
+        model = pieces["sweep"]["comparisons"].pop("radboud_rpv_dilation_85")
+        assert pieces["sweep"]["comparisons"] == {}
+        assert (model["from_training_runs"], model["eval_runs"]) == (True, [ref])
+        # a commit of digits alone stays a string
+        assert (model["commits"], model["thresholds"]) == (["81280196"], [0.0])
+        assert pieces["ct"]["shards_gpu"] == 5
 
-    slides = composed_for("validation")
+    slides = all_made["validation"]
     assert slides["stages"] == ["validation"]
     assert slides["coupling"]["thresholds_only"] == {"radboud_rpv_dilation_85": [ref]}
     assert slides["coupling"]["loader_workers"] == config.slide_workers
 
-    for kind, made in (("pieces", pieces), ("validation", slides)):
+    for kind, made in all_made.items():
         # a child run that `read_run` finds by its role and its weights
         assert made["mlflow_parent_run_id"] == TRAINING_RUN
         assert made["logger"]["tags"]["role"] == ROLES[kind]

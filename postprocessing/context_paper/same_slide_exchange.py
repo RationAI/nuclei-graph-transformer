@@ -10,6 +10,9 @@ of a piece is found, per model and between models.
 
 The own surroundings and the donors of the exchange test are read from its stored logits.
 
+The arms of the paper are predicted in the same crops (stage predict_comparisons, one run per
+training run, called by `arm_predictions`) and read by `reach_by_token`.
+
     python -m postprocessing.context_paper.same_slide_exchange
 """
 
@@ -28,6 +31,7 @@ from rationai.mlkit.lightning.loggers import MLFlowLogger
 import postprocessing.context_paper.natural_foci as nf
 import postprocessing.context_paper.natural_foci_exchange as nx
 import postprocessing.context_paper.piece_size_sweep as ps
+import postprocessing.context_paper.token_exchange as te
 import postprocessing.foci.receptive_field_radboud as rf
 import postprocessing.transplants.context_transplant as ct_mod
 from postprocessing.common import results_folder, work_folder
@@ -129,16 +133,19 @@ def stored_crops(
 
 
 def size_curves(
-    config: DictConfig, recall: pd.DataFrame, units: pd.DataFrame, W: NDArray
+    ms: list[int], recall: pd.DataFrame, units: pd.DataFrame, W: NDArray
 ) -> dict[str, NDArray[np.float64]]:
-    """Per tissue the recall by size, every piece counting once: (1 + resamples) x sizes."""
+    """Per tissue the recall at the sizes `ms`, every piece counting once: (1 + resamples) x sizes.
+
+    `recall`: of every piece (rows, by unit) in every tissue (columns).
+    """
     units = units.set_index("unit").loc[recall.index]
     row, m = units["row"].to_numpy(), units["m"].to_numpy()
     return {
         str(c): np.stack(
             [
                 nf.over_slides(recall[c].to_numpy()[m == size], row[m == size], W)
-                for size in ps.sizes(config)
+                for size in ms
             ],
             1,
         )
@@ -221,16 +228,65 @@ def recovery_table(config: DictConfig, curves: Curves) -> pd.DataFrame:
 # --------------------------------------------------------------------------
 
 
+def write_logits(z: pd.DataFrame, name: str, out: Path) -> None:
+    z.astype({"z_model": np.float32}).to_parquet(out / f"logits_{name}.parquet")
+
+
+def stage_predict_comparisons(
+    config: DictConfig, cohort: ps.Cohort, folder: Path, out: Path
+) -> None:
+    """The logits of the listed comparisons in the crops, each with the code of its commit."""
+    for name in map(str, config.sweep.comparisons):
+        with TemporaryDirectory(dir=folder) as tmp:
+            z = te.predict(config, cohort, name, folder / "crops", Path(tmp))
+        write_logits(z, name, out)
+
+
+def stage_analyze(
+    config: DictConfig,
+    cohort: ps.Cohort,
+    folder: Path,
+    units: pd.DataFrame,
+    meta: pd.DataFrame,
+    W: NDArray,
+    out: Path,
+) -> None:
+    """Predicts the models of `foci_exchange.models` and compares them."""
+    sweep_crops, proposed = ps.load_sweep(config)
+    stored = stored_crops(config, sweep_crops, units["unit"].to_numpy())
+    curves: Curves = {}
+    for name in map(str, config.foci_exchange.models):
+        z = nx.model_logits(config, cohort, name, folder / "crops", folder)
+        write_logits(z, name, out)
+        of_sweep, seeds, _ = ps.model_logits(
+            config, nf.sweep_names(config)[name], proposed
+        )
+        kept = of_sweep["crop_id"].isin(stored["crop_id"])
+        kept &= of_sweep["role"] == ps.TARGET
+        before = ps.seed_mean(of_sweep[kept], seeds)
+        t = [float(v) for v in config.natural.models[name].thresholds]
+        tables = [
+            nx.focus_recall(before, stored, float(np.mean(t))),
+            nx.focus_recall(z, meta, float(np.mean(t))),
+        ]
+        recall = pd.concat([x.drop(columns="nuclei") for x in tables], axis=1)
+        assert recall.notna().all(axis=None) and len(recall) == len(units)
+        of_tissue = size_curves(ps.sizes(config), recall, units, W)
+        curves |= {(name, tissue): curve for tissue, curve in of_tissue.items()}
+        print(f"{name}: read", flush=True)
+    recall_table(config, curves).to_csv(out / "recall_by_size.csv", index=False)
+    recovery_table(config, curves).to_csv(out / "recovery_size.csv", index=False)
+
+
 @with_cli_args(["+postprocessing=context_paper/same_slide_exchange"])
 @hydra.main(
     config_path="../../configs", config_name="postprocessing", version_base=None
 )
 @autolog
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
-    ex = config.foci_exchange
-    with results_folder(logger) as out, work_folder(ex.work_dir) as folder:
+    work_dir = config.foci_exchange.work_dir
+    with results_folder(logger) as out, work_folder(work_dir) as folder:
         data, ix = rf.test_data(config)
-        W = rf.resample_weights(config, data, ix)
         cohort = ps.Cohort(
             data, np.arange(len(data["slides"])), ct_mod.dataset_params(config)
         )
@@ -239,31 +295,11 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
         donors = pd.read_parquet(folder / "crops" / "donors.parquet")
         meta = nx.read_crops(config, folder / "crops")
         print(meta.groupby("around", sort=False)["n_crop"].describe().to_string())
-
-        sweep_crops, proposed = ps.load_sweep(config)
-        stored = stored_crops(config, sweep_crops, units["unit"].to_numpy())
-        curves: Curves = {}
-        for name in map(str, ex.models):
-            z = nx.model_logits(config, cohort, name, folder / "crops", folder)
-            z.astype({"z_model": np.float32}).to_parquet(out / f"logits_{name}.parquet")
-            of_sweep, seeds, _ = ps.model_logits(
-                config, nf.sweep_names(config)[name], proposed
-            )
-            kept = of_sweep["crop_id"].isin(stored["crop_id"])
-            kept &= of_sweep["role"] == ps.TARGET
-            before = ps.seed_mean(of_sweep[kept], seeds)
-            t = [float(v) for v in config.natural.models[name].thresholds]
-            tables = [
-                nx.focus_recall(before, stored, float(np.mean(t))),
-                nx.focus_recall(z, meta, float(np.mean(t))),
-            ]
-            recall = pd.concat([x.drop(columns="nuclei") for x in tables], axis=1)
-            assert recall.notna().all(axis=None) and len(recall) == len(units)
-            for tissue, curve in size_curves(config, recall, units, W).items():
-                curves[name, tissue] = curve
-            print(f"{name}: read", flush=True)
-        recall_table(config, curves).to_csv(out / "recall_by_size.csv", index=False)
-        recovery_table(config, curves).to_csv(out / "recovery_size.csv", index=False)
+        if "predict_comparisons" in config.stages:
+            stage_predict_comparisons(config, cohort, folder, out)
+        if "analyze" in config.stages:
+            W = rf.resample_weights(config, data, ix)
+            stage_analyze(config, cohort, folder, units, meta, W, out)
 
         per_seed = donors.drop_duplicates(["seed_index", "condition"])
         amount = per_seed.pivot(
@@ -283,6 +319,7 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
             .to_dict("index"),
         }
         (out / "checks.json").write_text(json.dumps(checks, indent=1))
+        units.to_parquet(out / "units.parquet", index=False)
         meta.drop(columns=["start", "length"]).to_parquet(out / "crops.parquet")
         runs = {r for m in config.natural.models.values() for r in m.eval_runs}
         runs |= ct_mod.run_ids(config) | ps.comparison_run_ids(config)

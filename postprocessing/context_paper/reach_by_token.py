@@ -7,7 +7,9 @@ model the recovery size, the number of tumour nuclei from which on half of a pie
 the recall by size; over the same resamples of slides what the reach changes for every token,
 what the token changes at every reach, and whether the one depends on the other (interaction).
 With the test slides predicted, too, the same for the recall of small carcinoma on untouched
-slides (as `natural_foci`). The expectations stated beforehand are read as rules
+slides (as `natural_foci`), and with the kind same_slide for the pieces in benign tissue of their
+own slide and of another one (`same_slide_exchange`): what the stain of the other slide costs a
+token at either reach. The expectations stated beforehand are read as rules
 (`reach_by_token.rules`).
 
 The predictions are those of `arm_predictions`, found on MLflow as the child runs of the arms'
@@ -38,7 +40,9 @@ import postprocessing.context_paper.arm_predictions as arms
 import postprocessing.context_paper.coupling_table as ctab
 import postprocessing.context_paper.local_prior_posthoc as lp
 import postprocessing.context_paper.natural_foci as nf
+import postprocessing.context_paper.natural_foci_exchange as nx
 import postprocessing.context_paper.piece_size_sweep as ps
+import postprocessing.context_paper.same_slide_exchange as sse
 import postprocessing.context_paper.separation_by_distance as sbd
 import postprocessing.context_paper.transplant_heads as th_mod
 import postprocessing.foci.foci_radboud as fr
@@ -96,6 +100,40 @@ def piece_logits(config: DictConfig, run: arms.TrainingRun) -> pd.DataFrame:
     z = pd.concat([pd.read_parquet(f) for f in parts], ignore_index=True)
     assert not z.duplicated(th_mod.KEYS).any()
     return z[[*th_mod.KEYS, f"{name}_1"]].rename(columns={f"{name}_1": "z"})
+
+
+def same_slide_logits(run: arms.TrainingRun) -> pd.DataFrame:
+    """The logits of one training run in the crops of `same_slide_exchange` (column z)."""
+    file = f"logits_{arms.model_name(run)}.parquet"
+    z = pd.read_parquet(ps.downloaded(predicted(run, "same_slide"), file))
+    return z.rename(columns={"z_model": "z"})
+
+
+def same_slide_tables(
+    runs: list[arms.TrainingRun],
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """The pieces and the crops of `same_slide_exchange`, which all these runs were read on."""
+
+    def table(run: arms.TrainingRun, name: str) -> pd.DataFrame:
+        logged = predicted(run, "same_slide")
+        return pd.read_parquet(ps.downloaded(logged, f"{name}.parquet"))
+
+    first, *others = runs
+    units, crops = table(first, "units"), table(first, "crops")
+    for run in others:
+        pd.testing.assert_frame_equal(units, table(run, "units"))
+        pd.testing.assert_frame_equal(crops, table(run, "crops"))
+    return units, crops
+
+
+def mean_logit(of_seed: list[pd.DataFrame], keys: list[str]) -> pd.DataFrame:
+    """The keys of the seeds' tables with the mean of their column z (z_model)."""
+    out = of_seed[0]
+    for i, z in enumerate(of_seed[1:], 1):
+        out = out.merge(z.rename(columns={"z": f"z{i}"}), on=keys, validate="1:1")
+        assert len(out) == len(z)
+    z = out.drop(columns=keys).to_numpy(np.float64)
+    return out[keys].assign(z_model=z.mean(1))
 
 
 def validation_logits(
@@ -161,33 +199,60 @@ def thresholds(config: DictConfig, z: NDArray, val: dict, rate: float) -> pd.Ser
 # --------------------------------------------------------------------------
 
 
+def recovery_sizes(
+    config: DictConfig, ms: list[int], recall: NDArray
+) -> NDArray[np.float64]:
+    """Per resample (row) the size at which half is found, from the recall at the sizes `ms`.
+
+    Missing where half is found at every size or at none.
+    """
+    half = float(config.sweep.recall_levels[0])
+    found = np.array([ps.crossing_size(ms, r, half) for r in recall])
+    return np.where(np.isfinite(found) & (recall[:, 0] < half), found, np.nan)
+
+
 def readings(config: DictConfig, curves: dict) -> Readings:
     """What is read of one model, with everything replaced and per radius: value, resamples.
 
-    From the recall curves of `piece_size_sweep.recall_tables` in benign tissue. A recovery size
-    is missing where half of the piece is found at every size or at none.
+    From the recall curves of `piece_size_sweep.recall_tables` in benign tissue.
     """
-    ms, half = ps.sizes(config), float(config.sweep.recall_levels[0])
+    ms = ps.sizes(config)
 
     def curve(condition: str, radius: float) -> NDArray:
         recall, resampled = curves["model", "piece", condition, radius]
         return np.vstack([recall, resampled])
 
-    def size(recall: NDArray) -> NDArray:
-        found = np.array([ps.crossing_size(ms, r, half) for r in recall])
-        inside = np.isfinite(found) & (recall[:, 0] < half)
-        return np.where(inside, found, np.nan)
-
     own, out = curve("none", 0.0), {}
     at = {ps.radius_label(config, R): curve("T2", R) for R in ps.radii(config)}
     for label, recall in at.items():
-        out[SIZE, label] = size(recall)
-        out[RELATIVE, label] = size(recall / own)
+        out[SIZE, label] = recovery_sizes(config, ms, recall)
+        out[RELATIVE, label] = recovery_sizes(config, ms, recall / own)
         out |= {(f"recall at {m}", label): recall[:, i] for i, m in enumerate(ms)}
     near, far = list(at)[-2:]
     for i, m in enumerate(ms):
         change = at[far][:, i] - at[near][:, i]
         out[f"recall at {m}", f"{far} minus {near}"] = change
+    return out
+
+
+def same_slide_readings(
+    config: DictConfig, ms: list[int], curves: dict[str, NDArray]
+) -> Readings:
+    """As `readings`, of the pieces in tissue of their own slide and of another slide.
+
+    `curves`: per tissue the recall at the sizes `ms`. The own slide's tissue minus the other's
+    is what the other slide costs, also as a mean over `mean_sizes`.
+    """
+    of_mean = [ms.index(int(m)) for m in config.reach_by_token.mean_sizes]
+    mean = f"mean recall of {ms[of_mean[0]]} to {ms[of_mean[-1]]}"
+    out = {(SIZE, t): recovery_sizes(config, ms, r) for t, r in curves.items()}
+    pairs = nx.tissue_pairs(list(curves))
+    costs = {
+        f"{own} minus {other}": curves[own] - curves[other] for own, other in pairs
+    }
+    for tissue, recall in (curves | costs).items():
+        out |= {(f"recall at {m}", tissue): recall[:, i] for i, m in enumerate(ms)}
+        out[mean, tissue] = recall[:, of_mean].mean(1)
     return out
 
 
@@ -259,11 +324,11 @@ def outcome(lo: float, hi: float, inside: tuple[float, float]) -> str:
 def rule_table(config: DictConfig, contrasts: pd.DataFrame) -> pd.DataFrame:
     """The stated expectations with what was read, for every threshold and every contrast.
 
-    Without the test slides (`kinds`) their rules are left out.
+    A rule with a `kind` is left out if these predictions are not read (`kinds`).
     """
     rows = []
     for rule in config.reach_by_token.rules:
-        if rule.replaced == UNTOUCHED and "test" not in config.kinds:
+        if rule.get("kind") not in (None, *config.kinds):
             continue
         keys = ("quantity", "replaced", "contrast", "scale")
         chosen = contrasts[
@@ -286,7 +351,8 @@ class Inputs(NamedTuple):
     `rate`: the proposed model's false-positive rate on benign epithelium of the validation
     slides `val`. `weights` holds the (resamples, test slides) multiplicities; `crops`, `units`
     and `members` are the tables of the exchange test. `nuclei` and `groups` are the untouched
-    test slides with their small carcinoma, if they are read.
+    test slides with their small carcinoma, `same_slide` the pieces and crops of
+    `same_slide_exchange`, if they are read.
     """
 
     val: dict
@@ -297,9 +363,10 @@ class Inputs(NamedTuple):
     members: pd.DataFrame
     nuclei: sbd.Nuclei | None
     groups: dict[str, nf.Groups]
+    same_slide: tuple[pd.DataFrame, pd.DataFrame] | None
 
 
-def inputs_of(config: DictConfig) -> Inputs:
+def inputs_of(config: DictConfig, runs: list[arms.TrainingRun]) -> Inputs:
     val = ctab.split_inputs(config, "validation")
     test, n, groups = rf.test_data(config), None, {}
     if "test" in config.kinds:
@@ -307,6 +374,7 @@ def inputs_of(config: DictConfig) -> Inputs:
         foci = nf.foci_of(n, test[0]["focus"], float(config.natural.alone_um))
         groups = nf.natural_groups(*foci, n.slide[n.y == 1], len(n.slide_ids))
     folder = ps.sweep_dir(config, "units")
+    same_slide = same_slide_tables(runs) if "same_slide" in config.kinds else None
     return Inputs(
         val=val,
         rate=ctab.baseline_fpr(config, val)[0],
@@ -316,6 +384,7 @@ def inputs_of(config: DictConfig) -> Inputs:
         members=pd.read_parquet(folder / "members.parquet"),
         nuclei=n,
         groups=groups,
+        same_slide=same_slide,
     )
 
 
@@ -340,14 +409,10 @@ def read_cell(
     threshold: dict[str, float],
 ) -> dict[str, tuple[pd.DataFrame, Readings]]:
     """Per threshold the recall by size and the readings of the mean logit of the runs."""
-    logits = None
-    for i, run in enumerate(runs):
-        z = piece_logits(config, run).rename(columns={"z": f"z{i}"})
-        logits = (
-            z if logits is None else logits.merge(z, on=th_mod.KEYS, validate="1:1")
-        )
-    mean = ps.seed_mean(logits, [f"z{i}" for i in range(len(runs))])
+    mean = mean_logit([piece_logits(config, run) for run in runs], th_mod.KEYS)
     pieces, _ = ps.piece_table(config, mean, on.crops, on.units, on.members)
+    if on.same_slide is not None:
+        near = mean_logit([same_slide_logits(run) for run in runs], ["crop_id", "gid"])
     if on.nuclei is not None:
         natural = [untouched_logits(config, on.nuclei, run) for run in runs]
         natural = np.mean(natural, axis=0)
@@ -361,6 +426,13 @@ def read_cell(
         if on.nuclei is not None:
             found = (natural >= t).astype(np.float64)
             read |= natural_readings(config, on.groups, found, on.weights)
+        if on.same_slide is not None:
+            units, crops = on.same_slide
+            ms = sorted(int(m) for m in units["m"].unique())
+            of_piece = nx.focus_recall(near, crops, t).drop(columns="nuclei")
+            assert of_piece.notna().all(axis=None) and len(of_piece) == len(units)
+            by_tissue = sse.size_curves(ms, of_piece, units, on.weights)
+            read |= same_slide_readings(config, ms, by_tissue)
         out[where] = recall.drop(columns=["head", "nuclei_set"]), read
     return out
 
@@ -371,7 +443,7 @@ def analyze(
     """Writes the tables of all cells to `out`: models, recall, contrasts and rules."""
     seeds = seeds_of(cells)
     print(f"weights: {arms.weights_name(config)}; seeds: {seeds}", flush=True)
-    on = inputs_of(config)
+    on = inputs_of(config, [of[seed] for of in cells.values() for seed in seeds])
     models, recalls = [], []
     of_cell: dict[str, dict[Cell, Readings]] = {STATED: {}, NEGATIVE: {}}
     for (token, dilation), of_seed in cells.items():

@@ -23,7 +23,8 @@
 #   equal length of training. Their predictions carry the tag weights.
 epoch: null
 only: null # the arms to predict, in this order; null: all
-kinds: [pieces, validation, test] # what to predict of every run, in this order
+# what to predict of every run, in this order; same_slide on request (2,000 crops per model)
+kinds: [pieces, validation, test]
 crop_workers: 8 # processes that read the pieces
 slide_workers: 8 # processes that load the validation slides
 masks: false # true also writes the viewer masks of every test slide

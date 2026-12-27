@@ -10,6 +10,8 @@ weights are final gets a command for every kind of predictions that it does not 
     validation  the validation slides, for its thresholds (coupling_table, stage validation)
     test        the test slides (nuclei_graph), after a check that the prediction config
                 repeats the model of the run's stored config
+    same_slide  pieces of the exchange test with tissue of their own slide around them
+                (same_slide_exchange, stage predict_comparisons); only on request
 
 The commands are printed, or run here one after another with `run=true`. The other runs are
 listed and left out, so the call can be repeated as the trainings go on.
@@ -65,8 +67,13 @@ MODULES = {
     "pieces": f"{ANALYSES}.piece_size_sweep",
     "validation": f"{ANALYSES}.coupling_table",
     "test": "nuclei_graph",
+    "same_slide": f"{ANALYSES}.same_slide_exchange",
 }
-ROLES = {"pieces": "piece_predictions", "validation": "validation_predictions"}
+ROLES = {
+    "pieces": "piece_predictions",
+    "validation": "validation_predictions",
+    "same_slide": "same_slide_predictions",
+}
 # options added to the code since: a stored config without them was trained at these values
 ADDED_DEFAULTS = {"data.dilation": 1}
 WITHOUT_PATCHES = ("efd", "blank")  # tokens that read no patches: outlines, positions
@@ -156,13 +163,16 @@ def weights_reference(run: TrainingRun, config: DictConfig) -> str:
 
 
 def analysis_arguments(run: TrainingRun, config: DictConfig, kind: str) -> list[str]:
-    """The arguments of the module that predicts the pieces or the validation slides."""
+    """The arguments of the module that predicts the pieces or the validation slides.
+
+    The pieces are read in the same way in both kinds of surroundings.
+    """
     assert run.checkpoint is not None, (
         f"{run.run_id} stored no weights of this kind yet"
     )
     name, weights = model_name(run), weights_name(config)
     ref = weights_reference(run, config)
-    if kind == "pieces":
+    if kind in ("pieces", "same_slide"):
         model = (
             f"from_training_runs:true,title:{name},eval_runs:['{ref}'],"
             f"commits:['{run.commit[:8]}'],thresholds:[0.0]"  # the logits need none
@@ -180,7 +190,8 @@ def analysis_arguments(run: TrainingRun, config: DictConfig, kind: str) -> list[
             f"+coupling.thresholds_only={{{name}:['{ref}']}}",
             f"coupling.loader_workers={int(config.slide_workers)}",
         ]
-    title = f"{kind} of {name}, seed {run.seed}, {weights}"
+    read = kind.replace("_", " ")
+    title = f"{read} of {name}, seed {run.seed}, {weights}"
     return [
         *arguments,
         f"mlflow_parent_run_id={run.run_id}",
