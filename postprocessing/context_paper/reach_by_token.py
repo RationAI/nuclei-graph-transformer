@@ -23,6 +23,7 @@ import json
 from itertools import product
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import NamedTuple
 
 import hydra
 import numpy as np
@@ -279,83 +280,128 @@ def rule_table(config: DictConfig, contrasts: pd.DataFrame) -> pd.DataFrame:
 # --------------------------------------------------------------------------
 
 
+class Inputs(NamedTuple):
+    """What every cell is read on.
+
+    `rate`: the proposed model's false-positive rate on benign epithelium of the validation
+    slides `val`. `weights` holds the (resamples, test slides) multiplicities; `crops`, `units`
+    and `members` are the tables of the exchange test. `nuclei` and `groups` are the untouched
+    test slides with their small carcinoma, if they are read.
+    """
+
+    val: dict
+    rate: float
+    weights: NDArray[np.float64]
+    crops: pd.DataFrame
+    units: pd.DataFrame
+    members: pd.DataFrame
+    nuclei: sbd.Nuclei | None
+    groups: dict[str, nf.Groups]
+
+
+def inputs_of(config: DictConfig) -> Inputs:
+    val = ctab.split_inputs(config, "validation")
+    test, n, groups = rf.test_data(config), None, {}
+    if "test" in config.kinds:
+        n = sbd.radboud_nuclei(config, test)
+        foci = nf.foci_of(n, test[0]["focus"], float(config.natural.alone_um))
+        groups = nf.natural_groups(*foci, n.slide[n.y == 1], len(n.slide_ids))
+    folder = ps.sweep_dir(config, "units")
+    return Inputs(
+        val=val,
+        rate=ctab.baseline_fpr(config, val)[0],
+        weights=rf.resample_weights(config, *test),
+        crops=ps.load_crops(config),
+        units=pd.read_parquet(folder / "units.parquet"),
+        members=pd.read_parquet(folder / "members.parquet"),
+        nuclei=n,
+        groups=groups,
+    )
+
+
+def models_of_cell(
+    config: DictConfig, on: Inputs, runs: list[arms.TrainingRun]
+) -> pd.DataFrame:
+    """Per seed the thresholds and the separation on the validation slides."""
+    rows = []
+    for run in runs:
+        z = validation_logits(config, on.val["data"], run)
+        carcinoma = on.val["data"]["y"] == 1
+        auroc = lp.auroc(z[carcinoma], z[on.val["g"]["benign_epi"]])
+        row = {"seed": run.seed, "validation AUROC against benign epithelium": auroc}
+        rows.append(row | dict(thresholds(config, z, on.val, on.rate)))
+    return pd.DataFrame(rows)
+
+
+def read_cell(
+    config: DictConfig,
+    on: Inputs,
+    runs: list[arms.TrainingRun],
+    threshold: dict[str, float],
+) -> dict[str, tuple[pd.DataFrame, Readings]]:
+    """Per threshold the recall by size and the readings of the mean logit of the runs."""
+    logits = None
+    for i, run in enumerate(runs):
+        z = piece_logits(config, run).rename(columns={"z": f"z{i}"})
+        logits = (
+            z if logits is None else logits.merge(z, on=th_mod.KEYS, validate="1:1")
+        )
+    mean = ps.seed_mean(logits, [f"z{i}" for i in range(len(runs))])
+    pieces, _ = ps.piece_table(config, mean, on.crops, on.units, on.members)
+    if on.nuclei is not None:
+        natural = [untouched_logits(config, on.nuclei, run) for run in runs]
+        natural = np.mean(natural, axis=0)
+    out = {}
+    for where, t in threshold.items():
+        recall, _, curves = ps.recall_tables(
+            config, pieces, on.units, on.weights, {"model": t}
+        )
+        recall = recall[recall["nuclei_set"] == "piece"]
+        read = readings(config, curves)
+        if on.nuclei is not None:
+            found = (natural >= t).astype(np.float64)
+            read |= natural_readings(config, on.groups, found, on.weights)
+        out[where] = recall.drop(columns=["head", "nuclei_set"]), read
+    return out
+
+
 def analyze(
     config: DictConfig, cells: dict[Cell, dict[int, arms.TrainingRun]], out: Path
 ) -> None:
     """Writes the tables of all cells to `out`: models, recall, contrasts and rules."""
     seeds = seeds_of(cells)
     print(f"weights: {arms.weights_name(config)}; seeds: {seeds}", flush=True)
-    val = ctab.split_inputs(config, "validation")
-    rate, _ = ctab.baseline_fpr(config, val)
-    epithelium, carcinoma = val["g"]["benign_epi"], val["data"]["y"] == 1
-    test = rf.test_data(config)
-    W = rf.resample_weights(config, *test)
-    on_slides = "test" in config.kinds
-    if on_slides:
-        n = sbd.radboud_nuclei(config, test)
-        foci = nf.foci_of(n, test[0]["focus"], float(config.natural.alone_um))
-        groups = nf.natural_groups(*foci, n.slide[n.y == 1], len(n.slide_ids))
-    units, members = (
-        pd.read_parquet(ps.sweep_dir(config, "units") / f"{t}.parquet")
-        for t in ("units", "members")
-    )
-    crops = ps.load_crops(config)
-
+    on = inputs_of(config)
     models, recalls = [], []
-    read: dict[str, dict[Cell, Readings]] = {STATED: {}, NEGATIVE: {}}
+    of_cell: dict[str, dict[Cell, Readings]] = {STATED: {}, NEGATIVE: {}}
     for (token, dilation), of_seed in cells.items():
-        t, z = [], None
-        for seed in seeds:
-            on_val = validation_logits(config, val["data"], of_seed[seed])
-            t.append(thresholds(config, on_val, val, rate))
-            model = {"token": token, "dilation": dilation, "seed": seed}
-            auroc = lp.auroc(on_val[carcinoma], on_val[epithelium])
-            model |= {"validation AUROC against benign epithelium": auroc}
-            models.append(model | t[-1].add_prefix("threshold, ").to_dict())
-            part = piece_logits(config, of_seed[seed])
-            part = part.rename(columns={"z": f"z{seed}"})
-            z = part if z is None else z.merge(part, on=th_mod.KEYS, validate="1:1")
-        logits = ps.seed_mean(z, [f"z{seed}" for seed in seeds])
-        pieces, _ = ps.piece_table(config, logits, crops, units, members)
-        if on_slides:
-            natural = [untouched_logits(config, n, of_seed[s]) for s in seeds]
-            natural = np.mean(natural, axis=0)
-        for where, threshold in pd.concat(t, axis=1).mean(axis=1).items():
-            recall, _, curves = ps.recall_tables(
-                config, pieces, units, W, {"model": float(threshold)}
-            )
-            of_cell = readings(config, curves)
-            if on_slides:
-                found = (natural >= threshold).astype(np.float64)
-                of_cell |= natural_readings(config, groups, found, W)
-            read[str(where)][token, dilation] = of_cell
-            recall = recall[recall["nuclei_set"] == "piece"]
-            recall = recall.drop(columns=["head", "nuclei_set"])
-            for name, value in (
-                ("same_rate_on", where),
-                ("dilation", dilation),
-                ("token", token),
-            ):
-                recall.insert(0, name, value)
-            recalls.append(recall)
+        named = {"token": token, "dilation": dilation}
+        runs = [of_seed[seed] for seed in seeds]
+        model = models_of_cell(config, on, runs)
+        models.append(model.assign(**named))
+        threshold = model[list(of_cell)].mean().to_dict()
+        for where, (recall, read) in read_cell(config, on, runs, threshold).items():
+            recalls.append(recall.assign(**named, same_rate_on=where))
+            of_cell[where][token, dilation] = read
         print(f"{token}, dilation {dilation}: read", flush=True)
 
-    tables = []
-    for where, cells_read in read.items():
-        table = contrast_table(config, cells_read)
-        table.insert(0, "same_rate_on", where)
-        tables.append(table)
+    tables = [
+        contrast_table(config, read).assign(same_rate_on=where)
+        for where, read in of_cell.items()
+    ]
     contrasts = pd.concat(tables, ignore_index=True)
     rules = rule_table(config, contrasts)
-    pd.DataFrame(models).to_csv(out / "models.csv", index=False)
+    named_thresholds = {where: f"threshold, {where}" for where in of_cell}
+    table = pd.concat(models).rename(columns=named_thresholds)
+    table.to_csv(out / "models.csv", index=False)
     pd.concat(recalls).to_csv(out / "recall_by_size.csv", index=False)
     contrasts.to_csv(out / "contrasts.csv", index=False)
     rules.to_csv(out / "rules.csv", index=False)
-    negative = negative_slides(val, int(config.reach_by_token.min_benign))
+    negative = negative_slides(on.val, int(config.reach_by_token.min_benign))
     checks = {
         "weights": arms.weights_name(config),
         "seeds": seeds,
-        "rate_on_benign_epithelium": rate,
+        "rate_on_benign_epithelium": on.rate,
         "validation_slides_without_carcinoma": int(negative.sum()),
     }
     (out / "checks.json").write_text(json.dumps(checks, indent=1))
