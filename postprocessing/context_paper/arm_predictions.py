@@ -1,22 +1,28 @@
-"""Test predictions of the trained arms: the command for every training run.
+"""Predictions of the trained arms: the commands for every training run.
 
 An arm is a configuration trained for the paper on PANDA Radboud, with its seeds: the rungs
 of the outline ladder (the control model with the outline of each nucleus cut to K elliptic
 Fourier harmonics) and the models with explicit neighbor lists. For every training run of
 the config this reads its state, its seed and the weights it stored from MLflow. A run whose
-weights are final and that has no test predictions of them gets its prediction command, after
-a check that the prediction config repeats the model of the run's stored config. The commands
-are printed, or run here one after another with `run=true`. The other runs are listed and
-left out, so the call can be repeated as the trainings go on.
+weights are final gets a command for every kind of predictions that it does not have of them:
+
+    pieces      the crops of the exchange test (piece_size_sweep, stage predict_comparisons)
+    validation  the validation slides, for its thresholds (coupling_table, stage validation)
+    test        the test slides (nuclei_graph), after a check that the prediction config
+                repeats the model of the run's stored config
+
+The commands are printed, or run here one after another with `run=true`. The other runs are
+listed and left out, so the call can be repeated as the trainings go on.
 
 The weights are the checkpoint a finished run kept, or those a run logged after a fixed epoch
 (`epoch`), which are final while the run still trains.
 
-No analysis and no MLflow run of its own: each prediction is a child run of its training run.
+No analysis and no MLflow run of its own: each prediction is a child run of its training run,
+found again by its role.
 
     python -m postprocessing.context_paper.arm_predictions
     python -m postprocessing.context_paper.arm_predictions epoch=199
-    python -m postprocessing.context_paper.arm_predictions run=true
+    python -m postprocessing.context_paper.arm_predictions run=true 'kinds=[pieces,validation]'
 """
 
 import os
@@ -53,6 +59,14 @@ MODEL_KEYS = (
     "data.dataset.patch_size",
 )
 KEPT = "checkpoint"  # the checkpoint a finished run kept
+ANALYSES = "postprocessing.context_paper"
+# the modules that make each kind of predictions, and the role of its runs (test: the arm's)
+MODULES = {
+    "pieces": f"{ANALYSES}.piece_size_sweep",
+    "validation": f"{ANALYSES}.coupling_table",
+    "test": "nuclei_graph",
+}
+ROLES = {"pieces": "piece_predictions", "validation": "validation_predictions"}
 # options added to the code since: a stored config without them was trained at these values
 ADDED_DEFAULTS = {"data.dilation": 1}
 WITHOUT_PATCHES = ("efd", "blank")  # tokens that read no patches: outlines, positions
@@ -74,12 +88,12 @@ class TrainingRun(NamedTuple):
     run_id: str
     experiment_id: str
     status: str
+    commit: str
     checkpoint: str | None  # artifact folder of the weights, once they are final
     model: dict  # MODEL_KEYS of the stored config
     arguments: dict  # values of the stored config that the prediction config asks for
-    predictions: dict[
-        str, str
-    ]  # status of its prediction runs of these weights, by run id
+    # per kind the status of its prediction runs of these weights, by run id
+    predictions: dict[str, dict[str, str]]
 
 
 def flat(d: Mapping, prefix: str = "") -> dict:
@@ -121,6 +135,56 @@ def model_differences(trained: Mapping, predicted: Mapping) -> dict[str, tuple]:
     }
 
 
+def kinds_of(config: DictConfig, arm: str) -> list[str]:
+    """The kinds of predictions asked for that the arm takes part in, in the order asked for."""
+    kinds = [str(k) for k in config.kinds]
+    assert set(kinds) <= set(MODULES), kinds
+    own = config.arms[arm].get("kinds")
+    return [k for k in kinds if own is None or k in own]
+
+
+def model_name(run: TrainingRun) -> str:
+    """The arm with its arguments, which names its logits: radboud_rpv_dilation_85."""
+    arguments = (f"{k.rsplit('.', 1)[-1]}_{v}" for k, v in run.arguments.items())
+    return "_".join([run.arm, *arguments])
+
+
+def analysis_arguments(run: TrainingRun, config: DictConfig, kind: str) -> list[str]:
+    """The arguments of the module that predicts the pieces or the validation slides."""
+    assert run.checkpoint is not None, (
+        f"{run.run_id} stored no weights of this kind yet"
+    )
+    name, weights = model_name(run), weights_name(config)
+    ref = run.run_id if weights == KEPT else f"{run.run_id}@{weights}"
+    if kind == "pieces":
+        model = (
+            f"from_training_runs:true,title:{name},eval_runs:['{ref}'],"
+            f"commits:['{run.commit[:8]}'],thresholds:[0.0]"  # the logits need none
+        )
+        arguments = [
+            "stages=[predict_comparisons]",
+            "~sweep.comparisons",
+            f"+sweep.comparisons={{{name}:{{{model}}}}}",
+            f"ct.shards_gpu={int(config.crop_workers)}",
+        ]
+    else:
+        arguments = [
+            "stages=[validation]",
+            "~coupling.thresholds_only",
+            f"+coupling.thresholds_only={{{name}:['{ref}']}}",
+            f"coupling.loader_workers={int(config.slide_workers)}",
+        ]
+    title = f"{kind} of {name}, seed {run.seed}, {weights}"
+    return [
+        *arguments,
+        f"mlflow_parent_run_id={run.run_id}",
+        f"+logger.tags.role={ROLES[kind]}",
+        f'+logger.tags.weights="{weights}"',
+        f'metadata.run_name="context paper: {title}"',
+        f'metadata.description="{title}: predictions only, no analysis"',
+    ]
+
+
 def prediction_arguments(run: TrainingRun, config: DictConfig) -> list[str]:
     """The arguments of `nuclei_graph` for the test predictions of a run with final weights."""
     assert run.checkpoint is not None, (
@@ -143,9 +207,15 @@ def prediction_arguments(run: TrainingRun, config: DictConfig) -> list[str]:
     return arguments + ([] if config.masks else ["~trainer.callbacks.nuclei_masks"])
 
 
-def command(arguments: Iterable[str]) -> str:
+def kind_arguments(run: TrainingRun, config: DictConfig, kind: str) -> list[str]:
+    if kind == "test":
+        return prediction_arguments(run, config)
+    return analysis_arguments(run, config, kind)
+
+
+def command(arguments: Iterable[str], module: str = MODULES["test"]) -> str:
     """The shell command of a cluster job."""
-    return shlex.join(["uv", "run", "-m", "nuclei_graph", *arguments])
+    return shlex.join(["uv", "run", "-m", module, *arguments])
 
 
 @cache
@@ -175,11 +245,18 @@ def read_run(
             f"listed under {arm} ({value})"
         )
     weights = weights_name(config)
-    children = client.search_runs(
-        [run.info.experiment_id],
-        f"tags.mlflow.parentRunId = '{run_id}' "
-        f"and tags.role = '{config.arms[arm].role}'",
-    )
+    predictions = {}
+    for kind in kinds_of(config, arm):
+        role = ROLES.get(kind, config.arms[arm].role)
+        children = client.search_runs(
+            [run.info.experiment_id],
+            f"tags.mlflow.parentRunId = '{run_id}' and tags.role = '{role}'",
+        )
+        predictions[kind] = {
+            c.info.run_id: c.info.status
+            for c in children
+            if c.data.tags.get("weights", KEPT) == weights
+        }
     checkpoint = None
     if weights != KEPT:
         folders = client.list_artifacts(run_id, "epoch_weights")
@@ -195,24 +272,22 @@ def read_run(
         run_id=run_id,
         experiment_id=run.info.experiment_id,
         status=run.info.status,
+        commit=run.data.tags["mlflow.source.git.commit"],
         checkpoint=checkpoint,
         model=model_keys(stored),
         arguments={k: values[k] for k in config.arms[arm].arguments},
-        predictions={
-            c.info.run_id: c.info.status
-            for c in children
-            if c.data.tags.get("weights", KEPT) == weights
-        },
+        predictions=predictions,
     )
 
 
-def pending(runs: Iterable[TrainingRun]) -> list[TrainingRun]:
-    """Training runs with final weights and no finished and no running test predictions."""
+def pending(runs: Iterable[TrainingRun]) -> list[tuple[TrainingRun, str]]:
+    """The runs with final weights and the kinds they have no finished and no running run of."""
     return [
-        r
+        (r, kind)
         for r in runs
         if r.checkpoint is not None
-        and not {"FINISHED", "RUNNING"} & set(r.predictions.values())
+        for kind, made in r.predictions.items()
+        if not {"FINISHED", "RUNNING"} & set(made.values())
     ]
 
 
@@ -223,12 +298,13 @@ def table(runs: Iterable[TrainingRun]) -> str:
         f"{'arm':{width}}  seed  {'training run':32}  {'state':8}  weights, predictions"
     ]
     for r in runs:
-        done = [f"{i} ({s.lower()})" for i, s in r.predictions.items()]
         notes = [
             *(f"{k.rsplit('.', 1)[-1]} {v}" for k, v in r.arguments.items()),
             r.checkpoint or "",
-            f"test predictions: {', '.join(done) or 'none'}",
         ]
+        for kind, made in r.predictions.items():
+            done = [f"{i} ({s.lower()})" for i, s in made.items()]
+            notes.append(f"{kind}: {', '.join(done) or 'none'}")
         lines.append(
             f"{r.arm:{width}}  {r.seed:>4}  {r.run_id:32}  {r.status:8}  "
             + ", ".join(n for n in notes if n)
@@ -241,12 +317,13 @@ def table(runs: Iterable[TrainingRun]) -> str:
     config_path="../../configs", config_name="postprocessing", version_base=None
 )
 def main(config: DictConfig) -> None:
+    arms = [str(a) for a in config.only or config.arms]
     client = MlflowClient()
     with TemporaryDirectory() as tmp:
         runs = [
-            read_run(client, config, str(arm), run_id, Path(tmp))
-            for arm, settings in config.arms.items()
-            for run_id in settings.runs
+            read_run(client, config, arm, run_id, Path(tmp))
+            for arm in arms
+            for run_id in config.arms[arm].runs
         ]
     seeds = [(r.arm, *sorted(r.arguments.items()), r.seed) for r in runs]
     assert len(set(seeds)) == len(seeds), (
@@ -255,7 +332,9 @@ def main(config: DictConfig) -> None:
     print(f"weights: {weights_name(config)}\n{table(runs)}")
 
     todo = pending(runs)
-    for run in todo:
+    for run, kind in todo:
+        if kind != "test":  # predicted with the run's own config at its commit
+            continue
         arm = config.arms[run.arm]
         arguments = (f"{k}={v}" for k, v in run.arguments.items())
         prediction = composed_prediction(str(arm.prediction_config), *arguments)
@@ -263,19 +342,23 @@ def main(config: DictConfig) -> None:
         differ = model_differences(run.model, prediction["model"])
         assert not differ, f"{run.run_id}: the prediction config differs in {differ}"
     print(
-        f"\n{len(todo)} of {len(runs)} training runs have final weights and no test "
-        "predictions of them; the prediction config repeats the model of each."
+        f"\n{len(todo)} predictions to make, of {len({r.run_id for r, _ in todo})} of the "
+        f"{len(runs)} training runs; the prediction configs repeat the models."
     )
-    for run in todo:
-        arguments = prediction_arguments(run, config)
-        print(f"\n# {run.arm}, seed {run.seed}\n{command(arguments)}", flush=True)
+    failed = []
+    for run, kind in todo:
+        arguments, module = kind_arguments(run, config, kind), MODULES[kind]
+        title = f"{model_name(run)}, seed {run.seed}: {kind}"
+        print(f"\n# {title}\n{command(arguments, module)}", flush=True)
         if config.run:
-            subprocess.run(
-                [sys.executable, "-m", "nuclei_graph", *arguments],
+            made = subprocess.run(
+                [sys.executable, "-m", module, *arguments],
                 cwd=REPO,
                 env={**os.environ, "PYTHONPATH": str(REPO)},
-                check=True,
+                check=False,  # the others do not need it
             )
+            failed += [title] if made.returncode else []
+    assert not failed, f"failed: {failed}"
 
 
 if __name__ == "__main__":

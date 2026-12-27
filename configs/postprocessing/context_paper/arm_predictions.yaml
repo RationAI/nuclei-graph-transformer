@@ -1,40 +1,51 @@
 # @package _global_
 
 # Context paper (postprocessing.context_paper.arm_predictions): the training runs of every arm
-# and the command that makes the test predictions of each.
+# and the commands that make the predictions of each.
 #
 #   uv run -m postprocessing.context_paper.arm_predictions                     # table, commands
 #   uv run -m postprocessing.context_paper.arm_predictions epoch=199           # at epoch 200
 #   uv run -m postprocessing.context_paper.arm_predictions run=true            # predicts here
 #
 # A run whose weights can still change is listed and left out, and so is a run with finished
-# or running test predictions of these weights (a child run with the role of its prediction
-# config), so the call can be repeated as the trainings go on. The seed of every run and the
-# arguments of its prediction are read from its stored config, which has to hold the values
-# of `trained` of the arm the run is listed under.
+# or running predictions of these weights (a child run with their role), so the call can be
+# repeated as the trainings go on. The seed of every run and the arguments of its prediction are
+# read from its stored config, which has to hold the values of `trained` of the arm the run is
+# listed under.
+#
+# Expected on a GPU with 8 workers and 12 CPUs: per model 10 (dilation 1) to 20 minutes for the
+# pieces (17,262 crops; the neighbor lists of dilation 85 take 0.43 s of a CPU per crop) and 5 to
+# 10 for the slides of the validation or the test set. A crop worker holds about 1.5 GB of the GPU.
 
 # null: the checkpoint a finished run kept (its best validation loss).
 # <E>: the weights the run logged after that epoch (callback epoch_weights of the trainings of
 #   300 epochs, 199 = after 200 epochs), final while the run still trains; the reading at an
 #   equal length of training. Their predictions carry the tag weights.
 epoch: null
+only: null # the arms to predict, in this order; null: all
+kinds: [pieces, validation, test] # what to predict of every run, in this order
+crop_workers: 8 # processes that read the pieces
+slide_workers: 8 # processes that load the validation slides
 masks: false # true also writes the viewer masks of every test slide
-run: false # true runs the commands here, one after another
+run: false # true runs the commands here, one after another; a failed one does not stop the rest
 
 # Per arm: the prediction config (experiment/modeling/prediction), the role tag of its runs,
 # the keys of the stored training config it takes as arguments, the values that config has to
-# hold, and the training runs (MLflow experiment 37) in the order of their seeds.
+# hold, and the training runs (MLflow experiment 37) in the order of their seeds. `kinds`: the
+# kinds the arm is predicted in here (default: all).
 arms:
   # The outline ladder: the control configuration (experiment/modeling/training=nuclei_level/
   # small_foci/control: outlines, block-sparse k-NN attention with rotated values, k = 24)
   # with the outline of each nucleus cut to K elliptic Fourier harmonics, seeds 0 to 2.
   # K = 16 is the control itself. Its seed 0 was trained on 2026-11-18; the stored configs of
   # the other runs differ from one another only in the order, the seed, the run name and the
-  # tags (checked on 2026-12-23).
+  # tags (checked on 2026-12-23). Their pieces and validation slides were predicted before this
+  # module did it: `predictions_run` in piece_size_sweep, `validation_runs` in coupling_table.
   efd_order_1:
     prediction_config: nuclei_level/context_paper/outline_ladder
     role: ladder_test_predictions
     arguments: [data.dataset.efd_order]
+    kinds: [test]
     trained: {data.dataset.efd_order: 1}
     runs:
       - b6be19488c5649aa9cc34cffaac30526
@@ -44,6 +55,7 @@ arms:
     prediction_config: nuclei_level/context_paper/outline_ladder
     role: ladder_test_predictions
     arguments: [data.dataset.efd_order]
+    kinds: [test]
     trained: {data.dataset.efd_order: 2}
     runs:
       - 0f54c6ee793745e89bda7459cb3940e8
@@ -53,6 +65,7 @@ arms:
     prediction_config: nuclei_level/context_paper/outline_ladder
     role: ladder_test_predictions
     arguments: [data.dataset.efd_order]
+    kinds: [test]
     trained: {data.dataset.efd_order: 4}
     runs:
       - 0cd81224437349c38a4df2bf099bc717
@@ -62,6 +75,7 @@ arms:
     prediction_config: nuclei_level/context_paper/outline_ladder
     role: ladder_test_predictions
     arguments: [data.dataset.efd_order]
+    kinds: [test]
     trained: {data.dataset.efd_order: 8}
     runs:
       - cc81ba82efda48189691642e0a6c03c5
@@ -71,6 +85,7 @@ arms:
     prediction_config: nuclei_level/context_paper/outline_ladder
     role: ladder_test_predictions
     arguments: [data.dataset.efd_order]
+    kinds: [test]
     trained: {data.dataset.efd_order: 16}
     runs:
       - 1fcc9be8d4af49ddaa2bd366241a0080
@@ -88,6 +103,7 @@ arms:
     runs:
       - cb595a38457d4f97bbb1809118d1686b # dilation 85, seed 0
       - 7e9686f904c04896870ab2dc0c5e540f # dilation 1, seed 0
+      - 2f6ce89831d44e61a64eaba366e62c89 # dilation 85, seed 1
   radboud_sage:
     prediction_config: nuclei_level/context_paper/radboud_sage
     role: reach_test_predictions
@@ -95,6 +111,15 @@ arms:
     trained: {logger.tags.intervention: radboud_sage}
     runs:
       - f62589a3f2ba4470a7e99ae56fa50fc1 # dilation 85, seed 0, from epoch 30 of 0f7e2357 on
+      - a55139ee9db8445594c386ed654eb610 # dilation 1, seed 0
+  radboud_mpnn:
+    prediction_config: nuclei_level/context_paper/radboud_mpnn
+    role: reach_test_predictions
+    arguments: [data.dilation]
+    trained: {logger.tags.intervention: radboud_mpnn}
+    runs:
+      - c0ae05a50d354528a794a6dd0b549a61 # dilation 85, seed 0
+      - 071d368ccf87425d94c55eb807dd035a # dilation 1, seed 0
   radboud_rpv_texture:
     prediction_config: nuclei_level/context_paper/radboud_rpv_texture
     role: token_by_reach_test_predictions
@@ -103,6 +128,7 @@ arms:
     runs:
       - 0fbbf17150fb4990b81f938d1808c3ca # dilation 85, seed 0
       - 1507e9f4e45a42ae8df351969474347c # dilation 1, seed 0
+      - f2341f1afaff407d8a4070dd216e96a5 # dilation 85, seed 1
   radboud_rpv_own_texture:
     prediction_config: nuclei_level/context_paper/radboud_rpv_own_texture
     role: coupled_evidence_test_predictions
@@ -132,7 +158,8 @@ arms:
     arguments: [data.dilation]
     trained: {logger.tags.intervention: radboud_sage_positions}
     runs:
-      - 800120d1c73f4eb7be4d99f78eb1dba8
+      - 800120d1c73f4eb7be4d99f78eb1dba8 # dilation 85, seed 0
+      - a3b9ef6754504b64b09b5735d4aa47df # dilation 1, seed 0
   radboud_rpv_positions:
     prediction_config: nuclei_level/context_paper/radboud_rpv_positions
     role: token_by_reach_test_predictions

@@ -1,4 +1,4 @@
-"""Test predictions of the trained arms: the prediction configs and the commands of the runs."""
+"""Predictions of the trained arms: the prediction configs and the commands of the runs."""
 
 import re
 from pathlib import Path
@@ -10,11 +10,15 @@ from omegaconf import OmegaConf
 from omegaconf.errors import InterpolationToMissingValueError, MissingMandatoryValue
 
 from postprocessing.context_paper.arm_predictions import (
+    MODULES,
     REMOVED_DEFAULTS,
+    ROLES,
     TrainingRun,
+    analysis_arguments,
     command,
     composed_prediction,
     flat,
+    kinds_of,
     model_differences,
     model_keys,
     pending,
@@ -28,6 +32,7 @@ from postprocessing.context_paper.arm_predictions import (
 ORDERS = (1, 2, 4, 8, 16)
 PREDICTION = "nuclei_level/context_paper/outline_ladder"
 TRAINING_RUN = "0123456789abcdef" * 2
+COMMIT = "81280196" + "0" * 32
 FOLDER = "epoch=292-step=63874"
 CHECKPOINT = f"mlflow-artifacts:/37/{TRAINING_RUN}/artifacts/checkpoints/{FOLDER}/checkpoint.ckpt"
 
@@ -59,10 +64,11 @@ def finished(order: int, **changes) -> TrainingRun:
         run_id=TRAINING_RUN,
         experiment_id="37",
         status="FINISHED",
+        commit=COMMIT,
         checkpoint=f"checkpoints/{FOLDER}",
         model={},
         arguments={"data.dataset.efd_order": order},
-        predictions={},
+        predictions={"test": {}},
     )
     return run._replace(**changes)
 
@@ -222,14 +228,69 @@ def test_model_differences() -> None:
 def test_pending_runs() -> None:
     runs = [
         finished(1),
-        finished(1, seed=0, predictions={"a": "FAILED"}),
-        finished(2, predictions={"a": "FAILED", "b": "FINISHED"}),
-        finished(4, predictions={"a": "RUNNING"}),
+        finished(1, seed=0, predictions={"test": {"a": "FAILED"}}),
+        finished(2, predictions={"test": {"a": "FAILED", "b": "FINISHED"}}),
+        finished(4, predictions={"test": {"a": "RUNNING"}}),
         finished(8, status="RUNNING", checkpoint=None),
         finished(8, status="RUNNING", checkpoint="epoch_weights/epoch=199"),
         finished(16, status="FAILED", checkpoint=None),
+        finished(16, predictions={"pieces": {"a": "FINISHED"}, "test": {}}),
     ]
-    assert pending(runs) == [runs[0], runs[1], runs[5]]
+    assert pending(runs) == [(runs[i], "test") for i in (0, 1, 5, 7)]
+
+
+def test_kinds_of_an_arm() -> None:
+    config = OmegaConf.create(launcher())
+    assert set(ROLES) | {"test"} == set(MODULES)
+    assert kinds_of(config, "radboud_rpv") == ["pieces", "validation", "test"]
+    # the pieces of the ladder were predicted before this module did it
+    assert kinds_of(config, "efd_order_4") == ["test"]
+    config.kinds = ["validation"]
+    assert kinds_of(config, "radboud_rpv") == ["validation"]
+    assert kinds_of(config, "efd_order_4") == []
+    config.kinds = ["crops"]
+    with pytest.raises(AssertionError, match="crops"):
+        kinds_of(config, "radboud_rpv")
+
+
+@pytest.mark.parametrize("epoch", [None, 199])
+def test_analyses_predict_one_model(epoch: int | None) -> None:
+    config = OmegaConf.create(launcher() | {"epoch": epoch, "crop_workers": 5})
+    run = finished(16, arm="radboud_rpv", arguments={"data.dilation": 85})
+    ref = TRAINING_RUN if epoch is None else f"{TRAINING_RUN}@epoch=199"
+    weights = "checkpoint" if epoch is None else "epoch=199"
+
+    def composed_for(kind: str) -> dict:
+        module = MODULES[kind].rpartition(".")[-1]
+        return composed(
+            f"+postprocessing=context_paper/{module}",
+            *analysis_arguments(run, config, kind),
+            name="postprocessing",
+            resolve=False,
+        )
+
+    pieces = composed_for("pieces")
+    assert pieces["stages"] == ["predict_comparisons"]
+    model = pieces["sweep"]["comparisons"].pop("radboud_rpv_dilation_85")
+    assert pieces["sweep"]["comparisons"] == {}
+    assert (model["from_training_runs"], model["eval_runs"]) == (True, [ref])
+    # a commit of digits alone stays a string
+    assert (model["commits"], model["thresholds"]) == (["81280196"], [0.0])
+    assert pieces["ct"]["shards_gpu"] == 5
+
+    slides = composed_for("validation")
+    assert slides["stages"] == ["validation"]
+    assert slides["coupling"]["thresholds_only"] == {"radboud_rpv_dilation_85": [ref]}
+    assert slides["coupling"]["loader_workers"] == config.slide_workers
+
+    for kind, made in (("pieces", pieces), ("validation", slides)):
+        # a child run that `read_run` finds by its role and its weights
+        assert made["mlflow_parent_run_id"] == TRAINING_RUN
+        assert made["logger"]["tags"]["role"] == ROLES[kind]
+        assert made["logger"]["tags"]["weights"] == weights
+        assert "dilation_85, seed 2" in made["metadata"]["run_name"]
+    with pytest.raises(AssertionError, match="stored no weights"):
+        analysis_arguments(run._replace(checkpoint=None), config, "pieces")
 
 
 def test_composed_prediction_in_its_own_process() -> None:
@@ -267,7 +328,8 @@ class Client:
 
     def get_run(self, run_id: str) -> SimpleNamespace:
         info = SimpleNamespace(run_id=run_id, experiment_id="37", status=self.status)
-        return SimpleNamespace(info=info)
+        tags = {"mlflow.source.git.commit": COMMIT}
+        return SimpleNamespace(info=info, data=SimpleNamespace(tags=tags))
 
     def download_artifacts(self, run_id: str, path: str, dst_path: str) -> str:
         assert path == "configs/config-resolved.yaml"
@@ -318,6 +380,7 @@ def test_read_run(tmp_path: Path) -> None:
         run_id=TRAINING_RUN,
         experiment_id="37",
         status="FINISHED",
+        commit=COMMIT,
         checkpoint=f"checkpoints/{FOLDER}",
         model={
             "data.k": 24,
@@ -326,7 +389,8 @@ def test_read_run(tmp_path: Path) -> None:
             "model.net.config.dim": 256,
         },
         arguments={"data.dataset.efd_order": 1},
-        predictions={"c" * 32: "FINISHED"},  # not those of the weights of epoch 200
+        # not those of the weights of epoch 200
+        predictions={"test": {"c" * 32: "FINISHED"}},
     )
     # its test predictions: the child runs with the role of the prediction config
     children = (
@@ -354,4 +418,4 @@ def test_read_run(tmp_path: Path) -> None:
     later = Client("RUNNING", 4, [*folders, "epoch=199"], {"d" * 32: ("FINISHED", {})})
     run = read_run(later, config, "efd_order_4", TRAINING_RUN, tmp_path)  # type: ignore[arg-type]
     assert run.checkpoint == "epoch_weights/epoch=199"
-    assert (run.predictions, pending([run])) == ({}, [run])
+    assert (run.predictions, pending([run])) == ({"test": {}}, [(run, "test")])

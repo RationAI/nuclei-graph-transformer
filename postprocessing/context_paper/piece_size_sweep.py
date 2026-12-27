@@ -2064,7 +2064,7 @@ STAGES = {
 )
 @autolog
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
-    with results_folder(logger) as out:
+    with results_folder(logger, config.mlflow_parent_run_id) as out:
         for stage in config.stages:
             print(f"== {stage}", flush=True)
             if stage in STAGES:

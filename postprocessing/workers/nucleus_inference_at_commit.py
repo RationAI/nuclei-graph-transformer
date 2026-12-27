@@ -7,6 +7,7 @@ whole slides.
 
 The job file (`job`, JSON) names the slides, the runs (checkpoint and resolved config), the
 device and one output parquet per run (slide, key = 64-bit prefix of the nucleus id, probability).
+With `loader_workers`, as many processes load the slides ahead (default: none).
 With `h_sample` and `h_outputs`, the final representations of the listed nuclei are saved as well.
 """
 
@@ -43,6 +44,7 @@ def main(config: DictConfig) -> None:
     import yaml
     from hydra.utils import instantiate
     from lightning.fabric.utilities.apply_func import move_data_to_device
+    from torch.utils.data import DataLoader
     from tqdm import tqdm
 
     from nuclei_graph.data.datamodules.collator import GraphCollator
@@ -104,8 +106,10 @@ def main(config: DictConfig) -> None:
             model.net.final_norm.register_forward_hook(
                 lambda _mod, _inp, out, m=m: captured.__setitem__(m, out.detach())
             )
-    for s in tqdm(range(len(ds)), desc=Path(job["outputs"][0]).stem):
-        batch = collate([ds[s]])
+    loader = DataLoader(
+        ds, collate_fn=collate, num_workers=int(job.get("loader_workers", 0))
+    )  # one slide per batch, in the order of `slides`
+    for s, batch in enumerate(tqdm(loader, desc=Path(job["outputs"][0]).stem)):
         inputs = move_data_to_device(
             {k: v for k, v in batch.items() if k != "metadata"}, device
         )

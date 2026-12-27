@@ -303,10 +303,12 @@ def stage_validation(config: DictConfig, out: Path) -> None:
             assert (d["split_size"], d["split_stratify_col"], d["split_group_col"]) == (
                 split
             ), f"{run}: another validation split"
+            folder = work / run  # of `<run>@epoch=<E>` too: weights of one epoch
+            folder.mkdir(parents=True, exist_ok=True)
             ckpt = w1.download_checkpoint(
-                client, info["training_run"], info["checkpoint"], work / run
+                client, info["training_run"], info["checkpoint"], folder
             )
-            cfg = work / run / "config-remapped.yaml"
+            cfg = folder / "config-remapped.yaml"
             cfg.write_text(yaml.safe_dump(remap(info["train_cfg"], config)))
             shared = {k: d.get(k) for k in JOB_KEYS["data"]}
             shared |= {k: d["dataset"].get(k) for k in JOB_KEYS["dataset"]}
@@ -322,6 +324,7 @@ def stage_validation(config: DictConfig, out: Path) -> None:
                     "runs": [m for _, m in models],
                     "outputs": [str(o) for o in outputs],
                     "device": str(config.inference.device),
+                    "loader_workers": int(config.coupling.loader_workers),
                 },
                 work,
                 f"validation_{i}",
@@ -599,7 +602,7 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
         "thresholds": stage_thresholds,
     }
     assert set(config.stages) <= set(stages), config.stages
-    with results_folder(logger) as out:
+    with results_folder(logger, config.mlflow_parent_run_id) as out:
         for stage in config.stages:
             (out / stage).mkdir()
             stages[stage](config, out / stage)

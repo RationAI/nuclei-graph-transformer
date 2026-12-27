@@ -20,6 +20,7 @@ stages: [analyze]
 probes_dir: ${project_path}/evaluation/radboud_test/context_probes
 
 coupling:
+  loader_workers: 8 # processes that load the validation slides ahead (stage validation)
   baseline: shape_knn # M1: its benign-epithelium FPR at the validation Youden thresholds
   isolated_share: 0.1 # isolated small foci: carcinoma share of the other nuclei within 200 um below this
   # Re-predicted at another commit than its evaluation: on 24 test slides the mean |dp| against
