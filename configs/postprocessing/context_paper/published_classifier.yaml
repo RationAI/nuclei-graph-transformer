@@ -1,0 +1,92 @@
+# @package _global_
+
+# Context paper (postprocessing.context_paper.published_classifier), PANDA Radboud: do the readings
+# hold for a classifier that we did not design? CellViT-256 (Hörst et al. 2024), its encoder frozen,
+# with a small head of ours. No GPU training; the head is fitted in a minute.
+#
+#   uv run -m postprocessing.context_paper.published_classifier cellvit.checkpoint=<file>
+# The weights: CellViT-256-x20.pth, linked in https://github.com/TIO-IKIM/CellViT (Apache 2.0 with
+# the Commons Clause; the paper has to be cited). On the CPU: inference.device=cpu cellvit.batch=4
+# cellvit.workers=4 (about 0.5 s per tile with 12 threads) and cellvit.work_dir=<folder>.
+#
+# Why. All readings so far are of models that we built and trained, so the recovery size could be a
+# property of our design. CellViT sees the image itself, was trained by others on other organs, and
+# its attention is global in tiles of 1,024 pixels (498 um), the reach of our blocks of about 800
+# nuclei. The paper has to say that its head is ours: with its own classes (neoplastic against the
+# rest) it hardly tells carcinoma from benign glands.
+#
+# Known before (trial on 204 tiles of 118 training slides, 93,713 nuclei): AUROC of carcinoma
+# against benign epithelium 0.69 [0.62, 0.75] with the published classes and 0.78 [0.72, 0.83] with
+# a logistic head on the frozen tokens (folds by slide), which finds 54 to 57 % of the carcinoma
+# where it calls 14.7 % of the benign epithelium. The size at which half of the recall in the own
+# surroundings is left (relative_size of piece_size_sweep), which unlike the recovery size also
+# suits a classifier that finds little in the own surroundings: exact 24 92 nuclei, proposed 155,
+# texture 163, no positions 309, dense 1,025 (recovery sizes 95, 162, 164, 322 and 1,174).
+#
+# Expectations, stated on 2026-12-27 before the head was trained and before CellViT read any
+# validation slide, test slide or piece:
+# (1) Head: a validation AUROC against benign epithelium of 0.75 to 0.88, 50 to 75 % of the
+#     carcinoma found at the threshold, so a weaker classifier than our models with context.
+# (2) Control: with tumour tissue of the donor everywhere, pieces of 160 or more nuclei are found
+#     as in their own surroundings, to within 0.10. If not, the seams or the stains disturb the
+#     reading, and only the untouched slides count.
+# (3) Surroundings: against the tumour donor, benign tissue everywhere costs pieces of 5 to 40
+#     nuclei at least 0.2 of the recall (our models 0.7 to 0.9), and half of the recall in the own
+#     surroundings is left at a size between those of exact 24 and of the blocks without
+#     positions. A loss below 0.1 would mean that the encoder judges the nucleus by itself
+#     although its attention spans the tile: it was trained to outline and sort single nuclei.
+# (4) Untouched slides: with little carcinoma and for isolated foci (natural_foci) its recall lies
+#     in the range of its own exchange curves or at most 0.05 outside, as for all eleven of our
+#     models with context.
+# (5) Natural small tumours (natural_foci_exchange): benign tissue of the own slide within 450 um
+#     changes its recall by less than 0.05. That of another slide: open.
+# What follows for the paper: if (2) to (4) hold, a classifier that others built and trained loses
+# small tumours at the same scale, and the exchange test says how it behaves on untouched slides.
+# If the loss of (3) is below 0.1, the claims are limited to classifiers trained on the regions of
+# slides, and CellViT is shown as the exception with this explanation.
+
+defaults:
+  - /postprocessing/context_paper/natural_foci_exchange
+  - _self_
+
+stages: [head, pieces, foci, slides]
+
+train_metadata_uri: ${dataset.providers.radboud.metadata.train}
+validation_split: # that of the trainings
+  size: 0.1
+  stratify_col: gleason_score
+  group_col: null
+geometry_dirs:
+  train: ${project_path}/evaluation/radboud_small_foci_w2/focus_geometry_train
+
+cellvit:
+  checkpoint: ??? # CellViT-256-x20.pth
+  checkpoint_sha256: 457d25eca225cbe0f1928f60ade656c3d2f54c7948c8bcce332dd66789669a85
+  head_run: null # run whose head and threshold are read when the stage head is left out
+  foci_run: ??? # run of natural_foci_exchange (stage foci)
+  work_dir: null # keeps an interrupted run; null: a temporary folder
+  radii_um: [200, 450, 1.0e+6] # tissue replaced around the pieces; the last stands for all of it
+  seed: 20261227
+  batch: 16 # tiles
+  workers: 12 # processes that read tiles
+  threads: 12 # of the encoder on the CPU
+  training: # per slide the tiles of this many random carcinoma and benign epithelial nuclei
+    slides: 1000
+    draws_per_slide: 2
+  validation: # nuclei drawn over all validation slides; each stands for those of its tile
+    draws: {carcinoma: 500, epithelium: 1000}
+    rate: 0.147 # of the benign epithelium called: the proposed model's, as for every model
+  head:
+    hidden: [0, 128] # units of the hidden layer (0: none); the best validation AUROC is kept
+    dropout: 0.1
+    epochs: 10
+    batch: 4096
+    lr: 1.0e-3
+    weight_decay: 1.0e-2
+
+metadata:
+  run_name: "context paper: a published cell classifier (CellViT-256) on slides and pieces (PANDA Radboud)"
+  description: >-
+    The published encoder of CellViT-256, frozen, with a small head trained on the labels of the
+    training slides. Test predictions of all nuclei, and the exchange test on the images: tumour
+    pieces and natural small tumours with the tissue around them replaced by that of a donor.
