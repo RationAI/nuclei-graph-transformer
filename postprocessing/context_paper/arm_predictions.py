@@ -149,13 +149,19 @@ def model_name(run: TrainingRun) -> str:
     return "_".join([run.arm, *arguments])
 
 
+def weights_reference(run: TrainingRun, config: DictConfig) -> str:
+    """The run for its kept checkpoint, `<run>@epoch=<E>` for the weights of an epoch."""
+    weights = weights_name(config)
+    return run.run_id if weights == KEPT else f"{run.run_id}@{weights}"
+
+
 def analysis_arguments(run: TrainingRun, config: DictConfig, kind: str) -> list[str]:
     """The arguments of the module that predicts the pieces or the validation slides."""
     assert run.checkpoint is not None, (
         f"{run.run_id} stored no weights of this kind yet"
     )
     name, weights = model_name(run), weights_name(config)
-    ref = run.run_id if weights == KEPT else f"{run.run_id}@{weights}"
+    ref = weights_reference(run, config)
     if kind == "pieces":
         model = (
             f"from_training_runs:true,title:{name},eval_runs:['{ref}'],"

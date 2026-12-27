@@ -1,0 +1,80 @@
+# @package _global_
+
+# Context paper (postprocessing.context_paper.reach_by_token), PANDA Radboud: does a longer reach
+# raise the number of tumour nuclei that a model needs, and does the token matter for it? The four
+# models of two arms: outlines and texture, each with the 24 nearest nuclei (dilation 1) and with
+# 12 of them moved up to about 400 um away (dilation 85). Stored predictions; no GPU.
+#
+#   uv run -m postprocessing.context_paper.reach_by_token             # the kept checkpoints
+#   uv run -m postprocessing.context_paper.reach_by_token epoch=199   # a first look at epoch 200
+# after `arm_predictions` has predicted the pieces and the validation slides of the arms
+#
+# The expectations were stated on 2026-12-24 in the training configs (radboud_rpv,
+# radboud_rpv_texture), before any arm with a dilation above 1 was trained; `rules` repeats them
+# with their margins. They are read at the proposed model's rate on benign epithelium. The second
+# threshold was added on 2026-12-27, before any piece was predicted with these models: with a rate
+# on the slides without carcinoma the recovery sizes of the stored models keep their order but
+# shrink (natural_foci, run c2e9e322), so the paper shows both.
+#
+# How it is read. Only the kept checkpoints decide; the weights of epoch 200 are a first look. The
+# range of the Jacobian (jacobian_range) of dilation 85 has to lie above that of dilation 1 before
+# a difference between the sizes is read as an effect of the reach. With one seed per cell the
+# intervals hold the variation between slides, not that between trainings: two sets of three seeds
+# of one configuration differ by 13 nuclei [-8, 32], single seeds by more.
+
+defaults:
+  - /postprocessing/context_paper/coupling_table # the validation slides and the rate
+  - /postprocessing/context_paper/arm_predictions # the arms and the weights
+  - /postprocessing/context_paper/piece_size_sweep_epithelium # the exchange test
+  - _self_
+
+stages: null # no stages: one pass
+kinds: [pieces, validation]
+
+reach_by_token:
+  tokens: {outlines: radboud_rpv, texture: radboud_rpv_texture} # label: arm; the richer one last
+  dilations: [1, 85] # the longer reach last
+  same_rate: 0.1 # of the benign epithelium of slides without carcinoma
+  min_benign: 30 # benign epithelial nuclei of a slide on which the rate is read
+  # A rule holds if the whole interval lies inside the bounds, fails if it lies outside, and is
+  # undecided otherwise. `replaced`: what the benign tissue of another slide takes the place of.
+  rules:
+    - rule: a longer reach raises the recovery size
+      quantity: recovery size
+      replaced: all
+      contrast: reach
+      scale: difference
+      inside: [0, .inf]
+    - rule: the effect of the reach does not depend on the token
+      quantity: recovery size
+      replaced: all
+      contrast: interaction
+      scale: difference
+      inside: [-60, 60]
+    - rule: the richer token does not lower the recovery size by more than a fifth (primary)
+      quantity: recovery size
+      replaced: all
+      contrast: token
+      scale: ratio
+      inside: [0.8, .inf]
+    - rule: the richer token does not lower the recovery size by more than a fifth (secondary)
+      quantity: recovery size
+      replaced: 450 um
+      contrast: token
+      scale: ratio
+      inside: [0.8, .inf]
+    - rule: both tokens lose as much recall to the tissue beyond 450 um
+      quantity: recall at 160
+      replaced: all minus 450 um
+      contrast: token
+      scale: difference
+      inside: [-0.1, 0.1]
+
+metadata:
+  run_name: "context paper: token and reach crossed in the exchange test (PANDA Radboud)"
+  description: >-
+    POST HOC (stored predictions of the arms; no training). Outlines and texture, each with the 24
+    nearest nuclei and with 12 of them moved up to about 400 um away, on the tumour pieces of the
+    exchange test: recall by size, recovery sizes, what the reach, the token and both together
+    change, and the stated rules, at two thresholds from the validation slides, with
+    slide-bootstrap intervals.

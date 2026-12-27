@@ -1,0 +1,149 @@
+"""Token and reach crossed in the exchange test, on small cases with known values."""
+
+import math
+
+import numpy as np
+import pandas as pd
+import pytest
+from hydra import compose, initialize_config_dir
+from omegaconf import DictConfig
+
+import postprocessing.context_paper.piece_size_sweep as ps
+import postprocessing.context_paper.reach_by_token as rbt
+from postprocessing.common import REPO
+from postprocessing.context_paper.arm_predictions import TrainingRun
+
+
+CELLS = [("outlines", 1), ("outlines", 85), ("texture", 1), ("texture", 85)]
+
+
+def config_of(*overrides: str) -> DictConfig:
+    name = "+postprocessing=context_paper/reach_by_token"
+    with initialize_config_dir(str(REPO / "configs"), version_base=None):
+        return compose("postprocessing", overrides=[name, *overrides])
+
+
+def run_of(arm: str, dilation: int, seed: int, **predictions: str) -> TrainingRun:
+    made = {"pieces": "FINISHED", "validation": "FINISHED"} | predictions
+    return TrainingRun(
+        arm=arm,
+        seed=seed,
+        run_id=f"{arm}{dilation}{seed}",
+        experiment_id="37",
+        status="FINISHED",
+        commit="0" * 40,
+        checkpoint="checkpoints/epoch=1-step=2",
+        model={},
+        arguments={"data.dilation": dilation},
+        predictions={k: {f"{k}{seed}": s} for k, s in made.items()},
+    )
+
+
+def test_a_cell_holds_the_runs_with_both_predictions() -> None:
+    runs = [
+        run_of(arm, dilation, seed)
+        for arm in ("radboud_rpv", "radboud_rpv_texture")
+        for dilation in (1, 85)
+        for seed in (0, 1)
+    ]
+    runs[1] = run_of("radboud_rpv", 1, 1, validation="RUNNING")
+    runs.append(run_of("radboud_rpv", 9, 0))  # another reach
+    cells = rbt.cells_of(config_of(), runs)
+    assert list(cells) == CELLS
+    assert {c: sorted(of) for c, of in cells.items()} == {
+        CELLS[0]: [0],
+        CELLS[1]: [0, 1],
+        CELLS[2]: [0, 1],
+        CELLS[3]: [0, 1],
+    }
+    assert rbt.seeds_of(cells) == [0]
+    cells[CELLS[1]].pop(0)
+    with pytest.raises(AssertionError, match="outlines, dilation 1"):
+        rbt.seeds_of(cells)
+
+
+def test_both_thresholds() -> None:
+    # slides 0 and 1 without carcinoma, slide 2 with it, slide 3 with too little epithelium
+    slide = np.repeat([0, 1, 2, 3], [10, 20, 11, 1])
+    y = np.zeros(42, int)
+    y[40] = 1
+    epithelium = y == 0
+    z = np.r_[np.arange(10.0), np.arange(20.0) / 2, np.full(10, 50.0), 99.0, 99.0]
+    data = {"y": y, "slide": slide, "slides": pd.DataFrame(index=range(4))}
+    val = {"data": data, "g": {"benign_epi": epithelium}}
+    assert rbt.negative_slides(val, 5).tolist() == [True, True, False, False]
+    config = config_of("reach_by_token.min_benign=5", "reach_by_token.same_rate=0.1")
+    t = rbt.thresholds(config, z, val, 11 / 41)
+    assert (z[epithelium] >= t[rbt.STATED]).sum() == 11
+    called = [(z[slide == s] >= t[rbt.NEGATIVE]).mean() for s in (0, 1)]
+    assert np.mean(called) == pytest.approx(0.1, abs=0.03)
+
+
+def curves_of(config: DictConfig, at: dict[float, float], own: float = 1.0) -> dict:
+    """Recall curves that reach one half at the size `at[radius]`, three equal resamples."""
+    ms = np.array(ps.sizes(config), float)
+
+    def curve(recall: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        return recall, np.tile(recall, (3, 1))
+
+    out = {("model", "piece", "none", 0.0): curve(np.full(len(ms), own))}
+    for R, size in at.items():
+        recall = np.clip(0.5 + 0.1 * np.log2(ms / size), 0, 1)
+        out["model", "piece", "T2", R] = curve(recall)
+    return out
+
+
+def radii_of(config: DictConfig, *sizes: float) -> dict[float, float]:
+    return dict(zip(ps.radii(config), sizes, strict=True))
+
+
+def test_readings_of_a_model() -> None:
+    config = config_of()
+    read = rbt.readings(config, curves_of(config, radii_of(config, 1, 80, 160), 0.8))
+    assert read[rbt.SIZE, "all"] == pytest.approx([160] * 4)
+    assert read[rbt.SIZE, "450 um"] == pytest.approx([80] * 4)
+    assert np.isnan(read[rbt.SIZE, "200 um"]).all()  # half of the smallest piece, too
+    # 0.4 is half of the recall in the own surroundings, one doubling below one half
+    assert read[rbt.RELATIVE, "all"] == pytest.approx([80] * 4)
+    assert read["recall at 160", "all minus 450 um"] == pytest.approx([-0.1] * 4)
+
+
+def test_contrasts_and_rules() -> None:
+    config = config_of()
+    everywhere = dict(zip(CELLS, (100, 200, 100, 230), strict=True))
+    of_cell = {
+        cell: rbt.readings(config, curves_of(config, radii_of(config, 1, 50, size)))
+        for cell, size in everywhere.items()
+    }
+    # one resample in which texture finds half of no piece at the long reach
+    of_cell["texture", 85][rbt.SIZE, "all"][3] = np.nan
+    table = rbt.contrast_table(config, of_cell)
+    sizes = table[(table["quantity"] == rbt.SIZE) & (table["replaced"] == "all")]
+    t = sizes.set_index(["contrast", "of", "scale"])
+    assert t.loc[("", "texture, dilation 85", ""), "value"] == pytest.approx(230)
+    assert t.loc[("reach", "outlines", "difference"), "value"] == pytest.approx(100)
+    assert t.loc[("reach", "texture", "ratio"), "lo"] == pytest.approx(2.3)
+    assert t.loc[("token", "dilation 85", "ratio"), "value"] == pytest.approx(1.15)
+    both = t.loc[("interaction", "", "difference")]
+    assert both["value"] == pytest.approx(30)
+    assert both["resolved"] == pytest.approx(2 / 3)
+    assert t.loc[("interaction", "", "ratio"), "hi"] == pytest.approx(1.15)
+
+    rules = rbt.rule_table(config, table)
+    assert len(rules) == 2 + 1 + 2 + 2 + 2  # per token, once, per reach
+    assert set(rules["read"]) == {"holds"}
+
+
+@pytest.mark.parametrize(
+    ("lo", "hi", "inside", "read"),
+    [
+        (1, 5, (0, math.inf), "holds"),
+        (-1, 5, (0, math.inf), "undecided"),
+        (-5, -1, (0, math.inf), "fails"),
+        (-20, 70, (-60, 60), "undecided"),
+        (61, 90, (-60, 60), "fails"),
+        (math.nan, math.nan, (0.8, math.inf), "undecided"),
+    ],
+)
+def test_outcome(lo: float, hi: float, inside: tuple, read: str) -> None:
+    assert rbt.outcome(lo, hi, inside) == read
