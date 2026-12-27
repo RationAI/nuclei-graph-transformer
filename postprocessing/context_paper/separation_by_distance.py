@@ -564,9 +564,12 @@ def interactions(
 # --------------------------------------------------------------------------
 
 
-def radboud_nuclei(config: DictConfig) -> Nuclei:
-    """The PANDA Radboud test nuclei; benign epithelium from the vertex rule of the masks."""
-    data, ix = rf.test_data(config)
+def radboud_nuclei(config: DictConfig, test: tuple[dict, dict] | None = None) -> Nuclei:
+    """The PANDA Radboud test nuclei; benign epithelium from the vertex rule of the masks.
+
+    `test`: what `rf.test_data` returns, if it is loaded already.
+    """
+    data, ix = rf.test_data(config) if test is None else test
     for name in ("slide", "key", "y", "cls"):
         assert np.array_equal(ct_mod.load_array(config, name), data[name]), name
     y = data["y"].astype(np.int8)

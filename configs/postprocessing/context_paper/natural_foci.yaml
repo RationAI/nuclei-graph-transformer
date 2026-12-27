@@ -1,0 +1,196 @@
+# @package _global_
+
+# Context paper (postprocessing.context_paper.natural_foci), PANDA Radboud: does the exchange test
+# say how the models behave on untouched slides? Stored test predictions; no training, no forward
+# pass, no GPU.
+#
+#   uv run -m postprocessing.context_paper.natural_foci
+# (with project_path=${public_project_path} where the project folder holds no PANDA evaluation)
+#
+# Why. The exchange test moves tissue, so its recovery sizes could belong to the operation and not
+# to the models. Its curves are therefore compared with the recall on two kinds of natural
+# carcinoma of the same numbers of nuclei (57 to 1,810, the sizes 80 to 1,280 of the pieces):
+#   little carcinoma  115 slides whose whole carcinoma has this size (median share of the nuclei
+#                     12 %). Range of the exchange test: everything else replaced, read at the
+#                     size of every single focus (from) and of all the carcinoma together (to).
+#   isolated foci     136 foci on 108 slides without other carcinoma within 450 um. Nearly all of
+#                     these slides hold carcinoma elsewhere (median 24 % of the other nuclei).
+#                     Range: everything replaced (from), 450 um replaced (to).
+# Every slide or focus counts once, as every piece does. Models, seeds, seed-mean logits and
+# thresholds (the proposed model's rate on benign epithelium) are those of the exchange run.
+#
+# Known before. On slides with less than 5 % carcinoma (42 slides, all their carcinoma nuclei
+# pooled, every model at its own threshold, run f666d5c2) the recall is 5 % for dense, 19 % without
+# positions, 22 % for positions only, 38 % for the proposed model, 50 % for texture and 69 % for
+# outlines without context; with 5 to 20 % carcinoma 27, 46, 49, 64, 71 and 70 %. The proposed
+# model finds 69 % of the nuclei of all natural foci of 57 to 113 nuclei and 87 % at 906 to 1,810
+# (natural_foci_by_size.csv of the exchange runs). The separation of carcinoma on slides with 0 to
+# 5 % carcinoma from benign nuclei of other slides with carcinoma (run 4eccb2fd) is 0.15 dense,
+# 0.40 no positions, 0.49 RoPE, 0.51 positions only, 0.52 order 16, 0.56 proposed, 0.57 to 0.58
+# orders 1, 2 and 4, 0.68 texture and 0.76 exact 24. So (1) and the first half of (3) largely
+# follow from known results: they document more than they test. Not read before: the isolated foci
+# as a set, the recall of exact 24, RoPE and the outline orders on slides with little carcinoma,
+# and any natural recall beside the curves of the exchange test.
+#
+# Expectations, stated on 2026-12-27 before the reading. The exchange test gives, from and to:
+#                       little carcinoma   isolated foci
+#   dense               0.22 to 0.36       0.20 to 0.74
+#   no positions        0.47 to 0.67       0.45 to 0.76
+#   order 2             0.51 to 0.74       0.50 to 0.80
+#   order 4             0.52 to 0.75       0.51 to 0.80
+#   RoPE                0.53 to 0.75       0.51 to 0.74
+#   order 1             0.54 to 0.76       0.53 to 0.81
+#   positions only      0.55 to 0.78       0.52 to 0.83
+#   proposed, order 16  0.59 to 0.79       0.58 to 0.75
+#   texture             0.59 to 0.81       0.59 to 0.73
+#   exact 24            0.71 to 0.87       0.72 to 0.72
+# (1) Order, little carcinoma: Spearman's rho between the recall of the eleven models with
+#     context and either end of the range is 0.7 or more.
+# (2) Level, little carcinoma: at least eight of the eleven models lie within their range or at
+#     most 0.05 outside it.
+# (3) Reach. With little carcinoma, dense minus exact 24 is below -0.3 (exchange -0.50). For
+#     isolated foci on slides with carcinoma elsewhere it is above -0.15 (exchange with 450 um
+#     replaced +0.02): a model that reads the whole slide misses small carcinoma where it is the
+#     only one, not where the slide holds more of it.
+# (4) Token (H2), both kinds: texture minus outlines (order 16) is above -0.05.
+# (5) Outline detail: open. The exchange test says that orders 1, 2 and 4 find 4 to 8 points less
+#     than order 16 with little carcinoma, the known separation (above) points the other way. If
+#     they find more, with an interval above zero, the course of the recovery size along the
+#     outline orders does not carry over to untouched slides and the paper has to say so.
+# (6) Surroundings: from foci without carcinoma around them to foci of the same sizes with more
+#     than half carcinoma around them, the recall of every model with outlines or texture and
+#     context rises by more than that of its tokens alone (interval above zero).
+# Rule: if (1), (2) and (3) hold, the paper reads the recovery size as a property that untouched
+# slides show too. If rho is below 0.5 or fewer than half of the models reach their range, the
+# exchange test is presented as a controlled measurement only and nothing about small tumours is
+# derived from it.
+
+defaults:
+  - /postprocessing/context_paper/piece_size_sweep_epithelium
+  - _self_
+
+stages: null # no stages: one pass
+
+natural:
+  exchange_uri: ${mlflow_project_pc}/2a115068af304ecb9399f1bcc28e57fa/artifacts # piece_size_sweep_epithelium
+  nuclei: [57, 1811] # primary range of sizes (from, below)
+  size_bins: [5, 57, 227, 906, 1811, 4000, .inf]
+  min_groups: 10 # slides or foci that a bin must hold
+  alone_um: ${ct.radii_um[4]} # 450
+  # foci by the share of carcinoma around them, weighted to the sizes of the isolated foci
+  share_edges: [0.0, 0.25, 0.5, 1.0]
+  focus_size_bins: [57, 114, 227, 453, 906, 1811]
+  min_benign: 30 # benign epithelial nuclei of a slide on which the rate is read
+
+  # context: false marks tokens alone. curve: the model's name in the tables of the exchange run.
+  # tokens_alone: the model without context that reads the same tokens.
+  models:
+    outline_self:
+      label: outlines, no context
+      context: false
+      curve: ${sweep.reference.title}
+      eval_runs: ${sweep.reference.eval_runs}
+      thresholds: ${sweep.reference.thresholds}
+    texture_self:
+      label: texture, no context
+      context: false
+      curve: ${sweep.comparisons.texture_knn.reference.title}
+      eval_runs: ${sweep.comparisons.texture_knn.reference.eval_runs}
+      thresholds: ${sweep.comparisons.texture_knn.reference.thresholds}
+    outline_exact24:
+      label: outlines, exact 24 nearest nuclei (relative-position values, two seeds)
+      context: true
+      curve: ${sweep.comparisons.relpos_knn.title}
+      eval_runs: ${sweep.comparisons.relpos_knn.eval_runs}
+      thresholds: ${sweep.comparisons.relpos_knn.thresholds}
+      tokens_alone: outline_self
+    outline_blocks:
+      label: outlines, k-NN blocks of about 800 nuclei (proposed model)
+      context: true
+      curve: proposed
+      eval_runs: ${proposed_model.eval_runs}
+      thresholds: ${rf.thresholds}
+      tokens_alone: outline_self
+    outline_blocks_rope:
+      label: outlines, k-NN blocks, positions in the attention weights only
+      context: true
+      curve: ${sweep.comparisons.rope_knn.title}
+      eval_runs: ${sweep.comparisons.rope_knn.eval_runs}
+      thresholds: ${sweep.comparisons.rope_knn.thresholds}
+      tokens_alone: outline_self
+    outline_blocks_nopos:
+      label: outlines, k-NN blocks, no positions
+      context: true
+      curve: ${sweep.comparisons.nopos_knn.title}
+      eval_runs: ${sweep.comparisons.nopos_knn.eval_runs}
+      thresholds: ${sweep.comparisons.nopos_knn.thresholds}
+      tokens_alone: outline_self
+    outline_dense_nopos:
+      label: outlines, all nuclei of the slide, no positions
+      context: true
+      curve: ${sweep.comparisons.dense_nopos.title}
+      eval_runs: ${sweep.comparisons.dense_nopos.eval_runs}
+      thresholds: ${sweep.comparisons.dense_nopos.thresholds}
+      tokens_alone: outline_self
+    texture_blocks:
+      label: texture, k-NN blocks
+      context: true
+      curve: ${sweep.comparisons.texture_knn.title}
+      eval_runs: ${sweep.comparisons.texture_knn.eval_runs}
+      thresholds: ${sweep.comparisons.texture_knn.thresholds}
+      tokens_alone: texture_self
+    positions_blocks:
+      label: positions only, k-NN blocks
+      context: true
+      curve: ${sweep.comparisons.position_knn.title}
+      eval_runs: ${sweep.comparisons.position_knn.eval_runs}
+      thresholds: ${sweep.comparisons.position_knn.thresholds}
+    # the test predictions of the outline ladder are runs of their own (as in
+    # separation_by_distance); the sweep lists its training runs
+    order_1:
+      label: outline order 1 (ellipse), k-NN blocks
+      context: true
+      curve: ${sweep.comparisons.order_1.title}
+      eval_runs: [f40ffe34f5944880a5622be2fc67805f, ac6f9553c6634908b333d13a67423ff0, ced64f09b8cc4533a389533af360990d]
+      thresholds: ${sweep.comparisons.order_1.thresholds}
+    order_2:
+      label: outline order 2, k-NN blocks
+      context: true
+      curve: ${sweep.comparisons.order_2.title}
+      eval_runs: [424006f8a1eb493c82b483baf36dbe92, 4eb30c9167434b9aa2318eeeceb26dd4, 884be01c4baa431696f1bce52038eac0]
+      thresholds: ${sweep.comparisons.order_2.thresholds}
+    order_4:
+      label: outline order 4, k-NN blocks
+      context: true
+      curve: ${sweep.comparisons.order_4.title}
+      eval_runs: [257682e888f54f7bae54d5ab82f1dd07, 0a99bcc1532044d8a16f925d788f4c41, f0fcb1eeebb04495aebeace51e564f3c]
+      thresholds: ${sweep.comparisons.order_4.thresholds}
+    order_16:
+      label: outline order 16, k-NN blocks (control)
+      context: true
+      curve: ${sweep.comparisons.order_16.title}
+      eval_runs: [f77c20ec5f164e748730f73a5672cbdc, 4f27031e5885454a98ea1f372500558e, a82578e6f60549e692c2a2bf8a0fb999]
+      thresholds: ${sweep.comparisons.order_16.thresholds}
+      tokens_alone: outline_self
+
+  comparisons:
+    - {kind: token, model: texture_blocks, reference: order_16}
+    - {kind: token, model: texture_blocks, reference: outline_blocks}
+    - {kind: token, model: positions_blocks, reference: order_16}
+    - {kind: token, model: order_1, reference: order_16}
+    - {kind: token, model: order_2, reference: order_16}
+    - {kind: token, model: order_4, reference: order_16}
+    - {kind: reach, model: outline_dense_nopos, reference: outline_exact24}
+    - {kind: reach, model: outline_blocks_nopos, reference: outline_exact24}
+    - {kind: reach, model: outline_blocks, reference: outline_exact24}
+    - {kind: seeds, model: order_16, reference: outline_blocks}
+
+metadata:
+  run_name: "context paper: the exchange test against natural small carcinoma (PANDA Radboud)"
+  description: >-
+    POST HOC (no training; stored test predictions). Recall of every model on slides whose whole
+    carcinoma is as small as the pieces of the exchange test and on isolated foci of these sizes,
+    at the thresholds of the exchange test (matched on benign epithelium), beside what its curves
+    give for the same numbers of nuclei; the agreement across models, paired differences, recall
+    of the foci by the share of carcinoma around them, and benign epithelium called carcinoma.
+    Slide-bootstrap intervals.

@@ -1,0 +1,511 @@
+# ruff: noqa: N803  (W: resamples x slides, as in the other analyses)
+r"""The readings of the exchange test held against untouched slides (context paper).
+
+The exchange test (`piece_size_sweep`) takes a piece of a tumour, replaces the tissue around it by
+benign tissue and asks how many nuclei the piece needs before a model finds them. Here nothing is
+moved. Two kinds of natural carcinoma resemble its pieces:
+
+    little carcinoma   slides whose whole carcinoma is as small as the pieces: the counterpart of
+                       a piece with everything else replaced
+    isolated foci      foci as small as the pieces, without other carcinoma within 450 um but
+                       nearly all on slides with carcinoma elsewhere: the counterpart of a piece
+                       with the tissue within 450 um replaced
+
+The recall there (stored test predictions at the thresholds of the exchange test) stands beside
+what the model's curves of the exchange test give for the same numbers of nuclei. Foci of these
+sizes are also read by the share of carcinoma around them. The models are those of the config: a
+new training is added there once the exchange test has read it.
+
+    python -m postprocessing.context_paper.natural_foci
+"""
+
+import json
+from itertools import pairwise
+from typing import NamedTuple
+
+import hydra
+import numpy as np
+import pandas as pd
+from mlflow.artifacts import download_artifacts
+from numpy.typing import NDArray
+from omegaconf import DictConfig
+from rationai.mlkit import autolog, with_cli_args
+from rationai.mlkit.lightning.loggers import MLFlowLogger
+from scipy.spatial import cKDTree
+from scipy.stats import rankdata
+
+import postprocessing.context_paper.separation_by_distance as sbd
+import postprocessing.foci.foci_radboud as fr
+import postprocessing.foci.receptive_field_radboud as rf
+from postprocessing.common import results_folder
+from postprocessing.privacy import check_private
+from postprocessing.stats import percentile_interval
+
+
+LITTLE, ISOLATED = "little carcinoma", "isolated foci"
+MORE, NONE = "more carcinoma", "no carcinoma"  # the other slides
+EPITHELIUM = "benign epithelium"
+EVERYTHING, NEARBY = "all", "450 um"  # tissue replaced in the exchange test
+PROPOSED = "proposed"
+RANGE = ("exchange_from", "exchange_to")
+
+
+class Groups(NamedTuple):
+    """Carcinoma nuclei that count once together, as a piece of the exchange test does.
+
+    `member` holds the group of every carcinoma nucleus (-1: none). `sizes` holds, for the two
+    ends of the exchange test's range, the tissue replaced and the number of nuclei at which its
+    curve is read for every carcinoma nucleus.
+    """
+
+    slide: NDArray[np.int64]
+    nuclei: NDArray[np.int64]
+    member: NDArray[np.int64]
+    sizes: tuple[tuple[str, NDArray[np.int64]], tuple[str, NDArray[np.int64]]]
+
+
+class Reading(NamedTuple):
+    """The carcinoma and the benign epithelial nuclei that a model calls carcinoma; its AUROC."""
+
+    found: NDArray[np.bool_]
+    called: NDArray[np.bool_]
+    auroc: float
+
+
+# --------------------------------------------------------------------------
+# Natural carcinoma
+# --------------------------------------------------------------------------
+
+
+def foci_of(
+    n: sbd.Nuclei, focus: NDArray, radius_um: float
+) -> tuple[pd.DataFrame, NDArray[np.int64]]:
+    """The carcinoma foci and the row of every carcinoma nucleus in their table.
+
+    `others`: the other nuclei within the radius of a nucleus of the focus; `carcinoma`: those of
+    them that are carcinoma.
+    """
+    rows, row_of = [], np.full(len(n.y), -1, np.int64)
+    ends = np.searchsorted(n.slide, np.arange(int(n.slide.max()) + 2))
+    for s, (lo, hi) in enumerate(pairwise(ends)):
+        xy, carcinoma, f = n.xy[lo:hi], n.y[lo:hi] == 1, focus[lo:hi]
+        for i in np.unique(f[carcinoma]):
+            own = carcinoma & (f == i)
+            p = xy[own]
+            box = (xy >= p.min(0) - radius_um) & (xy <= p.max(0) + radius_um)
+            near = np.flatnonzero(box.all(1) & ~own)
+            near = near[cKDTree(p).query(xy[near])[0] <= radius_um]
+            row_of[lo:hi][own] = len(rows)
+            rows.append((s, len(p), len(near), int(carcinoma[near].sum())))
+    table = pd.DataFrame(rows, columns=["slide", "nuclei", "others", "carcinoma"])
+    return table, row_of[n.y == 1]
+
+
+def natural_groups(
+    foci: pd.DataFrame, focus_of: NDArray, slide: NDArray, n_slides: int
+) -> dict[str, Groups]:
+    """The slides with carcinoma and the foci without other carcinoma near them, of any size.
+
+    A slide is read between two pieces of the exchange test: each focus alone and all of its
+    carcinoma in one piece. An isolated focus is read between everything else replaced and the
+    tissue within 450 um replaced. `slide`: the slide of every carcinoma nucleus.
+    """
+    total = np.bincount(slide, minlength=n_slides)
+    slides = np.flatnonzero(total)
+    own = foci["nuclei"].to_numpy()[focus_of]
+    alone = np.flatnonzero(foci["carcinoma"] == 0)
+    row = np.full(len(foci), -1)
+    row[alone] = np.arange(len(alone))
+    return {
+        LITTLE: Groups(
+            slides,
+            total[slides],
+            np.searchsorted(slides, slide),
+            ((EVERYTHING, own), (EVERYTHING, total[slide])),
+        ),
+        ISOLATED: Groups(
+            foci["slide"].to_numpy()[alone],
+            foci["nuclei"].to_numpy()[alone],
+            row[focus_of],
+            ((EVERYTHING, own), (NEARBY, own)),
+        ),
+    }
+
+
+# --------------------------------------------------------------------------
+# The exchange test
+# --------------------------------------------------------------------------
+
+
+def exchange_curves(uri: str) -> pd.DataFrame:
+    """Recall by piece size of every model of the exchange test, tumour pieces in benign tissue.
+
+    A model without context finds the same nuclei in any surroundings.
+    """
+
+    def read(name: str) -> pd.DataFrame:
+        return pd.read_csv(download_artifacts(f"{uri}/{name}.csv"))
+
+    main = read("recall_by_size")
+    main = main[main["head"] == "model"].assign(curve=PROPOSED)
+    others = read("comparison_recall_by_size").rename(columns={"model": "curve"})
+    pieces = pd.concat([main, others], ignore_index=True)
+    pieces = pieces[(pieces["condition"] == "T2") & (pieces["nuclei_set"] == "piece")]
+    alone = pd.concat(
+        [read("reference_by_size"), read("comparison_reference_by_size")],
+        ignore_index=True,
+    )
+    alone = alone.assign(curve=alone["reference"])
+    parts = [
+        pieces,
+        *(alone.assign(surroundings_replaced=r) for r in (EVERYTHING, NEARBY)),
+    ]
+    columns = ["curve", "surroundings_replaced", "piece_nuclei", "recall", "threshold"]
+    return pd.concat(parts, ignore_index=True)[columns]
+
+
+def recall_of_pieces(
+    curves: pd.DataFrame, curve: str, replaced: str, nuclei: NDArray
+) -> NDArray[np.float64]:
+    """The exchange test's recall for pieces of these numbers of nuclei (linear in the logarithm)."""
+    c = curves[
+        (curves["curve"] == curve) & (curves["surroundings_replaced"] == replaced)
+    ]
+    c = c.sort_values("piece_nuclei")
+    assert len(c) and c["piece_nuclei"].is_unique, (curve, replaced)
+    return np.interp(np.log2(nuclei), np.log2(c["piece_nuclei"]), c["recall"])
+
+
+# --------------------------------------------------------------------------
+# Means over groups, with slide resamples
+# --------------------------------------------------------------------------
+
+
+def per_group(values: NDArray, member: NDArray, n_groups: int) -> NDArray[np.float64]:
+    """The mean of the values of each group's nuclei."""
+    used = member >= 0
+    count = np.bincount(member[used], minlength=n_groups)
+    total = np.bincount(member[used], values[used], minlength=n_groups)
+    return total / np.maximum(count, 1)
+
+
+def over_slides(values: NDArray, slide: NDArray, W: NDArray) -> NDArray[np.float64]:
+    """The mean over groups (each counts once), then the same mean in every resample of slides."""
+    count = np.bincount(slide, minlength=W.shape[1]).astype(np.float64)
+    total = np.bincount(slide, values, minlength=W.shape[1])
+    with np.errstate(invalid="ignore"):
+        return np.r_[total.sum() / count.sum(), (W @ total) / (W @ count)]
+
+
+def summary(x: NDArray, level: float) -> dict[str, float]:
+    lo, hi = percentile_interval(x[1:], level)
+    return {"value": float(x[0]), "lo": lo, "hi": hi}
+
+
+def size_label(lo: float, hi: float) -> str:
+    return f"{lo:g} or more" if np.isinf(hi) else f"{lo:g} to {hi - 1:g}"
+
+
+# --------------------------------------------------------------------------
+# Tables
+# --------------------------------------------------------------------------
+
+
+def group_values(
+    config: DictConfig,
+    groups: dict[str, Groups],
+    readings: dict[str, Reading],
+    curves: pd.DataFrame,
+) -> dict[tuple[str, str], dict[str, NDArray]]:
+    """Per kind of groups and model: the recall of every group and the exchange test's range."""
+    out = {}
+    for kind, g in groups.items():
+        for name, m in config.natural.models.items():
+            values = {"recall": readings[name].found.astype(np.float64)}
+            for end, (replaced, nuclei) in zip(RANGE, g.sizes, strict=True):
+                values[end] = recall_of_pieces(curves, m.curve, replaced, nuclei)
+            out[kind, name] = {
+                k: per_group(v, g.member, len(g.slide)) for k, v in values.items()
+            }
+    return out
+
+
+def recall_tables(
+    config: DictConfig,
+    groups: dict[str, Groups],
+    values: dict[tuple[str, str], dict[str, NDArray]],
+    W: NDArray,
+) -> tuple[pd.DataFrame, dict[tuple[str, str], dict[str, NDArray]]]:
+    """Recall by the size of the groups, and the vectors of the primary range of sizes."""
+    nf, level = config.natural, float(config.rf.ci_level)
+    primary = (float(nf.nuclei[0]), float(nf.nuclei[1]))
+    bins = [primary, *pairwise(float(e) for e in nf.size_bins)]
+    rows, vectors = [], {}
+    for (kind, name), v in values.items():
+        g = groups[kind]
+        for lo, hi in bins:
+            use = (g.nuclei >= lo) & (g.nuclei < hi)
+            if use.sum() < int(nf.min_groups):
+                continue
+            x = {k: over_slides(a[use], g.slide[use], W) for k, a in v.items()}
+            if (lo, hi) == primary:
+                vectors[kind, name] = x
+            row = {
+                "carcinoma": kind,
+                "primary": (lo, hi) == primary,
+                "carcinoma_nuclei": size_label(lo, hi),
+                "groups": int(use.sum()),
+                "slides": len(np.unique(g.slide[use])),
+                "nuclei": int(g.nuclei[use].sum()),
+                "model": name,
+                "label": str(nf.models[name].label),
+                **summary(x["recall"], level),
+            }
+            # the pieces of the exchange test end below this size
+            of_pieces = {
+                k: float(x[k][0]) if hi <= primary[1] else np.nan for k in RANGE
+            }
+            rows.append({**row, **of_pieces})
+    table = pd.DataFrame(rows).rename(columns={"value": "recall"})
+    return table, vectors
+
+
+def difference_table(
+    config: DictConfig, vectors: dict[tuple[str, str], dict[str, NDArray]]
+) -> pd.DataFrame:
+    """Model minus reference in the primary range, with what the exchange test gives for it."""
+    level, rows = float(config.rf.ci_level), []
+    for kind in (LITTLE, ISOLATED):
+        for c in config.natural.comparisons:
+            a, b = vectors[kind, c.model], vectors[kind, c.reference]
+            d = {k: a[k] - b[k] for k in a}
+            row = {"carcinoma": kind, "kind": c.kind, "model": c.model}
+            row |= {"reference": c.reference, **summary(d["recall"], level)}
+            rows.append({**row, **{k: float(d[k][0]) for k in RANGE}})
+    return pd.DataFrame(rows).rename(columns={"value": "difference"})
+
+
+def rank_correlation(x: NDArray, y: NDArray) -> NDArray[np.float64]:
+    """Spearman's rho between the models (rows) in every column."""
+    a, b = (rankdata(v, axis=0) - (len(v) + 1) / 2 for v in (x, y))
+    return (a * b).sum(0) / np.sqrt((a**2).sum(0) * (b**2).sum(0))
+
+
+def agreement_table(
+    config: DictConfig,
+    vectors: dict[tuple[str, str], dict[str, NDArray]],
+    predictors: dict[str, dict[str, NDArray]],
+) -> pd.DataFrame:
+    """How the recall of the models with context follows the exchange test and other measures.
+
+    Spearman's rho between the models, and their mean distance from the exchange test's range
+    (zero inside it). `predictors`: further measures of the models, one vector each.
+    """
+    nf, level, rows = config.natural, float(config.rf.ci_level), []
+    models = [name for name, m in nf.models.items() if m.context]
+    for kind in (LITTLE, ISOLATED):
+        x = {
+            k: np.stack([vectors[kind, m][k] for m in models])
+            for k in ("recall", *RANGE)
+        }
+        measures = {f"exchange test, {k}": x[k] for k in RANGE}
+        for name, of_model in predictors.items():
+            measures[name] = np.stack([of_model[m] for m in models])
+        base = {"carcinoma": kind, "models": len(models)}
+        for name, y in measures.items():
+            rho = summary(rank_correlation(x["recall"], y), level)
+            rows.append({**base, "quantity": "spearman", "with": name, **rho})
+        low, high = (x[k] for k in RANGE)
+        outside = np.maximum(low - x["recall"], 0) + np.maximum(x["recall"] - high, 0)
+        for name, d in (
+            ("mean distance from the range", outside),
+            ("mean recall minus the middle", x["recall"] - (low + high) / 2),
+        ):
+            rows.append({**base, "quantity": name, **summary(d.mean(0), level)})
+    return pd.DataFrame(rows)
+
+
+def surroundings_table(
+    config: DictConfig,
+    foci: pd.DataFrame,
+    focus_of: NDArray,
+    readings: dict[str, Reading],
+    W: NDArray,
+) -> pd.DataFrame:
+    """Recall of the foci by the share of carcinoma among the other nuclei within 450 um.
+
+    Every group of foci is weighted to the sizes of the isolated foci. The effect of the
+    surroundings is the last group minus the first, also after subtracting the effect in the
+    model without context that reads the same tokens.
+    """
+    nf, level = config.natural, float(config.rf.ci_level)
+    n, slide = foci["nuclei"].to_numpy(), foci["slide"].to_numpy()
+    share = foci["carcinoma"].to_numpy() / np.maximum(foci["others"].to_numpy(), 1)
+    edges = [float(e) for e in nf.share_edges]
+    group = np.searchsorted(
+        edges, share, side="left"
+    )  # 0: no carcinoma, k: up to edges[k]
+    labels = ["none", *(f"{100 * a:g} to {100 * b:g} %" for a, b in pairwise(edges))]
+    size = np.digitize(n, [float(e) for e in nf.focus_size_bins]) - 1
+    n_sizes = len(nf.focus_size_bins) - 1
+    use = (size >= 0) & (size < n_sizes)
+    weight = np.bincount(size[use & (group == 0)], minlength=n_sizes).astype(float)
+    weight /= weight.sum()
+
+    def standardised(values: NDArray, k: int) -> NDArray[np.float64]:
+        cells = [use & (group == k) & (size == b) for b in range(n_sizes)]
+        means = [over_slides(values[c], slide[c], W) for c in cells]
+        return np.sum([w * x for w, x in zip(weight, means, strict=True)], axis=0)
+
+    rows, effect = [], {}
+    for name, m in nf.models.items():
+        found = readings[name].found.astype(np.float64)
+        values = per_group(found, focus_of, len(foci))
+        x = [standardised(values, k) for k in range(len(labels))]
+        base = {"model": name, "label": str(m.label)}
+        for k, label in enumerate(labels):
+            row = {
+                **base,
+                "carcinoma_around": label,
+                "foci": int((use & (group == k)).sum()),
+            }
+            rows.append({**row, **summary(x[k], level)})
+        effect[name] = x[-1] - x[0]
+        contrast = f"{labels[-1]} minus none"
+        rows.append(
+            {**base, "carcinoma_around": contrast, **summary(effect[name], level)}
+        )
+        if m.get("tokens_alone"):
+            beyond = effect[name] - effect[m.tokens_alone]
+            contrast += ", beyond the tokens alone"
+            rows.append(
+                {**base, "carcinoma_around": contrast, **summary(beyond, level)}
+            )
+    return pd.DataFrame(rows).rename(columns={"value": "recall"})
+
+
+def benign_table(
+    config: DictConfig,
+    kinds: dict[str, NDArray[np.bool_]],
+    slide: NDArray,
+    readings: dict[str, Reading],
+    W: NDArray,
+) -> pd.DataFrame:
+    """Benign epithelium called carcinoma, by the carcinoma of the slide (each slide once)."""
+    nf, level, rows = config.natural, float(config.rf.ci_level), []
+    count = np.bincount(slide, minlength=W.shape[1])
+    for name in nf.models:
+        rate = per_group(readings[name].called.astype(np.float64), slide, W.shape[1])
+        for kind, chosen in kinds.items():
+            s = np.flatnonzero(chosen & (count >= int(nf.min_benign)))
+            x = summary(over_slides(rate[s], s, W), level)
+            rows.append({"model": name, "slides_with": kind, "slides": len(s), **x})
+    return pd.DataFrame(rows).rename(columns={"value": "called_carcinoma"})
+
+
+# --------------------------------------------------------------------------
+
+
+def read_model(
+    config: DictConfig, n: sbd.Nuclei, m: DictConfig, curves: pd.DataFrame
+) -> Reading:
+    """The seed-mean logit at the seed-mean threshold, as the exchange test reads a model."""
+    threshold = float(np.mean([float(t) for t in m.thresholds]))
+    of_curve = curves.loc[curves["curve"] == m.curve, "threshold"].dropna().unique()
+    assert m.context == (len(of_curve) == 1), m.curve
+    assert np.allclose(of_curve, threshold), f"{m.curve}: not the exchange threshold"
+    clip = float(config.logit_clip)
+    z = np.mean(
+        [
+            fr.to_logit(sbd.probabilities(config, n, run), clip).astype(np.float64)
+            for run in m.eval_runs
+        ],
+        axis=0,
+    )
+    carcinoma, benign = n.y == 1, n.negatives[EPITHELIUM]
+    use = carcinoma | benign
+    pairs = float(carcinoma.sum()) * float(benign.sum())
+    auroc = sbd.wins_of(z[use], carcinoma[use]) / pairs
+    return Reading(z[carcinoma] >= threshold, z[benign] >= threshold, auroc)
+
+
+def compute(config: DictConfig) -> tuple[dict[str, pd.DataFrame], dict]:
+    nf = config.natural
+    test = rf.test_data(config)
+    n = sbd.radboud_nuclei(config, test)
+    curves = exchange_curves(str(nf.exchange_uri))
+    foci, focus_of = foci_of(n, test[0]["focus"], float(nf.alone_um))
+    slide, n_slides, W = n.slide[n.y == 1], len(n.slide_ids), n.weights
+    groups = natural_groups(foci, focus_of, slide, n_slides)
+    readings = {}
+    for name, m in nf.models.items():
+        readings[name] = read_model(config, n, m, curves)
+        print(f"{name}: read", flush=True)
+    values = group_values(config, groups, readings, curves)
+    recall, vectors = recall_tables(config, groups, values, W)
+
+    total = np.bincount(slide, minlength=n_slides)
+    lo, hi = (float(e) for e in nf.nuclei)
+    kinds = {
+        LITTLE: (total >= lo) & (total < hi),
+        MORE: total >= hi,
+        NONE: total == 0,
+    }
+    many = groups[LITTLE].nuclei >= hi
+    elsewhere = {
+        name: over_slides(
+            values[LITTLE, name]["recall"][many], groups[LITTLE].slide[many], W
+        )
+        for name in nf.models
+    }
+    same = np.ones(len(W) + 1)
+    predictors = {
+        "pooled AUROC against benign epithelium": {
+            k: r.auroc * same for k, r in readings.items()
+        },
+        f"recall on the slides with {MORE}": elsewhere,
+    }
+    benign = n.slide[n.negatives[EPITHELIUM]]
+    tables = {
+        "recall": recall,
+        "differences": difference_table(config, vectors),
+        "agreement": agreement_table(config, vectors, predictors),
+        "recall_by_surroundings": surroundings_table(
+            config, foci, focus_of, readings, W
+        ),
+        "benign_epithelium_called": benign_table(config, kinds, benign, readings, W),
+    }
+    checks = {
+        "slides": {k: int(v.sum()) for k, v in kinds.items()},
+        "foci": len(foci),
+        "foci_without_carcinoma_nearby": int((foci["carcinoma"] == 0).sum()),
+        "resamples": len(W),
+        "models": {
+            k: {
+                "seeds": len(m.eval_runs),
+                "pooled_auroc": readings[k].auroc,
+                "recall_on_slides_with_more_carcinoma": float(elsewhere[k][0]),
+            }
+            for k, m in nf.models.items()
+        },
+    }
+    return tables, checks
+
+
+@with_cli_args(["+postprocessing=context_paper/natural_foci"])
+@hydra.main(
+    config_path="../../configs", config_name="postprocessing", version_base=None
+)
+@autolog
+def main(config: DictConfig, logger: MLFlowLogger) -> None:
+    with results_folder(logger) as out:
+        tables, checks = compute(config)
+        for name, table in tables.items():
+            table.to_csv(out / f"{name}.csv", index=False)
+        (out / "checks.json").write_text(json.dumps(checks, indent=1))
+        runs = {r for m in config.natural.models.values() for r in m.eval_runs}
+        check_private(out, run_ids=runs)
+
+
+if __name__ == "__main__":
+    main()

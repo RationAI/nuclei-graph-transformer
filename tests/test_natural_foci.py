@@ -1,0 +1,128 @@
+"""The exchange test against natural small carcinoma, on small cases with known values."""
+
+import numpy as np
+import pandas as pd
+import pytest
+from hydra import compose, initialize_config_dir
+
+import postprocessing.context_paper.natural_foci as nf
+import postprocessing.context_paper.separation_by_distance as sbd
+from postprocessing.common import REPO
+
+
+def nuclei(xy: list, y: list, slide: list) -> sbd.Nuclei:
+    s = np.array(slide)
+    label = np.array(y, np.int8)
+    return sbd.Nuclei(
+        [], s, s, s >= 0, np.array(xy, float), label, {}, np.ones((1, 1)), []
+    )
+
+
+def test_foci_and_groups() -> None:
+    # slide 0: a focus of two nuclei, a focus of one 30 um away, one benign nucleus near the first
+    # slide 1: one focus far from everything; slide 2: no carcinoma
+    xy = [[0, 0], [5, 0], [35, 0], [0, 9], [400, 0], [0, 0], [90, 0], [0, 0]]
+    y = [1, 1, 1, 0, 0, 1, 0, 0]
+    n = nuclei(xy, y, [0, 0, 0, 0, 0, 1, 1, 2])
+    focus = np.array([1, 1, 2, 0, 0, 1, 0, 0])
+    foci, row = nf.foci_of(n, focus, 32.0)
+    assert foci.to_numpy().tolist() == [[0, 2, 2, 1], [0, 1, 1, 1], [1, 1, 0, 0]]
+    assert row.tolist() == [0, 0, 1, 2]
+
+    g = nf.natural_groups(foci, row, n.slide[n.y == 1], 3)
+    little, alone = g[nf.LITTLE], g[nf.ISOLATED]
+    assert little.slide.tolist() == [0, 1]
+    assert little.nuclei.tolist() == [3, 1]
+    assert little.member.tolist() == [0, 0, 0, 1]
+    assert [s.tolist() for _, s in little.sizes] == [[2, 2, 1, 1], [3, 3, 3, 1]]
+    assert (alone.slide.tolist(), alone.nuclei.tolist()) == ([1], [1])
+    assert alone.member.tolist() == [-1, -1, -1, 0]
+    assert [r for r, _ in alone.sizes] == [nf.EVERYTHING, nf.NEARBY]
+
+
+def test_recall_of_pieces_is_linear_in_the_logarithm() -> None:
+    curves = pd.DataFrame(
+        {
+            "curve": "a",
+            "surroundings_replaced": ["all", "all", "all", "450 um"],
+            "piece_nuclei": [20, 5, 10, 5],
+            "recall": [0.8, 0.0, 0.4, 1.0],
+        }
+    )
+    got = nf.recall_of_pieces(curves, "a", "all", np.array([1, 5, 10 * 2**0.5, 99]))
+    assert np.allclose(got, [0, 0, 0.6, 0.8])
+    with pytest.raises(AssertionError):
+        nf.recall_of_pieces(curves, "b", "all", np.array([5]))
+
+
+def test_groups_count_once_and_slides_are_resampled() -> None:
+    member = np.array([0, 0, 0, 0, 1, 2, 2, -1])
+    values = np.array([1.0, 1, 1, 0, 0, 1, 0, 9])
+    recall = nf.per_group(values, member, 3)
+    assert recall.tolist() == [0.75, 0, 0.5]
+    W = np.array([[1.0, 1, 0], [2, 0, 1], [0, 0, 3]])  # the third slide holds no group
+    x = nf.over_slides(recall, np.array([0, 0, 1]), W)
+    assert np.allclose(x[:3], [1.25 / 3, 1.25 / 3, 0.375])
+    assert np.isnan(x[3])
+
+
+def test_rank_correlation_by_column() -> None:
+    x = np.array([[1.0, 3], [2, 2], [3, 1], [4, 0]])
+    y = np.array([[10.0, 1], [20, 2], [30, 3], [40, 4]])
+    assert np.allclose(nf.rank_correlation(x, y), [1, -1])
+
+
+def test_surroundings_are_weighted_to_the_isolated_foci() -> None:
+    with initialize_config_dir(str(REPO / "configs"), version_base=None):
+        config = compose(
+            "postprocessing",
+            overrides=[
+                "+postprocessing=context_paper/natural_foci",
+                "natural.focus_size_bins=[1,3,9]",
+            ],
+        )
+    # two sizes (2 and 4 nuclei); three of the four isolated foci are small
+    foci = pd.DataFrame(
+        {
+            "slide": [0, 0, 1, 1, 0, 0, 0, 0, 0, 1],
+            "nuclei": [2, 2, 2, 4, 2, 4, 2, 4, 2, 4],
+            "others": 5,
+            "carcinoma": [0, 0, 0, 0, 1, 1, 2, 2, 5, 5],
+        }
+    )
+    focus_of = np.repeat(np.arange(len(foci)), foci["nuclei"])
+    rate = dict.fromkeys(config.natural.models, 0.0)
+    readings = {}
+    for name in rate:
+        # with context: every focus with carcinoma all around it, half of the others
+        full = np.isin(focus_of, [8, 9]) & bool(config.natural.models[name].context)
+        half = np.arange(len(focus_of)) % 2 == 0
+        readings[name] = nf.Reading(full | half, np.zeros(0, bool), 0.5)
+    t = nf.surroundings_table(config, foci, focus_of, readings, np.ones((2, 2)))
+    of = t[t["model"] == "order_16"].set_index("carcinoma_around")
+    assert of["foci"].dropna().tolist() == [4, 2, 2, 2]
+    assert of.loc["none", "recall"] == pytest.approx(0.5)
+    assert of.loc["50 to 100 %", "recall"] == pytest.approx(1)
+    beyond = "50 to 100 % minus none, beyond the tokens alone"
+    assert of.loc[beyond, ["recall", "lo", "hi"]].tolist() == pytest.approx([0.5] * 3)
+    alone = t[t["model"] == "outline_self"].set_index("carcinoma_around")
+    assert alone.loc["50 to 100 % minus none", "recall"] == pytest.approx(0)
+
+
+def test_the_models_are_those_of_the_exchange_test() -> None:
+    configs = {}
+    with initialize_config_dir(str(REPO / "configs"), version_base=None):
+        for name in ("natural_foci", "separation_by_distance"):
+            override = f"+postprocessing=context_paper/{name}"
+            configs[name] = compose("postprocessing", overrides=[override])
+    models = configs["natural_foci"].natural.models
+    others = configs["separation_by_distance"].separation.models
+    assert set(models) == set(others)
+    for name, m in models.items():
+        runs = list(others[name].eval_runs)
+        # the exchange test leaves out a seed of this model
+        assert list(m.eval_runs) == (runs[1:] if name == "outline_exact24" else runs)
+        assert len(m.thresholds) == len(m.eval_runs), name
+        assert m.get("tokens_alone") in (None, "outline_self", "texture_self")
+    for c in configs["natural_foci"].natural.comparisons:
+        assert {c.model, c.reference} <= set(models)
