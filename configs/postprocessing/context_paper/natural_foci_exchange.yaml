@@ -38,6 +38,24 @@
 # compared by an exchange; the second keeps the exchange test and turns the gain into a finding of
 # its own (a richer token reads more in the surroundings of small tumours); if the nuclei carry the
 # gain, tokens have to be compared on natural small tumours.
+#
+# Outcome (2026-12-27, run 5dacf406, 89 foci on 71 slides with a place of similar size on their
+# own slide; gain of texture over order 16, 95 % intervals over the slide resamples):
+# (1) Held: 0.21 [0.14, 0.28] in the own surroundings, 0.23 in the stored whole slides.
+# (2) Failed: 0.13 [0.04, 0.22] with 450 um of the other slide's tissue, 0.61 of the gain and not
+#     a third; 0.12 [0.03, 0.22] with everything from the other slide.
+# (3) The first case: 0.32 [0.22, 0.40] with 450 um of the own slide's tissue, 1.5 times the gain.
+#     Texture keeps its recall in it (+0.05 [-0.04, 0.14]) and loses 0.12 [0.02, 0.22] in that of
+#     the other slide. The outlines lose 0.06 to 0.08 in the own slide's tissue, 0.04 to 0.06 in
+#     the other's.
+# (4) Held: exact 24 changes by -0.01 and +0.02 (intervals within 0.10 of zero).
+# So both explanations hold in part. Benign tissue of another slide hides a part of what texture
+# gains, and more than half of the gain is there in it too, so it comes from the nuclei of the
+# small tumours, for which the inside of large tumours does not stand. For the paper: tokens are
+# compared on natural small tumours, and an exchange that compares tokens takes the benign tissue
+# from the same slide. Not covered by an expectation: in benign tissue of the own slide texture
+# loses less than the outlines, by 0.11 [0.02, 0.20], so there a richer token does depend less on
+# the surroundings. That is exploratory until the new models are read in the same way.
 
 defaults:
   - /postprocessing/context_paper/natural_foci
