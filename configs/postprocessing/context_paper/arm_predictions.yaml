@@ -25,7 +25,7 @@ epoch: null
 only: null # the arms to predict, in this order; null: all
 # what to predict of every run, in this order; same_slide on request (2,000 crops per model)
 kinds: [pieces, validation, test]
-crop_workers: 8 # processes that read the pieces
+crop_workers: 4 # processes that read the pieces, each with its own part of the GPU memory
 slide_workers: 8 # processes that load the validation slides
 masks: false # true also writes the viewer masks of every test slide
 run: false # true runs the commands here, one after another; a failed one does not stop the rest

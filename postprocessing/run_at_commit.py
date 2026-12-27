@@ -42,6 +42,16 @@ def worktree(commit: str, path: Path) -> Iterator[Path]:
         subprocess.run(remove, cwd=REPO, check=False)
 
 
+def end_of_failed_log(
+    folder: Path, name: str, codes: list[int], lines: int = 40
+) -> str:
+    """The last lines that the first failed worker of `run_worker` logged."""
+    shard = next(i for i, code in enumerate(codes) if code != 0)
+    log = (folder / f"{name}_{shard}.log").read_text(errors="replace")
+    end = log.splitlines()[-lines:]
+    return "\n".join([f"{name}_{shard}.log, exit code {codes[shard]}:", *end])
+
+
 def run_worker(
     worker: str,
     commit: str,
@@ -81,4 +91,6 @@ def run_worker(
                     )
                 )
         codes = [p.wait() for p in processes]
+        if any(codes):  # `folder` is often temporary: its logs go with it
+            print(end_of_failed_log(folder, name, codes), flush=True)
         assert codes == [0] * shards, f"{name}: exit codes {codes} (logs in {folder})"

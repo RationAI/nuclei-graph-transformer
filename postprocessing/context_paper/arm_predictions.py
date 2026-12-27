@@ -39,6 +39,7 @@ from tempfile import TemporaryDirectory
 from typing import NamedTuple
 
 import hydra
+from mlflow.entities import Run
 from mlflow.tracking import MlflowClient
 from omegaconf import DictConfig
 from rationai.mlkit import with_cli_args
@@ -73,6 +74,13 @@ ROLES = {
     "pieces": "piece_predictions",
     "validation": "validation_predictions",
     "same_slide": "same_slide_predictions",
+}
+# what a run of each kind has stored once its predictions are made
+STORED = {
+    "pieces": "predictions",
+    "validation": "validation",
+    "test": "predictions",
+    "same_slide": "units.parquet",
 }
 # options added to the code since: a stored config without them was trained at these values
 ADDED_DEFAULTS = {"data.dilation": 1}
@@ -249,6 +257,17 @@ def composed_prediction(prediction_config: str, *arguments: str) -> dict:
     }
 
 
+def state(client: MlflowClient, run: Run, kind: str) -> str:
+    """The state of a run of predictions: FAILED if it is finished without having stored any.
+
+    The logger marks a run that stopped with an error as finished too.
+    """
+    if run.info.status != "FINISHED":
+        return run.info.status
+    stored = {a.path for a in client.list_artifacts(run.info.run_id)}
+    return "FINISHED" if STORED[kind] in stored else "FAILED"
+
+
 def read_run(
     client: MlflowClient, config: DictConfig, arm: str, run_id: str, tmp: Path
 ) -> TrainingRun:
@@ -270,7 +289,7 @@ def read_run(
             f"tags.mlflow.parentRunId = '{run_id}' and tags.role = '{role}'",
         )
         predictions[kind] = {
-            c.info.run_id: c.info.status
+            c.info.run_id: state(client, c, kind)
             for c in children
             if c.data.tags.get("weights", KEPT) == weights
         }

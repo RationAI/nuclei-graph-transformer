@@ -326,6 +326,7 @@ class Client:
     def __init__(self, status: str, order: int, folders: list[str], children: dict):
         self.status, self.order, self.folders = status, order, folders
         self.children = children
+        self.empty: set[str] = set()  # children that stored nothing
         self.filters: list[str] = []
 
     def get_run(self, run_id: str) -> SimpleNamespace:
@@ -360,7 +361,11 @@ class Client:
             for run_id, (status, tags) in self.children.items()
         ]
 
-    def list_artifacts(self, run_id: str, path: str) -> list:
+    def list_artifacts(self, run_id: str, path: str | None = None) -> list:
+        if path is None:  # the files of a run of predictions
+            files = ["configs", "console.log"]
+            files += [] if run_id in self.empty else ["predictions"]
+            return [SimpleNamespace(path=f) for f in files]
         assert path in ("checkpoints", "epoch_weights")
         return [
             SimpleNamespace(path=f"{path}/{f}")
@@ -400,6 +405,13 @@ def test_read_run(tmp_path: Path) -> None:
         "and tags.role = 'ladder_test_predictions'"
     )
     assert client.filters == [children]
+    assert pending([run]) == []
+
+    # a run that stopped with an error is marked finished, but stored no predictions
+    client.empty = {"c" * 32}
+    run = read_run(client, config, "efd_order_1", TRAINING_RUN, tmp_path)  # type: ignore[arg-type]
+    assert run.predictions == {"test": {"c" * 32: "FAILED"}}
+    assert pending([run]) == [(run, "test")]
 
     # a run that still trains holds a best checkpoint that can change, and last
     folders = ["epoch=195-step=42728", "last"]
