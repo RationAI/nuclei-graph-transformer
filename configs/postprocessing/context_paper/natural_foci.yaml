@@ -90,7 +90,7 @@
 # (6) Met by all seven models (+0.18 to +0.40 beyond the tokens alone).
 # Neither case of the rule applies. The misses are not spread over the models: those that differ
 # in reach follow the exchange test, those that differ in token do not. This split and what
-# follows were made after the reading (run d9e9de87):
+# follows were made after the reading (runs d9e9de87 and, with the recovery sizes, c2e9e322):
 # - rho is 1.0 among the five reach arms and 0.09 among the six token arms with little carcinoma,
 #   and the differences from exact 24 lie within 0.02 of the exchange test's.
 # - Tokens at one rate: when all models call 10 % of the benign epithelium of these slides, texture

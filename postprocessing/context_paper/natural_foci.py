@@ -502,12 +502,14 @@ def recovery_table(
         logits = ps.seed_mean(z, seeds)
         pieces, _ = ps.piece_table(config, logits, crops, units, members)
         everything = pieces["R_um"] >= float(config.sweep.all_radius_um)
-        pieces = pieces[(pieces["condition"] == "T2") & everything]
+        benign = (pieces["condition"] == "T2") & everything
+        pieces = pieces[benign | (pieces["condition"] == "none")]
         r = readings[name]
         same = rate_threshold(r.benign, benign_slide, kinds[NONE] & enough, rate)
         for where, threshold in ((STATED, r.threshold), (NONE, same)):
             sizes = ps.recall_tables(config, pieces, units, W, {"model": threshold})[1]
-            sizes = sizes[sizes["nuclei_set"] == "piece"]
+            of_pieces = sizes["nuclei_set"] == "piece"
+            sizes = sizes[of_pieces & (sizes["condition"] == "T2")]
             sizes = sizes.drop(columns=["head", "nuclei_set", "condition"])
             sizes.insert(0, "threshold", threshold)
             sizes.insert(0, "same_rate_on", where)

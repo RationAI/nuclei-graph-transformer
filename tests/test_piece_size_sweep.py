@@ -52,6 +52,32 @@ def test_critical_size_interpolates_in_log_size() -> None:
     assert ps.crossing_interval([8.0] * 99 + [float("inf")], 0.95) == (8.0, 8.0)
 
 
+def test_relative_size_compares_with_the_own_surroundings() -> None:
+    config = OmegaConf.create(
+        {
+            "rf": {"ci_level": 0.95},
+            "sweep": {
+                "sizes": [5, 10, 20, 40],
+                "core": 5,
+                "all_radius_um": 1e6,
+                "recall_levels": [0.5],
+            },
+        }
+    )
+    own, benign = np.full(4, 0.6), np.array([0.1, 0.2, 0.4, 0.5])
+    curves = {
+        ("model", "piece", "T2", 1e6): (benign, np.stack([benign, benign])),
+        ("model", "piece", "none", 0.0): (own, np.stack([own, own])),
+    }
+    t = ps.critical_sizes(config, curves).set_index("condition")
+    assert t.loc["T2", "critical_size"] == pytest.approx(40)
+    assert t.loc["T2", "relative_size"] == pytest.approx(np.sqrt(200))
+    assert t.loc["T2", ["relative_size_lo", "relative_size_hi"]].tolist() == (
+        pytest.approx([np.sqrt(200)] * 2)
+    )
+    assert (t.loc["none", ["critical_size", "relative_size"]] == 5).all()
+
+
 def test_size_bins_centre_on_the_sweep_sizes() -> None:
     edges = ps.size_bins([5, 10, 20])
     assert edges[0] == 5 and np.isinf(edges[-1]) and len(edges) == 5

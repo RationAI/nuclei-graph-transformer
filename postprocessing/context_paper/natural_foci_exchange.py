@@ -19,8 +19,6 @@ tissue around the tumour.
 """
 
 import json
-from collections.abc import Iterator
-from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -40,7 +38,7 @@ import postprocessing.context_paper.separation_by_distance as sbd
 import postprocessing.context_paper.token_exchange as te
 import postprocessing.foci.receptive_field_radboud as rf
 import postprocessing.transplants.context_transplant as ct_mod
-from postprocessing.common import results_folder
+from postprocessing.common import results_folder, work_folder
 from postprocessing.privacy import check_private
 from postprocessing.run_at_commit import run_worker
 
@@ -262,18 +260,6 @@ def stored_recall(
 # --------------------------------------------------------------------------
 
 
-@contextmanager
-def work_folder(config: DictConfig) -> Iterator[Path]:
-    """The folder of the config, which keeps an interrupted run, or a temporary one."""
-    if config.foci_exchange.work_dir is None:
-        with TemporaryDirectory() as tmp:
-            yield Path(tmp)
-    else:
-        folder = Path(config.foci_exchange.work_dir)
-        folder.mkdir(parents=True, exist_ok=True)
-        yield folder
-
-
 def model_logits(
     config: DictConfig, cohort: ps.Cohort, name: str, crops: Path, folder: Path
 ) -> pd.DataFrame:
@@ -294,7 +280,7 @@ def model_logits(
 @autolog
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
     ex = config.foci_exchange
-    with results_folder(logger) as out, work_folder(config) as folder:
+    with results_folder(logger) as out, work_folder(ex.work_dir) as folder:
         test = rf.test_data(config)
         n = sbd.radboud_nuclei(config, test)
         cohort = ps.Cohort(

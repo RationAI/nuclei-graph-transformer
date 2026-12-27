@@ -56,6 +56,18 @@ def results_folder(
         logger.log_artifacts(tmp)
 
 
+@contextmanager
+def work_folder(path: str | None) -> Iterator[Path]:
+    """The folder at `path`, which keeps an interrupted run, or a temporary one."""
+    if path is None:
+        with TemporaryDirectory() as tmp:
+            yield Path(tmp)
+    else:
+        folder = Path(path)
+        folder.mkdir(parents=True, exist_ok=True)
+        yield folder
+
+
 def sha256(path: Path | str) -> str:
     with open(path, "rb") as file:
         return hashlib.file_digest(file, "sha256").hexdigest()

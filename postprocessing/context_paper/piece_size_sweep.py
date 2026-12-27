@@ -692,12 +692,13 @@ def recall_tables(
 ) -> tuple[pd.DataFrame, pd.DataFrame, dict]:
     """Recall and median logit per head, nuclei set, condition, radius and size; critical sizes.
 
-    Also the recall curves over the sizes, (head, nuclei set, condition, R) -> (values, resamples).
+    The critical size at a level is the size at which the recall reaches it, the relative size
+    the one at which this share of the recall in the own surroundings is reached. Also the recall
+    curves over the sizes, (head, nuclei set, condition, R) -> (values, resamples).
     """
     level = float(config.rf.ci_level)
-    targets = [float(v) for v in config.sweep.recall_levels]
     ms = sizes(config)
-    rows, crit, curves = [], [], {}
+    rows, curves = [], {}
     for head, t in variants.items():
         for nuclei, sub in (("piece", pt), ("core", pt[pt["core"]])):
             st = cta.target_stats(sub, head, t)
@@ -717,32 +718,39 @@ def recall_tables(
                             **r,
                         }
                     )
-                reps = np.stack([s.rec_b for s in summ], 1)
                 curves[head, nuclei, cond, float(R)] = (
                     np.array([s.rec for s in summ]),
-                    reps,
+                    np.stack([s.rec_b for s in summ], 1),
                 )
-                for target in targets:
-                    lo, hi = crossing_interval(
-                        [crossing_size(ms, r, target) for r in reps], level
-                    )
-                    crit.append(
-                        {
-                            "head": head,
-                            "nuclei_set": nuclei,
-                            "condition": cond,
-                            "surroundings_replaced": radius_label(config, R),
-                            "recall_level": target,
-                            "critical_size": crossing_size(
-                                ms, [s.rec for s in summ], target
-                            ),
-                            "critical_size_lo": lo,
-                            "critical_size_hi": hi,
-                            "recall_smallest": summ[0].rec,
-                            "recall_largest": summ[-1].rec,
-                        }
-                    )
-    return pd.DataFrame(rows), pd.DataFrame(crit), curves
+    return pd.DataFrame(rows), critical_sizes(config, curves), curves
+
+
+def critical_sizes(config: DictConfig, curves: dict) -> pd.DataFrame:
+    """The critical and the relative size of every curve of `recall_tables`, per recall level."""
+    level, ms, rows = float(config.rf.ci_level), sizes(config), []
+    for (head, nuclei, cond, R), (recall, reps) in curves.items():
+        own, own_reps = curves[head, nuclei, "none", 0.0]
+        with np.errstate(divide="ignore", invalid="ignore"):
+            left, left_reps = recall / own, reps / own_reps
+        for target in (float(v) for v in config.sweep.recall_levels):
+            row = {
+                "head": head,
+                "nuclei_set": nuclei,
+                "condition": cond,
+                "surroundings_replaced": radius_label(config, R),
+                "recall_level": target,
+            }
+            for name, curve, resampled in (
+                ("critical_size", recall, reps),
+                ("relative_size", left, left_reps),
+            ):
+                crossed = [crossing_size(ms, r, target) for r in resampled]
+                lo, hi = crossing_interval(crossed, level)
+                size = crossing_size(ms, curve, target)
+                row |= {name: size, f"{name}_lo": lo, f"{name}_hi": hi}
+            ends = {"recall_smallest": recall[0], "recall_largest": recall[-1]}
+            rows.append(row | ends)
+    return pd.DataFrame(rows)
 
 
 def prefix_recall(
