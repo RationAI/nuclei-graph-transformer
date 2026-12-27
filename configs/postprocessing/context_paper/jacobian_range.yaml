@@ -85,6 +85,7 @@ jacobian:
     - [nopos_knn, proposed]
     - [dense_nopos, proposed]
   max_pieces: null # a number: a trial with so many pieces
+  work_dir: null # keeps the tables of an interrupted run; null: a temporary folder
 
 metadata:
   run_name: "context paper: Jacobian range of the stored models (PANDA Radboud)"

@@ -33,7 +33,7 @@ from rationai.mlkit.lightning.loggers import MLFlowLogger
 import postprocessing.context_paper.piece_size_sweep as ps
 import postprocessing.foci.receptive_field_radboud as rf
 import postprocessing.transplants.context_transplant as ct_mod
-from postprocessing.common import results_folder
+from postprocessing.common import results_folder, work_folder
 from postprocessing.context_paper.token_exchange import (
     cell_means,
     model_runs,
@@ -104,6 +104,20 @@ def influence(
         )
         parts += [pd.read_parquet(f) for f in sorted(work.glob("influence_*.parquet"))]
     return pd.concat(parts, ignore_index=True)
+
+
+def kept_influence(
+    config: DictConfig, cohort: ps.Cohort, name: str, crops: NDArray, folder: Path
+) -> pd.DataFrame:
+    """The table of `influence`; kept in `folder` once computed, so a run can go on."""
+    path = folder / f"influence_{name}.parquet"
+    if not path.exists():
+        with TemporaryDirectory(dir=folder) as tmp:
+            table = influence(config, cohort, name, crops, Path(tmp))
+        table.to_parquet(path)
+    table = pd.read_parquet(path)
+    assert set(table["crop_id"]) == set(crops), f"{path} holds other crops"
+    return table
 
 
 def measures(z: pd.DataFrame, edges: list[float]) -> pd.DataFrame:
@@ -223,14 +237,14 @@ def tables(
 )
 @autolog
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
-    with results_folder(logger) as out, TemporaryDirectory() as tmp:
+    work_dir = config.jacobian.work_dir
+    with results_folder(logger) as out, work_folder(work_dir) as folder:
         cohort = ps.radboud(config)
         meta = chosen_crops(config)
         found = {}
         for name in map(str, config.jacobian.models):
-            found[name] = influence(
-                config, cohort, name, meta["crop_id"].to_numpy(), Path(tmp)
-            )
+            crops = meta["crop_id"].to_numpy()
+            found[name] = kept_influence(config, cohort, name, crops, folder)
             print(f"{name}: {len(found[name])} rows", flush=True)
         data, ix = rf.test_data(config)
         W = rf.resample_weights(config, data, ix)
