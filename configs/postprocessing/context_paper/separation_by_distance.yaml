@@ -46,6 +46,8 @@
 # orders 1 and 2. Distant minus near is 0.008 [0.002, 0.014], as expected; the differences to
 # order 16 are 0.013 near and 0.021 to 0.022 elsewhere, just above the expected +0.02. Order 2
 # with three seeds: 0.006 near, 0.017 to 0.020 elsewhere. The best epochs still differ.
+# Order 8, stated on 2026-12-27 before its test slides were read: distant minus near lies within
+# +-0.03, as for the others, and the differences to order 16 lie between -0.01 and +0.02.
 
 defaults:
   - /postprocessing/context_paper/piece_size_sweep
@@ -112,6 +114,9 @@ separation:
     order_4:
       label: outline order 4, k-NN blocks
       eval_runs: [257682e888f54f7bae54d5ab82f1dd07, 0a99bcc1532044d8a16f925d788f4c41, f0fcb1eeebb04495aebeace51e564f3c]
+    order_8: # added on 2026-12-27
+      label: outline order 8, k-NN blocks
+      eval_runs: [19d43844332d4fd2bbc5bd5986c7e983, 82ecdf6ab8a3482695d4309994dc530a, 76bfd3341b43416aa1f1742affd60a6b]
     order_16:
       label: outline order 16, k-NN blocks (control)
       eval_runs: [f77c20ec5f164e748730f73a5672cbdc, 4f27031e5885454a98ea1f372500558e, a82578e6f60549e692c2a2bf8a0fb999]
@@ -135,6 +140,7 @@ separation:
     - {kind: token, model: order_1, reference: order_16}
     - {kind: token, model: order_2, reference: order_16}
     - {kind: token, model: order_4, reference: order_16}
+    - {kind: token, model: order_8, reference: order_16}
     - {kind: seeds, model: order_16, reference: outline_blocks}
   # how much more a model changes at the first place than at the second
   # The central question since 2026-12-24: does the effect of context depend on what a token

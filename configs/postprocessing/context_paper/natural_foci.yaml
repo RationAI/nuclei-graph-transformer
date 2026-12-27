@@ -103,6 +103,12 @@
 #   the carcinoma elsewhere on the slide, from 0.19 (fewer than 1,000 nuclei) to 0.56 (5,000 or
 #   more), that of exact 24 from 0.60 to 0.66; the difference changes by 0.32 [0.15, 0.49].
 # Where the gain of texture comes from is asked in natural_foci_exchange.
+#
+# Outline order 8, added on 2026-12-27 before its test slides were read. (1) to (6) and their
+# outcomes are those of the eleven models above. Orders 1, 2 and 4 find 0.10, 0.08 and 0.06 more
+# than order 16 with little carcinoma, and 0.05, 0.01 and 0.04 more at one rate on these slides.
+# Expected: order 8 finds up to 0.08 more than order 16 at its stated threshold and lies within
+# 0.05 of it at one rate, so that the outline detail stays without an effect of its own there.
 
 defaults:
   - /postprocessing/context_paper/piece_size_sweep_epithelium
@@ -111,7 +117,7 @@ defaults:
 stages: null # no stages: one pass
 
 natural:
-  exchange_uri: ${mlflow_project_pc}/2a115068af304ecb9399f1bcc28e57fa/artifacts # piece_size_sweep_epithelium
+  exchange_uri: ${mlflow_project_pc}/78dca8a7953f431cbd23823911f3d8d6/artifacts # piece_size_sweep_epithelium
   nuclei: [57, 1811] # primary range of sizes (from, below)
   size_bins: [5, 57, 227, 906, 1811, 4000, .inf]
   min_groups: 10 # slides or foci that a bin must hold
@@ -126,7 +132,7 @@ natural:
   elsewhere_bins: [0, 1000, 5000, .inf] # carcinoma nuclei elsewhere on an isolated focus's slide
   arms: # the models that differ in their reach (outlines, order 16) or in their token (blocks) only
     reach: [outline_exact24, outline_blocks, outline_blocks_rope, outline_blocks_nopos, outline_dense_nopos]
-    token: [positions_blocks, order_1, order_2, order_4, order_16, texture_blocks]
+    token: [positions_blocks, order_1, order_2, order_4, order_8, order_16, texture_blocks]
 
   # context: false marks tokens alone. curve: the model's name in the tables of the exchange run.
   # tokens_alone: the model without context that reads the same tokens.
@@ -211,6 +217,12 @@ natural:
       curve: ${sweep.comparisons.order_4.title}
       eval_runs: [257682e888f54f7bae54d5ab82f1dd07, 0a99bcc1532044d8a16f925d788f4c41, f0fcb1eeebb04495aebeace51e564f3c]
       thresholds: ${sweep.comparisons.order_4.thresholds}
+    order_8:
+      label: outline order 8, k-NN blocks
+      context: true
+      curve: ${sweep.comparisons.order_8.title}
+      eval_runs: [19d43844332d4fd2bbc5bd5986c7e983, 82ecdf6ab8a3482695d4309994dc530a, 76bfd3341b43416aa1f1742affd60a6b]
+      thresholds: ${sweep.comparisons.order_8.thresholds}
     order_16:
       label: outline order 16, k-NN blocks (control)
       context: true
@@ -226,6 +238,7 @@ natural:
     - {kind: token, model: order_1, reference: order_16}
     - {kind: token, model: order_2, reference: order_16}
     - {kind: token, model: order_4, reference: order_16}
+    - {kind: token, model: order_8, reference: order_16}
     - {kind: reach, model: outline_dense_nopos, reference: outline_exact24}
     - {kind: reach, model: outline_blocks_nopos, reference: outline_exact24}
     - {kind: reach, model: outline_blocks, reference: outline_exact24}

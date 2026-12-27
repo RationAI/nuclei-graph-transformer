@@ -39,6 +39,11 @@
 # (4) With everything replaced order 8 lies within 40 nuclei of order 16 and below order 4, with
 #     an interval of the paired difference below zero.
 # (5) With 450 um replaced it lies between orders 4 and 16.
+# Read on 2026-12-27 (run 78dca8a7, code af0132a6; the numbers of the other models are unchanged).
+# (4) Met: 182 nuclei [145, 230], 15 [-10, 43] above order 16 and 53 [27, 86] below order 4.
+# (5) Not met as written: 52 nuclei, no less than order 16 (1 [-14, 13] more) and 30 [16, 46]
+#     above order 4. So at both radii the step lies between 4 and 8 harmonics: up to 4 the models
+#     need more tumour with everything replaced and less with 450 um replaced than from 8 on.
 
 defaults:
   - /postprocessing/context_paper/piece_size_sweep
