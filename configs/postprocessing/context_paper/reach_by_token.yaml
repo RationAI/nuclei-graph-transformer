@@ -32,7 +32,8 @@
 defaults:
   - /postprocessing/context_paper/coupling_table # the validation slides and the rate
   - /postprocessing/context_paper/arm_predictions # the arms and the weights
-  - /postprocessing/context_paper/natural_foci # the exchange test and the untouched slides
+  # the exchange test, the untouched slides (natural_foci) and the pieces in same-slide tissue
+  - /postprocessing/context_paper/same_slide_exchange
   - _self_
 
 stages: null # no stages: one pass
@@ -45,7 +46,6 @@ reach_by_token:
   dilations: [1, 85] # the longer reach last
   same_rate: 0.1 # of the benign epithelium of slides without carcinoma
   min_benign: 30 # benign epithelial nuclei of a slide on which the rate is read
-  mean_sizes: [40, 80, 160, 320] # the pieces of the mean recall in tissue of the own slide
   # A rule holds if the whole interval lies inside the bounds, fails if it lies outside, and is
   # undecided otherwise. `replaced`: what the benign tissue of another slide takes the place of.
   # `kind`: the rule needs these predictions.

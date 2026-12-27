@@ -55,7 +55,7 @@ from postprocessing.privacy import check_private
 Cell = tuple[str, int]  # token, dilation
 Readings = dict[tuple[str, str], NDArray[np.float64]]  # (quantity, replaced): resamples
 STATED, NEGATIVE = "benign epithelium", "benign epithelium of slides without carcinoma"
-SIZE, RELATIVE = "recovery size", "recovery size, relative to the own surroundings"
+SIZE, RELATIVE = sse.SIZE, sse.RELATIVE
 REACH, TOKEN, BOTH = "reach", "token", "interaction"
 UNTOUCHED = "nothing"  # replaced on the untouched slides
 
@@ -243,7 +243,7 @@ def same_slide_readings(
     `curves`: per tissue the recall at the sizes `ms`. The own slide's tissue minus the other's
     is what the other slide costs, also as a mean over `mean_sizes`.
     """
-    of_mean = [ms.index(int(m)) for m in config.reach_by_token.mean_sizes]
+    of_mean = [ms.index(int(m)) for m in config.same_slide.mean_sizes]
     mean = f"mean recall of {ms[of_mean[0]]} to {ms[of_mean[-1]]}"
     out = {(SIZE, t): recovery_sizes(config, ms, r) for t, r in curves.items()}
     pairs = nx.tissue_pairs(list(curves))

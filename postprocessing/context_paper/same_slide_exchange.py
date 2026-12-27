@@ -39,12 +39,17 @@ from postprocessing.privacy import check_private
 
 
 STORED = "other slide, donors of the exchange test"
+SIZE, RELATIVE = "recovery size", "recovery size, relative to the own surroundings"
 Curves = dict[tuple[str, str], NDArray[np.float64]]  # (model, tissue): draws x sizes
 
 
 # --------------------------------------------------------------------------
 # Pieces and donors
 # --------------------------------------------------------------------------
+
+
+def sizes(config: DictConfig) -> list[int]:
+    return [int(m) for m in config.same_slide.sizes]
 
 
 def sweep_table(config: DictConfig, name: str) -> pd.DataFrame:
@@ -54,7 +59,7 @@ def sweep_table(config: DictConfig, name: str) -> pd.DataFrame:
 def piece_units(config: DictConfig) -> tuple[pd.DataFrame, pd.DataFrame]:
     """The pieces of the exchange test with the sizes read here, and their nuclei."""
     units, members = (sweep_table(config, t) for t in ("units", "target_members"))
-    units = units[units["m"].isin(ps.sizes(config))]
+    units = units[units["m"].isin(sizes(config))]
     return units, members[members["unit"].isin(units["unit"])]
 
 
@@ -155,7 +160,7 @@ def size_curves(
 
 def recall_table(config: DictConfig, curves: Curves) -> pd.DataFrame:
     """Recall by size, and its mean over `mean_sizes`, per model, between models and tissues."""
-    level, ms = float(config.rf.ci_level), ps.sizes(config)
+    level, ms = float(config.rf.ci_level), sizes(config)
     of_mean = [ms.index(int(m)) for m in config.same_slide.mean_sizes]
     tissues = list(dict.fromkeys(t for _, t in curves))
     models = list(dict.fromkeys(m for m, _ in curves))
@@ -170,9 +175,9 @@ def recall_table(config: DictConfig, curves: Curves) -> pd.DataFrame:
             base["minus_tissue"] = less
             for i, m in enumerate(ms):
                 rows.append({**base, "nuclei": m, **nf.summary(v[:, i], level)})
-            mean = nf.summary(v[:, of_mean].mean(1), level)
-            sizes = f"mean of {ms[of_mean[0]]} to {ms[of_mean[-1]]}"
-            rows.append({**base, "nuclei": sizes, **mean})
+            mean = f"mean of {ms[of_mean[0]]} to {ms[of_mean[-1]]}"
+            x_mean = v[:, of_mean].mean(1)
+            rows.append({**base, "nuclei": mean, **nf.summary(x_mean, level)})
     return pd.DataFrame(rows).rename(columns={"value": "recall"})
 
 
@@ -188,40 +193,47 @@ def ratio_row(ratio: NDArray, level: float) -> dict[str, float]:
     }
 
 
-def recovery_table(config: DictConfig, curves: Curves) -> pd.DataFrame:
-    """The recovery size per model and tissue, and its ratios between models and tissues.
+def ratios(
+    size: Curves, pairs: list[tuple[str, str]]
+) -> dict[tuple[str, str, str, str], NDArray[np.float64]]:
+    """The sizes by model and tissue and their ratios, by (model, over, tissue, over_tissue).
 
     `over`: the model that the size is divided by, `over_tissue` the tissue; with both, the ratio
     of the two models in the first tissue over that in the second.
     """
+    models, tissues = (list(dict.fromkeys(key[i] for key in size)) for i in (0, 1))
+    out = {(m, "", t, ""): size[m, t] for t in tissues for m in models}
+    out |= {(m, o, t, ""): size[m, t] / size[o, t] for t in tissues for m, o in pairs}
+    for own, other in nx.tissue_pairs(tissues):
+        for m, o in [*((m, "") for m in models), *pairs]:
+            out[m, o, own, other] = out[m, o, own, ""] / out[m, o, other, ""]
+    return out
+
+
+def recovery_table(config: DictConfig, curves: Curves) -> pd.DataFrame:
+    """The recovery size per model and tissue, and its `ratios` between models and tissues.
+
+    `quantity`: where half of a piece is found, or half of what is found of it in its own
+    surroundings.
+    """
     level, half = float(config.rf.ci_level), float(config.sweep.recall_levels[0])
-    ms = ps.sizes(config)
-    size = {
-        key: np.array([ps.crossing_size(ms, r, half) for r in curve])
-        for key, curve in curves.items()
-    }
-    tissues = list(dict.fromkeys(t for _, t in curves))
-    models = list(dict.fromkeys(m for m, _ in curves))
+    models = {m for m, _ in curves}
     pairs = [(str(c.model), str(c.reference)) for c in config.natural.comparisons]
-    pairs = [p for p in pairs if set(p) <= set(models)]
+    pairs = [p for p in pairs if set(p) <= models]
+    own = {m: recall for (m, t), recall in curves.items() if t == nx.UNCHANGED}
+    left = {(m, t): c / own[m] for (m, t), c in curves.items() if m in own}
     rows = []
-
-    def add(model: str, over: str, tissue: str, over_tissue: str, v: NDArray) -> None:
-        base = {"model": model, "over": over, "tissue": tissue}
-        rows.append({**base, "over_tissue": over_tissue, **ratio_row(v, level)})
-
-    with np.errstate(invalid="ignore", divide="ignore"):
-        for t in tissues:
-            for m in models:
-                add(m, "", t, "", size[m, t])
-            for m, over in pairs:
-                add(m, over, t, "", size[m, t] / size[over, t])
-        for own, other in nx.tissue_pairs(tissues):
-            for m in models:
-                add(m, "", own, other, size[m, own] / size[m, other])
-            for m, over in pairs:
-                between = size[m, own] / size[over, own]
-                add(m, over, own, other, between / (size[m, other] / size[over, other]))
+    for quantity, of in ((SIZE, curves), (RELATIVE, left)):
+        size = {
+            key: np.array([ps.crossing_size(sizes(config), r, half) for r in curve])
+            for key, curve in of.items()
+        }
+        with np.errstate(invalid="ignore", divide="ignore"):
+            values = ratios(size, pairs)
+        for key, v in values.items():
+            names = ("model", "over", "tissue", "over_tissue")
+            row = {"quantity": quantity, **dict(zip(names, key, strict=True))}
+            rows.append(row | ratio_row(v, level))
     return pd.DataFrame(rows)
 
 
@@ -271,7 +283,7 @@ def stage_analyze(
         ]
         recall = pd.concat([x.drop(columns="nuclei") for x in tables], axis=1)
         assert recall.notna().all(axis=None) and len(recall) == len(units)
-        of_tissue = size_curves(ps.sizes(config), recall, units, W)
+        of_tissue = size_curves(sizes(config), recall, units, W)
         curves |= {(name, tissue): curve for tissue, curve in of_tissue.items()}
         print(f"{name}: read", flush=True)
     recall_table(config, curves).to_csv(out / "recall_by_size.csv", index=False)

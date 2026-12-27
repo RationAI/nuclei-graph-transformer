@@ -18,6 +18,7 @@ Stages:
     head    tokens of sampled tiles of the training and validation slides; the head, its threshold
     pieces  logits of the pieces in every tissue; recall by size, recovery sizes
     foci    the same for the crops of `natural_foci_exchange`; recall by tissue
+    same_slide  the same for the crops of `same_slide_exchange`
     slides  scores of all nuclei of the test slides, stored as those of the other models
 `cellvit.work_dir` keeps what is finished, so that an interrupted run goes on.
 
@@ -51,6 +52,7 @@ from tqdm import tqdm
 
 import postprocessing.context_paper.natural_foci_exchange as nfe
 import postprocessing.context_paper.piece_size_sweep as ps
+import postprocessing.context_paper.same_slide_exchange as sse
 import postprocessing.foci.receptive_field_radboud as rf
 import postprocessing.foci_training.small_foci_radboud as w1
 import postprocessing.transplants.context_transplant as ct_mod
@@ -613,6 +615,35 @@ def stage_pieces(
         table.drop(columns="head").to_csv(out / f"{name}.csv", index=False)
 
 
+def logged_exchange(config: DictConfig, run: str) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """The crops that a run exchanged and logged, and the nuclei of their pieces (KEYS)."""
+
+    def table(name: str) -> pd.DataFrame:
+        file = f"{name}.parquet"
+        return pd.read_parquet(download_artifacts(run_id=run, artifact_path=file))
+
+    logits = table(f"logits_{config.foci_exchange.models[0]}")
+    return table("crops"), logits.assign(src=0, role=ps.TARGET)[KEYS]
+
+
+def piece_recall(
+    config: DictConfig,
+    model: nn.Module,
+    threshold: float,
+    cells: Cells,
+    crops: pd.DataFrame,
+    members: pd.DataFrame,
+    file: Path,
+) -> pd.DataFrame:
+    """The recall of every piece (rows) by the tissue around it; the logits go to `file`."""
+    z = exchanged_logits(config, model, cells, crops, members)
+    z.to_parquet(file)
+    recall = nfe.focus_recall(z.rename(columns={NAME: "z_model"}), crops, threshold)
+    recall = recall.drop(columns="nuclei")
+    assert recall.notna().all(axis=None) and len(recall) == crops["unit"].nunique()
+    return recall
+
+
 def stage_foci(
     config: DictConfig,
     model: nn.Module,
@@ -622,22 +653,47 @@ def stage_foci(
     out: Path,
 ) -> None:
     """The recall of natural small tumours by the tissue around them (`natural_foci_exchange`)."""
-    first = config.foci_exchange.models[0]
-    crops, members = (
-        pd.read_parquet(
-            download_artifacts(
-                run_id=str(config.cellvit.foci_run), artifact_path=f"{file}.parquet"
-            )
-        )
-        for file in ("crops", f"logits_{first}")
-    )
-    t = exchanged_logits(config, model, cells, crops, members[KEYS])
-    t.to_parquet(out / f"foci_logits_{NAME}.parquet")
-    recall = nfe.focus_recall(t.rename(columns={NAME: "z_model"}), crops, threshold)
+    crops, members = logged_exchange(config, str(config.cellvit.foci_run))
+    file = out / f"foci_logits_{NAME}.parquet"
+    recall = piece_recall(config, model, threshold, cells, crops, members, file)
     slide = crops.groupby("unit")["row"].first().loc[recall.index].to_numpy()
-    recall = {NAME: recall.drop(columns="nuclei")}
-    table = nfe.recall_table(config, recall, slide, W)
+    table = nfe.recall_table(config, {NAME: recall}, slide, W)
     table.to_csv(out / "recall_by_tissue.csv", index=False)
+
+
+def with_own_surroundings(
+    crops: pd.DataFrame, members: pd.DataFrame
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Exchanged crops with one more per piece, which stays in its own surroundings."""
+    first = crops.drop_duplicates("unit")
+    new = -1 - first["unit"]  # crop ids that no exchanged crop has
+    own = first.assign(crop_id=new, donor_row=-1, R_um=0.0, around=nfe.UNCHANGED)
+    of_first = members[members["crop_id"].isin(first["crop_id"])]
+    crop_id = of_first["crop_id"].map(dict(zip(first["crop_id"], new, strict=True)))
+    return (
+        pd.concat([own, crops], ignore_index=True),
+        pd.concat([of_first.assign(crop_id=crop_id), members], ignore_index=True),
+    )
+
+
+def stage_same_slide(
+    config: DictConfig,
+    model: nn.Module,
+    threshold: float,
+    cells: Cells,
+    W: NDArray,
+    out: Path,
+) -> None:
+    """The pieces in tissue of their own slide and of another one (`same_slide_exchange`)."""
+    run = str(config.cellvit.same_slide_run)
+    crops, members = with_own_surroundings(*logged_exchange(config, run))
+    file = out / f"same_slide_logits_{NAME}.parquet"
+    recall = piece_recall(config, model, threshold, cells, crops, members, file)
+    units = crops.drop_duplicates("unit").rename(columns={"n_target": "m"})
+    of_tissue = sse.size_curves(sse.sizes(config), recall, units, W)
+    curves = {(NAME, tissue): curve for tissue, curve in of_tissue.items()}
+    for name, table in (("recall", sse.recall_table), ("recovery", sse.recovery_table)):
+        table(config, curves).to_csv(out / f"same_slide_{name}.csv", index=False)
 
 
 # --------------------------------------------------------------------------
@@ -700,6 +756,8 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
             assert np.array_equal(key, data["key"]), "other nuclei than the test set"
         if "foci" in stages:
             stage_foci(config, model, threshold, cells, W, out)
+        if "same_slide" in stages:
+            stage_same_slide(config, model, threshold, cells, W, out)
         if "pieces" in stages:
             stage_pieces(config, model, threshold, cells, W, work, out)
         if "slides" in stages:

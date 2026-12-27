@@ -13,6 +13,7 @@ from postprocessing.common import REPO
 
 
 OWN, OTHER = f"{nx.OWN}, 450 um", f"{nx.OTHER}, 450 um"
+OWN_RECALL = {"texture_blocks": 0.8, "order_16": 1.0}  # in the own surroundings
 
 
 def config_of(*overrides: str) -> DictConfig:
@@ -28,8 +29,8 @@ def test_the_sizes_are_pieces_of_the_exchange_test() -> None:
             overrides=["+postprocessing=context_paper/piece_size_sweep_epithelium"],
         )
     config = config_of()
-    assert set(ps.sizes(config)) <= set(ps.sizes(sweep))
-    assert set(config.same_slide.mean_sizes) <= set(ps.sizes(config))
+    assert set(sse.sizes(config)) <= set(ps.sizes(sweep)) == set(ps.sizes(config))
+    assert set(config.same_slide.mean_sizes) <= set(sse.sizes(config))
     assert {float(r) for r in config.same_slide.radii_um} <= set(ps.radii(sweep)[:-1])
 
 
@@ -100,7 +101,7 @@ def curves_of(texture: list, outlines: list) -> sse.Curves:
 
 
 def test_recall_between_models_and_tissues() -> None:
-    config = config_of("sweep.sizes=[10,20]", "same_slide.mean_sizes=[10,20]")
+    config = config_of("same_slide.sizes=[10,20]", "same_slide.mean_sizes=[10,20]")
     curves = curves_of([[0.5, 0.9], [0.3, 0.5]], [[0.2, 0.4], [0.2, 0.6]])
     t = sse.recall_table(config, curves).set_index(
         ["model", "minus", "tissue", "minus_tissue", "nuclei"]
@@ -114,19 +115,25 @@ def test_recall_between_models_and_tissues() -> None:
 
 
 def test_recovery_sizes_and_their_ratios() -> None:
-    config = config_of("sweep.sizes=[10,20,40]", "same_slide.mean_sizes=[10]")
+    config = config_of("same_slide.sizes=[10,20,40]", "same_slide.mean_sizes=[10]")
     # half is reached at 20 and 40 with texture, at 40 and 20 with outlines
     curves = curves_of([[0, 0.5, 1], [0, 0, 0.5]], [[0, 0, 0.5], [0, 0.5, 1]])
+    curves |= {(m, nx.UNCHANGED): np.full((4, 3), own) for m, own in OWN_RECALL.items()}
     table = sse.recovery_table(config, curves)
-    t = table.set_index(["model", "over", "tissue", "over_tissue"])
-    size = t["value"]
+    keys = ["model", "over", "tissue", "over_tissue"]
+    size = table.set_index(["quantity", *keys])["value"].loc[sse.SIZE]
     assert size["texture_blocks", "", OWN, ""] == pytest.approx(20)
     assert size["texture_blocks", "order_16", OWN, ""] == pytest.approx(0.5)
     assert size["texture_blocks", "order_16", OTHER, ""] == pytest.approx(2)
     assert size["texture_blocks", "", OWN, OTHER] == pytest.approx(0.5)
     assert size["texture_blocks", "order_16", OWN, OTHER] == pytest.approx(0.25)
-    assert (table["resolved"] == 1).all()
-    assert table[["lo", "hi"]].eq(table["value"], axis=0).all(axis=None)
+    # of the texture nuclei that are found in the own surroundings (0.8) half are 0.4
+    left = table.set_index(["quantity", *keys])["value"].loc[sse.RELATIVE]
+    assert left["texture_blocks", "", OWN, ""] == pytest.approx(10 * 2**0.8)
+    assert left["order_16", "", OWN, ""] == pytest.approx(40)
+    exchanged = table[table["tissue"] != nx.UNCHANGED]
+    assert (exchanged["resolved"] == 1).all()
+    assert exchanged[["lo", "hi"]].eq(exchanged["value"], axis=0).all(axis=None)
 
 
 def test_a_ratio_leaves_out_resamples_without_a_recovery_size() -> None:

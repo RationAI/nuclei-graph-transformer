@@ -56,6 +56,10 @@
 # from the same slide. Not covered by an expectation: in benign tissue of the own slide texture
 # loses less than the outlines, by 0.11 [0.02, 0.20], so there a richer token does depend less on
 # the surroundings. That is exploratory until the new models are read in the same way.
+# Run c43da6a7 (code 2009e122) repeats the tables and adds the own slide's tissue minus the
+# other's, with 450 um replaced: texture 0.163 [0.066, 0.259], order 16 -0.027 [-0.101, 0.044],
+# proposed -0.016 [-0.084, 0.049], exact 24 -0.029 [-0.091, 0.028]; texture minus order 16 0.190
+# [0.086, 0.291].
 
 defaults:
   - /postprocessing/context_paper/natural_foci

@@ -10,6 +10,7 @@ from hydra import compose, initialize_config_dir
 from omegaconf import DictConfig
 from torch import nn
 
+import postprocessing.context_paper.natural_foci_exchange as nx
 import postprocessing.context_paper.piece_size_sweep as ps
 import postprocessing.context_paper.published_classifier as pc
 from postprocessing.common import REPO
@@ -124,6 +125,64 @@ def test_the_exchange_moves_tissue_as_it_moves_nuclei() -> None:
     assert shown.loc[11].to_dict() == {0: 100, 1: 100, 3: 100, 5: 200, 6: 200}
     assert shown.loc[12].to_dict() == {0: 100, 1: 100, 5: 200, 6: 200, 7: 200, 8: 200}
     assert not out.duplicated(pc.KEYS).any() and len(out) == len(members)
+
+
+@pytest.mark.usefixtures("plain_slides")
+def test_the_crops_that_another_analysis_logged(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # a piece of two nuclei of slide 0 in tissue of slide 1; the logs hold the piece only
+    cells = cells_at([(400, 400), (440, 400), (540, 400)], [(1420, 1280)])
+    tissues = [f"{t}, 450 um" for t in (nx.OWN, nx.OTHER)]
+    crops = pd.DataFrame(
+        {
+            "crop_id": [11, 12],
+            "unit": 3,
+            "row": 0,
+            "n_target": 2,
+            "donor_row": [0, 1],
+            "offset_x": [5000.0, -500.0],
+            "offset_y": [5000.0, -500.0],
+            "R_um": 450.0,
+            "d_min_um": 8.0,
+            "around": tissues,
+        }
+    )
+    logits = pd.DataFrame({"crop_id": [11, 11, 12, 12], "gid": [0, 1, 1, 0]})
+    logits["z_model"] = 0.0
+    out = tmp_path / "out"
+    out.mkdir()
+
+    def logged(crops: pd.DataFrame, logits: pd.DataFrame) -> None:
+        crops.to_parquet(tmp_path / "crops.parquet")
+        logits.to_parquet(tmp_path / "logits_texture_blocks.parquet")
+
+    monkeypatch.setattr(
+        pc, "download_artifacts", lambda run_id, artifact_path: tmp_path / artifact_path
+    )
+    config = config_of(
+        "cellvit.foci_run=a",
+        "cellvit.same_slide_run=b",
+        "same_slide.sizes=[2]",
+        "same_slide.mean_sizes=[2]",
+    )
+    everything = (config, Brightness(), 50.0, cells, np.ones((3, 1)), out)
+    logged(crops, logits)
+    pc.stage_same_slide(*everything)
+    table = pd.read_csv(out / "same_slide_recall.csv")
+    alone = table[table["minus_tissue"].isna() & (table["nuclei"] == "2")]
+    assert alone["tissue"].tolist() == [nx.UNCHANGED, *tissues]
+    assert (alone["recall"] == 1).all()  # as bright as slide 0, above 50
+    assert (out / "same_slide_recovery.csv").exists()
+
+    foci = pc.with_own_surroundings(crops, logits.assign(src=0, role=ps.TARGET))
+    assert foci[1].groupby("crop_id")["gid"].agg(set).to_dict() == {
+        crop: {0, 1} for crop in (-4, 11, 12)
+    }
+    logged(foci[0], foci[1].assign(z_model=0.0)[["crop_id", "gid", "z_model"]])
+    pc.stage_foci(*everything)
+    table = pd.read_csv(out / "recall_by_tissue.csv")
+    assert set(table["tissue_around"]) == {nx.UNCHANGED, *tissues}
 
 
 @pytest.mark.usefixtures("plain_slides")

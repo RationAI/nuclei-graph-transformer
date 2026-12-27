@@ -115,7 +115,7 @@ def test_readings_of_a_model() -> None:
 
 
 def test_the_tissue_of_another_slide_has_a_cost() -> None:
-    config = config_of("reach_by_token.mean_sizes=[20,40]")
+    config = config_of("same_slide.mean_sizes=[20,40]")
     own, other = (f"{t}, 450 um" for t in (nx.OWN, nx.OTHER))
     curves = {own: [0.2, 0.5, 0.9], other: [0.1, 0.3, 0.5]}
     curves = {t: np.tile(np.array(r), (3, 1)) for t, r in curves.items()}

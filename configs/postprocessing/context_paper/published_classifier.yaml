@@ -40,6 +40,11 @@
 #     models with context.
 # (5) Natural small tumours (natural_foci_exchange): benign tissue of the own slide within 450 um
 #     changes its recall by less than 0.05. That of another slide: open.
+# (6) Pieces in tissue of their own slide within 450 um (same_slide_exchange; added later on that
+#     day, before CellViT read any piece). A tile holds hardly anything farther away, so this
+#     costs what replacing everything costs in (3): pieces of 10 to 40 nuclei lose at least 0.2
+#     against their own surroundings. The own slide's tissue against the other's: open. It is the
+#     reading to use for CellViT if the other slide's costs more, since it sees the stain.
 # What follows for the paper: if (2) to (4) hold, a classifier that others built and trained loses
 # small tumours at the same scale, and the exchange test says how it behaves on untouched slides.
 # If the loss of (3) is below 0.1, the claims are limited to classifiers trained on the regions of
@@ -51,10 +56,10 @@
 # models with context (0.93 to 0.97 on the validation slides).
 
 defaults:
-  - /postprocessing/context_paper/natural_foci_exchange
+  - /postprocessing/context_paper/same_slide_exchange # with natural_foci_exchange
   - _self_
 
-stages: [head, pieces, foci, slides]
+stages: [head, pieces, foci, same_slide, slides]
 
 train_metadata_uri: ${dataset.providers.radboud.metadata.train}
 validation_split: # that of the trainings
@@ -69,6 +74,7 @@ cellvit:
   checkpoint_sha256: 457d25eca225cbe0f1928f60ade656c3d2f54c7948c8bcce332dd66789669a85
   head_run: null # run whose head and threshold are read when the stage head is left out
   foci_run: ??? # run of natural_foci_exchange (stage foci)
+  same_slide_run: ??? # run of same_slide_exchange (stage same_slide)
   work_dir: null # keeps an interrupted run; null: a temporary folder
   radii_um: [200, 450, 1.0e+6] # tissue replaced around the pieces; the last stands for all of it
   seed: 20261227
