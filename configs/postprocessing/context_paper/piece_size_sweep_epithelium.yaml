@@ -31,6 +31,14 @@
 # Not expected: with only 450 um replaced, positions need fewer nuclei than outlines (5 [5, 7]
 # against 51 [35, 72]; at 160 nuclei 81 % against 69 % found), the reverse of the main reading
 # (143 against 56). The order of positions and outlines within 450 um depends on the threshold.
+#
+# Order 8 of the outline ladder, added on 2026-12-27 with its thresholds from the same column and
+# before its pieces were read at them. The other orders need 208, 244, 235 and 167 nuclei
+# (orders 1, 2, 4 and 16) with everything replaced and 21, 17, 22 and 51 with 450 um replaced.
+# Expected, as in the main reading (210 nuclei, 35 above order 16 and 95 below order 4):
+# (4) With everything replaced order 8 lies within 40 nuclei of order 16 and below order 4, with
+#     an interval of the paired difference below zero.
+# (5) With 450 um replaced it lies between orders 4 and 16.
 
 defaults:
   - /postprocessing/context_paper/piece_size_sweep
@@ -62,6 +70,8 @@ sweep:
       thresholds: [-0.95604145526886, -1.0650410652160645, -0.9615736603736876]
     order_4:
       thresholds: [-1.1219639778137207, -1.125205159187317, -0.9950663447380066]
+    order_8:
+      thresholds: [-0.8986196517944336, -0.7849034667015076, -0.5603621602058411]
     order_16:
       thresholds: [-0.5943657755851746, -0.260209858417511, -0.5579088926315308]
 
