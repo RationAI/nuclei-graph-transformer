@@ -16,11 +16,15 @@ what the model's curves of the exchange test give for the same numbers of nuclei
 sizes are also read by the share of carcinoma around them. The models are those of the config: a
 new training is added there once the exchange test has read it.
 
+Added after the first reading: the recall when all models call the same share of benign epithelium
+on the same slides (`same_rate_table`), the isolated foci by the carcinoma elsewhere on the slide
+(`elsewhere_table`), and the agreement among the models that differ in reach or token only.
+
     python -m postprocessing.context_paper.natural_foci
 """
 
 import json
-from itertools import pairwise
+from itertools import pairwise, product
 from typing import NamedTuple
 
 import hydra
@@ -65,11 +69,18 @@ class Groups(NamedTuple):
 
 
 class Reading(NamedTuple):
-    """The carcinoma and the benign epithelial nuclei that a model calls carcinoma; its AUROC."""
+    """A model's scores of the carcinoma and the benign epithelial nuclei, its threshold and AUROC."""
 
-    found: NDArray[np.bool_]
-    called: NDArray[np.bool_]
+    carcinoma: NDArray[np.float64]
+    benign: NDArray[np.float64]
+    threshold: float
     auroc: float
+
+    def found(self) -> NDArray[np.float64]:
+        return (self.carcinoma >= self.threshold).astype(np.float64)
+
+    def called(self) -> NDArray[np.float64]:
+        return (self.benign >= self.threshold).astype(np.float64)
 
 
 # --------------------------------------------------------------------------
@@ -206,6 +217,27 @@ def size_label(lo: float, hi: float) -> str:
     return f"{lo:g} or more" if np.isinf(hi) else f"{lo:g} to {hi - 1:g}"
 
 
+def rate_threshold(
+    z: NDArray, slide: NDArray, chosen: NDArray[np.bool_], rate: float
+) -> float:
+    """The threshold at which this share of the nuclei is called, each chosen slide counting once."""
+    count = np.bincount(slide, minlength=len(chosen))
+    use = chosen[slide]
+    order = np.argsort(-z[use])
+    share = np.cumsum(1 / count[slide[use][order]]) / chosen.sum()
+    return float(z[use][order[np.searchsorted(share, rate)]])
+
+
+def with_differences(
+    config: DictConfig, of_model: dict[str, NDArray]
+) -> dict[tuple[str, str], NDArray]:
+    """The vectors of the models, then of the comparisons: (model, reference subtracted)."""
+    out = {(name, ""): x for name, x in of_model.items()}
+    for c in config.natural.comparisons:
+        out[c.model, c.reference] = of_model[c.model] - of_model[c.reference]
+    return out
+
+
 # --------------------------------------------------------------------------
 # Tables
 # --------------------------------------------------------------------------
@@ -221,7 +253,7 @@ def group_values(
     out = {}
     for kind, g in groups.items():
         for name, m in config.natural.models.items():
-            values = {"recall": readings[name].found.astype(np.float64)}
+            values = {"recall": readings[name].found()}
             for end, (replaced, nuclei) in zip(RANGE, g.sizes, strict=True):
                 values[end] = recall_of_pieces(curves, m.curve, replaced, nuclei)
             out[kind, name] = {
@@ -299,11 +331,12 @@ def agreement_table(
     """How the recall of the models with context follows the exchange test and other measures.
 
     Spearman's rho between the models, and their mean distance from the exchange test's range
-    (zero inside it). `predictors`: further measures of the models, one vector each.
+    (zero inside it); also among the models that differ in their reach or in their token only.
+    `predictors`: further measures of the models, one vector each.
     """
     nf, level, rows = config.natural, float(config.rf.ci_level), []
-    models = [name for name, m in nf.models.items() if m.context]
-    for kind in (LITTLE, ISOLATED):
+    arms = {"all": [name for name, m in nf.models.items() if m.context], **nf.arms}
+    for kind, (arm, models) in product((LITTLE, ISOLATED), arms.items()):
         x = {
             k: np.stack([vectors[kind, m][k] for m in models])
             for k in ("recall", *RANGE)
@@ -311,7 +344,7 @@ def agreement_table(
         measures = {f"exchange test, {k}": x[k] for k in RANGE}
         for name, of_model in predictors.items():
             measures[name] = np.stack([of_model[m] for m in models])
-        base = {"carcinoma": kind, "models": len(models)}
+        base = {"carcinoma": kind, "models_that_differ_in": arm, "models": len(models)}
         for name, y in measures.items():
             rho = summary(rank_correlation(x["recall"], y), level)
             rows.append({**base, "quantity": "spearman", "with": name, **rho})
@@ -359,8 +392,7 @@ def surroundings_table(
 
     rows, effect = [], {}
     for name, m in nf.models.items():
-        found = readings[name].found.astype(np.float64)
-        values = per_group(found, focus_of, len(foci))
+        values = per_group(readings[name].found(), focus_of, len(foci))
         x = [standardised(values, k) for k in range(len(labels))]
         base = {"model": name, "label": str(m.label)}
         for k, label in enumerate(labels):
@@ -395,12 +427,74 @@ def benign_table(
     nf, level, rows = config.natural, float(config.rf.ci_level), []
     count = np.bincount(slide, minlength=W.shape[1])
     for name in nf.models:
-        rate = per_group(readings[name].called.astype(np.float64), slide, W.shape[1])
+        rate = per_group(readings[name].called(), slide, W.shape[1])
         for kind, chosen in kinds.items():
             s = np.flatnonzero(chosen & (count >= int(nf.min_benign)))
             x = summary(over_slides(rate[s], s, W), level)
             rows.append({"model": name, "slides_with": kind, "slides": len(s), **x})
     return pd.DataFrame(rows).rename(columns={"value": "called_carcinoma"})
+
+
+def same_rate_table(
+    config: DictConfig,
+    kinds: dict[str, NDArray[np.bool_]],
+    slide: NDArray,
+    benign_slide: NDArray,
+    readings: dict[str, Reading],
+    W: NDArray,
+) -> pd.DataFrame:
+    """Recall on the slides with little carcinoma at one rate of benign epithelium for all models.
+
+    The stated thresholds give all models the same rate over all slides, but not on these. Here
+    the rate is the same on the slides with little carcinoma themselves, or on those without any.
+    """
+    nf, level, rows = config.natural, float(config.rf.ci_level), []
+    enough = np.bincount(benign_slide, minlength=W.shape[1]) >= int(nf.min_benign)
+    read = np.flatnonzero(kinds[LITTLE] & enough)
+    for where in ("stated thresholds", LITTLE, NONE):
+        of_model = {}
+        for name, r in readings.items():
+            t = r.threshold
+            if where in kinds:
+                chosen = kinds[where] & enough
+                t = rate_threshold(r.benign, benign_slide, chosen, float(nf.same_rate))
+            found = per_group(r._replace(threshold=t).found(), slide, W.shape[1])
+            of_model[name] = over_slides(found[read], read, W)
+        for (name, minus), x in with_differences(config, of_model).items():
+            base = {"same_rate_on": where, "slides": len(read)}
+            rows.append({**base, "model": name, "minus": minus, **summary(x, level)})
+    return pd.DataFrame(rows).rename(columns={"value": "recall"})
+
+
+def elsewhere_table(
+    config: DictConfig,
+    groups: Groups,
+    total: NDArray,
+    values: dict[tuple[str, str], dict[str, NDArray]],
+    W: NDArray,
+) -> pd.DataFrame:
+    """Recall of the isolated foci by the number of carcinoma nuclei elsewhere on their slide."""
+    nf, level, rows = config.natural, float(config.rf.ci_level), []
+    use = (groups.nuclei >= int(nf.nuclei[0])) & (groups.nuclei < int(nf.nuclei[1]))
+    slide = groups.slide[use]
+    edges = [float(e) for e in nf.elsewhere_bins]
+    group = np.digitize(total[slide] - groups.nuclei[use], edges) - 1
+    labels = [size_label(lo, hi) for lo, hi in pairwise(edges)]
+    of_model = {}
+    for name in nf.models:
+        v = values[ISOLATED, name]["recall"][use]
+        x = [
+            over_slides(v[group == k], slide[group == k], W) for k in range(len(labels))
+        ]
+        of_model[name] = np.stack([*x, x[-1] - x[0]])
+    for (name, minus), x in with_differences(config, of_model).items():
+        for k, label in enumerate([*labels, f"{labels[-1]} minus {labels[0]}"]):
+            row = {"model": name, "minus": minus, "carcinoma_elsewhere": label}
+            if k < len(labels):
+                row |= {"foci": int((group == k).sum())}
+                row |= {"slides": len(np.unique(slide[group == k]))}
+            rows.append({**row, **summary(x[k], level)})
+    return pd.DataFrame(rows).rename(columns={"value": "recall"})
 
 
 # --------------------------------------------------------------------------
@@ -426,7 +520,7 @@ def read_model(
     use = carcinoma | benign
     pairs = float(carcinoma.sum()) * float(benign.sum())
     auroc = sbd.wins_of(z[use], carcinoma[use]) / pairs
-    return Reading(z[carcinoma] >= threshold, z[benign] >= threshold, auroc)
+    return Reading(z[carcinoma], z[benign], threshold, auroc)
 
 
 def compute(config: DictConfig) -> tuple[dict[str, pd.DataFrame], dict]:
@@ -474,6 +568,12 @@ def compute(config: DictConfig) -> tuple[dict[str, pd.DataFrame], dict]:
             config, foci, focus_of, readings, W
         ),
         "benign_epithelium_called": benign_table(config, kinds, benign, readings, W),
+        "recall_at_same_rate": same_rate_table(
+            config, kinds, slide, benign, readings, W
+        ),
+        "isolated_by_carcinoma_elsewhere": elsewhere_table(
+            config, groups[ISOLATED], total, values, W
+        ),
     }
     checks = {
         "slides": {k: int(v.sum()) for k, v in kinds.items()},

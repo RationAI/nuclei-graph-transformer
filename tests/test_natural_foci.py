@@ -97,7 +97,8 @@ def test_surroundings_are_weighted_to_the_isolated_foci() -> None:
         # with context: every focus with carcinoma all around it, half of the others
         full = np.isin(focus_of, [8, 9]) & bool(config.natural.models[name].context)
         half = np.arange(len(focus_of)) % 2 == 0
-        readings[name] = nf.Reading(full | half, np.zeros(0, bool), 0.5)
+        z = np.where(full | half, 1.0, -1.0)
+        readings[name] = nf.Reading(z, np.zeros(0), 0.0, 0.5)
     t = nf.surroundings_table(config, foci, focus_of, readings, np.ones((2, 2)))
     of = t[t["model"] == "order_16"].set_index("carcinoma_around")
     assert of["foci"].dropna().tolist() == [4, 2, 2, 2]
@@ -107,6 +108,48 @@ def test_surroundings_are_weighted_to_the_isolated_foci() -> None:
     assert of.loc[beyond, ["recall", "lo", "hi"]].tolist() == pytest.approx([0.5] * 3)
     alone = t[t["model"] == "outline_self"].set_index("carcinoma_around")
     assert alone.loc["50 to 100 % minus none", "recall"] == pytest.approx(0)
+
+
+def test_the_rate_is_the_same_on_the_chosen_slides() -> None:
+    # slide 0: ten nuclei, slide 1: two; slide 2 is not chosen
+    z = np.r_[np.arange(10.0), [20, 0.5], np.full(5, 99)]
+    slide = np.r_[np.zeros(10, int), [1, 1], np.full(5, 2)]
+    chosen = np.array([True, True, False])
+    t = nf.rate_threshold(z, slide, chosen, 0.3)
+    called = nf.per_group((z >= t).astype(float), slide, 3)
+    assert t == 9
+    assert called[chosen].mean() == pytest.approx(0.3)
+    # one more nucleus of slide 0 adds a tenth of its rate, a twentieth of the mean
+    assert nf.rate_threshold(z, slide, chosen, 0.35) == 8
+
+
+def test_isolated_foci_by_the_carcinoma_elsewhere() -> None:
+    with initialize_config_dir(str(REPO / "configs"), version_base=None):
+        config = compose(
+            "postprocessing",
+            overrides=[
+                "+postprocessing=context_paper/natural_foci",
+                "natural.nuclei=[2,9]",
+                "natural.elsewhere_bins=[0,10,inf]",
+            ],
+        )
+    # the last focus is too small; the slides hold 5, 0 and 95 or more carcinoma nuclei elsewhere
+    g = nf.Groups(
+        np.array([0, 1, 2, 2]), np.array([5, 5, 5, 1]), np.zeros(0, int), ((), ())
+    )
+    recall = {"outline_dense_nopos": [0.0, 0.2, 0.9, 0], "outline_exact24": [0.8] * 4}
+    values = {
+        (nf.ISOLATED, name): {"recall": np.array(recall.get(name, [0.5] * 4))}
+        for name in config.natural.models
+    }
+    total = np.array([10, 5, 100])
+    t = nf.elsewhere_table(config, g, total, values, np.ones((2, 3)))
+    dense = t[t["model"] == "outline_dense_nopos"]
+    alone = dense[dense["minus"] == ""]
+    assert alone["recall"].tolist() == pytest.approx([0.1, 0.9, 0.8])
+    assert alone["foci"].dropna().tolist() == [2, 1]
+    beyond = dense[dense["minus"] == "outline_exact24"]["recall"]
+    assert beyond.tolist() == pytest.approx([-0.7, 0.1, 0.8])
 
 
 def test_the_models_are_those_of_the_exchange_test() -> None:
@@ -124,5 +167,8 @@ def test_the_models_are_those_of_the_exchange_test() -> None:
         assert list(m.eval_runs) == (runs[1:] if name == "outline_exact24" else runs)
         assert len(m.thresholds) == len(m.eval_runs), name
         assert m.get("tokens_alone") in (None, "outline_self", "texture_self")
-    for c in configs["natural_foci"].natural.comparisons:
+    natural = configs["natural_foci"].natural
+    for c in natural.comparisons:
         assert {c.model, c.reference} <= set(models)
+    for arm in natural.arms.values():
+        assert all(models[name].context for name in arm)

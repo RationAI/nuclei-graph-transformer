@@ -64,6 +64,35 @@
 # slides show too. If rho is below 0.5 or fewer than half of the models reach their range, the
 # exchange test is presented as a controlled measurement only and nothing about small tumours is
 # derived from it.
+#
+# Outcome (run 217c2f33, 2026-12-27). Recall:
+#                       little carcinoma   isolated foci
+#   dense                     0.18              0.35
+#   no positions              0.42              0.40
+#   RoPE                      0.53              0.47
+#   positions only            0.58              0.39
+#   order 16, proposed        0.58, 0.60        0.54, 0.54
+#   orders 1, 2, 4            0.69, 0.67, 0.65  0.57, 0.55, 0.59
+#   exact 24                  0.68              0.60
+#   texture                   0.77              0.72
+#   tokens alone              0.24 outlines, 0.26 texture; 0.23, 0.30
+# (1) Not met: rho is 0.60 [0.42, 0.65] (from) and 0.64 [0.48, 0.68] (to).
+# (2) Met: eleven of eleven, seven of them inside their range. The tokens alone find 0.14 to 0.21
+#     less than in the pieces: single nuclei of a small tumour are harder than those of a piece
+#     cut from a large one, so the level agrees only for models that also use the surroundings.
+# (3) Met with little carcinoma: -0.50 [-0.55, -0.45]. Not met for isolated foci: -0.25
+#     [-0.31, -0.18].
+# (4) Met, but not as in the exchange test, which gives 0.00 to 0.01: texture finds 0.19
+#     [0.15, 0.23] and 0.19 [0.12, 0.25] more than outlines.
+# (5) Orders 1, 2 and 4 find 0.10 [0.06, 0.14], 0.08 [0.05, 0.12] and 0.06 [0.03, 0.09] more than
+#     order 16 with little carcinoma. The course of the recovery size along the outline orders
+#     does not carry over to untouched slides, and the paper has to say so.
+# (6) Met by all seven models (+0.18 to +0.40 beyond the tokens alone).
+# Neither case of the rule applies. The misses are not spread over the models: those that differ
+# in reach follow the exchange test, those that differ in token do not. This split was made after
+# the reading, as were the tables recall_at_same_rate and isolated_by_carcinoma_elsewhere:
+# rho is 1.0 among the five reach arms and 0.09 among the six token arms with little carcinoma,
+# and the differences from exact 24 lie within 0.02 of the exchange test's.
 
 defaults:
   - /postprocessing/context_paper/piece_size_sweep_epithelium
@@ -81,6 +110,13 @@ natural:
   share_edges: [0.0, 0.25, 0.5, 1.0]
   focus_size_bins: [57, 114, 227, 453, 906, 1811]
   min_benign: 30 # benign epithelial nuclei of a slide on which the rate is read
+
+  # added after the first reading (run 217c2f33)
+  same_rate: 0.1 # of the benign epithelium of the same slides, for all models
+  elsewhere_bins: [0, 1000, 5000, .inf] # carcinoma nuclei elsewhere on an isolated focus's slide
+  arms: # the models that differ in their reach (outlines, order 16) or in their token (blocks) only
+    reach: [outline_exact24, outline_blocks, outline_blocks_rope, outline_blocks_nopos, outline_dense_nopos]
+    token: [positions_blocks, order_1, order_2, order_4, order_16, texture_blocks]
 
   # context: false marks tokens alone. curve: the model's name in the tables of the exchange run.
   # tokens_alone: the model without context that reads the same tokens.
