@@ -39,6 +39,25 @@
 # also for the new models, and the other slide's tissue is kept for models that read the same
 # token. If (1) fails, the loss of texture belongs to natural small tumours and not to the stain,
 # and the comparison of the exchange test stands.
+#
+# Outcome (run 36fee1c0, 2026-12-27; 141 seeds on 75 slides, those whose two tissues hold as many
+# nuclei). Nuclei at which half of a piece is found, with 450 um replaced:
+#               own slide       other slide     donors of the exchange test
+#   texture     49 [40, 59]     70 [49, 96]     87 [63, 120]
+#   order 16    60 [45, 85]     57 [39, 82]     53 [26, 93]
+#   proposed    58 [44, 78]     64 [44, 90]     46 [24, 81]
+#   exact 24    94 [77, 111]    93 [76, 109]    93 [76, 109]
+# (1) Met. In its own slide's tissue texture gains 0.14 [0.06, 0.22] of mean recall. Order 16
+#     changes by -0.01 [-0.09, 0.06], the proposed model by 0.02 [-0.05, 0.09] and exact 24 by 0.01
+#     [-0.06, 0.07].
+# (2) Met. The ratio of texture and order 16 is 0.81 [0.63, 0.99] in the own slide's tissue and 1.22
+#     [0.88, 1.70] in the other's, which is a change by the factor 0.66 [0.43, 0.95].
+# (3) Met for outlines (within 0.03), just missed by texture: 0.62 against 0.57 with the donors of
+#     the exchange test.
+# H2 is not decided by the margin, since the interval of the ratio holds 0.8. It lies below 1,
+# though: within a slide texture needs less of the tumour around it, and how much less stays open.
+# There it also finds 0.12 [0.07, 0.17] more of the pieces of 40 to 320 nuclei. As stated above,
+# tokens are compared in tissue of the own slide from here on.
 
 defaults:
   - /postprocessing/context_paper/natural_foci_exchange

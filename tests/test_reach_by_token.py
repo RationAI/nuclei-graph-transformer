@@ -183,6 +183,29 @@ def test_contrasts_and_rules() -> None:
     assert len(pieces_only) == 2 + 1 + 2 + 2 + 2
 
 
+def test_rules_for_the_tissue_of_the_own_slide() -> None:
+    config = config_of("kinds=[pieces,validation,same_slide]")
+    own, other = (f"{t}, 450 um" for t in (nx.OWN, nx.OTHER))
+    ms = [int(m) for m in config.same_slide.sizes]
+    pieces = rbt.readings(config, curves_of(config, radii_of(config, 1, 50, 100)))
+    # half of a piece is found from these sizes on, in either tissue
+    sizes = {"outlines": {own: 60, other: 60}, "texture": {own: 40, other: 80}}
+    of_cell = {}
+    for token, dilation in CELLS:
+        recall = {
+            t: np.tile(np.clip(0.5 + 0.1 * np.log2(np.array(ms) / size), 0, 1), (4, 1))
+            for t, size in sizes[token].items()
+        }
+        read = rbt.same_slide_readings(config, ms, recall)
+        of_cell[token, dilation] = pieces | read
+    rules = rbt.rule_table(config, rbt.contrast_table(config, of_cell))
+    rules = rules[rules["replaced"].str.startswith(nx.OWN)]
+    assert len(rules) == 2 + 2 + 1  # at either reach, and once
+    assert set(rules["read"]) == {"holds"}
+    ratio = rules.loc[rules["scale"] == "ratio", "value"]
+    assert ratio.tolist() == pytest.approx([2 / 3] * 2)
+
+
 @pytest.mark.parametrize(
     ("lo", "hi", "inside", "read"),
     [

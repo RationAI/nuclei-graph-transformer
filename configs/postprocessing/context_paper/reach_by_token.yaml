@@ -23,6 +23,16 @@
 # and texture on the same blocks 0.77 (natural_foci, run d9e9de87). The isolated foci are read
 # beside it without a rule: with carcinoma elsewhere on the slide a longer reach can help.
 #
+# The pieces in tissue of their own slide, stated on 2026-12-27 after the stored models had been read
+# there (same_slide_exchange, run 36fee1c0) and before any of these four was. Benign tissue of
+# another slide costs texture 0.14 [0.06, 0.22] of its recall and outlines nothing, and in tissue of
+# the own slide texture needs 0.81 [0.63, 0.99] of the nuclei that outlines need. Tokens are
+# therefore compared in the own slide's tissue, reaches in either. Expected: the richer token needs
+# less at both reaches, the other slide's tissue costs it more than outlines at both, and this cost
+# depends on the reach by less than 0.1. If it depends on it by more, the effect of the reach with
+# texture is read in the own slide's tissue only. What the reach does there has no rule: beyond
+# 450 um the tumour stays.
+#
 # How it is read. Only the kept checkpoints decide; the weights of epoch 200 are a first look. The
 # range of the Jacobian (jacobian_range) of dilation 85 has to lie above that of dilation 1 before
 # a difference between the sizes is read as an effect of the reach. With one seed per cell the
@@ -94,6 +104,27 @@ reach_by_token:
       contrast: token
       scale: difference
       inside: [0, .inf]
+    - rule: in tissue of their own slide the richer token needs less of the tumour
+      kind: same_slide
+      quantity: recovery size
+      replaced: own slide, 450 um
+      contrast: token
+      scale: ratio
+      inside: [0, 1]
+    - rule: the tissue of another slide costs the richer token more
+      kind: same_slide
+      quantity: mean recall of 40 to 320
+      replaced: own slide, 450 um minus other slide, 450 um
+      contrast: token
+      scale: difference
+      inside: [0, .inf]
+    - rule: what the tissue of another slide costs the richer token does not depend on the reach
+      kind: same_slide
+      quantity: mean recall of 40 to 320
+      replaced: own slide, 450 um minus other slide, 450 um
+      contrast: interaction
+      scale: difference
+      inside: [-0.1, 0.1]
 
 metadata:
   run_name: "context paper: token and reach crossed in the exchange test (PANDA Radboud)"
