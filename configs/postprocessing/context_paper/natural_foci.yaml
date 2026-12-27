@@ -109,6 +109,15 @@
 # than order 16 with little carcinoma, and 0.05, 0.01 and 0.04 more at one rate on these slides.
 # Expected: order 8 finds up to 0.08 more than order 16 at its stated threshold and lies within
 # 0.05 of it at one rate, so that the outline detail stays without an effect of its own there.
+# Outcome (run 3ad220ae), as expected: with little carcinoma order 8 finds 0.03 [0.01, 0.05] more
+# than order 16 at its stated threshold, 0.01 [-0.01, 0.03] more at one rate on these slides and
+# 0.03 [0.00, 0.05] more with the rate on the slides without carcinoma; for isolated foci -0.01
+# [-0.04, 0.03]. The gain over order 16 falls along the orders 1, 2, 4 and 8 (0.10, 0.08, 0.06,
+# 0.03), and so does the benign epithelium that they call on these slides at their stated
+# thresholds (0.15, 0.15, 0.12, 0.11, against 0.10 of order 16): the coarser outlines call more
+# there, they do not find small carcinoma better. With the rate on the slides without carcinoma
+# the recovery sizes are 176, 196, 167, 145 and 142 nuclei for the orders 1, 2, 4, 8 and 16, so
+# the step between the orders 4 and 8 stays.
 
 defaults:
   - /postprocessing/context_paper/piece_size_sweep_epithelium
