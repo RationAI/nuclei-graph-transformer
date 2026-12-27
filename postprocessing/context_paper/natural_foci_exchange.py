@@ -156,14 +156,21 @@ def comparable(donors: pd.DataFrame, ratio: float) -> NDArray[np.int64]:
 # --------------------------------------------------------------------------
 
 
-def build(config: DictConfig, cohort: ps.Cohort, units: Path, crops: Path) -> None:
+def build(
+    config: DictConfig,
+    cohort: ps.Cohort,
+    units: Path,
+    crops: Path,
+    radii: list[float] | None = None,
+) -> None:
     """The crops of the units: as they are and with the tissue around them replaced.
 
-    Farther than the finite radii the own slide's tissue would bring the tumour itself along, so
-    everything is replaced with the other slide's only.
+    `radii`: those of the sweep if not given. Farther than the finite ones the own slide's tissue
+    would bring the tumour itself along, so everything is replaced with the other slide's only.
     """
     shards = int(config.ct.shards_cpu)
     job = ps.build_job(config, cohort, units, crops, crops)
+    job["radii_um"] = radii or job["radii_um"]
     run_worker(
         "context_transplant_at_commit",
         str(config.ct.commit),

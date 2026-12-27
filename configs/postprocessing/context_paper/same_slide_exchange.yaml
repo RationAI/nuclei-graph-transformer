@@ -1,0 +1,61 @@
+# @package _global_
+
+# Context paper (postprocessing.context_paper.same_slide_exchange), PANDA Radboud: the exchange
+# test on pieces of tumour with benign tissue from their own slide. Existing checkpoints and
+# labels; no training.
+#
+#   uv run -m postprocessing.context_paper.same_slide_exchange
+# on the CPU: inference.device=cpu ct.shards_gpu=2 ct.threads_per_shard=4 (3 to 4 s per crop and
+# model) with foci_exchange.work_dir=<folder>, so that an interrupted run goes on
+#
+# Why. The exchange test compares tokens in benign tissue of another slide, which has its own
+# stain. Around natural small tumours that tissue costs texture 0.16 of its recall against tissue
+# of the same slide, and outlines nothing (natural_foci_exchange, run 5dacf406; the difference was
+# computed after the reading). So the recovery sizes of texture may be too large. Here the pieces
+# keep their nuclei and get the tissue within 450 um from another place of their own slide, and
+# for comparison as many nuclei from a slide without carcinoma. Both places are benign epithelium
+# without carcinoma within 450 um around the area of the largest piece and the same for all pieces
+# of a seed. More than 450 um cannot be replaced: the rest of the slide holds the tumour itself.
+#
+# Known before: 168 of the 274 seeds (87 of 136 slides) have a place on their own slide for the
+# piece of 320 nuclei. With 450 um of the exchange test's donors, all 274 seeds, half of a piece is
+# found from 80 nuclei on with texture and from 51 on with outlines (order 16), a ratio of 1.58
+# [1.15, 2.20]; with everything replaced from 164 and 167, a ratio of 0.98.
+#
+# Expectations, stated on 2026-12-27 before any crop with these donors was predicted. `Mean recall`
+# is that of the pieces of 40, 80, 160 and 320 nuclei, all at the thresholds of the exchange test:
+# (1) Tissue of the own slide minus that of the other slide: texture gains at least 0.05 of mean
+#     recall, with an interval above zero. Order 16, the proposed model and exact 24 change by less
+#     than 0.05, since their tokens hold no stain.
+# (2) The ratio of the recovery sizes of texture and order 16 is smaller in the own slide's tissue
+#     than in the other's, and the interval of the change lies below 1.
+# (3) The way the donors are drawn does not matter: the other slide's tissue and the donors of the
+#     exchange test give every model a mean recall within 0.05 of each other.
+# How the ratio in the own slide's tissue is read, with the margin of 0.8 that the paper uses: with
+# the whole interval above 0.8 a richer token discriminates better but does not need less of the
+# tumour around it (H2 holds). With the whole interval below 0.8 it needs less, and H2 fails within
+# a slide. Otherwise the two tokens cannot be told apart here.
+# What follows for the paper: if (1) and (2) hold, tokens are compared in tissue of the own slide,
+# also for the new models, and the other slide's tissue is kept for models that read the same
+# token. If (1) fails, the loss of texture belongs to natural small tumours and not to the stain,
+# and the comparison of the exchange test stands.
+
+defaults:
+  - /postprocessing/context_paper/natural_foci_exchange
+  - _self_
+
+sweep:
+  sizes: [10, 20, 40, 80, 160, 320] # of the nine of the exchange test
+
+same_slide:
+  radii_um: [450]
+  mean_sizes: [40, 80, 160, 320]
+
+metadata:
+  run_name: "context paper: pieces of tumour in benign tissue of their own slide (PANDA Radboud)"
+  description: >-
+    POST HOC (no training; existing checkpoints and labels). Pieces of 10 to 320 carcinoma nuclei
+    of the exchange test with the tissue within 450 um replaced by benign tissue from another
+    place of their own slide or from a slide without carcinoma. Recall by size and recovery size
+    of every model at the thresholds of the exchange test, and their ratios between models and
+    tissues, with slide-bootstrap intervals.

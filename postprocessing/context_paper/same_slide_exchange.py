@@ -1,0 +1,299 @@
+# ruff: noqa: N803  (W: resamples x slides, as in the other analyses)
+r"""The exchange test with benign tissue from the slide of the piece itself (context paper).
+
+The exchange test (`piece_size_sweep`) puts pieces of tumour into benign tissue of another slide,
+which has its own stain. Around natural small tumours that hides a part of what texture gains
+over outlines (`natural_foci_exchange`). Here the pieces of the exchange test get the tissue
+within 450 um from another place of their own slide, and for comparison as much of it from
+another slide. Read are the recall by the size of the piece and the recovery size, at which half
+of a piece is found, per model and between models.
+
+The own surroundings and the donors of the exchange test are read from its stored logits.
+
+    python -m postprocessing.context_paper.same_slide_exchange
+"""
+
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+import hydra
+import numpy as np
+import pandas as pd
+from numpy.typing import NDArray
+from omegaconf import DictConfig
+from rationai.mlkit import autolog, with_cli_args
+from rationai.mlkit.lightning.loggers import MLFlowLogger
+
+import postprocessing.context_paper.natural_foci as nf
+import postprocessing.context_paper.natural_foci_exchange as nx
+import postprocessing.context_paper.piece_size_sweep as ps
+import postprocessing.foci.receptive_field_radboud as rf
+import postprocessing.transplants.context_transplant as ct_mod
+from postprocessing.common import results_folder, work_folder
+from postprocessing.privacy import check_private
+
+
+STORED = "other slide, donors of the exchange test"
+Curves = dict[tuple[str, str], NDArray[np.float64]]  # (model, tissue): draws x sizes
+
+
+# --------------------------------------------------------------------------
+# Pieces and donors
+# --------------------------------------------------------------------------
+
+
+def sweep_table(config: DictConfig, name: str) -> pd.DataFrame:
+    return pd.read_parquet(ps.sweep_dir(config, "units") / f"{name}.parquet")
+
+
+def piece_units(config: DictConfig) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """The pieces of the exchange test with the sizes read here, and their nuclei."""
+    units, members = (sweep_table(config, t) for t in ("units", "target_members"))
+    units = units[units["m"].isin(ps.sizes(config))]
+    return units, members[members["unit"].isin(units["unit"])]
+
+
+def seed_donors(
+    config: DictConfig, cohort: ps.Cohort, units: pd.DataFrame, members: pd.DataFrame
+) -> pd.DataFrame:
+    """Per seed a place on its own slide and one on another slide, the same for all its pieces.
+
+    Drawn as around the natural tumours, for the largest piece of the seed: free of carcinoma
+    within 450 um around it, so also around the smaller ones. Kept are the seeds whose two
+    tissues hold a similar number of nuclei.
+    """
+    largest = units.loc[units.groupby("seed_index")["m"].idxmax()]
+    reach = units.groupby("seed_index")["r_target_um"].max()
+    largest = largest.assign(r_target_um=largest["seed_index"].map(reach))
+    donors = nx.pick_donors(config, cohort, largest, members)
+    other = donors[donors["condition"] == nx.OTHER]
+    off = np.abs(np.log(other["nuclei"] / other["wanted"]))
+    kept = other.loc[off <= np.log(float(config.foci_exchange.tissue_ratio)), "unit"]
+    donors = donors[donors["unit"].isin(kept)]
+    donors["seed_index"] = donors["unit"].map(largest.set_index("unit")["seed_index"])
+    pieces = units[["unit", "seed_index"]]
+    return pieces.merge(donors.drop(columns="unit"), on="seed_index")
+
+
+def build(config: DictConfig, cohort: ps.Cohort, folder: Path) -> None:
+    """The units, donors and crops in `folder`/crops, once."""
+    crops = folder / "crops"
+    if crops.exists():
+        return
+    units, members = piece_units(config)
+    donors = seed_donors(config, cohort, units, members)
+    with TemporaryDirectory(dir=folder) as tmp:
+        kept = donors["unit"].unique()
+        tables = {
+            "units": units[units["unit"].isin(kept)],
+            "target_members": members[members["unit"].isin(kept)],
+            "donors": donors,
+        }
+        for name, table in tables.items():
+            table.to_parquet(Path(tmp) / f"{name}.parquet", index=False)
+        built = Path(tmp) / "crops"
+        built.mkdir()
+        nx.build(
+            config,
+            cohort,
+            Path(tmp),
+            built,
+            radii=[float(r) for r in config.same_slide.radii_um],
+        )
+        for path in built.glob("crops_*.parquet"):  # the own surroundings are stored
+            meta = pd.read_parquet(path)
+            meta[meta["condition"] != "none"].to_parquet(path)
+        for name, table in tables.items():
+            table.to_parquet(built / f"{name}.parquet", index=False)
+        built.rename(crops)
+
+
+# --------------------------------------------------------------------------
+# Recall and recovery size
+# --------------------------------------------------------------------------
+
+
+def stored_crops(
+    config: DictConfig, crops: pd.DataFrame, unit: NDArray
+) -> pd.DataFrame:
+    """The stored crops of these pieces: as they are, and in the benign tissue of the exchange test."""
+    benign = (crops["condition"] == "T2") & crops["R_um"].isin(
+        [float(r) for r in config.same_slide.radii_um]
+    )
+    own = crops["condition"] == "none"
+    meta = crops[crops["unit"].isin(unit) & (own | benign)]
+    label = meta["R_um"].map(lambda r: ps.radius_label(config, float(r)))
+    around = np.where(meta["condition"] == "none", nx.UNCHANGED, STORED + ", " + label)
+    return meta.assign(around=around)
+
+
+def size_curves(
+    config: DictConfig, recall: pd.DataFrame, units: pd.DataFrame, W: NDArray
+) -> dict[str, NDArray[np.float64]]:
+    """Per tissue the recall by size, every piece counting once: (1 + resamples) x sizes."""
+    units = units.set_index("unit").loc[recall.index]
+    row, m = units["row"].to_numpy(), units["m"].to_numpy()
+    return {
+        str(c): np.stack(
+            [
+                nf.over_slides(recall[c].to_numpy()[m == size], row[m == size], W)
+                for size in ps.sizes(config)
+            ],
+            1,
+        )
+        for c in recall
+    }
+
+
+def tissue_pairs(tissues: list[str]) -> list[tuple[str, str]]:
+    """The own slide's tissue against the other's, at every radius."""
+    pairs = [(t, t.replace(nx.OWN, nx.OTHER)) for t in tissues if nx.OWN + "," in t]
+    return [p for p in pairs if p[1] in tissues]
+
+
+def recall_table(config: DictConfig, curves: Curves) -> pd.DataFrame:
+    """Recall by size, and its mean over `mean_sizes`, per model, between models and tissues."""
+    level, ms = float(config.rf.ci_level), ps.sizes(config)
+    of_mean = [ms.index(int(m)) for m in config.same_slide.mean_sizes]
+    tissues = list(dict.fromkeys(t for _, t in curves))
+    models = list(dict.fromkeys(m for m, _ in curves))
+    of_model = {m: np.stack([curves[m, t] for t in tissues]) for m in models}
+    rows = []
+    for (model, minus), x in nf.with_differences(config, of_model).items():
+        readings = {(t, ""): x[i] for i, t in enumerate(tissues)}
+        for own, other in tissue_pairs(tissues):
+            readings[own, other] = readings[own, ""] - readings[other, ""]
+        for (tissue, less), v in readings.items():
+            base = {"model": model, "minus": minus, "tissue": tissue}
+            base["minus_tissue"] = less
+            for i, m in enumerate(ms):
+                rows.append({**base, "nuclei": m, **nf.summary(v[:, i], level)})
+            mean = nf.summary(v[:, of_mean].mean(1), level)
+            sizes = f"mean of {ms[of_mean[0]]} to {ms[of_mean[-1]]}"
+            rows.append({**base, "nuclei": sizes, **mean})
+    return pd.DataFrame(rows).rename(columns={"value": "recall"})
+
+
+def ratio_row(ratio: NDArray, level: float) -> dict[str, float]:
+    """A ratio of recovery sizes with its interval over the resamples in which it exists."""
+    exists = ratio[1:][~np.isnan(ratio[1:])]
+    lo, hi = ps.crossing_interval(exists, level)
+    return {
+        "value": float(ratio[0]),
+        "lo": lo,
+        "hi": hi,
+        "resolved": len(exists) / (len(ratio) - 1),
+    }
+
+
+def recovery_table(config: DictConfig, curves: Curves) -> pd.DataFrame:
+    """The recovery size per model and tissue, and its ratios between models and tissues.
+
+    `over`: the model that the size is divided by, `over_tissue` the tissue; with both, the ratio
+    of the two models in the first tissue over that in the second.
+    """
+    level, half = float(config.rf.ci_level), float(config.sweep.recall_levels[0])
+    ms = ps.sizes(config)
+    size = {
+        key: np.array([ps.crossing_size(ms, r, half) for r in curve])
+        for key, curve in curves.items()
+    }
+    tissues = list(dict.fromkeys(t for _, t in curves))
+    models = list(dict.fromkeys(m for m, _ in curves))
+    pairs = [(str(c.model), str(c.reference)) for c in config.natural.comparisons]
+    pairs = [p for p in pairs if set(p) <= set(models)]
+    rows = []
+
+    def add(model: str, over: str, tissue: str, over_tissue: str, v: NDArray) -> None:
+        base = {"model": model, "over": over, "tissue": tissue}
+        rows.append({**base, "over_tissue": over_tissue, **ratio_row(v, level)})
+
+    with np.errstate(invalid="ignore", divide="ignore"):
+        for t in tissues:
+            for m in models:
+                add(m, "", t, "", size[m, t])
+            for m, over in pairs:
+                add(m, over, t, "", size[m, t] / size[over, t])
+        for own, other in tissue_pairs(tissues):
+            for m in models:
+                add(m, "", own, other, size[m, own] / size[m, other])
+            for m, over in pairs:
+                between = size[m, own] / size[over, own]
+                add(m, over, own, other, between / (size[m, other] / size[over, other]))
+    return pd.DataFrame(rows)
+
+
+# --------------------------------------------------------------------------
+
+
+@with_cli_args(["+postprocessing=context_paper/same_slide_exchange"])
+@hydra.main(
+    config_path="../../configs", config_name="postprocessing", version_base=None
+)
+@autolog
+def main(config: DictConfig, logger: MLFlowLogger) -> None:
+    ex = config.foci_exchange
+    with results_folder(logger) as out, work_folder(ex.work_dir) as folder:
+        data, ix = rf.test_data(config)
+        W = rf.resample_weights(config, data, ix)
+        cohort = ps.Cohort(
+            data, np.arange(len(data["slides"])), ct_mod.dataset_params(config)
+        )
+        build(config, cohort, folder)
+        units = pd.read_parquet(folder / "crops" / "units.parquet")
+        donors = pd.read_parquet(folder / "crops" / "donors.parquet")
+        meta = nx.read_crops(config, folder / "crops")
+        print(meta.groupby("around", sort=False)["n_crop"].describe().to_string())
+
+        sweep_crops, proposed = ps.load_sweep(config)
+        stored = stored_crops(config, sweep_crops, units["unit"].to_numpy())
+        curves: Curves = {}
+        for name in map(str, ex.models):
+            z = nx.model_logits(config, cohort, name, folder / "crops", folder)
+            z.astype({"z_model": np.float32}).to_parquet(out / f"logits_{name}.parquet")
+            of_sweep, seeds, _ = ps.model_logits(
+                config, nf.sweep_names(config)[name], proposed
+            )
+            kept = of_sweep["crop_id"].isin(stored["crop_id"])
+            kept &= of_sweep["role"] == ps.TARGET
+            before = ps.seed_mean(of_sweep[kept], seeds)
+            t = [float(v) for v in config.natural.models[name].thresholds]
+            tables = [
+                nx.focus_recall(before, stored, float(np.mean(t))),
+                nx.focus_recall(z, meta, float(np.mean(t))),
+            ]
+            recall = pd.concat([x.drop(columns="nuclei") for x in tables], axis=1)
+            assert recall.notna().all(axis=None) and len(recall) == len(units)
+            for tissue, curve in size_curves(config, recall, units, W).items():
+                curves[name, tissue] = curve
+            print(f"{name}: read", flush=True)
+        recall_table(config, curves).to_csv(out / "recall_by_size.csv", index=False)
+        recovery_table(config, curves).to_csv(out / "recovery_size.csv", index=False)
+
+        per_seed = donors.drop_duplicates(["seed_index", "condition"])
+        amount = per_seed.pivot(
+            index="seed_index", columns="condition", values="nuclei"
+        )
+        checks = {
+            "seeds": int(units["seed_index"].nunique()),
+            "slides": int(units["row"].nunique()),
+            "seeds_of_the_exchange_test": int(
+                sweep_table(config, "units")["seed_index"].nunique()
+            ),
+            "nuclei_in_the_zone_median": amount.median().to_dict(),
+            "nuclei_replaced_median": meta.groupby("around")[
+                ["n_removed", "n_inserted"]
+            ]
+            .median()
+            .to_dict("index"),
+        }
+        (out / "checks.json").write_text(json.dumps(checks, indent=1))
+        meta.drop(columns=["start", "length"]).to_parquet(out / "crops.parquet")
+        runs = {r for m in config.natural.models.values() for r in m.eval_runs}
+        runs |= ct_mod.run_ids(config) | ps.comparison_run_ids(config)
+        check_private(out, run_ids=runs)
+
+
+if __name__ == "__main__":
+    main()
