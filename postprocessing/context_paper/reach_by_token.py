@@ -1,3 +1,4 @@
+# ruff: noqa: N803  (W: resamples x slides, as in the other analyses)
 r"""Token and reach crossed: the exchange test on models that differ in nothing else.
 
 Two arms of the paper that differ in their token, each with a short and a long distance of its
@@ -5,7 +6,9 @@ far neighbors (`data.dilation`), read the pieces of the exchange test (`piece_si
 model the recovery size, the number of tumour nuclei from which on half of a piece is found, and
 the recall by size; over the same resamples of slides what the reach changes for every token,
 what the token changes at every reach, and whether the one depends on the other (interaction).
-The expectations stated before the trainings are read as rules (`reach_by_token.rules`).
+With the test slides predicted, too, the same for the recall of small carcinoma on untouched
+slides (as `natural_foci`). The expectations stated beforehand are read as rules
+(`reach_by_token.rules`).
 
 The predictions are those of `arm_predictions`, found on MLflow as the child runs of the arms'
 training runs. A cell is the mean logit of its seeds, the same seeds in every cell. It is read at
@@ -13,7 +16,7 @@ two thresholds from its validation slides: the proposed model's rate on benign e
 the exchange test reads all models, and one rate on the slides without carcinoma.
 
     python -m postprocessing.context_paper.reach_by_token
-    python -m postprocessing.context_paper.reach_by_token epoch=199
+    python -m postprocessing.context_paper.reach_by_token epoch=199 'kinds=[pieces,validation]'
 """
 
 import json
@@ -35,7 +38,9 @@ import postprocessing.context_paper.coupling_table as ctab
 import postprocessing.context_paper.local_prior_posthoc as lp
 import postprocessing.context_paper.natural_foci as nf
 import postprocessing.context_paper.piece_size_sweep as ps
+import postprocessing.context_paper.separation_by_distance as sbd
 import postprocessing.context_paper.transplant_heads as th_mod
+import postprocessing.foci.foci_radboud as fr
 import postprocessing.foci.receptive_field_radboud as rf
 import postprocessing.transplants.context_transplant as ct_mod
 from postprocessing.common import results_folder
@@ -47,6 +52,7 @@ Readings = dict[tuple[str, str], NDArray[np.float64]]  # (quantity, replaced): r
 STATED, NEGATIVE = "benign epithelium", "benign epithelium of slides without carcinoma"
 SIZE, RELATIVE = "recovery size", "recovery size, relative to the own surroundings"
 REACH, TOKEN, BOTH = "reach", "token", "interaction"
+UNTOUCHED = "nothing"  # replaced on the untouched slides
 
 
 # --------------------------------------------------------------------------
@@ -62,13 +68,13 @@ def predicted(run: arms.TrainingRun, kind: str) -> str | None:
 def cells_of(
     config: DictConfig, runs: list[arms.TrainingRun]
 ) -> dict[Cell, dict[int, arms.TrainingRun]]:
-    """Per token and dilation the runs by seed whose pieces and validation slides are predicted."""
+    """Per token and dilation the runs by seed that have all predictions of `kinds`."""
     cfg = config.reach_by_token
     token_of = {str(arm): str(token) for token, arm in cfg.tokens.items()}
     cells: dict = {c: {} for c in product(token_of.values(), map(int, cfg.dilations))}
     for r in runs:
         cell = token_of[r.arm], int(r.arguments["data.dilation"])
-        if cell in cells and all(predicted(r, kind) for kind in arms.ROLES):
+        if cell in cells and all(predicted(r, str(kind)) for kind in config.kinds):
             cells[cell][r.seed] = r
     return cells
 
@@ -101,6 +107,14 @@ def validation_logits(
     z = ctab.validation_logits(own, data, reference)
     assert z is not None
     return z
+
+
+def untouched_logits(
+    config: DictConfig, n: sbd.Nuclei, run: arms.TrainingRun
+) -> NDArray[np.float64]:
+    """The logits of one training run on the carcinoma nuclei of the test slides."""
+    p = sbd.probabilities(config, n, predicted(run, "test"))[n.y == 1]
+    return fr.to_logit(p, float(config.logit_clip)).astype(np.float64)
 
 
 # --------------------------------------------------------------------------
@@ -176,6 +190,23 @@ def readings(config: DictConfig, curves: dict) -> Readings:
     return out
 
 
+def natural_readings(
+    config: DictConfig, groups: dict[str, nf.Groups], found: NDArray, W: NDArray
+) -> Readings:
+    """The recall of small carcinoma on untouched slides, every slide or focus counting once.
+
+    `found`: whether each carcinoma nucleus is found. The slides whose whole carcinoma has the size
+    of the pieces, and the foci of that size without other carcinoma around them.
+    """
+    lo, hi = (float(e) for e in config.natural.nuclei)
+    out = {}
+    for kind, g in groups.items():
+        use = (g.nuclei >= lo) & (g.nuclei < hi)
+        recall = nf.per_group(found, g.member, len(g.nuclei))[use]
+        out[f"recall, {kind}", UNTOUCHED] = nf.over_slides(recall, g.slide[use], W)
+    return out
+
+
 def interval_row(x: NDArray, level: float) -> dict[str, float]:
     """The value and its interval over the resamples in which it exists."""
     exists = x[1:][np.isfinite(x[1:])]
@@ -225,9 +256,14 @@ def outcome(lo: float, hi: float, inside: tuple[float, float]) -> str:
 
 
 def rule_table(config: DictConfig, contrasts: pd.DataFrame) -> pd.DataFrame:
-    """The stated expectations with what was read, for every threshold and every contrast."""
+    """The stated expectations with what was read, for every threshold and every contrast.
+
+    Without the test slides (`kinds`) their rules are left out.
+    """
     rows = []
     for rule in config.reach_by_token.rules:
+        if rule.replaced == UNTOUCHED and "test" not in config.kinds:
+            continue
         keys = ("quantity", "replaced", "contrast", "scale")
         chosen = contrasts[
             (contrasts[list(keys)] == [rule[k] for k in keys]).all(axis=1)
@@ -252,7 +288,13 @@ def analyze(
     val = ctab.split_inputs(config, "validation")
     rate, _ = ctab.baseline_fpr(config, val)
     epithelium, carcinoma = val["g"]["benign_epi"], val["data"]["y"] == 1
-    W = rf.resample_weights(config, *rf.test_data(config))
+    test = rf.test_data(config)
+    W = rf.resample_weights(config, *test)
+    on_slides = "test" in config.kinds
+    if on_slides:
+        n = sbd.radboud_nuclei(config, test)
+        foci = nf.foci_of(n, test[0]["focus"], float(config.natural.alone_um))
+        groups = nf.natural_groups(*foci, n.slide[n.y == 1], len(n.slide_ids))
     units, members = (
         pd.read_parquet(ps.sweep_dir(config, "units") / f"{t}.parquet")
         for t in ("units", "members")
@@ -275,11 +317,18 @@ def analyze(
             z = part if z is None else z.merge(part, on=th_mod.KEYS, validate="1:1")
         logits = ps.seed_mean(z, [f"z{seed}" for seed in seeds])
         pieces, _ = ps.piece_table(config, logits, crops, units, members)
+        if on_slides:
+            natural = [untouched_logits(config, n, of_seed[s]) for s in seeds]
+            natural = np.mean(natural, axis=0)
         for where, threshold in pd.concat(t, axis=1).mean(axis=1).items():
             recall, _, curves = ps.recall_tables(
                 config, pieces, units, W, {"model": float(threshold)}
             )
-            read[str(where)][token, dilation] = readings(config, curves)
+            of_cell = readings(config, curves)
+            if on_slides:
+                found = (natural >= threshold).astype(np.float64)
+                of_cell |= natural_readings(config, groups, found, W)
+            read[str(where)][token, dilation] = of_cell
             recall = recall[recall["nuclei_set"] == "piece"]
             recall = recall.drop(columns=["head", "nuclei_set"])
             for name, value in (
@@ -292,8 +341,8 @@ def analyze(
         print(f"{token}, dilation {dilation}: read", flush=True)
 
     tables = []
-    for where, of_cell in read.items():
-        table = contrast_table(config, of_cell)
+    for where, cells_read in read.items():
+        table = contrast_table(config, cells_read)
         table.insert(0, "same_rate_on", where)
         tables.append(table)
     contrasts = pd.concat(tables, ignore_index=True)
@@ -311,8 +360,8 @@ def analyze(
     }
     (out / "checks.json").write_text(json.dumps(checks, indent=1))
     pd.set_option("display.width", 250)
-    sizes = contrasts[contrasts["quantity"] == SIZE]
-    print(sizes.round(2).to_string(index=False))
+    main = contrasts["quantity"].eq(SIZE) | contrasts["replaced"].eq(UNTOUCHED)
+    print(contrasts[main].round(2).to_string(index=False))
     print(rules.round(2).to_string(index=False))
 
 

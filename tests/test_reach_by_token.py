@@ -8,6 +8,7 @@ import pytest
 from hydra import compose, initialize_config_dir
 from omegaconf import DictConfig
 
+import postprocessing.context_paper.natural_foci as nf
 import postprocessing.context_paper.piece_size_sweep as ps
 import postprocessing.context_paper.reach_by_token as rbt
 from postprocessing.common import REPO
@@ -24,7 +25,7 @@ def config_of(*overrides: str) -> DictConfig:
 
 
 def run_of(arm: str, dilation: int, seed: int, **predictions: str) -> TrainingRun:
-    made = {"pieces": "FINISHED", "validation": "FINISHED"} | predictions
+    made = dict.fromkeys(("pieces", "validation", "test"), "FINISHED") | predictions
     return TrainingRun(
         arm=arm,
         seed=seed,
@@ -39,7 +40,7 @@ def run_of(arm: str, dilation: int, seed: int, **predictions: str) -> TrainingRu
     )
 
 
-def test_a_cell_holds_the_runs_with_both_predictions() -> None:
+def test_a_cell_holds_the_runs_with_all_predictions() -> None:
     runs = [
         run_of(arm, dilation, seed)
         for arm in ("radboud_rpv", "radboud_rpv_texture")
@@ -57,6 +58,10 @@ def test_a_cell_holds_the_runs_with_both_predictions() -> None:
         CELLS[3]: [0, 1],
     }
     assert rbt.seeds_of(cells) == [0]
+    runs[0] = run_of("radboud_rpv", 1, 0, test="FAILED")
+    first_look = config_of("epoch=199", "kinds=[pieces,validation]")
+    assert rbt.cells_of(config_of(), runs)[CELLS[0]] == {}
+    assert rbt.seeds_of(rbt.cells_of(first_look, runs)) == [0]
     cells[CELLS[1]].pop(0)
     with pytest.raises(AssertionError, match="outlines, dilation 1"):
         rbt.seeds_of(cells)
@@ -108,11 +113,27 @@ def test_readings_of_a_model() -> None:
     assert read["recall at 160", "all minus 450 um"] == pytest.approx([-0.1] * 4)
 
 
+def test_natural_carcinoma_counts_by_slide_and_by_focus() -> None:
+    config = config_of("natural.nuclei=[2,4]")
+    # slide 0 has two carcinoma nuclei; slide 1 five, two of them a focus of its own
+    slides = nf.Groups(
+        np.array([0, 1]), np.array([2, 5]), np.array([0, 0, *[1] * 5]), ()
+    )
+    foci = nf.Groups(np.array([1]), np.array([2]), np.array([*[-1] * 5, 0, 0]), ())
+    found = np.array([1, 0, 1, 1, 1, 1, 1], float)
+    groups = {nf.LITTLE: slides, nf.ISOLATED: foci}
+    read = rbt.natural_readings(config, groups, found, np.ones((3, 2)))
+    assert read["recall, little carcinoma", "nothing"].tolist() == [0.5] * 4
+    assert read["recall, isolated foci", "nothing"].tolist() == [1.0] * 4
+
+
 def test_contrasts_and_rules() -> None:
     config = config_of()
     everywhere = dict(zip(CELLS, (100, 200, 100, 230), strict=True))
+    natural = dict(zip(CELLS, (0.7, 0.6, 0.8, 0.7), strict=True))
     of_cell = {
         cell: rbt.readings(config, curves_of(config, radii_of(config, 1, 50, size)))
+        | {("recall, little carcinoma", "nothing"): np.full(4, natural[cell])}
         for cell, size in everywhere.items()
     }
     # one resample in which texture finds half of no piece at the long reach
@@ -130,8 +151,11 @@ def test_contrasts_and_rules() -> None:
     assert t.loc[("interaction", "", "ratio"), "hi"] == pytest.approx(1.15)
 
     rules = rbt.rule_table(config, table)
-    assert len(rules) == 2 + 1 + 2 + 2 + 2  # per token, once, per reach
+    assert len(rules) == 2 + 1 + 2 + 2 + 2 + 2 + 2  # per token or reach, once
     assert set(rules["read"]) == {"holds"}
+    first_look = config_of("epoch=199", "kinds=[pieces,validation]")
+    pieces_only = rbt.rule_table(first_look, table[table["replaced"] != "nothing"])
+    assert len(pieces_only) == 2 + 1 + 2 + 2 + 2
 
 
 @pytest.mark.parametrize(

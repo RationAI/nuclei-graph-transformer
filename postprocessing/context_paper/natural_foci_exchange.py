@@ -219,13 +219,20 @@ def focus_recall(
     )
 
 
+def tissue_pairs(tissues: list[str]) -> list[tuple[str, str]]:
+    """The own slide's tissue against the other slide's, at every radius."""
+    pairs = [(t, t.replace(OWN, OTHER)) for t in tissues if t.startswith(f"{OWN},")]
+    return [p for p in pairs if p[1] in tissues]
+
+
 def recall_table(
     config: DictConfig, recall: dict[str, pd.DataFrame], slide: NDArray, W: NDArray
 ) -> pd.DataFrame:
     """Recall by the tissue around the foci, per model and as gains (model minus reference).
 
-    `change`: against the own surroundings, paired. `recall`: per model the foci (rows, in the
-    order of `slide`) by tissue (columns).
+    `change`: against the own surroundings, paired. With `minus_tissue` a row holds the difference
+    between two tissues. `recall`: per model the foci (rows, in the order of `slide`) by tissue
+    (columns).
     """
     level = float(config.rf.ci_level)
     tissues = list(next(iter(recall.values())).columns)
@@ -237,7 +244,8 @@ def recall_table(
     for (name, minus), x in nf.with_differences(config, of_model).items():
         base = {"model": name, "minus": minus, "foci": len(slide)}
         for tissue, v in zip(tissues, x, strict=True):
-            row = {**base, "tissue_around": tissue, **nf.summary(v, level)}
+            row = {**base, "tissue_around": tissue, "minus_tissue": ""}
+            row |= nf.summary(v, level)
             if tissue not in (UNCHANGED, WHOLE):
                 change = nf.summary(v - x[tissues.index(UNCHANGED)], level)
                 row |= {
@@ -246,6 +254,10 @@ def recall_table(
                 }
                 row["left"] = float(v[0] / x[tissues.index(UNCHANGED)][0])
             rows.append(row)
+        for own, other in tissue_pairs(tissues):
+            row = {**base, "tissue_around": own, "minus_tissue": other}
+            v = x[tissues.index(own)] - x[tissues.index(other)]
+            rows.append(row | nf.summary(v, level))
     return pd.DataFrame(rows).rename(columns={"value": "recall"})
 
 

@@ -146,12 +146,6 @@ def size_curves(
     }
 
 
-def tissue_pairs(tissues: list[str]) -> list[tuple[str, str]]:
-    """The own slide's tissue against the other's, at every radius."""
-    pairs = [(t, t.replace(nx.OWN, nx.OTHER)) for t in tissues if nx.OWN + "," in t]
-    return [p for p in pairs if p[1] in tissues]
-
-
 def recall_table(config: DictConfig, curves: Curves) -> pd.DataFrame:
     """Recall by size, and its mean over `mean_sizes`, per model, between models and tissues."""
     level, ms = float(config.rf.ci_level), ps.sizes(config)
@@ -162,7 +156,7 @@ def recall_table(config: DictConfig, curves: Curves) -> pd.DataFrame:
     rows = []
     for (model, minus), x in nf.with_differences(config, of_model).items():
         readings = {(t, ""): x[i] for i, t in enumerate(tissues)}
-        for own, other in tissue_pairs(tissues):
+        for own, other in nx.tissue_pairs(tissues):
             readings[own, other] = readings[own, ""] - readings[other, ""]
         for (tissue, less), v in readings.items():
             base = {"model": model, "minus": minus, "tissue": tissue}
@@ -215,7 +209,7 @@ def recovery_table(config: DictConfig, curves: Curves) -> pd.DataFrame:
                 add(m, "", t, "", size[m, t])
             for m, over in pairs:
                 add(m, over, t, "", size[m, t] / size[over, t])
-        for own, other in tissue_pairs(tissues):
+        for own, other in nx.tissue_pairs(tissues):
             for m in models:
                 add(m, "", own, other, size[m, own] / size[m, other])
             for m, over in pairs:

@@ -77,6 +77,7 @@ def test_units_need_both_donors_of_a_similar_size() -> None:
 def test_recall_and_gain_by_tissue() -> None:
     config = config_of()
     around = [nfe.UNCHANGED, "own slide, 450 um"]
+    assert nfe.tissue_pairs([*around, "other slide, all"]) == []
     meta = pd.DataFrame({"crop_id": [0, 1, 2, 3], "unit": [0, 0, 1, 1]})
     meta["around"] = around * 2
     # focus 0 has nuclei 7 and 8 in both crops and 9 in the first only
@@ -97,6 +98,13 @@ def test_recall_and_gain_by_tissue() -> None:
     assert [row["change"], row["change_lo"]] == pytest.approx([-0.25, -0.25])
     assert row["left"] == pytest.approx(0.375)
     assert set(table["minus"]) == {"", "order_16"}
+
+    other = "other slide, 450 um"
+    recall = {name: t.assign(**{other: 0.0}) for name, t in recall.items()}
+    table = nfe.recall_table(config, recall, np.array([0, 1]), np.ones((3, 2)))
+    between = table[table["minus_tissue"] == other].set_index(["model", "minus"])
+    assert between.loc[("texture_blocks", ""), "recall"] == pytest.approx(0.25)
+    assert between.loc[("texture_blocks", "order_16"), "recall"] == pytest.approx(0.15)
 
 
 def test_the_models_are_those_of_both_configs() -> None:

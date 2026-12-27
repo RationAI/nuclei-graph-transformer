@@ -5,9 +5,9 @@
 # models of two arms: outlines and texture, each with the 24 nearest nuclei (dilation 1) and with
 # 12 of them moved up to about 400 um away (dilation 85). Stored predictions; no GPU.
 #
-#   uv run -m postprocessing.context_paper.reach_by_token             # the kept checkpoints
-#   uv run -m postprocessing.context_paper.reach_by_token epoch=199   # a first look at epoch 200
-# after `arm_predictions` has predicted the pieces and the validation slides of the arms
+#   uv run -m postprocessing.context_paper.reach_by_token   # the kept checkpoints
+#   uv run -m postprocessing.context_paper.reach_by_token epoch=199 'kinds=[pieces,validation]'
+# (a first look at the weights of epoch 200) after `arm_predictions` has made the predictions
 #
 # The expectations were stated on 2026-12-24 in the training configs (radboud_rpv,
 # radboud_rpv_texture), before any arm with a dilation above 1 was trained; `rules` repeats them
@@ -15,6 +15,13 @@
 # threshold was added on 2026-12-27, before any piece was predicted with these models: with a rate
 # on the slides without carcinoma the recovery sizes of the stored models keep their order but
 # shrink (natural_foci, run c2e9e322), so the paper shows both.
+#
+# The untouched slides, stated on 2026-12-27 before any test slide was read with these models. On
+# the slides with little carcinoma (57 to 1,810 nuclei) the longer reach finds less with either
+# token, and texture finds more than outlines at either reach, each with an interval beside zero.
+# Of the stored models the 24 nearest nuclei find 0.68 there, the blocks of about 800 nuclei 0.60
+# and texture on the same blocks 0.77 (natural_foci, run d9e9de87). The isolated foci are read
+# beside it without a rule: with carcinoma elsewhere on the slide a longer reach can help.
 #
 # How it is read. Only the kept checkpoints decide; the weights of epoch 200 are a first look. The
 # range of the Jacobian (jacobian_range) of dilation 85 has to lie above that of dilation 1 before
@@ -25,11 +32,11 @@
 defaults:
   - /postprocessing/context_paper/coupling_table # the validation slides and the rate
   - /postprocessing/context_paper/arm_predictions # the arms and the weights
-  - /postprocessing/context_paper/piece_size_sweep_epithelium # the exchange test
+  - /postprocessing/context_paper/natural_foci # the exchange test and the untouched slides
   - _self_
 
 stages: null # no stages: one pass
-kinds: [pieces, validation]
+kinds: [pieces, validation, test] # the predictions that are read; without test no untouched slides
 
 reach_by_token:
   tokens: {outlines: radboud_rpv, texture: radboud_rpv_texture} # label: arm; the richer one last
@@ -69,6 +76,18 @@ reach_by_token:
       contrast: token
       scale: difference
       inside: [-0.1, 0.1]
+    - rule: a longer reach finds less of little carcinoma on untouched slides
+      quantity: recall, little carcinoma
+      replaced: nothing
+      contrast: reach
+      scale: difference
+      inside: [-.inf, 0]
+    - rule: the richer token finds more of little carcinoma on untouched slides
+      quantity: recall, little carcinoma
+      replaced: nothing
+      contrast: token
+      scale: difference
+      inside: [0, .inf]
 
 metadata:
   run_name: "context paper: token and reach crossed in the exchange test (PANDA Radboud)"
