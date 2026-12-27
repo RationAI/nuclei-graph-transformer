@@ -48,11 +48,7 @@ foci_exchange:
   draws: 64 # candidate places per donor
   tissue_ratio: 1.5 # largest ratio between the numbers of nuclei around a focus and its donors
   seed: 20261227
-  models: # name in natural.models: name in the exchange test (sweep.comparisons)
-    texture_blocks: texture_knn
-    order_16: order_16
-    outline_blocks: proposed
-    outline_exact24: relpos_knn
+  models: [texture_blocks, order_16, outline_blocks, outline_exact24] # of natural.models
 
 metadata:
   run_name: "context paper: the tissue around natural small tumours exchanged (PANDA Radboud)"

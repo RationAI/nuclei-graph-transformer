@@ -101,11 +101,11 @@ def test_recall_and_gain_by_tissue() -> None:
 
 def test_the_models_are_those_of_both_configs() -> None:
     config = config_of()
-    for name, sweep_name in config.foci_exchange.models.items():
-        m = config.natural.models[name]
-        if sweep_name == "proposed":
-            assert m.curve == nf.PROPOSED
-        else:
-            assert m.curve == config.sweep.comparisons[sweep_name].title
-            thresholds = ps.comparison_runs(config)[sweep_name]["threshold"]
-            assert list(m.thresholds) == thresholds.tolist()
+    names = nf.sweep_names(config)
+    assert set(config.foci_exchange.models) <= set(names)
+    assert names["outline_blocks"] == "proposed"
+    assert names["texture_blocks"] == "texture_knn"
+    for name, of_sweep in names.items():
+        if of_sweep != "proposed":
+            thresholds = ps.comparison_runs(config)[of_sweep]["threshold"]
+            assert list(config.natural.models[name].thresholds) == thresholds.tolist()

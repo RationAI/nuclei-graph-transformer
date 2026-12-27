@@ -89,10 +89,20 @@
 #     does not carry over to untouched slides, and the paper has to say so.
 # (6) Met by all seven models (+0.18 to +0.40 beyond the tokens alone).
 # Neither case of the rule applies. The misses are not spread over the models: those that differ
-# in reach follow the exchange test, those that differ in token do not. This split was made after
-# the reading, as were the tables recall_at_same_rate and isolated_by_carcinoma_elsewhere:
-# rho is 1.0 among the five reach arms and 0.09 among the six token arms with little carcinoma,
-# and the differences from exact 24 lie within 0.02 of the exchange test's.
+# in reach follow the exchange test, those that differ in token do not. This split and what
+# follows were made after the reading (run d9e9de87):
+# - rho is 1.0 among the five reach arms and 0.09 among the six token arms with little carcinoma,
+#   and the differences from exact 24 lie within 0.02 of the exchange test's.
+# - Tokens at one rate: when all models call 10 % of the benign epithelium of these slides, texture
+#   still finds 0.13 [0.09, 0.18] more than order 16; orders 1, 2 and 4 find 0.05, 0.01, 0.04 more.
+# - Reach depends on where the rate is the same. With 10 % on the slides without carcinoma, dense
+#   finds 0.19 [0.12, 0.26] less than exact 24 instead of 0.50, the proposed model as much. The
+#   recovery sizes keep their order but shrink: 109 exact 24, 142 proposed, 180 RoPE, 187 no
+#   positions and 305 dense, instead of 95, 162, 226, 322 and 1,174. The paper shows both.
+# - The second half of (3) was stated too simply. The recall of dense for isolated foci grows with
+#   the carcinoma elsewhere on the slide, from 0.19 (fewer than 1,000 nuclei) to 0.56 (5,000 or
+#   more), that of exact 24 from 0.60 to 0.66; the difference changes by 0.32 [0.15, 0.49].
+# Where the gain of texture comes from is asked in natural_foci_exchange.
 
 defaults:
   - /postprocessing/context_paper/piece_size_sweep_epithelium

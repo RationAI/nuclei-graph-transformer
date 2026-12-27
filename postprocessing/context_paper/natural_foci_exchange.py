@@ -281,8 +281,8 @@ def model_logits(
     path = folder / f"logits_{name}.parquet"
     if not path.exists():
         with TemporaryDirectory(dir=folder) as tmp:
-            sweep_name = str(config.foci_exchange.models[name])
-            z = te.predict(config, cohort, sweep_name, crops, Path(tmp))
+            of_sweep = nf.sweep_names(config)[name]
+            z = te.predict(config, cohort, of_sweep, crops, Path(tmp))
         z.to_parquet(path)
     return pd.read_parquet(path)
 

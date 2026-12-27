@@ -17,8 +17,9 @@ sizes are also read by the share of carcinoma around them. The models are those 
 new training is added there once the exchange test has read it.
 
 Added after the first reading: the recall when all models call the same share of benign epithelium
-on the same slides (`same_rate_table`), the isolated foci by the carcinoma elsewhere on the slide
-(`elsewhere_table`), and the agreement among the models that differ in reach or token only.
+on the same slides (`same_rate_table`), the recovery sizes of the exchange test at such thresholds
+(`recovery_table`), the isolated foci by the carcinoma elsewhere on the slide (`elsewhere_table`),
+and the agreement among the models that differ in reach or token only.
 
     python -m postprocessing.context_paper.natural_foci
 """
@@ -38,6 +39,7 @@ from rationai.mlkit.lightning.loggers import MLFlowLogger
 from scipy.spatial import cKDTree
 from scipy.stats import rankdata
 
+import postprocessing.context_paper.piece_size_sweep as ps
 import postprocessing.context_paper.separation_by_distance as sbd
 import postprocessing.foci.foci_radboud as fr
 import postprocessing.foci.receptive_field_radboud as rf
@@ -50,6 +52,7 @@ LITTLE, ISOLATED = "little carcinoma", "isolated foci"
 MORE, NONE = "more carcinoma", "no carcinoma"  # the other slides
 EPITHELIUM = "benign epithelium"
 EVERYTHING, NEARBY = "all", "450 um"  # tissue replaced in the exchange test
+STATED = "stated thresholds"
 PROPOSED = "proposed"
 RANGE = ("exchange_from", "exchange_to")
 
@@ -452,7 +455,7 @@ def same_rate_table(
     nf, level, rows = config.natural, float(config.rf.ci_level), []
     enough = np.bincount(benign_slide, minlength=W.shape[1]) >= int(nf.min_benign)
     read = np.flatnonzero(kinds[LITTLE] & enough)
-    for where in ("stated thresholds", LITTLE, NONE):
+    for where in (STATED, LITTLE, NONE):
         of_model = {}
         for name, r in readings.items():
             t = r.threshold
@@ -465,6 +468,53 @@ def same_rate_table(
             base = {"same_rate_on": where, "slides": len(read)}
             rows.append({**base, "model": name, "minus": minus, **summary(x, level)})
     return pd.DataFrame(rows).rename(columns={"value": "recall"})
+
+
+def sweep_names(config: DictConfig) -> dict[str, str]:
+    """The names in the exchange test's config of the models with context."""
+    of_title = {str(c.title): str(k) for k, c in config.sweep.comparisons.items()}
+    of_title[PROPOSED] = PROPOSED
+    models = config.natural.models.items()
+    return {str(k): of_title[str(m.curve)] for k, m in models if m.context}
+
+
+def recovery_table(
+    config: DictConfig,
+    kinds: dict[str, NDArray[np.bool_]],
+    benign_slide: NDArray,
+    readings: dict[str, Reading],
+    W: NDArray,
+) -> pd.DataFrame:
+    """The recovery sizes of the exchange test, also at one rate on the slides without carcinoma.
+
+    Read from the logits that the exchange test stored, with everything replaced by benign tissue.
+    """
+    units_dir = ps.sweep_dir(config, "units")
+    units = pd.read_parquet(units_dir / "units.parquet")
+    members = pd.read_parquet(units_dir / "members.parquet")
+    crops, proposed = ps.load_sweep(config)
+    enough = np.bincount(benign_slide, minlength=W.shape[1]) >= int(
+        config.natural.min_benign
+    )
+    rate, tables = float(config.natural.same_rate), []
+    for name, of_sweep in sweep_names(config).items():
+        z, seeds, _ = ps.model_logits(config, of_sweep, proposed)
+        logits = ps.seed_mean(z, seeds)
+        pieces, _ = ps.piece_table(config, logits, crops, units, members)
+        everything = pieces["R_um"] >= float(config.sweep.all_radius_um)
+        pieces = pieces[(pieces["condition"] == "T2") & everything]
+        r = readings[name]
+        same = rate_threshold(r.benign, benign_slide, kinds[NONE] & enough, rate)
+        for where, threshold in ((STATED, r.threshold), (NONE, same)):
+            sizes = ps.recall_tables(config, pieces, units, W, {"model": threshold})[1]
+            sizes = sizes[sizes["nuclei_set"] == "piece"]
+            sizes = sizes.drop(columns=["head", "nuclei_set", "condition"])
+            sizes.insert(0, "threshold", threshold)
+            sizes.insert(0, "same_rate_on", where)
+            sizes.insert(0, "model", name)
+            tables.append(sizes)
+        print(f"{name}: recovery sizes", flush=True)
+    return pd.concat(tables, ignore_index=True)
 
 
 def elsewhere_table(
@@ -571,6 +621,9 @@ def compute(config: DictConfig) -> tuple[dict[str, pd.DataFrame], dict]:
         "benign_epithelium_called": benign_table(config, kinds, benign, readings, W),
         "recall_at_same_rate": same_rate_table(
             config, kinds, slide, benign, readings, W
+        ),
+        "recovery_size_at_same_rate": recovery_table(
+            config, kinds, benign, readings, W
         ),
         "isolated_by_carcinoma_elsewhere": elsewhere_table(
             config, groups[ISOLATED], total, values, W
