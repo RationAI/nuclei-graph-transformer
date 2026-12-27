@@ -1,0 +1,66 @@
+# @package _global_
+
+# Context paper (postprocessing.context_paper.jacobian_range): how far do the four models of the
+# arms look that cross token and reach (outlines and texture, each with the 24 nearest nuclei or
+# with 12 of them moved up to about 400 um away)? PANDA Radboud, no training.
+#
+#   uv run -m postprocessing.context_paper.jacobian_range \
+#     postprocessing=context_paper/jacobian_range_reach
+# at the weights of epoch 200: 'jacobian.weights="@epoch=199"'
+# on the CPU: inference.device=cpu ct.shards_gpu=2 ct.threads_per_shard=4 (about half an hour per
+# model)
+#
+# The reading rule (c) of radboud_rpv, stated on 2026-12-25: only if the range of dilation 85 lies
+# above that of dilation 1 with its interval are the recovery sizes of reach_by_token read as the
+# effect of a longer reach. If it does not, the model leaves its far neighbors aside, and equal
+# sizes decide nothing. Known before: outlines with dilation 85 at epoch 200 look 273 um [247, 310]
+# far (run ea5b7bff), the older models with the 24 nearest nuclei 101 um [96, 106].
+#
+# Expectation, stated on 2026-12-27 before the ranges of the new models of dilation 1 and of both
+# texture models were computed: with either token the range grows by a factor of 2 or more, and
+# the ranges of the two tokens at one reach differ by less than a fifth (stored block models: 237
+# um texture, 249 outlines).
+
+defaults:
+  - /postprocessing/context_paper/jacobian_range
+  - _self_
+
+jacobian:
+  weights: "" # of the training runs below: "" the kept checkpoint, "@epoch=199" those of epoch 200
+  conditions: [none] # pieces in their own surroundings
+  models: [outlines_1, outlines_85, texture_1, texture_85]
+  between:
+    - [outlines_85, outlines_1]
+    - [texture_85, texture_1]
+    - [texture_1, outlines_1]
+    - [texture_85, outlines_85]
+
+sweep:
+  comparisons: # seed 0 of the arms, as in arm_predictions
+    outlines_1:
+      title: outlines, 24 nearest nuclei
+      from_training_runs: true
+      eval_runs: ["7e9686f904c04896870ab2dc0c5e540f${jacobian.weights}"]
+      commits: ["a24e459b"]
+      thresholds: [0.0] # none is needed here
+    outlines_85:
+      title: outlines, dilation 85
+      from_training_runs: true
+      eval_runs: ["cb595a38457d4f97bbb1809118d1686b${jacobian.weights}"]
+      commits: ["dcc3b263"]
+      thresholds: [0.0]
+    texture_1:
+      title: texture, 24 nearest nuclei
+      from_training_runs: true
+      eval_runs: ["1507e9f4e45a42ae8df351969474347c${jacobian.weights}"]
+      commits: ["a24e459b"]
+      thresholds: [0.0]
+    texture_85:
+      title: texture, dilation 85
+      from_training_runs: true
+      eval_runs: ["0fbbf17150fb4990b81f938d1808c3ca${jacobian.weights}"]
+      commits: ["11956ba6"]
+      thresholds: [0.0]
+
+metadata:
+  run_name: "context paper: Jacobian range of outlines and texture at both reaches (PANDA Radboud)"

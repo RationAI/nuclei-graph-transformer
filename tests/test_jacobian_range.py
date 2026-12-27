@@ -6,9 +6,12 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import torch
+from hydra import compose, initialize_config_dir
 from omegaconf import OmegaConf
 
 import postprocessing.context_paper.jacobian_range as jr
+import postprocessing.context_paper.piece_size_sweep as ps
+from postprocessing.common import REPO
 
 
 sys.path.insert(0, str(Path(jr.__file__).parents[1] / "workers"))
@@ -107,3 +110,20 @@ def test_changes_between_surroundings_and_models() -> None:
     assert len(out) == 5  # b has no crops in the tumour of another slide
     row = out[(out["model"] == "b") & (out["against"] == "a")].iloc[0]
     assert row["lo"] <= row["hi"]
+
+
+def test_the_reach_models_are_runs_of_their_arms() -> None:
+    with initialize_config_dir(str(REPO / "configs"), version_base=None):
+        config, arms = (
+            compose("postprocessing", overrides=[f"+postprocessing=context_paper/{n}"])
+            for n in ("jacobian_range_reach", "arm_predictions")
+        )
+    runs = ps.comparison_runs(config)
+    of_token = {"outlines": "radboud_rpv", "texture": "radboud_rpv_texture"}
+    for model in config.jacobian.models:
+        arm = arms.arms[of_token[model.split("_")[0]]]
+        assert runs[model]["training"].all()
+        assert set(runs[model]["eval_run"]) <= set(arm.runs)
+    assert {m for pair in config.jacobian.between for m in pair} == set(
+        config.jacobian.models
+    )
