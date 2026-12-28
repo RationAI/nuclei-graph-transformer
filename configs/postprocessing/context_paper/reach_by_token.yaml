@@ -76,7 +76,10 @@
 # recall with a benign donor of three of the four models, from which this loss follows if the
 # recall with a tumour donor is near 1, as it is for the stored models. Expected: the loss is
 # larger with the longer reach for both tokens (interval above zero) and, at the longer reach,
-# smaller with texture than with outlines.
+# smaller with texture than with outlines. Without a rule, in the same tables: the shares of the
+# nuclei of a piece found with one of the two donors only (their difference is the loss), in
+# words where a recovery size lies that the sizes of the pieces do not hold, and the rates of
+# benign epithelium that both thresholds reach on the test slides.
 #
 # How it is read. Only the kept checkpoints decide; the weights of epoch 200 are a first look. The
 # range of the Jacobian (jacobian_range) of dilation 85 has to lie above that of dilation 1 before
@@ -103,6 +106,11 @@ reach_by_token:
     - {label: outlines, arm: radboud_rpv}
     - {label: texture, arm: radboud_rpv_texture}
   dilations: [1, 85] # the longer reach last
+  # the seeds that are read: every cell has to hold each of them with all predictions of `kinds`
+  seeds: [0]
+  # where several finished runs hold the same kind of predictions of one training run: the id of
+  # the one to read. Without it the reading stops there.
+  read: []
   same_rate: 0.1 # of the benign epithelium of slides without carcinoma
   min_benign: 30 # benign epithelial nuclei of a slide on which the rate is read
   # A rule holds if the whole interval lies inside the bounds, fails if it lies outside, and is
@@ -190,6 +198,45 @@ reach_by_token:
       contrast: reach
       scale: difference
       inside: [0, .inf]
+    # the three benign populations (stated above on 2026-12-28)
+    - rule: against other slides with carcinoma the longer reach lowers the separation with the poorer token
+      kind: test
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of other slides with more carcinoma
+      replaced: nothing
+      contrast: reach
+      of: outlines
+      scale: difference
+      inside: [-.inf, 0]
+    - rule: the longer reach gains more against slides without carcinoma than inside a slide (poorer token)
+      kind: test
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of slides with no carcinoma minus the same slide
+      replaced: nothing
+      contrast: reach
+      of: outlines
+      scale: difference
+      inside: [0, .inf]
+    - rule: the reach moves these two comparisons apart by less with the richer token
+      kind: test
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of slides with no carcinoma minus the same slide
+      replaced: nothing
+      contrast: interaction
+      scale: difference
+      inside: [-.inf, 0]
+    # the sensitivity beside the recovery size (stated above on 2026-12-28); it needs the crops
+    # with a tumour donor, which `arm_predictions` predicts with all pieces
+    - rule: a longer reach loses more recall to a benign donor
+      quantity: recall lost to a benign donor, mean of 40 to 320
+      replaced: all
+      contrast: reach
+      scale: difference
+      inside: [0, .inf]
+    - rule: at the longer reach the richer token loses less recall to a benign donor
+      quantity: recall lost to a benign donor, mean of 40 to 320
+      replaced: all
+      contrast: token
+      of: dilation 85
+      scale: difference
+      inside: [-.inf, 0]
     - rule: in tissue of their own slide the richer token needs less of the tumour
       kind: same_slide
       quantity: recovery size

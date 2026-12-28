@@ -13,11 +13,14 @@ import postprocessing.context_paper.natural_foci as nf
 import postprocessing.context_paper.natural_foci_exchange as nx
 import postprocessing.context_paper.piece_size_sweep as ps
 import postprocessing.context_paper.reach_by_token as rbt
+import postprocessing.context_paper.separation_by_distance as sbd
 from postprocessing.common import REPO
 from postprocessing.context_paper.arm_predictions import TrainingRun
 
 
 CELLS = [("outlines", 1), ("outlines", 85), ("texture", 1), ("texture", 85)]
+# what the slides without carcinoma add to the same slide, as `natural_foci` names it
+GAIN = (nf.MORE, f"{nf.population(nf.NONE)} minus {nf.population(nf.SAME_SLIDE)}")
 
 
 def config_of(*overrides: str, name: str = "reach_by_token") -> DictConfig:
@@ -51,7 +54,8 @@ def test_a_cell_holds_the_runs_with_all_predictions() -> None:
     ]
     runs[1] = run_of("radboud_rpv", 1, 1, validation="RUNNING")
     runs.append(run_of("radboud_rpv", 9, 0))  # another reach
-    cells = rbt.cells_of(config_of(), runs)
+    config = config_of()
+    cells = rbt.cells_of(config, runs)
     assert list(cells) == CELLS
     assert {c: sorted(of) for c, of in cells.items()} == {
         CELLS[0]: [0],
@@ -59,14 +63,37 @@ def test_a_cell_holds_the_runs_with_all_predictions() -> None:
         CELLS[2]: [0, 1],
         CELLS[3]: [0, 1],
     }
-    assert rbt.seeds_of(cells) == [0]
+    assert rbt.seeds_of(config, cells) == [0]
+    # a named seed that one cell lacks stops the reading; it is not read with the seeds left
+    with pytest.raises(AssertionError, match=r"outlines, dilation 1': \[1\]"):
+        rbt.seeds_of(config_of("reach_by_token.seeds=[0,1]"), cells)
     runs[0] = run_of("radboud_rpv", 1, 0, test="FAILED")
     first_look = config_of("epoch=199", "kinds=[pieces,validation]")
-    assert rbt.cells_of(config_of(), runs)[CELLS[0]] == {}
-    assert rbt.seeds_of(rbt.cells_of(first_look, runs)) == [0]
-    cells[CELLS[1]].pop(0)
-    with pytest.raises(AssertionError, match="outlines, dilation 1"):
-        rbt.seeds_of(cells)
+    assert rbt.cells_of(config, runs)[CELLS[0]] == {}
+    assert rbt.seeds_of(first_look, rbt.cells_of(first_look, runs)) == [0]
+
+
+def test_two_finished_runs_with_the_same_predictions_stop_the_reading() -> None:
+    run = run_of("radboud_rpv", 1, 0)
+    made = {"a": "FINISHED", "b": "FINISHED", "c": "FAILED"}
+    twice = run._replace(predictions=run.predictions | {"pieces": made})
+    with pytest.raises(AssertionError, match="several finished runs"):
+        rbt.predicted(twice, "pieces")
+    with pytest.raises(AssertionError, match="it has to name one"):
+        rbt.cells_of(config_of(), [twice])
+    with pytest.raises(AssertionError, match="it has to name one"):
+        rbt.cells_of(config_of("reach_by_token.read=[a,b]"), [twice])
+    cells = rbt.cells_of(config_of("reach_by_token.read=[b]"), [twice])
+    kept = cells["outlines", 1][0]
+    assert rbt.predicted(kept, "pieces") == "b"
+    assert kept.predictions["pieces"] == {"b": "FINISHED", "c": "FAILED"}
+    assert kept.predictions["test"] == run.predictions["test"]
+    # the tables name what was read
+    only = {("outlines", 1): cells["outlines", 1]}
+    read = rbt.predictions_read(config_of("kinds=[pieces,test]"), only, [0])
+    assert read["predictions"].tolist() == ["pieces", "test"]
+    assert read["run"].tolist() == ["b", "test0"]
+    assert read["training_run"].tolist() == [run.run_id] * 2
 
 
 def test_both_thresholds() -> None:
@@ -86,8 +113,17 @@ def test_both_thresholds() -> None:
     assert np.mean(called) == pytest.approx(0.1, abs=0.03)
 
 
-def curves_of(config: DictConfig, at: dict[float, float], own: float = 1.0) -> dict:
-    """Recall curves that reach one half at the size `at[radius]`, three equal resamples."""
+def curves_of(
+    config: DictConfig,
+    at: dict[float, float],
+    own: float = 1.0,
+    tumour: float | None = None,
+) -> dict:
+    """Recall curves that reach one half at the size `at[radius]`, three equal resamples.
+
+    With a tumour donor the recall is `tumour` at every size (as in the own surroundings if not
+    given).
+    """
     ms = np.array(ps.sizes(config), float)
 
     def curve(recall: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -97,6 +133,7 @@ def curves_of(config: DictConfig, at: dict[float, float], own: float = 1.0) -> d
     for R, size in at.items():
         recall = np.clip(0.5 + 0.1 * np.log2(ms / size), 0, 1)
         out["model", "piece", "T2", R] = curve(recall)
+        out["model", "piece", "S2", R] = curve(np.full(len(ms), tumour or own))
     return out
 
 
@@ -113,6 +150,90 @@ def test_readings_of_a_model() -> None:
     # 0.4 is half of the recall in the own surroundings, one doubling below one half
     assert read[rbt.RELATIVE, "all"] == pytest.approx([80] * 4)
     assert read["recall at 160", "all minus 450 um"] == pytest.approx([-0.1] * 4)
+    # beside the size: the recall in the own surroundings, and what a benign donor takes of the
+    # recall with a tumour donor (0.5, 0.4, 0.3 and 0.2 at 40 to 320 nuclei)
+    assert read["recall at 160", rbt.OWN] == pytest.approx([0.8] * 4)
+    assert read["recall at 160", f"all, {rbt.TUMOUR}"] == pytest.approx([0.8] * 4)
+    assert read[f"{rbt.LOSS} at 160", "all"] == pytest.approx([0.3] * 4)
+    assert read[f"{rbt.LOSS}, mean of 40 to 320", "all"] == pytest.approx([0.35] * 4)
+    assert read[f"{rbt.LOSS} at 160", "450 um"] == pytest.approx([0.2] * 4)
+
+    without = curves_of(config, radii_of(config, 1, 80, 160), 0.8)
+    without = {key: curve for key, curve in without.items() if key[2] != "S2"}
+    read = rbt.readings(
+        config, without
+    )  # the crops with a tumour donor were not predicted
+    assert read[rbt.SIZE, "all"] == pytest.approx([160] * 4)
+    assert not [key for key in read if rbt.LOSS in key[0] or rbt.TUMOUR in key[1]]
+
+
+def test_a_recovery_size_outside_the_sizes_has_its_bound() -> None:
+    config = config_of()
+    read = rbt.readings(config, curves_of(config, radii_of(config, 1, 80, 5000), 0.8))
+    assert rbt.bound(config, read, rbt.SIZE, "200 um") == "at most 5"
+    assert rbt.bound(config, read, rbt.SIZE, "450 um") == ""
+    assert rbt.bound(config, read, rbt.SIZE, "all") == "above 1280"
+    assert rbt.bound(config, read, rbt.RELATIVE, "all") == "above 1280"
+    assert rbt.bound(config, read, "recall at 160", "all") == ""
+    # the mean of two seeds of which one finds half of no piece
+    other = rbt.readings(config, curves_of(config, radii_of(config, 1, 80, 20), 0.8))
+    mean = {key: (x + other[key]) / 2 for key, x in read.items()}
+    assert np.isnan(mean[rbt.SIZE, "all"]).all()
+    assert rbt.bound(config, mean, rbt.SIZE, "all") == "not in every seed"
+    table = rbt.contrast_table(config, dict.fromkeys(CELLS, read))
+    sizes = table[
+        (table["quantity"] == rbt.SIZE) & (table["of"] == "texture, dilation 85")
+    ]
+    assert sizes.set_index("replaced")["bound"].to_dict() == {
+        "200 um": "at most 5",
+        "450 um": "",
+        "all": "above 1280",
+    }
+    assert set(table.loc[table["contrast"] != "", "bound"]) == {""}
+
+
+def test_nuclei_found_with_one_donor_only() -> None:
+    config = config_of("sweep.sizes=[5,10]", "same_slide.mean_sizes=[5,10]")
+    whole = float(config.sweep.all_radius_um)
+    # piece 0 (five nuclei): with a tumour donor four are found, with a benign donor three, of
+    # which one is found with it alone; piece 1 (ten nuclei): all against none
+    found = {
+        (0, "S2"): [1, 1, 1, 1, 0],
+        (0, "T2"): [1, 0, 0, 1, 1],
+        (1, "S2"): [1] * 10,
+        (1, "T2"): [0] * 10,
+        (0, "none"): [1] * 5,
+    }
+    rows = [
+        {
+            "unit": unit,
+            "row": unit,
+            "R_um": whole,
+            "condition": c,
+            "gid": i,
+            "z_model": z,
+        }
+        for (unit, c), of_crop in found.items()
+        for i, z in enumerate(of_crop)
+    ]
+    # a nucleus that only one of the two crops holds, and one without a logit, do not count
+    rows.append(dict(rows[0], gid=9, z_model=1.0))
+    rows.append(dict(rows[5], gid=8, z_model=np.nan))
+    rows.append(dict(rows[0], gid=8, z_model=1.0))
+    pieces = pd.DataFrame(rows)
+    units = pd.DataFrame({"unit": [0, 1], "m": [5, 10]})
+    W = np.array([[1.0, 1], [3, 1]])
+    read = rbt.flip_readings(config, pieces, units, W, 0.5)
+    assert read[f"{rbt.ONLY_TUMOUR} at 5", "all"] == pytest.approx([0.4] * 3)
+    assert read[f"{rbt.ONLY_BENIGN} at 5", "all"] == pytest.approx([0.2] * 3)
+    assert read[f"{rbt.ONLY_TUMOUR} at 10", "all"] == pytest.approx([1] * 3)
+    assert read[f"{rbt.ONLY_BENIGN} at 10", "all"] == pytest.approx([0] * 3)
+    assert read[f"{rbt.ONLY_TUMOUR}, mean of 5 to 10", "all"] == pytest.approx(
+        [0.7] * 3
+    )
+    assert len(read) == 2 * (2 + 1)
+    benign_only = pieces[pieces["condition"] != "S2"]
+    assert rbt.flip_readings(config, benign_only, units, W, 0.5) == {}
 
 
 def test_the_tissue_of_another_slide_has_a_cost() -> None:
@@ -200,14 +321,32 @@ def test_the_crops_of_both_kinds_are_read_together(
         rbt.same_slide_tables(runs, kinds)
 
 
-def test_seeds_are_averaged_by_nucleus() -> None:
-    a = pd.DataFrame({"crop_id": [0, 0, 1], "gid": [5, 6, 5], "z": [1.0, 2.0, 3.0]})
-    b = a.assign(z=[3.0, 2.0, 0.0]).iloc[::-1]
-    mean = rbt.mean_logit([a, b], ["crop_id", "gid"])
-    assert mean["z_model"].tolist() == [2.0, 2.0, 1.5]
-    assert rbt.mean_logit([a], ["crop_id", "gid"])["z_model"].tolist() == [1, 2, 3]
-    with pytest.raises(AssertionError):
-        rbt.mean_logit([a.iloc[:2], b], ["crop_id", "gid"])
+def test_a_cell_is_the_mean_of_the_readings_of_its_seeds() -> None:
+    cell, key = ("outlines", 1), (rbt.SIZE, "all")
+    of_seed = {
+        0: {rbt.STATED: {cell: {key: np.array([100.0, 90, 110])}}},
+        1: {rbt.STATED: {cell: {key: np.array([200.0, np.nan, 130])}}},
+    }
+    mean = rbt.mean_of_seeds(of_seed)[rbt.STATED][cell][key]
+    assert mean[[0, 2]].tolist() == [150, 120]
+    assert np.isnan(mean[1])  # no size in a resample in which one seed has none
+    alone = rbt.mean_of_seeds({0: of_seed[0]})[rbt.STATED][cell][key]
+    assert alone.tolist() == [100, 90, 110]
+
+
+def test_rates_that_the_thresholds_reach_on_the_untouched_slides() -> None:
+    config = config_of("reach_by_token.min_benign=2")
+    # slide 0 holds carcinoma, slides 1 to 3 none; slide 3 has too little benign epithelium
+    slide = np.array([0, 0, 0, 1, 1, 2, 2, 2, 2, 3])
+    y = np.array([1, 0, 0, 0, 0, 0, 0, 0, 0, 0], np.int8)
+    epithelium = {nf.EPITHELIUM: y == 0}
+    n = sbd.Nuclei(
+        [], slide, slide, slide >= 0, np.zeros((10, 2)), y, epithelium, None, []
+    )
+    called = np.array([1, 0, 1, 1, 0, 0, 0, 1, 1], float)
+    read = rbt.rate_readings(config, n, called, np.ones((2, 4)))
+    assert read[f"rate on {rbt.STATED}", "nothing"] == pytest.approx([5 / 9] * 3)
+    assert read[f"rate on {rbt.NEGATIVE}", "nothing"] == pytest.approx([0.625] * 3)
 
 
 def test_natural_carcinoma_counts_by_slide_and_by_focus() -> None:
@@ -242,7 +381,12 @@ def test_separation_without_a_threshold_is_named_by_its_slides() -> None:
     assert read[f"{name} slides with more carcinoma", "nothing"].tolist() == [0] * 3
     more = "AUROC, slides with more carcinoma, against benign epithelium of"
     assert read[f"{more} the same slide", "nothing"].tolist() == [1] * 3
-    assert len(read) == len(nf.SEPARATIONS)
+    # one population of benign epithelium against another, for the same carcinoma
+    gain = f"{more} slides with no carcinoma minus the same slide"
+    assert read[gain, "nothing"].tolist() == [0] * 3
+    # a single slide with more carcinoma has no other slide of its kind
+    assert np.isnan(read[f"{more} other slides with more carcinoma", "nothing"]).all()
+    assert len(read) == len(nf.SEPARATIONS) + len(nf.BETWEEN_POPULATIONS)
 
 
 def test_contrasts_and_rules() -> None:
@@ -255,9 +399,16 @@ def test_contrasts_and_rules() -> None:
         inside: (0.91, 0.89, 0.95, 0.95),
         (nf.LITTLE, nf.SAME_SLIDE): (0.84, 0.79, 0.9, 0.905),
         between: (0.94, 0.95, 0.96, 0.98),
+        (nf.MORE, nf.OTHER_MORE): (0.9, 0.87, 0.94, 0.945),
+        GAIN: (0.03, 0.06, 0.01, 0.03),  # between slides minus inside a slide
     }
+    # with a tumour donor every model finds all, texture with the long reach 0.9
+    tumour = {("texture", 85): 0.9}
     of_cell = {
-        cell: rbt.readings(config, curves_of(config, radii_of(config, 1, 50, size)))
+        cell: rbt.readings(
+            config,
+            curves_of(config, radii_of(config, 1, 50, size), 1, tumour.get(cell)),
+        )
         | {("recall, little carcinoma", "nothing"): np.full(4, natural[cell])}
         | {
             (rbt.separation_name(*pair), "nothing"): np.full(4, values[i])
@@ -280,17 +431,67 @@ def test_contrasts_and_rules() -> None:
     assert t.loc[("interaction", "", "ratio"), "hi"] == pytest.approx(1.15)
 
     rules = rbt.rule_table(config, table)
-    # per token or reach, once; then the separation: a token each, both together twice, per token
-    assert len(rules) == (2 + 1 + 2 + 2 + 2 + 2 + 2) + (1 + 1 + 1 + 1 + 2)
+    # per token or reach, once; then the separation: a token each, both together twice, per
+    # token; the three benign populations; the recall lost to a benign donor
+    populations, lost = 1 + 1 + 1, 2 + 1
+    assert len(rules) == (2 + 1 + 2 + 2 + 2 + 2 + 2) + (1 + 1 + 1 + 1 + 2) + (
+        populations + lost
+    )
     assert set(rules["read"]) == {"holds"}
     of_slide = rules[rules["quantity"] == rbt.separation_name(*inside)]
     assert of_slide["of"].tolist() == ["outlines", "texture", ""]
     assert of_slide["value"].tolist() == pytest.approx([-0.02, 0, 0.02])
     gain = rules[rules["quantity"] == rbt.separation_name(*between)]
     assert gain["value"].tolist() == pytest.approx([0.01, 0.02])
+    apart = rules[rules["quantity"] == rbt.separation_name(*GAIN)]
+    assert apart["of"].tolist() == ["outlines", ""]
+    assert apart["value"].tolist() == pytest.approx([0.03, -0.01])
+    others = rules[rules["quantity"] == rbt.separation_name(nf.MORE, nf.OTHER_MORE)]
+    assert (others["of"].tolist(), others["value"].tolist()) == (
+        ["outlines"],
+        pytest.approx([-0.03]),
+    )
+    less = rules[rules["quantity"] == f"{rbt.LOSS}, mean of 40 to 320"]
+    assert less["of"].tolist() == ["outlines", "texture", "dilation 85"]
+    with_texture = 0.1 * np.log2(2.3) - 0.1  # a larger piece is needed, less is lost
+    assert less["value"].tolist() == pytest.approx(
+        [0.1, with_texture, 0.1 * np.log2(1.15) - 0.1]
+    )
     first_look = config_of("epoch=199", "kinds=[pieces,validation]")
     pieces_only = rbt.rule_table(first_look, table[table["replaced"] != "nothing"])
-    assert len(pieces_only) == 2 + 1 + 2 + 2 + 2
+    assert len(pieces_only) == 2 + 1 + 2 + 2 + 2 + lost
+
+
+def test_a_rule_holds_over_the_seeds_if_every_seed_lies_inside() -> None:
+    config = config_of("kinds=[pieces,validation]")
+    # the sizes with everything replaced; with the second seed outlines need less at the long reach
+    sizes = {0: (100, 200, 100, 230), 1: (100, 90, 100, 230)}
+    of_seed = {
+        seed: {
+            rbt.STATED: {
+                cell: rbt.readings(
+                    config, curves_of(config, radii_of(config, 1, 50, size))
+                )
+                for cell, size in zip(CELLS, of_cells, strict=True)
+            }
+        }
+        for seed, of_cells in sizes.items()
+    }
+    contrasts = rbt.contrasts_of(config, rbt.mean_of_seeds(of_seed))
+    by_seed = pd.concat(
+        [rbt.contrasts_of(config, r).assign(seed=seed) for seed, r in of_seed.items()],
+        ignore_index=True,
+    )
+    assert set(contrasts["same_rate_on"]) == {rbt.STATED}
+    rules = rbt.rule_table(config, contrasts, by_seed)
+    raises = rules[rules["rule"] == "a longer reach raises the recovery size"]
+    raises = raises.set_index("of")
+    assert raises["value"].tolist() == pytest.approx([45, 130])
+    assert raises.loc["outlines", "values_of_seeds"] == pytest.approx([100, -10])
+    read = ["read", "every_seed_inside", "over_seeds"]
+    assert raises.loc["outlines", read].tolist() == ["holds", False, "undecided"]
+    assert raises.loc["texture", read].tolist() == ["holds", True, "holds"]
+    assert "over_seeds" not in rbt.rule_table(config, contrasts)
 
 
 @pytest.mark.parametrize("family", ["sage", "mpnn"])
@@ -300,10 +501,11 @@ def test_a_family_with_one_token_is_read_for_its_reach(family: str) -> None:
     assert rbt.tokens_of(config) == {"outlines": arm}
     cells = rbt.cells_of(config, [run_of(arm, d, 0) for d in (9, 85, 1)])
     assert list(cells) == [("outlines", 1), ("outlines", 85)]
-    assert rbt.seeds_of(cells) == [0]
+    assert rbt.seeds_of(config, cells) == [0]
 
     inside, between = (nf.MORE, nf.SAME_SLIDE), (nf.MORE, nf.NONE)
-    read = {1: (60, 0.7, 0.9, 0.92), 85: (300, 0.6, 0.87, 0.96)}
+    others = (nf.MORE, nf.OTHER_MORE)
+    read = {1: (60, 0.7, 0.9, 0.92, 0.89), 85: (300, 0.6, 0.87, 0.96, 0.85)}
     of_cell = {
         ("outlines", d): rbt.readings(
             config, curves_of(config, radii_of(config, 1, 50, size))
@@ -311,7 +513,9 @@ def test_a_family_with_one_token_is_read_for_its_reach(family: str) -> None:
         | {("recall, little carcinoma", "nothing"): np.full(4, natural)}
         | {(rbt.separation_name(*inside), "nothing"): np.full(4, within)}
         | {(rbt.separation_name(*between), "nothing"): np.full(4, across)}
-        for d, (size, natural, within, across) in read.items()
+        | {(rbt.separation_name(*others), "nothing"): np.full(4, elsewhere)}
+        | {(rbt.separation_name(*GAIN), "nothing"): np.full(4, across - within)}
+        for d, (size, natural, within, across, elsewhere) in read.items()
     }
     table = rbt.contrast_table(config, of_cell)
     assert set(table["contrast"]) == {"", "reach"}  # no second token to set it against
@@ -322,14 +526,20 @@ def test_a_family_with_one_token_is_read_for_its_reach(family: str) -> None:
     assert t.loc[("reach", "outlines", "ratio"), "value"] == pytest.approx(5)
 
     rules = rbt.rule_table(config, table)
-    assert len(rules) == 4
+    assert len(rules) == 4 + 3
     assert set(rules["read"]) == {"holds"}
-    assert rules["value"].tolist() == pytest.approx([240, -0.1, -0.03, 0.04])
+    lost = 0.1 * np.log2(300 / 60)  # of the recall with a tumour donor, to a benign one
+    assert rules["value"].tolist() == pytest.approx(
+        [240, -0.1, -0.03, 0.04, -0.04, 0.07, lost]
+    )
     pieces_only = rbt.rule_table(
         config_of("kinds=[pieces,validation]", name=f"reach_by_token_{family}"),
         table[table["replaced"] != "nothing"],
     )
-    assert pieces_only["rule"].tolist() == ["a longer reach raises the recovery size"]
+    assert pieces_only["rule"].tolist() == [
+        "a longer reach raises the recovery size",
+        "a longer reach loses more recall to a benign donor",
+    ]
 
 
 def test_the_tokens_are_one_or_two_with_their_own_labels() -> None:

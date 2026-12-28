@@ -76,6 +76,29 @@ reach_by_token:
       contrast: reach
       scale: difference
       inside: [0, .inf]
+    # the three benign populations and the sensitivity beside the recovery size, as stated for
+    # outlines with the attention (reach_by_token, 2026-12-28), before any test slide of this
+    # family and any of its crops with a tumour donor was read
+    - rule: against other slides with carcinoma the longer reach lowers the separation
+      kind: test
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of other slides with more carcinoma
+      replaced: nothing
+      contrast: reach
+      scale: difference
+      inside: [-.inf, 0]
+    - rule: the longer reach gains more against slides without carcinoma than inside a slide
+      kind: test
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of slides with no carcinoma minus the same slide
+      replaced: nothing
+      contrast: reach
+      scale: difference
+      inside: [0, .inf]
+    - rule: a longer reach loses more recall to a benign donor
+      quantity: recall lost to a benign donor, mean of 40 to 320
+      replaced: all
+      contrast: reach
+      scale: difference
+      inside: [0, .inf]
     # the pieces as the only tumour of their crop (`same_slide_exchange_alone`, stated there)
     - rule: without the other tumour the short reach finds as much (outlines, own slide)
       kind: same_slide_alone
