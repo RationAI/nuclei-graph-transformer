@@ -19,8 +19,8 @@ from postprocessing.context_paper.arm_predictions import TrainingRun
 CELLS = [("outlines", 1), ("outlines", 85), ("texture", 1), ("texture", 85)]
 
 
-def config_of(*overrides: str) -> DictConfig:
-    name = "+postprocessing=context_paper/reach_by_token"
+def config_of(*overrides: str, name: str = "reach_by_token") -> DictConfig:
+    name = f"+postprocessing=context_paper/{name}"
     with initialize_config_dir(str(REPO / "configs"), version_base=None):
         return compose("postprocessing", overrides=[name, *overrides])
 
@@ -219,6 +219,59 @@ def test_contrasts_and_rules() -> None:
     first_look = config_of("epoch=199", "kinds=[pieces,validation]")
     pieces_only = rbt.rule_table(first_look, table[table["replaced"] != "nothing"])
     assert len(pieces_only) == 2 + 1 + 2 + 2 + 2
+
+
+@pytest.mark.parametrize("family", ["sage", "mpnn"])
+def test_a_family_with_one_token_is_read_for_its_reach(family: str) -> None:
+    config = config_of(name=f"reach_by_token_{family}")
+    arm = f"radboud_{family}"
+    assert rbt.tokens_of(config) == {"outlines": arm}
+    cells = rbt.cells_of(config, [run_of(arm, d, 0) for d in (9, 85, 1)])
+    assert list(cells) == [("outlines", 1), ("outlines", 85)]
+    assert rbt.seeds_of(cells) == [0]
+
+    inside, between = (nf.MORE, nf.SAME_SLIDE), (nf.MORE, nf.NONE)
+    read = {1: (60, 0.7, 0.9, 0.92), 85: (300, 0.6, 0.87, 0.96)}
+    of_cell = {
+        ("outlines", d): rbt.readings(
+            config, curves_of(config, radii_of(config, 1, 50, size))
+        )
+        | {("recall, little carcinoma", "nothing"): np.full(4, natural)}
+        | {(rbt.separation_name(*inside), "nothing"): np.full(4, within)}
+        | {(rbt.separation_name(*between), "nothing"): np.full(4, across)}
+        for d, (size, natural, within, across) in read.items()
+    }
+    table = rbt.contrast_table(config, of_cell)
+    assert set(table["contrast"]) == {"", "reach"}  # no second token to set it against
+    sizes = table[(table["quantity"] == rbt.SIZE) & (table["replaced"] == "all")]
+    t = sizes.set_index(["contrast", "of", "scale"])
+    assert t.loc[("", "outlines, dilation 85", ""), "value"] == pytest.approx(300)
+    assert t.loc[("reach", "outlines", "difference"), "value"] == pytest.approx(240)
+    assert t.loc[("reach", "outlines", "ratio"), "value"] == pytest.approx(5)
+
+    rules = rbt.rule_table(config, table)
+    assert len(rules) == 4
+    assert set(rules["read"]) == {"holds"}
+    assert rules["value"].tolist() == pytest.approx([240, -0.1, -0.03, 0.04])
+    pieces_only = rbt.rule_table(
+        config_of("kinds=[pieces,validation]", name=f"reach_by_token_{family}"),
+        table[table["replaced"] != "nothing"],
+    )
+    assert pieces_only["rule"].tolist() == ["a longer reach raises the recovery size"]
+
+
+def test_the_tokens_are_one_or_two_with_their_own_labels() -> None:
+    two = config_of()
+    assert rbt.tokens_of(two) == {
+        "outlines": "radboud_rpv",
+        "texture": "radboud_rpv_texture",
+    }
+    twice = "reach_by_token.tokens=[{label:a,arm:x},{label:a,arm:y}]"
+    with pytest.raises(AssertionError, match="named twice"):
+        rbt.tokens_of(config_of(twice))
+    three = "reach_by_token.tokens=[{label:a,arm:x},{label:b,arm:y},{label:c,arm:z}]"
+    with pytest.raises(AssertionError, match="one token, or"):
+        rbt.tokens_of(config_of(three))
 
 
 def test_rules_for_the_tissue_of_the_own_slide() -> None:

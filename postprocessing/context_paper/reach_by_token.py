@@ -6,6 +6,8 @@ far neighbors (`data.dilation`), read the pieces of the exchange test (`piece_si
 model the recovery size, the number of tumour nuclei from which on half of a piece is found, and
 the recall by size; over the same resamples of slides what the reach changes for every token,
 what the token changes at every reach, and whether the one depends on the other (interaction).
+A model family of which one token is trained is read with that token alone: what the reach
+changes, and the rules that need no second token (`reach_by_token_sage`, `reach_by_token_mpnn`).
 With the test slides predicted, too, the same for the recall of small carcinoma on untouched
 slides and for the separation without a threshold inside a slide and between slides (as
 `natural_foci`), and with the kind same_slide for the pieces in benign tissue of their own slide
@@ -72,12 +74,20 @@ def predicted(run: arms.TrainingRun, kind: str) -> str | None:
     return next((i for i, s in run.predictions[kind].items() if s == "FINISHED"), None)
 
 
+def tokens_of(config: DictConfig) -> dict[str, str]:
+    """Label: arm of the tokens that are read; of two the poorer one first."""
+    tokens = {str(t.label): str(t.arm) for t in config.reach_by_token.tokens}
+    assert len(tokens) == len(config.reach_by_token.tokens), "a label is named twice"
+    assert len(tokens) in (1, 2), "one token, or a poorer and a richer one"
+    return tokens
+
+
 def cells_of(
     config: DictConfig, runs: list[arms.TrainingRun]
 ) -> dict[Cell, dict[int, arms.TrainingRun]]:
     """Per token and dilation the runs by seed that have all predictions of `kinds`."""
     cfg = config.reach_by_token
-    token_of = {str(arm): str(token) for token, arm in cfg.tokens.items()}
+    token_of = {arm: token for token, arm in tokens_of(config).items()}
     cells: dict = {c: {} for c in product(token_of.values(), map(int, cfg.dilations))}
     for r in runs:
         cell = token_of[r.arm], int(r.arguments["data.dilation"])
@@ -304,10 +314,10 @@ def contrast_table(config: DictConfig, of_cell: dict[Cell, Readings]) -> pd.Data
     """Every reading per cell, and what the reach, the token and both together change.
 
     The second token against the first, the last dilation against the first; `scale` tells a
-    difference from a ratio (recovery sizes only).
+    difference from a ratio (recovery sizes only). With one token: what the reach changes.
     """
     level, cfg = float(config.rf.ci_level), config.reach_by_token
-    poor, rich = map(str, cfg.tokens)
+    tokens = list(tokens_of(config))
     short, long = (int(d) for d in cfg.dilations)
     rows = []
     for quantity, replaced in next(iter(of_cell.values())):
@@ -321,11 +331,13 @@ def contrast_table(config: DictConfig, of_cell: dict[Cell, Readings]) -> pd.Data
         if quantity in (SIZE, RELATIVE):
             scales["ratio"] = np.divide
         for scale, minus in scales.items():
-            reach = {t: minus(x[t, long], x[t, short]) for t in (poor, rich)}
-            token = {d: minus(x[rich, d], x[poor, d]) for d in (short, long)}
+            reach = {t: minus(x[t, long], x[t, short]) for t in tokens}
             named = [(REACH, t, v) for t, v in reach.items()]
-            named += [(TOKEN, f"dilation {d}", v) for d, v in token.items()]
-            named += [(BOTH, "", minus(reach[rich], reach[poor]))]
+            if len(tokens) == 2:
+                poor, rich = tokens
+                token = {d: minus(x[rich, d], x[poor, d]) for d in (short, long)}
+                named += [(TOKEN, f"dilation {d}", v) for d, v in token.items()]
+                named += [(BOTH, "", minus(reach[rich], reach[poor]))]
             for contrast, of, v in named:
                 row = {**base, "contrast": contrast, "of": of, "scale": scale}
                 rows.append(row | interval_row(v, level))
@@ -529,7 +541,7 @@ def analyze(
 @autolog
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
     with results_folder(logger) as out:
-        client, listed = MlflowClient(), list(config.reach_by_token.tokens.values())
+        client, listed = MlflowClient(), list(tokens_of(config).values())
         with TemporaryDirectory() as tmp:
             runs = [
                 arms.read_run(client, config, str(arm), str(run), Path(tmp))

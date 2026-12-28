@@ -1,0 +1,72 @@
+# @package _global_
+
+# Context paper (postprocessing.context_paper.reach_by_token), PANDA Radboud: the reach in a
+# second way of aggregating the neighbors. GraphSAGE with the mean over the 24 neighbors, on the
+# tokens and neighbor lists of `radboud_rpv` (training config radboud_sage): outlines, with the
+# 24 nearest nuclei (dilation 1) and with 12 of them moved up to about 400 um away (dilation 85).
+# One token is trained, so only what the reach changes is read. Stored predictions; no GPU.
+#
+#   uv run -m postprocessing.context_paper.reach_by_token \
+#     postprocessing=context_paper/reach_by_token_sage
+# after `arm_predictions only=[radboud_sage]` has made the predictions
+#
+# The rules, each stated before this module read the family:
+# - the recovery size (radboud_sage, 2026-12-24, before any training): larger with dilation 85
+#   than with 1, as for the attention; if not, the effect of the reach holds for attention models
+#   only;
+# - the separation without a threshold (reach_by_token, 2026-12-28): as outlines with the
+#   attention, lower inside a slide and higher between slides with the longer reach;
+# - little carcinoma on untouched slides (here, 2026-12-28 at 06:31 UTC, before any test slide
+#   was predicted with a GraphSAGE model): the longer reach finds less, as stated for the
+#   attention on 2026-12-27. Known when stated: fully trained texture with the attention finds
+#   0.03 [0.00, 0.06] less at the stated threshold and as much at the rate of the slides without
+#   carcinoma (pod).
+# Known before this module read the family (pod, kept weights, 2026-12-28; radboud_sage.yaml):
+# half of a piece is found from 62 [52, 74] nuclei with dilation 1 and from 333 [281, 379] with
+# dilation 85, and on the validation slides the separation falls by 0.024 [0.014, 0.034] inside
+# a slide and rises by 0.037 [0.027, 0.047] between slides. The logged run decides.
+
+defaults:
+  - /postprocessing/context_paper/reach_by_token
+  - _self_
+
+reach_by_token:
+  tokens:
+    - {label: outlines, arm: radboud_sage}
+  rules:
+    - rule: a longer reach raises the recovery size
+      quantity: recovery size
+      replaced: all
+      contrast: reach
+      scale: difference
+      inside: [0, .inf]
+    - rule: a longer reach finds less of little carcinoma on untouched slides
+      kind: test
+      quantity: recall, little carcinoma
+      replaced: nothing
+      contrast: reach
+      scale: difference
+      inside: [-.inf, 0]
+    - rule: inside a slide the longer reach lowers the separation
+      kind: test
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of the same slide
+      replaced: nothing
+      contrast: reach
+      scale: difference
+      inside: [-.inf, 0]
+    - rule: between slides the longer reach raises the separation
+      kind: test
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of slides with no carcinoma
+      replaced: nothing
+      contrast: reach
+      scale: difference
+      inside: [0, .inf]
+
+metadata:
+  run_name: "context paper: the reach with GraphSAGE in the exchange test (PANDA Radboud)"
+  description: >-
+    POST HOC (stored predictions of the arm; no training). GraphSAGE with outlines, with the 24
+    nearest nuclei and with 12 of them moved up to about 400 um away, on the tumour pieces of the
+    exchange test and on the untouched test slides: recall by size, recovery sizes, what the reach
+    changes, and the stated rules, at two thresholds from the validation slides, with
+    slide-bootstrap intervals.

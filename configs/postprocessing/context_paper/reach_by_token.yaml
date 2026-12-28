@@ -63,7 +63,11 @@ stages: null # no stages: one pass
 kinds: [pieces, validation, test]
 
 reach_by_token:
-  tokens: {outlines: radboud_rpv, texture: radboud_rpv_texture} # label: arm; the richer one last
+  # the tokens that are read, each with its arm; of two the poorer one first, and a family with
+  # one trained token names that one alone
+  tokens:
+    - {label: outlines, arm: radboud_rpv}
+    - {label: texture, arm: radboud_rpv_texture}
   dilations: [1, 85] # the longer reach last
   same_rate: 0.1 # of the benign epithelium of slides without carcinoma
   min_benign: 30 # benign epithelial nuclei of a slide on which the rate is read

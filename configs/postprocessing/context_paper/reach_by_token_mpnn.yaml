@@ -1,0 +1,69 @@
+# @package _global_
+
+# Context paper (postprocessing.context_paper.reach_by_token), PANDA Radboud: the reach in the
+# second model family. Message passing on the tokens and neighbor lists of `radboud_rpv`
+# (training config radboud_mpnn): outlines, with the 24 nearest nuclei (dilation 1) and with 12
+# of them moved up to about 400 um away (dilation 85). One token is trained so far, so only what
+# the reach changes is read. Stored predictions; no GPU.
+#
+#   uv run -m postprocessing.context_paper.reach_by_token \
+#     postprocessing=context_paper/reach_by_token_mpnn
+# after `arm_predictions only=[radboud_mpnn]` has made the predictions
+#
+# The rules, each stated before any model of this family was read:
+# - the recovery size (radboud_mpnn, 2026-12-25, before any training): larger with dilation 85
+#   than with 1, as for GraphSAGE and the attention; if not, the effect of the reach holds for
+#   attention models only;
+# - the separation without a threshold (reach_by_token, 2026-12-28): as outlines with the
+#   attention, lower inside a slide and higher between slides with the longer reach;
+# - little carcinoma on untouched slides (here, 2026-12-28 at 06:31 UTC, while both models of
+#   the family were still training): the longer reach finds less, as stated for the attention
+#   on 2026-12-27.
+# Known when the last two were written: with GraphSAGE the longer reach raises the recovery size
+# from 62 to 333 nuclei, lowers the separation inside a slide by 0.024 and raises it between
+# slides by 0.037 (pod, validation slides; radboud_sage.yaml).
+
+defaults:
+  - /postprocessing/context_paper/reach_by_token
+  - _self_
+
+reach_by_token:
+  tokens:
+    - {label: outlines, arm: radboud_mpnn}
+  rules:
+    - rule: a longer reach raises the recovery size
+      quantity: recovery size
+      replaced: all
+      contrast: reach
+      scale: difference
+      inside: [0, .inf]
+    - rule: a longer reach finds less of little carcinoma on untouched slides
+      kind: test
+      quantity: recall, little carcinoma
+      replaced: nothing
+      contrast: reach
+      scale: difference
+      inside: [-.inf, 0]
+    - rule: inside a slide the longer reach lowers the separation
+      kind: test
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of the same slide
+      replaced: nothing
+      contrast: reach
+      scale: difference
+      inside: [-.inf, 0]
+    - rule: between slides the longer reach raises the separation
+      kind: test
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of slides with no carcinoma
+      replaced: nothing
+      contrast: reach
+      scale: difference
+      inside: [0, .inf]
+
+metadata:
+  run_name: "context paper: the reach with message passing in the exchange test (PANDA Radboud)"
+  description: >-
+    POST HOC (stored predictions of the arm; no training). Message passing with outlines, with
+    the 24 nearest nuclei and with 12 of them moved up to about 400 um away, on the tumour pieces
+    of the exchange test and on the untouched test slides: recall by size, recovery sizes, what
+    the reach changes, and the stated rules, at two thresholds from the validation slides, with
+    slide-bootstrap intervals.
