@@ -60,13 +60,22 @@ RANGE = ("exchange_from", "exchange_to")
 SAME_SLIDE = "the same slide"
 RECALL_BY_SIZE = "recall_by_size_at_same_rate"  # tables of the exchange test
 RECOVERY_SIZE = "recovery_size_at_same_rate"
+OTHER_MORE = "other slides with more carcinoma"  # these slides, each against the others
 # carcinoma of the slides with ..., against the benign epithelium of ...
 SEPARATIONS = (
     (MORE, SAME_SLIDE),
+    (MORE, OTHER_MORE),
     (MORE, NONE),
     (LITTLE, SAME_SLIDE),
     (LITTLE, NONE),
     (LITTLE, MORE),
+)
+# what the benign epithelium of the first adds to that of the second, for the same carcinoma:
+# from one pairing of the same slides to the other, and to the slides without carcinoma
+BETWEEN_POPULATIONS = (
+    (MORE, NONE, SAME_SLIDE),
+    (MORE, OTHER_MORE, SAME_SLIDE),
+    (MORE, NONE, OTHER_MORE),
 )
 
 
@@ -535,6 +544,19 @@ def share_below(ordered: NDArray, z: NDArray) -> NDArray[np.float64]:
     return (left + right) / (2.0 * len(ordered))
 
 
+def population(against: str) -> str:
+    """The benign epithelium that carcinoma is told from, in words."""
+    return against if against in (SAME_SLIDE, OTHER_MORE) else f"slides with {against}"
+
+
+def between_populations(of_pair: dict[tuple[str, str], NDArray]) -> dict:
+    """Per entry of `BETWEEN_POPULATIONS` the separation from the first minus that from the second."""
+    return {
+        (of, f"{population(a)} minus {population(b)}"): of_pair[of, a] - of_pair[of, b]
+        for of, a, b in BETWEEN_POPULATIONS
+    }
+
+
 def separation(
     sides: Sides, r: Reading, W: NDArray
 ) -> dict[tuple[str, str], NDArray[np.float64]]:
@@ -543,7 +565,10 @@ def separation(
     Per pair of `SEPARATIONS` the value, then the same in every resample of slides. Inside a slide
     a shift of all of its scores changes nothing; between slides it does. So a model that ties the
     score of a nucleus to the carcinoma of its slide gains between the slides and can lose inside
-    them, which a pooled AUROC does not tell apart.
+    them, which a pooled AUROC does not tell apart. Against the other slides of its own kind
+    (`OTHER_MORE`) every ordered pair of two different slides counts once: the nuclei and the
+    slides are those of the reading inside a slide and only the pairing differs. A slide drawn
+    twice in a resample is not paired with itself. Missing with a single slide.
     """
 
     def benign_of(s: int) -> NDArray:
@@ -566,12 +591,21 @@ def separation(
                 )
                 out[of, against] = np.r_[inside.mean(), (w @ inside) / w.sum(1)]
                 continue
-            columns = sides.slides[against]
+            columns = rows if against == OTHER_MORE else sides.slides[against]
             pairs = np.empty((len(rows), len(columns)))
             for j, s in enumerate(columns):
                 below = share_below(benign_of(s), z)
                 pairs[:, j] = np.bincount(place, below, minlength=len(rows)) / count
             v = W[:, columns]
+            if against == OTHER_MORE:
+                own = np.diag(pairs)
+                others = pairs.size - len(own)
+                value = (pairs.sum() - own.sum()) / others if others else np.nan
+                resampled = (((w @ pairs) * w).sum(1) - (w**2) @ own) / (
+                    w.sum(1) ** 2 - (w**2).sum(1)
+                )
+                out[of, against] = np.r_[value, resampled]
+                continue
             resampled = ((w @ pairs) * v).sum(1) / (w.sum(1) * v.sum(1))
             out[of, against] = np.r_[pairs.mean(), resampled]
     return out
@@ -589,7 +623,8 @@ def separation_table(
     level, rows = float(config.rf.ci_level), []
     sides = sides_of(config, kinds, slide, benign_slide)
     of_model = {name: separation(sides, r, W) for name, r in readings.items()}
-    for of, against in SEPARATIONS:
+    of_model = {name: v | between_populations(v) for name, v in of_model.items()}
+    for of, against in next(iter(of_model.values())):
         vectors = {name: v[of, against] for name, v in of_model.items()}
         base = {
             "carcinoma_of_slides_with": of,

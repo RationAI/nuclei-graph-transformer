@@ -136,6 +136,19 @@
 # blocks +0.016 [0.011, 0.022]). Texture on the blocks reaches 0.948 and 0.984, 0.045
 # [0.040, 0.050] and 0.025 [0.018, 0.032] above outlines on the blocks.
 #
+# A third benign population, added on 2026-12-28 after a review asked for it (same table): the
+# carcinoma of the slides with more carcinoma against the benign epithelium of the other slides
+# with more carcinoma, every ordered pair of two different slides once, so that the nuclei and
+# the slides are those of the reading inside a slide and only the pairing differs; and what one
+# population adds to another. No expectation was stated: the stored models were read in scratch
+# first (500 nuclei drawn from every slide). There the blocks against the 24 nearest nuclei lose
+# 0.022 inside a slide and 0.030 [0.025, 0.035] against the other slides with carcinoma, and
+# gain 0.016 against the slides without carcinoma. Between the populations this difference of
+# the two models changes by 0.039 [0.032, 0.046] (without carcinoma minus the same slide), by
+# -0.008 [-0.010, -0.005] (other slides with carcinoma minus the same slide) and by 0.046
+# [0.039, 0.054] (without carcinoma minus other slides with carcinoma): the gain of the wider
+# context is confined to the slides without carcinoma. The logged run decides.
+#
 # The recall by piece size at both rates, added on 2026-12-28 (table
 # recall_by_size_at_same_rate): the curves of the exchange test that the recovery sizes are read
 # from, with everything replaced and in the own surroundings, at the stated thresholds and with
