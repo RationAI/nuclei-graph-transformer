@@ -13,7 +13,8 @@
 # factor of `margin`, and the rule as carried over to new models if `carried_over.share` of them
 # are predicted and their ranges and sizes rank alike (Spearman above `carried_over.spearman`).
 # A source with `run: null` is not logged yet and is left out; its curves need the same run as
-# its sizes.
+# its sizes. The reach arms and GraphSAGE have their sizes and curves (2026-12-28) and wait for a
+# logged run of their ranges.
 #
 # The share, added on 2026-12-28 after a look in scratch at the logged curves of the stored
 # models (sweep run 204f4935), so for them it describes and does not test. Seen there, at the
@@ -167,7 +168,7 @@ size_by_range:
       rule_made_from: false
       ranges: {run: null} # jacobian_range with jacobian_range_reach
       sizes: # reach_by_token; the rows without a contrast are the models themselves
-        run: null
+        run: 97915211fcf0472db90df7ce31d06af8
         table: contrasts.csv
         model: "{of}"
         where: {quantity: recovery size, replaced: all, contrast: null}
@@ -177,7 +178,7 @@ size_by_range:
           no carcinoma: benign epithelium of slides without carcinoma
         columns: [value, lo, hi]
       curves:
-        - run: null # the run of the sizes
+        - run: 97915211fcf0472db90df7ce31d06af8 # the run of the sizes
           table: recall_by_size.csv
           model: "{token} D{dilation}"
           where: {condition: T2, surroundings_replaced: all}
@@ -206,7 +207,7 @@ size_by_range:
       rule_made_from: false
       ranges: {run: null} # jacobian_range with jacobian_range_reach
       sizes: # reach_by_token with reach_by_token_sage
-        run: null
+        run: 00ff58f4c48c437f8c9a591d96ebb3c0
         table: contrasts.csv
         model: "{of}"
         where: {quantity: recovery size, replaced: all, contrast: null}
@@ -216,7 +217,7 @@ size_by_range:
           no carcinoma: benign epithelium of slides without carcinoma
         columns: [value, lo, hi]
       curves:
-        - run: null # the run of the sizes
+        - run: 00ff58f4c48c437f8c9a591d96ebb3c0 # the run of the sizes
           table: recall_by_size.csv
           model: "{token} D{dilation}"
           where: {condition: T2, surroundings_replaced: all}

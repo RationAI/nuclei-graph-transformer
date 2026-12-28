@@ -39,20 +39,21 @@
 # shows for texture is then the cost of tissue from another slide, the reach is claimed for
 # outlines, and the token decides what the reach costs (H3). Otherwise it stays open.
 #
-# Outcome, read on 2026-12-28 by the functions of `reach_by_token` from the logged predictions of
-# the arms in these crops (one seed per cell with its final weights). The reading ran on the
-# development machine and is not logged yet: the validation slides of outlines with the short
-# reach, which give its thresholds, were predicted there. At the stated threshold; the second
-# threshold where the outcome differs.
+# Outcome (one seed per cell, the kept checkpoints), from the logged predictions of the arms in
+# these crops: `reach_by_token` run 97915211 (2026-12-28, code ef637eb0) for the models with
+# attention and `reach_by_token_sage` run 00ff58f4 for GraphSAGE. A reading of the same day on the
+# development machine, not logged, gave the same outcome for every rule; some of its numbers
+# differ from those of the runs in the last digit. At the stated threshold; the second threshold
+# where the outcome differs.
 # (0) holds for the three models with the short reach, outlines and texture with attention and
 #     GraphSAGE (0.000 to -0.001 in both tissues).
-# (1) Outlines with attention: -0.222 [-0.308, -0.143] at 160 nuclei, holds; -0.134 [-0.214,
-#     -0.065] at 320 nuclei, undecided. Second threshold: -0.155 [-0.245, -0.072] and -0.099
-#     [-0.176, -0.032], both undecided. GraphSAGE: -0.32 [-0.40, -0.24] and -0.25 [-0.34, -0.17],
+# (1) Outlines with attention: -0.222 [-0.307, -0.143] at 160 nuclei, holds; -0.134 [-0.214,
+#     -0.065] at 320 nuclei, undecided. Second threshold: -0.154 [-0.244, -0.072] and -0.098
+#     [-0.175, -0.032], both undecided. GraphSAGE: -0.32 [-0.40, -0.24] and -0.25 [-0.34, -0.17],
 #     holds.
-# (2) is not confirmed: -0.012 [-0.075, 0.050], undecided, with the estimate below zero (second
-#     threshold -0.044 [-0.111, 0.019]). In tissue of the own slide the long reach costs outlines
-#     0.143 [0.080, 0.201] of mean recall and texture 0.154 [0.118, 0.194]. Half of a piece is
+# (2) is not confirmed: -0.012 [-0.076, 0.049], undecided, with the estimate below zero (second
+#     threshold -0.045 [-0.112, 0.018]). In tissue of the own slide the long reach costs outlines
+#     0.142 [0.079, 0.200] of mean recall and texture 0.154 [0.118, 0.194]. Half of a piece is
 #     found at 80 and at 134 nuclei with outlines (1.66 times [1.32, 2.14]) and at 51 and at 91
 #     with texture (1.76 times [1.50, 2.06]). Texture needs 0.64 [0.53, 0.76] of the nuclei of
 #     outlines with the short reach and 0.68 [0.52, 0.84] with the long one. So within the tissue
