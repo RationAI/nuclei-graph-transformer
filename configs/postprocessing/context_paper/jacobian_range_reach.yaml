@@ -44,7 +44,7 @@
 # is 241 um [218, 272], which gives 174 and 156 nuclei and the same outcome. From here on the
 # range of the rule is the influence of tokens.
 #
-# Stated on 2026-12-28 at 01:55 UTC, while the pieces of fully trained outlines with dilation 85
+# Stated on 2026-12-28 at 01:49 UTC, while the pieces of fully trained outlines with dilation 85
 # were still being predicted: its range is 277 um [251, 314] (influence of positions 256 um
 # [231, 292]), which gives 230 and 170 nuclei. Predicted means a recovery size between 154 and
 # 346 nuclei at the stated threshold and between 113 and 255 at the rate of the slides without
