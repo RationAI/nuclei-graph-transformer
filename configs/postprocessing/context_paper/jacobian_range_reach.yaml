@@ -82,6 +82,14 @@
 # the rule: the two attention models with dilation 85 lie 1.2 and 1.4 times above it at the
 # stated threshold and 1.3 and 1.7 times at the other; if the spread neighbours as such add
 # this, GraphSAGE needs 270 to 315 and 225 to 280 nuclei.
+#
+# Stated on 2026-12-28 at 04:28 UTC, while the pieces of GraphSAGE with outlines and dilation 1
+# (run a55139ee, kept weights) were still being predicted on the pod and no piece of either
+# GraphSAGE model had been read: on the first half of the crops (137 of 274) its range is 68 um
+# (influence of tokens), below the 178 um from which the rule rises, so the rule gives its floor
+# of 95 nuclei at the stated threshold (predicted: 63 to 143) and 88 at the rate of the slides
+# without carcinoma if the range stays at 68 um (59 to 133). With the two attention models on
+# their 24 nearest nuclei (texture final 83, outlines at epoch 200 82) the floor has held.
 
 defaults:
   - /postprocessing/context_paper/jacobian_range
