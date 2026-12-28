@@ -33,6 +33,17 @@
 # texture is read in the own slide's tissue only. What the reach does there has no rule: beyond
 # 450 um the tumour stays.
 #
+# The separation without a threshold, stated on 2026-12-28 after a first look in scratch and before
+# this module read any of it. The AUROC of carcinoma against benign epithelium, every slide
+# counting once: inside a slide a shift of all of its scores changes nothing, between slides it
+# does. The first look, on the validation slides: outlines at the weights of epoch 200 lose 0.02
+# [0.01, 0.03] inside a slide with more carcinoma to the longer reach and 0.05 [0.01, 0.08] inside
+# one with little; fully trained texture loses 0.00 [0.00, 0.01] and nothing, also on the test
+# slides; between slides both gain 0.01 (texture on the test slides 0.02). The rules repeat this.
+# For seed 0 they describe what was seen with other weights or on other slides; they are
+# expectations for the further seeds and for other model families (GraphSAGE and message passing
+# with outlines: as outlines here).
+#
 # How it is read. Only the kept checkpoints decide; the weights of epoch 200 are a first look. The
 # range of the Jacobian (jacobian_range) of dilation 85 has to lie above that of dilation 1 before
 # a difference between the sizes is read as an effect of the reach. With one seed per cell the
@@ -102,6 +113,43 @@ reach_by_token:
       quantity: recall, little carcinoma
       replaced: nothing
       contrast: token
+      scale: difference
+      inside: [0, .inf]
+    - rule: inside a slide the longer reach lowers the separation with the poorer token
+      kind: test
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of the same slide
+      replaced: nothing
+      contrast: reach
+      of: outlines
+      scale: difference
+      inside: [-.inf, 0]
+    - rule: inside a slide the longer reach leaves the separation with the richer token
+      kind: test
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of the same slide
+      replaced: nothing
+      contrast: reach
+      of: texture
+      scale: difference
+      inside: [-0.01, 0.01]
+    - rule: inside a slide the richer token loses less to the longer reach
+      kind: test
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of the same slide
+      replaced: nothing
+      contrast: interaction
+      scale: difference
+      inside: [0, .inf]
+    - rule: inside a slide with little carcinoma the richer token loses less to the longer reach
+      kind: test
+      quantity: AUROC, slides with little carcinoma, against benign epithelium of the same slide
+      replaced: nothing
+      contrast: interaction
+      scale: difference
+      inside: [0, .inf]
+    - rule: between slides the longer reach raises the separation
+      kind: test
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of slides with no carcinoma
+      replaced: nothing
+      contrast: reach
       scale: difference
       inside: [0, .inf]
     - rule: in tissue of their own slide the richer token needs less of the tumour

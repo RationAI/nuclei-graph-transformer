@@ -123,6 +123,63 @@ def test_the_rate_is_the_same_on_the_chosen_slides() -> None:
     assert nf.rate_threshold(z, slide, chosen, 0.35) == 8
 
 
+def test_separation_inside_a_slide_and_between_slides() -> None:
+    with initialize_config_dir(str(REPO / "configs"), version_base=None):
+        config = compose(
+            "postprocessing",
+            overrides=[
+                "+postprocessing=context_paper/natural_foci",
+                "natural.min_benign=2",
+                "natural.separation.carcinoma_per_slide=3",
+            ],
+        )
+    # slides 0 and 1 hold little carcinoma, 2 more, 3 none; slide 1 has too little benign
+    # epithelium. Every slide's scores are shifted by ten times its number.
+    slide = np.array([0, 0, 1, 2, 2, 2])
+    benign_slide = np.array([0, 0, 1, 2, 2, 3, 3])
+    carcinoma = np.array([1.0, 3, 11, 22, 24, 26])
+    benign = np.array([0.0, 2, 10, 21, 25, 30, 32])
+    kinds = {
+        nf.LITTLE: np.array([True, True, False, False]),
+        nf.MORE: np.array([False, False, True, False]),
+        nf.NONE: np.array([False, False, False, True]),
+    }
+    sides = nf.sides_of(config, kinds, slide, benign_slide)
+    assert [sides.slides[k].tolist() for k in kinds] == [[0], [2], [3]]
+    assert sides.carcinoma[nf.LITTLE].tolist() == [0, 1]
+    assert sorted(sides.carcinoma[nf.MORE].tolist()) == [3, 4, 5]
+    W = np.array([[1.0, 1, 1, 1], [2, 0, 1, 1]])
+    x = nf.separation(sides, nf.Reading(carcinoma, benign, 0.0, 0.0), W)
+    # slide 0: 1 and 3 against 0 and 2; slide 2: 22, 24 and 26 against 21 and 25
+    assert x[nf.LITTLE, nf.SAME_SLIDE].tolist() == [0.75, 0.75, 0.75]
+    assert x[nf.MORE, nf.SAME_SLIDE] == pytest.approx([4 / 6] * 3)
+    # the shift decides between the slides
+    assert x[nf.LITTLE, nf.NONE].tolist() == [0, 0, 0]
+    assert x[nf.LITTLE, nf.MORE].tolist() == [0, 0, 0]
+    assert x[nf.MORE, nf.NONE].tolist() == [0, 0, 0]
+    # ties count half, and the shift of a slide changes nothing inside it
+    tied = nf.Reading(carcinoma - slide * 10, np.array([0.0, 3, 0, 1, 5, 2, 2]), 0, 0)
+    y = nf.separation(sides, tied, W)
+    assert y[nf.LITTLE, nf.SAME_SLIDE][0] == pytest.approx((1 + 1 + 0.5) / 4)
+    assert y[nf.MORE, nf.SAME_SLIDE][0] == pytest.approx(4 / 6)
+    assert y[nf.MORE, nf.NONE][0] == pytest.approx((0.5 + 1 + 1) / 3)
+
+    readings = dict.fromkeys(config.natural.models, tied)
+    readings["outline_exact24"] = nf.Reading(carcinoma, benign, 0.0, 0.0)
+    t = nf.separation_table(config, kinds, slide, benign_slide, readings, W)
+    assert len(t) == len(nf.SEPARATIONS) * (
+        len(config.natural.models) + len(config.natural.comparisons)
+    )
+    row = t[
+        (t["model"] == "outline_blocks")
+        & (t["minus"] == "outline_exact24")
+        & (t["carcinoma_of_slides_with"] == nf.MORE)
+        & (t["benign_epithelium_of"] == nf.NONE)
+    ]
+    assert row["auroc"].tolist() == pytest.approx([2.5 / 3])
+    assert row["slides_with_carcinoma"].tolist() == [1]
+
+
 def test_isolated_foci_by_the_carcinoma_elsewhere() -> None:
     with initialize_config_dir(str(REPO / "configs"), version_base=None):
         config = compose(

@@ -19,7 +19,9 @@ new training is added there once the exchange test has read it.
 Added after the first reading: the recall when all models call the same share of benign epithelium
 on the same slides (`same_rate_table`), the recovery sizes of the exchange test at such thresholds
 (`recovery_table`), the isolated foci by the carcinoma elsewhere on the slide (`elsewhere_table`),
-and the agreement among the models that differ in reach or token only.
+and the agreement among the models that differ in reach or token only. Without a threshold: how
+well carcinoma is told from benign epithelium inside a slide and between slides
+(`separation_table`).
 
     python -m postprocessing.context_paper.natural_foci
 """
@@ -55,6 +57,15 @@ EVERYTHING, NEARBY = "all", "450 um"  # tissue replaced in the exchange test
 STATED = "stated thresholds"
 PROPOSED = "proposed"
 RANGE = ("exchange_from", "exchange_to")
+SAME_SLIDE = "the same slide"
+# carcinoma of the slides with ..., against the benign epithelium of ...
+SEPARATIONS = (
+    (MORE, SAME_SLIDE),
+    (MORE, NONE),
+    (LITTLE, SAME_SLIDE),
+    (LITTLE, NONE),
+    (LITTLE, MORE),
+)
 
 
 class Groups(NamedTuple):
@@ -470,6 +481,124 @@ def same_rate_table(
     return pd.DataFrame(rows).rename(columns={"value": "recall"})
 
 
+class Sides(NamedTuple):
+    """The nuclei on which the separation without a threshold is read.
+
+    Per kind of slides: its slides with enough benign epithelium, the carcinoma nuclei drawn from
+    them (indices into the carcinoma nuclei, slide after slide) and the place of each one's slide
+    among these slides. `benign` orders the benign epithelial nuclei by slide, `start` is where
+    every slide begins in it.
+    """
+
+    slides: dict[str, NDArray[np.int64]]
+    carcinoma: dict[str, NDArray[np.int64]]
+    place: dict[str, NDArray[np.int64]]
+    benign: NDArray[np.int64]
+    start: NDArray[np.int64]
+
+
+def sides_of(
+    config: DictConfig,
+    kinds: dict[str, NDArray[np.bool_]],
+    slide: NDArray,
+    benign_slide: NDArray,
+) -> Sides:
+    """Of every slide all carcinoma nuclei, or `carcinoma_per_slide` drawn at random."""
+    nf = config.natural
+    n_slides = len(next(iter(kinds.values())))
+    count = np.bincount(benign_slide, minlength=n_slides)
+    cap = int(nf.separation.carcinoma_per_slide)
+    rng = np.random.default_rng(int(nf.separation.seed))
+    order = np.argsort(slide, kind="stable")
+    first = np.r_[0, np.cumsum(np.bincount(slide, minlength=n_slides))]
+    slides, carcinoma, place = {}, {}, {}
+    for kind, chosen in kinds.items():
+        slides[kind] = np.flatnonzero(chosen & (count >= int(nf.min_benign)))
+        drawn = [order[first[s] : first[s + 1]] for s in slides[kind]]
+        drawn = [
+            d if len(d) <= cap else rng.choice(d, cap, replace=False) for d in drawn
+        ]
+        carcinoma[kind] = np.concatenate([np.zeros(0, np.int64), *drawn])
+        place[kind] = np.repeat(np.arange(len(drawn)), [len(d) for d in drawn])
+    start = np.r_[0, np.cumsum(count)]
+    return Sides(
+        slides, carcinoma, place, np.argsort(benign_slide, kind="stable"), start
+    )
+
+
+def share_below(ordered: NDArray, z: NDArray) -> NDArray[np.float64]:
+    """The share of the ordered scores that lie below each of `z`, ties counting half."""
+    left = np.searchsorted(ordered, z, "left")
+    right = np.searchsorted(ordered, z, "right")
+    return (left + right) / (2.0 * len(ordered))
+
+
+def separation(
+    sides: Sides, r: Reading, W: NDArray
+) -> dict[tuple[str, str], NDArray[np.float64]]:
+    """AUROC of carcinoma against benign epithelium, every slide counting once on either side.
+
+    Per pair of `SEPARATIONS` the value, then the same in every resample of slides. Inside a slide
+    a shift of all of its scores changes nothing; between slides it does. So a model that ties the
+    score of a nucleus to the carcinoma of its slide gains between the slides and can lose inside
+    them, which a pooled AUROC does not tell apart.
+    """
+
+    def benign_of(s: int) -> NDArray:
+        return np.sort(r.benign[sides.benign[sides.start[s] : sides.start[s + 1]]])
+
+    out = {}
+    for of, against in SEPARATIONS:
+        rows, place = sides.slides[of], sides.place[of]
+        z = r.carcinoma[sides.carcinoma[of]]
+        count = np.bincount(place, minlength=len(rows))
+        w = W[:, rows]
+        with np.errstate(invalid="ignore", divide="ignore"):
+            if against == SAME_SLIDE:
+                end = np.cumsum(count)
+                inside = np.array(
+                    [
+                        share_below(benign_of(s), z[e - c : e]).mean()
+                        for s, c, e in zip(rows, count, end, strict=True)
+                    ]
+                )
+                out[of, against] = np.r_[inside.mean(), (w @ inside) / w.sum(1)]
+                continue
+            columns = sides.slides[against]
+            pairs = np.empty((len(rows), len(columns)))
+            for j, s in enumerate(columns):
+                below = share_below(benign_of(s), z)
+                pairs[:, j] = np.bincount(place, below, minlength=len(rows)) / count
+            v = W[:, columns]
+            resampled = ((w @ pairs) * v).sum(1) / (w.sum(1) * v.sum(1))
+            out[of, against] = np.r_[pairs.mean(), resampled]
+    return out
+
+
+def separation_table(
+    config: DictConfig,
+    kinds: dict[str, NDArray[np.bool_]],
+    slide: NDArray,
+    benign_slide: NDArray,
+    readings: dict[str, Reading],
+    W: NDArray,
+) -> pd.DataFrame:
+    """The separation of every model inside a slide and between slides, and the comparisons."""
+    level, rows = float(config.rf.ci_level), []
+    sides = sides_of(config, kinds, slide, benign_slide)
+    of_model = {name: separation(sides, r, W) for name, r in readings.items()}
+    for of, against in SEPARATIONS:
+        vectors = {name: v[of, against] for name, v in of_model.items()}
+        base = {
+            "carcinoma_of_slides_with": of,
+            "benign_epithelium_of": against,
+            "slides_with_carcinoma": len(sides.slides[of]),
+        }
+        for (name, minus), x in with_differences(config, vectors).items():
+            rows.append({**base, "model": name, "minus": minus, **summary(x, level)})
+    return pd.DataFrame(rows).rename(columns={"value": "auroc"})
+
+
 def sweep_names(config: DictConfig) -> dict[str, str]:
     """The names in the exchange test's config of the models with context."""
     of_title = {str(c.title): str(k) for k, c in config.sweep.comparisons.items()}
@@ -553,6 +682,12 @@ def elsewhere_table(
 # --------------------------------------------------------------------------
 
 
+def slide_kinds(config: DictConfig, total: NDArray) -> dict[str, NDArray[np.bool_]]:
+    """The slides by their number of carcinoma nuclei `total`: little, more and none."""
+    lo, hi = (float(e) for e in config.natural.nuclei)
+    return {LITTLE: (total >= lo) & (total < hi), MORE: total >= hi, NONE: total == 0}
+
+
 def read_model(
     config: DictConfig, n: sbd.Nuclei, m: DictConfig, curves: pd.DataFrame
 ) -> Reading:
@@ -592,13 +727,8 @@ def compute(config: DictConfig) -> tuple[dict[str, pd.DataFrame], dict]:
     recall, vectors = recall_tables(config, groups, values, W)
 
     total = np.bincount(slide, minlength=n_slides)
-    lo, hi = (float(e) for e in nf.nuclei)
-    kinds = {
-        LITTLE: (total >= lo) & (total < hi),
-        MORE: total >= hi,
-        NONE: total == 0,
-    }
-    many = groups[LITTLE].nuclei >= hi
+    kinds = slide_kinds(config, total)
+    many = groups[LITTLE].nuclei >= float(nf.nuclei[1])
     elsewhere = {
         name: over_slides(
             values[LITTLE, name]["recall"][many], groups[LITTLE].slide[many], W
@@ -626,6 +756,9 @@ def compute(config: DictConfig) -> tuple[dict[str, pd.DataFrame], dict]:
         ),
         "recovery_size_at_same_rate": recovery_table(
             config, kinds, benign, readings, W
+        ),
+        "separation_by_slide": separation_table(
+            config, kinds, slide, benign, readings, W
         ),
         "isolated_by_carcinoma_elsewhere": elsewhere_table(
             config, groups[ISOLATED], total, values, W

@@ -7,9 +7,10 @@ model the recovery size, the number of tumour nuclei from which on half of a pie
 the recall by size; over the same resamples of slides what the reach changes for every token,
 what the token changes at every reach, and whether the one depends on the other (interaction).
 With the test slides predicted, too, the same for the recall of small carcinoma on untouched
-slides (as `natural_foci`), and with the kind same_slide for the pieces in benign tissue of their
-own slide and of another one (`same_slide_exchange`): what the stain of the other slide costs a
-token at either reach. The expectations stated beforehand are read as rules
+slides and for the separation without a threshold inside a slide and between slides (as
+`natural_foci`), and with the kind same_slide for the pieces in benign tissue of their own slide
+and of another one (`same_slide_exchange`): what the stain of the other slide costs a token at
+either reach. The expectations stated beforehand are read as rules
 (`reach_by_token.rules`).
 
 The predictions are those of `arm_predictions`, found on MLflow as the child runs of the arms'
@@ -58,6 +59,7 @@ STATED, NEGATIVE = "benign epithelium", "benign epithelium of slides without car
 SIZE, RELATIVE = sse.SIZE, sse.RELATIVE
 REACH, TOKEN, BOTH = "reach", "token", "interaction"
 UNTOUCHED = "nothing"  # replaced on the untouched slides
+FREE = "no threshold"  # in place of the slides that a threshold's rate is read on
 
 
 # --------------------------------------------------------------------------
@@ -151,8 +153,8 @@ def validation_logits(
 def untouched_logits(
     config: DictConfig, n: sbd.Nuclei, run: arms.TrainingRun
 ) -> NDArray[np.float64]:
-    """The logits of one training run on the carcinoma nuclei of the test slides."""
-    p = sbd.probabilities(config, n, predicted(run, "test"))[n.y == 1]
+    """The logits of one training run on the nuclei of the test slides."""
+    p = sbd.probabilities(config, n, predicted(run, "test"))
     return fr.to_logit(p, float(config.logit_clip)).astype(np.float64)
 
 
@@ -273,6 +275,23 @@ def natural_readings(
     return out
 
 
+def separation_name(of: str, against: str) -> str:
+    where = against if against == nf.SAME_SLIDE else f"slides with {against}"
+    return f"AUROC, slides with {of}, against benign epithelium of {where}"
+
+
+def separation_readings(
+    sides: nf.Sides, carcinoma: NDArray, benign: NDArray, W: NDArray
+) -> Readings:
+    """How well carcinoma is told from benign epithelium on untouched slides without a threshold.
+
+    Inside a slide and between slides, every slide counting once (`natural_foci.separation`).
+    """
+    reading = nf.Reading(carcinoma, benign, np.nan, np.nan)
+    of_pair = nf.separation(sides, reading, W)
+    return {(separation_name(*pair), UNTOUCHED): x for pair, x in of_pair.items()}
+
+
 def interval_row(x: NDArray, level: float) -> dict[str, float]:
     """The value and its interval over the resamples in which it exists."""
     exists = x[1:][np.isfinite(x[1:])]
@@ -324,7 +343,8 @@ def outcome(lo: float, hi: float, inside: tuple[float, float]) -> str:
 def rule_table(config: DictConfig, contrasts: pd.DataFrame) -> pd.DataFrame:
     """The stated expectations with what was read, for every threshold and every contrast.
 
-    A rule with a `kind` is left out if these predictions are not read (`kinds`).
+    A rule with a `kind` is left out if these predictions are not read (`kinds`); one with
+    `of` is read for that row of its contrast only (a token, or a dilation).
     """
     rows = []
     for rule in config.reach_by_token.rules:
@@ -334,6 +354,8 @@ def rule_table(config: DictConfig, contrasts: pd.DataFrame) -> pd.DataFrame:
         chosen = contrasts[
             (contrasts[list(keys)] == [rule[k] for k in keys]).all(axis=1)
         ]
+        if rule.get("of") is not None:
+            chosen = chosen[chosen["of"] == rule.of]
         assert len(chosen), rule
         inside = tuple(float(b) for b in rule.inside)
         for r in chosen.to_dict("records"):
@@ -352,7 +374,8 @@ class Inputs(NamedTuple):
     slides `val`. `weights` holds the (resamples, test slides) multiplicities; `crops`, `units`
     and `members` are the tables of the exchange test. `nuclei` and `groups` are the untouched
     test slides with their small carcinoma, `same_slide` the pieces and crops of
-    `same_slide_exchange`, if they are read.
+    `same_slide_exchange`, if they are read; `sides` the nuclei of the untouched slides on which
+    the separation without a threshold is read.
     """
 
     val: dict
@@ -364,15 +387,20 @@ class Inputs(NamedTuple):
     nuclei: sbd.Nuclei | None
     groups: dict[str, nf.Groups]
     same_slide: tuple[pd.DataFrame, pd.DataFrame] | None
+    sides: nf.Sides | None = None
 
 
 def inputs_of(config: DictConfig, runs: list[arms.TrainingRun]) -> Inputs:
     val = ctab.split_inputs(config, "validation")
-    test, n, groups = rf.test_data(config), None, {}
+    test, n, groups, sides = rf.test_data(config), None, {}, None
     if "test" in config.kinds:
         n = sbd.radboud_nuclei(config, test)
         foci = nf.foci_of(n, test[0]["focus"], float(config.natural.alone_um))
-        groups = nf.natural_groups(*foci, n.slide[n.y == 1], len(n.slide_ids))
+        slide, n_slides = n.slide[n.y == 1], len(n.slide_ids)
+        groups = nf.natural_groups(*foci, slide, n_slides)
+        kinds = nf.slide_kinds(config, np.bincount(slide, minlength=n_slides))
+        benign_slide = n.slide[n.negatives[nf.EPITHELIUM]]
+        sides = nf.sides_of(config, kinds, slide, benign_slide)
     folder = ps.sweep_dir(config, "units")
     same_slide = same_slide_tables(runs) if "same_slide" in config.kinds else None
     return Inputs(
@@ -385,6 +413,7 @@ def inputs_of(config: DictConfig, runs: list[arms.TrainingRun]) -> Inputs:
         nuclei=n,
         groups=groups,
         same_slide=same_slide,
+        sides=sides,
     )
 
 
@@ -407,8 +436,11 @@ def read_cell(
     on: Inputs,
     runs: list[arms.TrainingRun],
     threshold: dict[str, float],
-) -> dict[str, tuple[pd.DataFrame, Readings]]:
-    """Per threshold the recall by size and the readings of the mean logit of the runs."""
+) -> dict[str, tuple[pd.DataFrame | None, Readings]]:
+    """Per threshold the recall by size and the readings of the mean logit of the runs.
+
+    With the untouched slides also what is read without a threshold (`FREE`, no recall by size).
+    """
     mean = mean_logit([piece_logits(config, run) for run in runs], th_mod.KEYS)
     pieces, _ = ps.piece_table(config, mean, on.crops, on.units, on.members)
     if on.same_slide is not None:
@@ -416,6 +448,8 @@ def read_cell(
     if on.nuclei is not None:
         natural = [untouched_logits(config, on.nuclei, run) for run in runs]
         natural = np.mean(natural, axis=0)
+        benign = natural[on.nuclei.negatives[nf.EPITHELIUM]]
+        natural = natural[on.nuclei.y == 1]
     out = {}
     for where, t in threshold.items():
         recall, _, curves = ps.recall_tables(
@@ -434,6 +468,9 @@ def read_cell(
             by_tissue = sse.size_curves(ms, of_piece, units, on.weights)
             read |= same_slide_readings(config, ms, by_tissue)
         out[where] = recall.drop(columns=["head", "nuclei_set"]), read
+    if on.nuclei is not None:
+        assert on.sides is not None
+        out[FREE] = None, separation_readings(on.sides, natural, benign, on.weights)
     return out
 
 
@@ -445,16 +482,18 @@ def analyze(
     print(f"weights: {arms.weights_name(config)}; seeds: {seeds}", flush=True)
     on = inputs_of(config, [of[seed] for of in cells.values() for seed in seeds])
     models, recalls = [], []
-    of_cell: dict[str, dict[Cell, Readings]] = {STATED: {}, NEGATIVE: {}}
+    wheres = [STATED, NEGATIVE]
+    of_cell: dict[str, dict[Cell, Readings]] = {where: {} for where in wheres}
     for (token, dilation), of_seed in cells.items():
         named = {"token": token, "dilation": dilation}
         runs = [of_seed[seed] for seed in seeds]
         model = models_of_cell(config, on, runs)
         models.append(model.assign(**named))
-        threshold = model[list(of_cell)].mean().to_dict()
+        threshold = model[wheres].mean().to_dict()
         for where, (recall, read) in read_cell(config, on, runs, threshold).items():
-            recalls.append(recall.assign(**named, same_rate_on=where))
-            of_cell[where][token, dilation] = read
+            if recall is not None:
+                recalls.append(recall.assign(**named, same_rate_on=where))
+            of_cell.setdefault(where, {})[token, dilation] = read
         print(f"{token}, dilation {dilation}: read", flush=True)
 
     tables = [
@@ -463,7 +502,7 @@ def analyze(
     ]
     contrasts = pd.concat(tables, ignore_index=True)
     rules = rule_table(config, contrasts)
-    named_thresholds = {where: f"threshold, {where}" for where in of_cell}
+    named_thresholds = {where: f"threshold, {where}" for where in wheres}
     table = pd.concat(models).rename(columns=named_thresholds)
     table.to_csv(out / "models.csv", index=False)
     pd.concat(recalls).to_csv(out / "recall_by_size.csv", index=False)

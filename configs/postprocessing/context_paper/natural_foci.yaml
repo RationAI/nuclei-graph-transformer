@@ -119,6 +119,17 @@
 # the recovery sizes are 176, 196, 167, 145 and 142 nuclei for the orders 1, 2, 4, 8 and 16, so
 # the step between the orders 4 and 8 stays.
 
+#
+# The separation without a threshold, added on 2026-12-28 (table separation_by_slide): the AUROC of
+# carcinoma against the benign epithelium of the same slide and of other slides, every slide
+# counting once. Inside a slide a shift of all of its scores changes nothing, between slides it
+# does. No expectation was stated: the stored models were read in scratch first, from the same
+# predictions with 500 nuclei drawn from every slide with more carcinoma. There the models that
+# differ in reach (24 nearest nuclei, blocks, RoPE, no positions, dense) separate inside a slide
+# with more carcinoma with 0.93, 0.90, 0.90, 0.84 and 0.61, and the carcinoma of these slides from
+# the benign epithelium of the slides without carcinoma with 0.94, 0.96, 0.96, 0.96 and 0.96.
+# Outlines without context reach 0.62 in both. The logged run decides.
+
 defaults:
   - /postprocessing/context_paper/piece_size_sweep_epithelium
   - _self_
@@ -139,6 +150,10 @@ natural:
   # added after the first reading (run 217c2f33)
   same_rate: 0.1 # of the benign epithelium of the same slides, for all models
   elsewhere_bins: [0, 1000, 5000, .inf] # carcinoma nuclei elsewhere on an isolated focus's slide
+  # added on 2026-12-28: the separation without a threshold (separation_table)
+  separation:
+    carcinoma_per_slide: 2000 # of a slide with more carcinoma nuclei so many are drawn at random
+    seed: 0
   arms: # the models that differ in their reach (outlines, order 16) or in their token (blocks) only
     reach: [outline_exact24, outline_blocks, outline_blocks_rope, outline_blocks_nopos, outline_dense_nopos]
     token: [positions_blocks, order_1, order_2, order_4, order_8, order_16, texture_blocks]

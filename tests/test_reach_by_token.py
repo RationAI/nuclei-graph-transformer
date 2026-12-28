@@ -152,14 +152,46 @@ def test_natural_carcinoma_counts_by_slide_and_by_focus() -> None:
     assert read["recall, isolated foci", "nothing"].tolist() == [1.0] * 4
 
 
+def test_separation_without_a_threshold_is_named_by_its_slides() -> None:
+    config = config_of("natural.min_benign=1")
+    slide, benign_slide = np.array([0, 0, 1]), np.array([0, 1, 2])
+    kinds = nf.slide_kinds(config, np.array([1000, 5000, 0]))
+    assert [k.tolist() for k in kinds.values()] == [
+        [True, False, False],
+        [False, True, False],
+        [False, False, True],
+    ]
+    sides = nf.sides_of(config, kinds, slide, benign_slide)
+    carcinoma, benign = np.array([1.0, 3, 5]), np.array([2.0, 4, 0])
+    read = rbt.separation_readings(sides, carcinoma, benign, np.ones((2, 3)))
+    name = "AUROC, slides with little carcinoma, against benign epithelium of"
+    assert read[f"{name} the same slide", "nothing"].tolist() == [0.5] * 3
+    assert read[f"{name} slides with no carcinoma", "nothing"].tolist() == [1] * 3
+    assert read[f"{name} slides with more carcinoma", "nothing"].tolist() == [0] * 3
+    more = "AUROC, slides with more carcinoma, against benign epithelium of"
+    assert read[f"{more} the same slide", "nothing"].tolist() == [1] * 3
+    assert len(read) == len(nf.SEPARATIONS)
+
+
 def test_contrasts_and_rules() -> None:
     config = config_of()
     everywhere = dict(zip(CELLS, (100, 200, 100, 230), strict=True))
     natural = dict(zip(CELLS, (0.7, 0.6, 0.8, 0.7), strict=True))
+    # the separation without a threshold: inside a slide (more, little carcinoma), between slides
+    inside, between = (nf.MORE, nf.SAME_SLIDE), (nf.MORE, nf.NONE)
+    separation = {
+        inside: (0.91, 0.89, 0.95, 0.95),
+        (nf.LITTLE, nf.SAME_SLIDE): (0.84, 0.79, 0.9, 0.905),
+        between: (0.94, 0.95, 0.96, 0.98),
+    }
     of_cell = {
         cell: rbt.readings(config, curves_of(config, radii_of(config, 1, 50, size)))
         | {("recall, little carcinoma", "nothing"): np.full(4, natural[cell])}
-        for cell, size in everywhere.items()
+        | {
+            (rbt.separation_name(*pair), "nothing"): np.full(4, values[i])
+            for pair, values in separation.items()
+        }
+        for i, (cell, size) in enumerate(everywhere.items())
     }
     # one resample in which texture finds half of no piece at the long reach
     of_cell["texture", 85][rbt.SIZE, "all"][3] = np.nan
@@ -176,8 +208,14 @@ def test_contrasts_and_rules() -> None:
     assert t.loc[("interaction", "", "ratio"), "hi"] == pytest.approx(1.15)
 
     rules = rbt.rule_table(config, table)
-    assert len(rules) == 2 + 1 + 2 + 2 + 2 + 2 + 2  # per token or reach, once
+    # per token or reach, once; then the separation: a token each, both together twice, per token
+    assert len(rules) == (2 + 1 + 2 + 2 + 2 + 2 + 2) + (1 + 1 + 1 + 1 + 2)
     assert set(rules["read"]) == {"holds"}
+    of_slide = rules[rules["quantity"] == rbt.separation_name(*inside)]
+    assert of_slide["of"].tolist() == ["outlines", "texture", ""]
+    assert of_slide["value"].tolist() == pytest.approx([-0.02, 0, 0.02])
+    gain = rules[rules["quantity"] == rbt.separation_name(*between)]
+    assert gain["value"].tolist() == pytest.approx([0.01, 0.02])
     first_look = config_of("epoch=199", "kinds=[pieces,validation]")
     pieces_only = rbt.rule_table(first_look, table[table["replaced"] != "nothing"])
     assert len(pieces_only) == 2 + 1 + 2 + 2 + 2
