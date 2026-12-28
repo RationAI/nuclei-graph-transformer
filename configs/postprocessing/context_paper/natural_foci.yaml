@@ -129,12 +129,18 @@
 # with more carcinoma with 0.93, 0.90, 0.90, 0.84 and 0.61, and the carcinoma of these slides from
 # the benign epithelium of the slides without carcinoma with 0.94, 0.96, 0.96, 0.96 and 0.96.
 # Outlines without context reach 0.62 in both. The logged run decides.
+# Logged (run 5f9df3ce, 2026-12-28; 2,000 nuclei drawn from a slide with more), as in the first
+# look: inside a slide with more carcinoma 0.925, 0.903, 0.899, 0.840 and 0.607 (the blocks
+# -0.022 [-0.027, -0.018] against the 24 nearest nuclei, dense -0.318 [-0.324, -0.311]); against
+# the benign epithelium of the slides without carcinoma 0.943, 0.959, 0.962, 0.959 and 0.958 (the
+# blocks +0.016 [0.011, 0.022]). Texture on the blocks reaches 0.948 and 0.984, 0.045
+# [0.040, 0.050] and 0.025 [0.018, 0.032] above outlines on the blocks.
 #
 # The recall by piece size at both rates, added on 2026-12-28 (table
 # recall_by_size_at_same_rate): the curves of the exchange test that the recovery sizes are read
 # from, with everything replaced and in the own surroundings, at the stated thresholds and with
 # the rate on the slides without carcinoma. size_by_range reads them; what is expected of them
-# is stated there.
+# is stated there. Run 5f9df3ce holds the table; its recovery sizes equal those of run 3ad220ae.
 
 defaults:
   - /postprocessing/context_paper/piece_size_sweep_epithelium

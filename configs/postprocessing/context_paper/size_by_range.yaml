@@ -85,13 +85,15 @@ size_by_range:
   # read, `model` the name of the model as a format of the columns, `thresholds` the name of
   # each threshold in `threshold_column` (or `threshold`: the one threshold of all rows).
   # `models`: name in the ranges: its names in the sizes (`size`) and the curves (`curve`), its
-  # title here, and `one_curve` for the models expected to share a curve.
+  # title here, and `one_curve` for the models expected to share a curve (true, or the
+  # thresholds at which they are: the two models without positions at the stated ones only, as
+  # the expectation of 02:48 UTC says).
   sources:
     stored: # the models trained before the context paper
       rule_made_from: true
       ranges: {run: 8de7a51adcba468ca91fb9f3b2c33289} # jacobian_range
       sizes: # natural_foci
-        run: 3ad220aea9484714a07106a02f3b3d1b
+        run: 5f9df3cea8434585b9a296dd918aad67
         table: recovery_size_at_same_rate.csv
         model: "{model}"
         where: {surroundings_replaced: all, recall_level: 0.5}
@@ -100,59 +102,55 @@ size_by_range:
         columns: [critical_size, critical_size_lo, critical_size_hi]
       # piece_size_sweep_epithelium, the proposed model and its comparisons: the exchange run
       # whose thresholds natural_foci reads the recovery sizes at
-      curves:
-        - run: 78dca8a7953f431cbd23823911f3d8d6
-          table: recall_by_size.csv
-          model: proposed
-          where: {head: model, nuclei_set: piece, condition: T2, surroundings_replaced: all}
-          threshold: stated thresholds
-        - run: 78dca8a7953f431cbd23823911f3d8d6
-          table: comparison_recall_by_size.csv
+      curves: # the curves the sizes were read from, at both rates
+        - run: 5f9df3cea8434585b9a296dd918aad67
+          table: recall_by_size_at_same_rate.csv
           model: "{model}"
-          where: {nuclei_set: piece, condition: T2, surroundings_replaced: all}
-          threshold: stated thresholds
+          where: {condition: T2, surroundings_replaced: all}
+          threshold_column: same_rate_on
+          thresholds: {stated thresholds: stated thresholds, no carcinoma: no carcinoma}
       models:
         relpos_knn:
           size: outline_exact24
-          curve: "shape, exact 24 neighbours (relative-position values, two seeds)"
+          curve: outline_exact24
           title: "outlines, exact 24 neighbours"
         texture_knn:
           size: texture_blocks
-          curve: texture tokens with context
+          curve: texture_blocks
           title: "texture, blocks"
           one_curve: true
         proposed:
           size: outline_blocks
-          curve: proposed
+          curve: outline_blocks
           title: "outlines, blocks"
           one_curve: true
         order_16:
           size: order_16
-          curve: "outline order 16 with context, trained again (control of the ladder)"
+          curve: order_16
           title: "outlines of order 16, blocks"
         order_1:
           size: order_1
-          curve: outline order 1 (an ellipse) with context
+          curve: order_1
           title: "outlines of order 1, blocks"
         rope_knn:
           size: outline_blocks_rope
-          curve: "shape, positions in the attention weights only (RoPE)"
+          curve: outline_blocks_rope
           title: "outlines, blocks, rotary positions only"
           one_curve: true
         position_knn:
           size: positions_blocks
-          curve: position only (blank tokens) with context
+          curve: positions_blocks
           title: "positions only, blocks"
         nopos_knn:
           size: outline_blocks_nopos
-          curve: "shape, no positions in the attention"
+          curve: outline_blocks_nopos
           title: "outlines, blocks, no positions"
-          one_curve: true
+          one_curve: [stated thresholds]
         dense_nopos:
           size: outline_dense_nopos
-          curve: "shape, dense attention without positions"
+          curve: outline_dense_nopos
           title: "outlines, all nuclei, no positions"
-          one_curve: true
+          one_curve: [stated thresholds]
     reach: # token by reach, seed 0, fully trained
       rule_made_from: false
       ranges: {run: null} # jacobian_range with jacobian_range_reach

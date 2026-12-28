@@ -225,20 +225,23 @@ def curve_table(models: dict[str, float], **columns: str) -> pd.DataFrame:
 def test_recall_at_equal_shares_and_at_equal_sizes():
     config = config_of()
     stored = config.size_by_range.sources.stored
-    # three stored models with a curve of their own name; two of them are to share one
+    # three stored models with a curve; two of them share one at the stated thresholds
     kept = ["proposed", "dense_nopos", "relpos_knn"]
     r = dict(zip(kept, (200.0, 400.0, 100.0), strict=True))
     ranges = range_table({k: r.get(k, 250.0) for k in stored.models})
     sized = stored_sizes({str(m.size): (150.0, 120.0) for m in stored.models.values()})
-    shared = {"nuclei_set": "piece", "surroundings_replaced": "all"}
-    own = curve_table({"x": r["proposed"]}, head="model", **shared)
-    names = {str(stored.models[k].curve): r[k] for k in ("dense_nopos", "relpos_knn")}
-    others = curve_table(names, **shared)
-    rows = sr.model_rows(config, {"stored": sr.Logged(ranges, sized, [own, others])})
-    curve = {"stored": sr.curves(stored.curves, [own, others])}
-    at_160 = curve["stored"].loc[("proposed", "stated thresholds", 160)]
+    names = {str(stored.models[k].curve): r[k] for k in kept}
+    rates = ("stated thresholds", "no carcinoma", "another rate")
+    table = pd.concat(
+        curve_table(names, surroundings_replaced="all", same_rate_on=rate)
+        for rate in rates
+    )
+    rows = sr.model_rows(config, {"stored": sr.Logged(ranges, sized, [table])})
+    curve = {"stored": sr.curves(stored.curves, [table])}
+    at_160 = curve["stored"].loc[("outline_blocks", "stated thresholds", 160)]
     assert at_160 == pytest.approx(np.log2(40) / 10)
-    assert len(curve["stored"]) == 3 * 6  # the rows of the other condition are left out
+    # the rows of the other condition and of the rate that is not named are left out
+    assert len(curve["stored"]) == 3 * 6 * 2
 
     by = sr.recall_by_share(config, rows, curve)
     assert set(by["model"]) == {
@@ -246,33 +249,55 @@ def test_recall_at_equal_shares_and_at_equal_sizes():
         "outlines, all nuclei, no positions",
         "outlines, exact 24 neighbours",
     }
-    assert set(by["threshold"]) == {"stated thresholds"}  # the curves have no other
-    share = by[by["axis"] == sr.SHARE].set_index(["model", "value"])["recall"]
+    assert set(by["threshold"]) == {"stated thresholds", "no carcinoma"}
+    stated = by[by["threshold"] == "stated thresholds"]
+    share = stated[stated["axis"] == sr.SHARE].set_index(["model", "value"])["recall"]
     # at equal shares the two ranges give the same recall: 32 nuclei per (100 um)^2 is 0.5
     assert share["outlines, blocks", 32.0] == pytest.approx(0.5)
     assert share["outlines, all nuclei, no positions", 32.0] == pytest.approx(0.5)
     # the range of 400 um reaches 40 nuclei per (100 um)^2 at most: nothing beyond it
     assert np.isnan(share["outlines, all nuclei, no positions", 48.0])
-    size = by[by["axis"] == sr.SIZE].set_index(["model", "value"])["recall"]
+    size = stated[stated["axis"] == sr.SIZE].set_index(["model", "value"])["recall"]
     assert size["outlines, blocks", 160.0] == pytest.approx(np.log2(40) / 10)
     assert size["outlines, all nuclei, no positions", 160.0] == pytest.approx(
         np.log2(10) / 10
     )
 
-    spread = sr.share_spread(by).set_index(["axis", "value"])
-    assert (
-        spread.loc[(sr.SHARE, 32.0), "models"] == 2
-    )  # exact 24 is not of the one curve
-    assert spread.loc[(sr.SHARE, 32.0), "spread"] == pytest.approx(0.0, abs=1e-9)
-    assert spread.loc[(sr.SIZE, 160.0), "spread"] == pytest.approx(0.2)
-    assert spread.loc[(sr.SHARE, 48.0), "models"] == 1
+    spread = sr.share_spread(by).set_index(["threshold", "axis", "value"])
+    one = spread.loc["stated thresholds"]
+    assert one.loc[(sr.SHARE, 32.0), "models"] == 2  # exact 24 is not of the one curve
+    assert one.loc[(sr.SHARE, 32.0), "spread"] == pytest.approx(0.0, abs=1e-9)
+    assert one.loc[(sr.SIZE, 160.0), "spread"] == pytest.approx(0.2)
+    assert one.loc[(sr.SHARE, 48.0), "models"] == 1
+    # with the rate on the slides without carcinoma the dense model is not of the one curve
+    assert spread.loc[("no carcinoma", sr.SHARE, 32.0), "models"] == 1
 
-    # exact 24 lies on the same curve here, and its range is below the floor of the rule
     beside = sr.against_the_curve(config, by, spread.reset_index())
-    one = beside.set_index("model").loc["outlines, exact 24 neighbours"]
-    assert one["values"] > 0
-    assert abs(one["highest_minus_mean"]) < 1e-9
-    assert "on_the_curve" not in beside or pd.isna(one["on_the_curve"])
+    beside = beside.set_index(["threshold", "model"])
+    # exact 24 lies on the same curve here, and its range is below the floor of the rule
+    near = beside.loc[("stated thresholds", "outlines, exact 24 neighbours")]
+    assert near["values"] > 0
+    assert abs(near["highest_minus_mean"]) < 1e-9
+    assert pd.isna(near["on_the_curve"])
+    # the dense model is set against the curve where it is not expected on it
+    assert (
+        "stated thresholds",
+        "outlines, all nuclei, no positions",
+    ) not in beside.index
+    dense = beside.loc[("no carcinoma", "outlines, all nuclei, no positions")]
+    assert abs(dense["highest_minus_mean"]) < 1e-9
+    assert dense["on_the_curve"]
+
+
+def test_a_model_shares_the_curve_at_the_thresholds_it_names():
+    always = OmegaConf.create({"one_curve": True})
+    stated = OmegaConf.create({"one_curve": ["stated thresholds"]})
+    never = OmegaConf.create({"title": "x"})
+    for threshold in ("stated thresholds", "no carcinoma"):
+        assert sr.shares_the_curve(always, threshold)
+        assert not sr.shares_the_curve(never, threshold)
+    assert sr.shares_the_curve(stated, "stated thresholds")
+    assert not sr.shares_the_curve(stated, "no carcinoma")
 
 
 def test_a_curve_passes_through_one_half_at_the_recovery_size():

@@ -18,9 +18,10 @@ The share. If a piece is found once it fills a fixed share of what a model looks
 depends on the piece size divided by the squared range, and the curves of models with different
 ranges fall on one curve. The recall of every model with a logged curve is therefore given at
 equal piece nuclei per (100 um)^2 of squared range beside the recall at equal piece size, with
-the spread over the models that are expected to share a curve (`one_curve`); a new model above
-the floor of the rule is set against the mean of those curves. A curve has to pass through one
-half at the recovery size of its model, or the two were read at different thresholds.
+the spread over the models that are expected to share a curve (`one_curve`, which may name the
+thresholds at which a model is); every other model is set against the mean of those curves, and
+one above the floor of the rule counts as on the curve within a margin. A curve has to pass
+through one half at the recovery size of its model, or the two were read at different thresholds.
 
     python -m postprocessing.context_paper.size_by_range
 """
@@ -138,6 +139,17 @@ def predicted(rule: DictConfig, range_um: NDArray | float) -> NDArray:
     return float(rule.intercept) + float(rule.slope) * r
 
 
+def shares_the_curve(model: DictConfig, threshold: str) -> bool:
+    """Whether a model is expected on the curve that models share, at a threshold.
+
+    `one_curve` of the model: true (at every threshold) or the thresholds at which it is.
+    """
+    one = model.get("one_curve", False)
+    if isinstance(one, bool):
+        return one
+    return threshold in {str(t) for t in one}
+
+
 def greatest_dimensions(
     units: pd.DataFrame, members: pd.DataFrame, xy: NDArray
 ) -> pd.DataFrame:
@@ -202,7 +214,7 @@ def model_rows(config: DictConfig, tables: dict[str, Logged]) -> pd.DataFrame:
                         "models": MADE_FROM if source.rule_made_from else NEW,
                         "model": str(m.title),
                         "curve": m.get("curve"),
-                        "one_curve": bool(m.get("one_curve", False)),
+                        "one_curve": shares_the_curve(m, str(threshold)),
                         **rng.loc[model].to_dict(),
                         **found.to_dict(),
                         "size_by_rule": given,
