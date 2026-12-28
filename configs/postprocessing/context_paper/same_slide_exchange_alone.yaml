@@ -54,7 +54,7 @@
 # (2) is not confirmed: -0.012 [-0.076, 0.049], undecided, with the estimate below zero (second
 #     threshold -0.045 [-0.112, 0.018]). In tissue of the own slide the long reach costs outlines
 #     0.142 [0.079, 0.200] of mean recall and texture 0.154 [0.118, 0.194]. Half of a piece is
-#     found at 80 and at 134 nuclei with outlines (1.66 times [1.32, 2.14]) and at 51 and at 91
+#     found at 81 and at 134 nuclei with outlines (1.66 times [1.32, 2.14]) and at 51 and at 91
 #     with texture (1.76 times [1.50, 2.06]). Texture needs 0.64 [0.53, 0.76] of the nuclei of
 #     outlines with the short reach and 0.68 [0.52, 0.84] with the long one. So within the tissue
 #     of its own slide the richer token lowers the size at either reach and leaves the cost of
