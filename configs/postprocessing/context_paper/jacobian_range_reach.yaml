@@ -1,8 +1,10 @@
 # @package _global_
 
-# Context paper (postprocessing.context_paper.jacobian_range): how far do the four models of the
-# arms look that cross token and reach (outlines and texture, each with the 24 nearest nuclei or
-# with 12 of them moved up to about 400 um away)? PANDA Radboud, no training.
+# Context paper (postprocessing.context_paper.jacobian_range): how far do the models look that
+# differ in their reach alone? The four models of the arms that cross token and reach (outlines
+# and texture, each with the 24 nearest nuclei or with 12 of them moved up to about 400 um away),
+# and GraphSAGE with outlines on the same two lists of neighbours (the mean over the neighbours in
+# place of the attention). PANDA Radboud, no training.
 #
 #   uv run -m postprocessing.context_paper.jacobian_range \
 #     postprocessing=context_paper/jacobian_range_reach
@@ -119,12 +121,15 @@ defaults:
 jacobian:
   weights: "" # of the training runs below: "" the kept checkpoint, "@epoch=199" those of epoch 200
   conditions: [none] # pieces in their own surroundings
-  models: [outlines_1, outlines_85, texture_1, texture_85]
+  models: [outlines_1, outlines_85, texture_1, texture_85, sage_1, sage_85]
   between:
     - [outlines_85, outlines_1]
     - [texture_85, texture_1]
     - [texture_1, outlines_1]
     - [texture_85, outlines_85]
+    - [sage_85, sage_1]
+    - [sage_1, outlines_1] # the mean over the neighbours against the attention, same lists
+    - [sage_85, outlines_85]
 
 sweep:
   comparisons: # seed 0 of the arms, as in arm_predictions
@@ -152,6 +157,18 @@ sweep:
       eval_runs: ["0fbbf17150fb4990b81f938d1808c3ca${jacobian.weights}"]
       commits: ["11956ba6"]
       thresholds: [0.0]
+    sage_1:
+      title: GraphSAGE, outlines, 24 nearest nuclei
+      from_training_runs: true
+      eval_runs: ["a55139ee9db8445594c386ed654eb610${jacobian.weights}"]
+      commits: ["753784c7"]
+      thresholds: [0.0]
+    sage_85:
+      title: GraphSAGE, outlines, dilation 85
+      from_training_runs: true
+      eval_runs: ["f62589a3f2ba4470a7e99ae56fa50fc1${jacobian.weights}"]
+      commits: ["a24e459b"]
+      thresholds: [0.0]
 
 metadata:
-  run_name: "context paper: Jacobian range of outlines and texture at both reaches (PANDA Radboud)"
+  run_name: "context paper: Jacobian range of the models that differ in their reach (PANDA Radboud)"

@@ -119,9 +119,10 @@ def test_the_reach_models_are_runs_of_their_arms() -> None:
             for n in ("jacobian_range_reach", "arm_predictions")
         )
     runs = ps.comparison_runs(config)
-    of_token = {"outlines": "radboud_rpv", "texture": "radboud_rpv_texture"}
+    arm_of = {"outlines": "radboud_rpv", "texture": "radboud_rpv_texture"}
+    arm_of |= {"sage": "radboud_sage"}
     for model in config.jacobian.models:
-        arm = arms.arms[of_token[model.split("_")[0]]]
+        arm = arms.arms[arm_of[model.split("_")[0]]]
         assert runs[model]["training"].all()
         assert set(runs[model]["eval_run"]) <= set(arm.runs)
     assert {m for pair in config.jacobian.between for m in pair} == set(
