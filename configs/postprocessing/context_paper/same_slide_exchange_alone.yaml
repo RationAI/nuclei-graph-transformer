@@ -1,0 +1,57 @@
+# @package _global_
+
+# Context paper (postprocessing.context_paper.same_slide_exchange), PANDA Radboud: the pieces of
+# tumour in benign tissue of their own slide, as the only tumour of their crop. Existing
+# checkpoints and labels; no training.
+#
+#   uv run -m postprocessing.context_paper.same_slide_exchange postprocessing=context_paper/same_slide_exchange_alone
+#
+# Why. `same_slide_exchange` replaces the tissue within 450 um of a piece. The pieces are cut from
+# the inside of large tumours, and beyond the 450 um the crop still holds the tumour they come
+# from: of the 4096 nuclei of a crop a median of 2400 are carcinoma and never fewer than 645
+# (counted on 2026-12-28 in the crops of that test). A model that reads the 24 nearest neighbours
+# hardly sees that far through its eight layers. One that reads neighbours up to 400 um away does,
+# so with the long reach the piece is not alone, and that test cannot compare the two reaches:
+# there the long reach costs texture nothing (half of a piece is found at 51 nuclei with the short
+# reach and at 52 with the long one), which may be the tissue of the own slide or the tumour in
+# view. Here the other carcinoma of the slide is left out of the crop, which is filled with the
+# next nuclei of the slide instead. The piece is then the only tumour in a crop of tissue of its
+# own slide: the exchange test with everything replaced, but without the tissue of another slide.
+# For comparison the 450 um come from a slide without carcinoma, as before.
+#
+# Expectations, stated on 2026-12-28 at 08:57 UTC, before any such crop was built. All at the
+# thresholds of `reach_by_token`; `mean recall` is that of the pieces of 40, 80, 160 and 320
+# nuclei; long and short reach are dilation 85 and 1.
+# (0) The construction. A model with the short reach finds as much of a piece as with the other
+#     tumour in the crop (mean recall within 0.03, in both tissues), since it does not see that
+#     far. If not, leaving nuclei out disturbs the crop itself, and nothing below is read.
+# (1) Outlines, with attention and with GraphSAGE alike: the long reach finds less of the pieces
+#     of 160 and of 320 nuclei than the short reach, each difference with its interval below -0.1,
+#     as with everything replaced by tissue of another slide. Their tokens hold no stain.
+# (2) Texture pays less for the long reach than outlines do (attention): the difference of the two
+#     differences in mean recall lies above zero with its interval.
+# (3) The 450 um of another slide cost texture more with the long reach than with the short one
+#     also without the other tumour in view (with it: 0.10 [0.03, 0.16] of mean recall).
+# How the reach is read for texture, as mean recall with the long reach minus that with the short
+# one, in tissue of the own slide. With the whole interval below -0.05 the long reach costs
+# texture also within its own slide, and the exchange test only overstates by how much. With the
+# whole interval above -0.05 it costs texture nothing there that matters: what the exchange test
+# shows for texture is then the cost of tissue from another slide, the reach is claimed for
+# outlines, and the token decides what the reach costs (H3). Otherwise it stays open.
+
+defaults:
+  - /postprocessing/context_paper/same_slide_exchange
+  - _self_
+
+same_slide:
+  # of the slide of the piece, beyond the replaced tissue. kept: as `same_slide_exchange` reads it
+  other_carcinoma: removed
+
+metadata:
+  run_name: "context paper: pieces of tumour as the only tumour in tissue of their own slide (PANDA Radboud)"
+  description: >-
+    POST HOC (no training; existing checkpoints and labels). Pieces of 10 to 320 carcinoma nuclei
+    of the exchange test with the tissue within 450 um replaced by benign tissue from another
+    place of their own slide or from a slide without carcinoma, and with the other carcinoma of
+    their slide left out of the crop. Recall by size and recovery size of every model, and their
+    ratios between models and tissues, with slide-bootstrap intervals.
