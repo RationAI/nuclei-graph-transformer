@@ -1,0 +1,239 @@
+r"""Models of the arms set against one another in stated pairs, in the exchange test.
+
+A control of the paper is one more model beside those that `reach_by_token` reads: the own
+texture of a nucleus with the outlines of its neighbors beside outlines and texture, or the 12
+nearest nuclei alone beside the 24 nearest and the 12 nearest with 12 far ones. Each model is
+named by its arm and the values of its training that tell it from the other models of the arm
+(`model_pairs.models`), and is read as `reach_by_token` reads a cell: the same two thresholds
+from its validation slides, the same pieces, readings and resamples of slides. A model is the
+mean of its seeds' readings, the same named seeds for every model. Every stated pair
+(`model_pairs.pairs`) is compared over the same resamples: the model minus its reference, and
+for the recovery sizes also their ratio, each also per seed. The expectations stated beforehand
+are read as rules (`reach_by_token.rules`, with `contrast: pair` and
+`of: <model> against <reference>`).
+
+The predictions are those of `arm_predictions`, found on MLflow as the child runs of the arms'
+training runs.
+
+    python -m postprocessing.context_paper.model_pairs
+    python -m postprocessing.context_paper.model_pairs \
+        postprocessing=context_paper/model_pairs_nearest_12
+"""
+
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+import hydra
+import numpy as np
+import pandas as pd
+from mlflow.tracking import MlflowClient
+from omegaconf import DictConfig
+from rationai.mlkit import autolog, with_cli_args
+from rationai.mlkit.lightning.loggers import MLFlowLogger
+
+import postprocessing.context_paper.arm_predictions as arms
+import postprocessing.context_paper.piece_size_sweep as ps
+import postprocessing.context_paper.reach_by_token as rbt
+import postprocessing.transplants.context_transplant as ct_mod
+from postprocessing.common import results_folder
+from postprocessing.privacy import check_private
+
+
+PAIR = "pair"  # the contrast of a model with its reference
+Models = dict[str, dict[int, arms.TrainingRun]]  # label: the runs by seed
+
+
+def models_named(config: DictConfig) -> dict[str, tuple[str, dict[str, object]]]:
+    """Label: the arm and the arguments that name the model among the runs of the arm."""
+    listed = config.model_pairs.models
+    named = {str(m.label): (str(m.arm), dict(m.arguments)) for m in listed}
+    assert len(named) == len(listed), "a label is named twice"
+    assert len(named) >= 2, "a pair needs two models"
+    return named
+
+
+def pair_name(model: str, reference: str) -> str:
+    return f"{model} against {reference}"
+
+
+def pairs_named(config: DictConfig) -> list[tuple[str, str]]:
+    """(model, reference) of every pair; both are models that are read."""
+    named = models_named(config)
+    pairs = [(str(p.model), str(p.reference)) for p in config.model_pairs.pairs]
+    unknown = {m for pair in pairs for m in pair} - set(named)
+    assert not unknown, f"pairs of models that are not read: {sorted(unknown)}"
+    assert len(set(pairs)) == len(pairs), "a pair is named twice"
+    return pairs
+
+
+def models_of(config: DictConfig, runs: list[arms.TrainingRun]) -> Models:
+    """Per model the runs by seed that have all predictions of `kinds`.
+
+    A run belongs to the model whose arm it is listed under and whose arguments it was
+    trained with.
+    """
+    models: Models = {label: {} for label in models_named(config)}
+    for label, (arm, arguments) in models_named(config).items():
+        for r in runs:
+            same = all(r.arguments.get(k) == v for k, v in arguments.items())
+            if r.arm != arm or not same:
+                continue
+            r = rbt.chosen(config, r)
+            if all(rbt.predicted(r, str(kind)) for kind in config.kinds):
+                assert r.seed not in models[label], (
+                    f"{label}: two runs of seed {r.seed}"
+                )
+                models[label][r.seed] = r
+    return models
+
+
+def seeds_of(config: DictConfig, models: Models) -> list[int]:
+    """The seeds that are read (`reach_by_token.seeds`); every model has to hold each of them."""
+    seeds = sorted(int(seed) for seed in config.reach_by_token.seeds)
+    assert seeds, "no seed is named"
+    have = {label: sorted(of) for label, of in models.items()}
+    lacking = {
+        label: [seed for seed in seeds if seed not in of] for label, of in have.items()
+    }
+    lacking = {label: seeds for label, seeds in lacking.items() if seeds}
+    assert not lacking, f"seeds without all predictions: {lacking}; predicted: {have}"
+    return seeds
+
+
+def predictions_read(
+    config: DictConfig, models: Models, seeds: list[int]
+) -> pd.DataFrame:
+    """The run that holds each kind of predictions of every model that is read."""
+    rows = [
+        {
+            "model": label,
+            "seed": seed,
+            "training_run": runs[seed].run_id,
+            "predictions": str(kind),
+            "run": rbt.predicted(runs[seed], str(kind)),
+        }
+        for label, runs in models.items()
+        for seed in seeds
+        for kind in config.kinds
+    ]
+    return pd.DataFrame(rows)
+
+
+def pair_table(config: DictConfig, of_model: dict[str, rbt.Readings]) -> pd.DataFrame:
+    """Every reading per model, and the model against its reference for every pair.
+
+    `scale` tells a difference from a ratio (recovery sizes only). A recovery size that does
+    not exist has its `bound` in words.
+    """
+    level, rows = float(config.rf.ci_level), []
+    for quantity, replaced in next(iter(of_model.values())):
+        x = {model: r[quantity, replaced] for model, r in of_model.items()}
+        base = {"quantity": quantity, "replaced": replaced}
+        for model, v in x.items():
+            row = {**base, "contrast": "", "of": model, "scale": ""}
+            where = rbt.bound(config, of_model[model], quantity, replaced)
+            rows.append(row | rbt.interval_row(v, level) | {"bound": where})
+        scales: dict[str, np.ufunc] = {"difference": np.subtract}
+        if quantity in (rbt.SIZE, rbt.RELATIVE):
+            scales["ratio"] = np.divide
+        for scale, minus in scales.items():
+            for model, reference in pairs_named(config):
+                of = pair_name(model, reference)
+                row = {**base, "contrast": PAIR, "of": of, "scale": scale}
+                v = minus(x[model], x[reference])
+                rows.append(row | rbt.interval_row(v, level) | {"bound": ""})
+    return pd.DataFrame(rows)
+
+
+def pairs_of(
+    config: DictConfig, of_model: dict[str, dict[str, rbt.Readings]]
+) -> pd.DataFrame:
+    """`pair_table` at every threshold (and without one)."""
+    tables = [
+        pair_table(config, read).assign(same_rate_on=where)
+        for where, read in of_model.items()
+    ]
+    return pd.concat(tables, ignore_index=True)
+
+
+def analyze(config: DictConfig, models: Models, out: Path) -> None:
+    """Writes the tables of all models to `out`: models, recall, pairs and rules.
+
+    The pairs of the models (the means of their seeds) and those of every seed by itself.
+    """
+    assert not rbt.same_slide_kinds(config), "the crops of the own slide are not read"
+    seeds = seeds_of(config, models)
+    print(f"weights: {arms.weights_name(config)}; seeds: {seeds}", flush=True)
+    on = rbt.inputs_of(config, [of[seed] for of in models.values() for seed in seeds])
+    tables, recalls = [], []
+    wheres = [rbt.STATED, rbt.NEGATIVE]
+    of_seed: dict[int, dict[str, dict[str, rbt.Readings]]] = {s: {} for s in seeds}
+    for label, runs in models.items():
+        model = rbt.models_of_cell(config, on, [runs[seed] for seed in seeds])
+        tables.append(model.assign(model=label))
+        for seed, threshold in zip(
+            seeds, model[wheres].to_dict("records"), strict=True
+        ):
+            read = rbt.read_model(config, on, runs[seed], threshold)
+            for where, (recall, readings) in read.items():
+                if recall is not None:
+                    named = {"model": label, "seed": seed, "same_rate_on": where}
+                    recalls.append(recall.assign(**named))
+                of_seed[seed].setdefault(where, {})[label] = readings
+        print(f"{label}: read", flush=True)
+
+    pairs = pairs_of(config, rbt.mean_of_seeds(of_seed))  # type: ignore[arg-type]
+    by_seed = pd.concat(
+        [pairs_of(config, read).assign(seed=seed) for seed, read in of_seed.items()],
+        ignore_index=True,
+    )
+    rules = rbt.rule_table(config, pairs, by_seed)
+    named_thresholds = {where: f"threshold, {where}" for where in wheres}
+    table = pd.concat(tables).rename(columns=named_thresholds)
+    table.to_csv(out / "models.csv", index=False)
+    pd.concat(recalls).to_csv(out / "recall_by_size.csv", index=False)
+    pairs.to_csv(out / "pairs.csv", index=False)
+    by_seed.to_csv(out / "pairs_by_seed.csv", index=False)
+    rules.to_csv(out / "rules.csv", index=False)
+    read = predictions_read(config, models, seeds)
+    read.to_csv(out / "predictions_read.csv", index=False)
+    negative = rbt.negative_slides(on.val, int(config.reach_by_token.min_benign))
+    checks = {
+        "weights": arms.weights_name(config),
+        "seeds": seeds,
+        "rate_on_benign_epithelium": on.rate,
+        "validation_slides_without_carcinoma": int(negative.sum()),
+    }
+    (out / "checks.json").write_text(json.dumps(checks, indent=1))
+    pd.set_option("display.width", 250)
+    main = pairs["quantity"].eq(rbt.SIZE) | pairs["replaced"].eq(rbt.UNTOUCHED)
+    print(pairs[main].round(2).to_string(index=False))
+    print(rules.round(2).to_string(index=False))
+
+
+@with_cli_args(["+postprocessing=context_paper/model_pairs"])
+@hydra.main(
+    config_path="../../configs", config_name="postprocessing", version_base=None
+)
+@autolog
+def main(config: DictConfig, logger: MLFlowLogger) -> None:
+    with results_folder(logger) as out:
+        client = MlflowClient()
+        listed = dict.fromkeys(arm for arm, _ in models_named(config).values())
+        pairs_named(config)  # stops here if a pair names a model that is not read
+        with TemporaryDirectory() as tmp:
+            runs = [
+                arms.read_run(client, config, str(arm), str(run), Path(tmp))
+                for arm in listed
+                for run in config.arms[arm].runs
+            ]
+        print(arms.table(runs), flush=True)
+        analyze(config, models_of(config, runs), out)
+        known = {r.run_id for r in runs} | ps.comparison_run_ids(config)
+        known |= {i for r in runs for made in r.predictions.values() for i in made}
+        check_private(out, run_ids=known | ct_mod.run_ids(config))
+
+
+if __name__ == "__main__":
+    main()

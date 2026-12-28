@@ -1,0 +1,65 @@
+# @package _global_
+
+# Context paper (postprocessing.context_paper.model_pairs), PANDA Radboud: coupled evidence. The
+# own texture of a nucleus with the outlines of its neighbors (training config
+# radboud_rpv_own_texture) beside outlines (radboud_rpv) and texture (radboud_rpv_texture), all
+# with 12 of the 24 neighbors moved up to about 400 um away (dilation 85). A richer token
+# strengthens the evidence of a nucleus and, at once, the evidence that its neighbors send; this
+# arm strengthens the first alone. Stored predictions; no GPU.
+#
+#   uv run -m postprocessing.context_paper.model_pairs
+#   uv run -m postprocessing.context_paper.model_pairs 'kinds=[pieces,validation]'
+# after `arm_predictions only=[radboud_rpv,radboud_rpv_own_texture,radboud_rpv_texture]` has made
+# the predictions (the second call: without the test slides).
+#
+# The rules are expectation (2) of the training config radboud_rpv_own_texture, stated there on
+# 2026-12-24 before the arm or a texture arm with this attention was trained. This file gives
+# them the form that the module reads and adds nothing; it was written on 2026-12-28 before any
+# piece of the arm was predicted. Its condition (1), that the arm uses the patch, is read by
+# `same_surroundings`. The limit stated there holds: the patch joins after the context layers,
+# so a difference from texture can come from that as well.
+
+defaults:
+  - /postprocessing/context_paper/reach_by_token # inputs, thresholds, seeds, kinds
+  - _self_
+
+model_pairs:
+  # the models that are read: a label, the arm, and the values of the arm's arguments that name
+  # the model among the runs of the arm
+  models:
+    - {label: outlines, arm: radboud_rpv, arguments: {data.dilation: 85}}
+    - {label: own texture, arm: radboud_rpv_own_texture, arguments: {data.dilation: 85}}
+    - {label: texture, arm: radboud_rpv_texture, arguments: {data.dilation: 85}}
+  # model against reference: the difference, and for the recovery sizes also the ratio
+  pairs:
+    - {model: own texture, reference: outlines}
+    - {model: own texture, reference: texture}
+    - {model: texture, reference: outlines}
+
+reach_by_token:
+  # A rule holds if the whole interval lies inside the bounds, fails if it lies outside, and is
+  # undecided otherwise (as in reach_by_token).
+  rules:
+    - rule: with its own texture a nucleus is found in a smaller piece than with its outline
+      quantity: recovery size
+      replaced: all
+      contrast: pair
+      of: own texture against outlines
+      scale: ratio
+      inside: [0, 1]
+    - rule: without the texture of its neighbors a nucleus is found in a smaller piece than with it
+      quantity: recovery size
+      replaced: all
+      contrast: pair
+      of: own texture against texture
+      scale: ratio
+      inside: [0, 1]
+
+metadata:
+  run_name: "context paper: own texture beside outlines and texture in the exchange test (PANDA Radboud)"
+  description: >-
+    POST HOC (stored predictions of the arms; no training). The own texture of a nucleus with
+    the outlines of its neighbors beside outlines and texture, all with 12 of 24 neighbors moved
+    up to about 400 um away, on the tumour pieces of the exchange test and on the untouched test
+    slides: recall by size, recovery sizes, the stated pairs of models and the stated rules, at
+    two thresholds from the validation slides, with slide-bootstrap intervals.

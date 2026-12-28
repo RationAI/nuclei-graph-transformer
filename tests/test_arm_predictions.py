@@ -23,6 +23,7 @@ from postprocessing.context_paper.arm_predictions import (
     kinds_of,
     model_differences,
     model_keys,
+    model_name,
     pending,
     prediction_arguments,
     read_run,
@@ -144,6 +145,29 @@ def test_prediction_repeats_the_model_of_every_new_arm() -> None:
         # predictions of a fixed epoch are told from those of the kept checkpoint
         assert pred["logger.tags.weights"] == "epoch=199"
         assert pred["checkpoint"].endswith("/epoch_weights/epoch=199/checkpoint.ckpt")
+
+
+def test_prediction_repeats_the_control_with_12_neighbors() -> None:
+    config = OmegaConf.create(launcher())
+    arm, name = config.arms.nearest_12, "nuclei_level/context_paper/radboud_rpv"
+    assert arm.prediction_config == name
+    # a run of the control cannot be listed under the arm it is trained from, nor the reverse
+    assert dict(arm.trained)["data.k"] == 12
+    assert dict(config.arms.radboud_rpv.trained)["data.k"] == 24
+    arguments = {"data.k": 12, "data.dilation": 1}
+    assert list(arm.arguments) == list(arguments)
+    train = composed(
+        f"experiment/modeling/training={name}", "data.k=12", "data.dilation=1", "seed=0"
+    )
+    run = finished(16, arm="nearest_12", arguments=arguments)
+    assert model_name(run) == "nearest_12_k_12_dilation_1"
+    prediction = composed(*prediction_arguments(run, config))
+    repeated = model_keys(train)
+    assert (repeated["data.k"], repeated["data.dilation"]) == (12, 1)
+    assert model_differences(repeated, model_keys(prediction)) == {}
+    pred = flat(prediction)
+    assert pred["logger.tags.role"] == arm.role
+    assert pred["logger.tags.intervention"] == "radboud_rpv"
 
 
 def test_prediction_needs_the_outline_order() -> None:

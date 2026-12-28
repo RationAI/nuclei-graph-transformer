@@ -1,0 +1,60 @@
+# @package _global_
+
+# Context paper (postprocessing.context_paper.model_pairs), PANDA Radboud: the control of the
+# reach. Dilation 85 moves 12 of the 24 neighbors away and so also takes 12 near ones from the
+# model. The control is the 12 nearest nuclei alone (radboud_rpv trained with data.k=12
+# data.dilation=1, arm nearest_12), read beside the 24 nearest (dilation 1) and the 12 nearest
+# with 12 far ones (dilation 85); outlines throughout. Stored predictions; no GPU.
+#
+#   uv run -m postprocessing.context_paper.model_pairs \
+#     postprocessing=context_paper/model_pairs_nearest_12
+# after `arm_predictions only=[radboud_rpv,nearest_12]` has made the predictions.
+#
+# The rules are the expectation of the training config radboud_rpv, stated there on 2026-12-28
+# at 06:46 UTC before the control was trained: its recovery size is not above that of dilation 1
+# (ratio below 1.25 with its interval), and dilation 85 needs at least twice its nuclei. Then
+# the larger size at dilation 85 comes from the far neighbors and not from the lost near ones.
+# If the control needs more than 1.25 times the nuclei of dilation 1 with its interval, a part
+# of the effect is the lost near neighbors, and what the far ones add is the ratio of dilation
+# 85 to the control. This file gives the expectation the form that the module reads and adds
+# nothing; it was written on 2026-12-28 while the control was still training.
+
+defaults:
+  - /postprocessing/context_paper/model_pairs
+  - _self_
+
+model_pairs:
+  models:
+    - {label: 24 nearest, arm: radboud_rpv, arguments: {data.dilation: 1}}
+    - {label: 12 nearest, arm: nearest_12, arguments: {data.k: 12, data.dilation: 1}}
+    - {label: 12 nearest and 12 far, arm: radboud_rpv, arguments: {data.dilation: 85}}
+  pairs:
+    - {model: 12 nearest, reference: 24 nearest}
+    - {model: 12 nearest and 12 far, reference: 12 nearest}
+    - {model: 12 nearest and 12 far, reference: 24 nearest}
+
+reach_by_token:
+  rules:
+    - rule: the 12 nearest nuclei alone need no larger piece than the 24 nearest
+      quantity: recovery size
+      replaced: all
+      contrast: pair
+      of: 12 nearest against 24 nearest
+      scale: ratio
+      inside: [0, 1.25]
+    - rule: with 12 far nuclei beside the 12 nearest at least twice the nuclei are needed
+      quantity: recovery size
+      replaced: all
+      contrast: pair
+      of: 12 nearest and 12 far against 12 nearest
+      scale: ratio
+      inside: [2, .inf]
+
+metadata:
+  run_name: "context paper: the 12 nearest nuclei beside both reaches in the exchange test (PANDA Radboud)"
+  description: >-
+    POST HOC (stored predictions of the arms; no training). Outlines with the 12 nearest nuclei
+    alone beside the 24 nearest and the 12 nearest with 12 far ones, on the tumour pieces of the
+    exchange test and on the untouched test slides: recall by size, recovery sizes, the stated
+    pairs of models and the stated rules, at two thresholds from the validation slides, with
+    slide-bootstrap intervals.
