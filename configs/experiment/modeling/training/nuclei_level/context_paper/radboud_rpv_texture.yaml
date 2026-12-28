@@ -22,6 +22,19 @@
 # (1) and (2) together are the second row of the outcome table of the question: richer tokens
 # discriminate better and leave the sensitivity to the surroundings alike. An interaction of the
 # size above zero means that a longer reach costs texture more, below zero that texture protects.
+# Outcome, read on 2026-12-28 on the four fully trained models of seed 0 (kept weights; one seed
+# per cell where three were stated; on the pod, not logged). (1) fails: the size grows with the
+# reach for both tokens (outlines 78 to 324 nuclei, texture 83 to 209), and the interaction is
+# -119 [-159, -67] nuclei, outside the 60: with the long reach texture is moved less by the
+# tissue around the piece than outlines are. In tissue of the piece's own slide the interaction
+# is -14 [-52, 12], inside the 60. (2) holds (separation_by_distance on the stored predictions of
+# the 978 test slides): texture lies above outlines by 0.045 [0.034, 0.056] near and 0.030
+# [0.026, 0.034] distant at dilation 1, and by 0.062 [0.051, 0.073] and 0.059 [0.054, 0.065] at
+# dilation 85. Its interaction is 0.017 [0.004, 0.030] near and 0.029 [0.024, 0.034] distant:
+# the long reach lowers the separation of outlines (0.021 near, 0.032 distant) and hardly that
+# of texture (0.004 [-0.006, 0.014] near, 0.003 [0.000, 0.006] distant). The second row of the
+# outcome table is therefore not met as stated: richer tokens discriminate better, and with the
+# long reach they are also less sensitive to the surroundings. All rules: reach_by_token.yaml.
 #
 # Main result, for every pair of a texture and an outline arm with the same model, reach and
 # cohort (here, radboud_sage_texture, mmci_rpv_texture): the ratio of their critical sizes

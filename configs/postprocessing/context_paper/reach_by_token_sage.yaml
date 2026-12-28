@@ -43,6 +43,34 @@
 # half of a piece is found from 62 [52, 74] nuclei with dilation 1 and from 333 [281, 379] with
 # dilation 85, and on the validation slides the separation falls by 0.024 [0.014, 0.034] inside
 # a slide and rises by 0.037 [0.027, 0.047] between slides. The logged run decides.
+#
+# Outcome, read on 2026-12-28 from the stored predictions of both finished models (kept weights;
+# all kinds but the controls at 12:32 UTC, the controls at 15:56 UTC; pod reading with the
+# functions of this module, not a logged run; one seed). At the stated threshold every rule
+# holds. The longer reach raises the recovery size by 271 [226, 312] nuclei and the recall lost
+# to a benign donor by 0.391 [0.356, 0.425]; it finds 0.094 [0.049, 0.139] less of little
+# carcinoma on untouched slides; the separation falls by 0.026 [0.019, 0.034] inside a slide and
+# by 0.033 [0.025, 0.040] against other slides with carcinoma and rises by 0.035 [0.028, 0.043]
+# against slides without carcinoma (0.062 [0.052, 0.072] more than inside a slide). Alone in its
+# crop, in tissue of the own slide, a piece of 160 nuclei is found 0.320 [0.237, 0.401] less
+# with the longer reach and one of 320 nuclei 0.248 [0.171, 0.339] less, and the short reach
+# finds as much with and without the other tumour (0.000). Controls: in an intact field of
+# another slide the short reach finds as much as with that slide's 450 um (0.000); with the long
+# reach the crops with gaps find 0.108 [0.065, 0.152] more than the intact field, so the gaps do
+# not lower its recall and the crops with gaps understate its loss; in the intact field the
+# longer reach finds 0.389 [0.331, 0.448] less (half of a piece from 70 [58, 86] nuclei with
+# dilation 1, not within 320 with dilation 85). At the rate of the slides without carcinoma two
+# rules are undecided, little carcinoma on untouched slides (+0.021 [-0.024, 0.065]) and the
+# piece of 320 nuclei alone (-0.161 [-0.241, -0.090] against the bound of -0.1), and the others
+# hold (recovery size +207 [170, 256], recall lost +0.321 [0.283, 0.357], 160 nuclei alone
+# -0.214 [-0.296, -0.132], gaps +0.138 [0.087, 0.190], intact field -0.320 [-0.379, -0.262]).
+# The expectation on the first version of the same-slide crops (stated above at 08:29 UTC; the
+# other tumour stays in the crop beyond 450 um, so it has no rule here): tissue of another slide
+# costs nothing at either reach, as expected (own minus other slide 0.006 [-0.044, 0.056] with
+# dilation 1 and 0.004 [-0.083, 0.089] with 85); in tissue of the own slide the longer reach
+# finds 0.116 [0.056, 0.187] less of the pieces of 320 nuclei, as expected, and the piece of 160
+# nuclei is undecided (-0.033 [-0.117, 0.041]). That version understates the cost of the reach,
+# because the long reach still sees the rest of the tumour: see same_slide_exchange_alone.
 
 defaults:
   - /postprocessing/context_paper/reach_by_token

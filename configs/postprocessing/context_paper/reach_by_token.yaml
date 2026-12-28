@@ -90,6 +90,57 @@
 # a difference between the sizes is read as an effect of the reach. With one seed per cell the
 # intervals hold the variation between slides, not that between trainings: two sets of three seeds
 # of one configuration differ by 13 nuclei [-8, 32], single seeds by more.
+#
+# Outcome for seed 0, read on 2026-12-28 with the final weights of all four models, by the
+# functions of this module. It is no logged run of the module yet: the outline model with
+# dilation 1 finished that day, and its validation slides, its test slides (run 91718ae8) and its
+# pieces were predicted on the processors of the development machine, the pieces in a reduced
+# set of crops (sizes 20 to 640; a benign donor within 450 um and everywhere, a tumour donor
+# everywhere, the own surroundings), in which the other three models were read as well. Their
+# calls there agree with those of the job's predictions for all but 0.07 to 0.15 % of the piece
+# nuclei (the workers on the GPU multiply with TF32). The logged run needs `arm_predictions`
+# for radboud_rpv with dilation 1. At the stated threshold; the second one where it differs.
+# Exchange test, tissue of other slides (recovery size, everything replaced). Outlines 78 [66, 92]
+# and 324 [260, 375] nuclei with dilation 1 and 85, texture 83 [69, 98] and 209 [175, 246]. The
+# longer reach raises the size by 246 [188, 288] with outlines and by 126 [101, 155] with texture
+# (4.13 [3.56, 4.67] and 2.53 [2.25, 2.86] times): holds for both. The effect of the reach does
+# depend on the token: -119 [-159, -67] where +-60 were allowed, FAILS (second threshold -77
+# [-133, -34], undecided). The richer token needs 1.05 [0.92, 1.22] of the nuclei with dilation 1
+# (holds) and 0.64 [0.55, 0.78] with dilation 85, where at least 0.8 was predicted, FAILS (second
+# threshold 0.75 [0.61, 0.91], undecided); with 450 um replaced 1.05 and 1.21 [0.80, 1.88]
+# (undecided; second threshold 1.83 [1.14, 4.30], holds). Beyond 450 um both tokens lose nothing
+# with dilation 1, and with dilation 85 texture loses 0.098 [0.052, 0.144] less at 160 nuclei
+# (bound 0.1: undecided). Recall lost to a benign donor, mean of 40 to 320 nuclei: 0.382 and 0.690
+# with outlines, 0.395 and 0.640 with texture; the longer reach loses 0.308 [0.278, 0.342] and
+# 0.245 [0.219, 0.270] more (holds), and at dilation 85 texture loses 0.050 [0.012, 0.088] less
+# (holds; second threshold 0.020 [-0.019, 0.060], undecided).
+# Untouched test slides. Separation without a threshold, slides with more carcinoma, dilation 1
+# and 85. Against the benign epithelium of the same slide: outlines 0.922 and 0.896, -0.026
+# [-0.032, -0.021]; texture 0.952 and 0.951, -0.001 [-0.004, 0.001] (inside +-0.01); the richer
+# token loses 0.025 [0.020, 0.030] less, on the slides with little carcinoma 0.033 [0.009, 0.057]
+# less. Against that of other slides with more carcinoma: outlines 0.922 and 0.890, -0.031
+# [-0.038, -0.025]; texture -0.008 [-0.011, -0.005] (no rule). Against that of the slides without
+# carcinoma: outlines 0.941 and 0.949, +0.008 [0.001, 0.015]; texture 0.964 and 0.982, +0.018
+# [0.012, 0.025]. (3) minus (1): outlines +0.034 [0.026, 0.044], texture +0.019 [0.013, 0.027],
+# interaction -0.015 [-0.025, -0.005]. All nine readings hold: the preferred reach switches with
+# the comparison, less so with the richer token. Recall on the slides with little carcinoma, at
+# the stated threshold: outlines 0.665 and 0.597, -0.067 [-0.112, -0.025] (holds); texture 0.768
+# and 0.744, -0.024 [-0.051, 0.001] (undecided); the richer token finds 0.103 [0.071, 0.139] and
+# 0.147 [0.108, 0.188] more (holds). At the second threshold the longer reach loses nothing
+# (+0.003 [-0.042, 0.045] and +0.002 [-0.024, 0.026], both undecided) and the richer token finds
+# 0.104 and 0.103 more (holds); the rate on all benign epithelium then rises from 0.129 to 0.188
+# with outlines and from 0.118 to 0.140 with texture. Isolated foci (no rule), stated threshold:
+# outlines 0.618 and 0.478, -0.140 [-0.200, -0.079]; texture 0.712 and 0.645, -0.067 [-0.115,
+# -0.019].
+# Pieces in tissue of their own slide: same_slide_exchange_alone and same_slide_exchange_controls
+# hold the outcomes. First version: the richer token needs 0.64 [0.53, 0.76] with dilation 1
+# (holds) and 0.73 [0.53, 1.02] with 85 (undecided); tissue of another slide costs it 0.108
+# [0.055, 0.164] and 0.147 [0.063, 0.232] more (holds); whether that cost depends on the reach is
+# undecided (0.039 [-0.051, 0.127]).
+# All 36 rules, 47 readings: 38 hold, 2 fail and 7 are undecided at the stated threshold; 36 hold
+# and 11 are undecided at the second one. The range of the Jacobian with the final weights is 89
+# um [85, 93] and 277 um [251, 314] for outlines and 76 um [72, 80] and 241 um [218, 272] for
+# texture: dilation 85 lies above dilation 1 for both, as the reading requires.
 
 defaults:
   - /postprocessing/context_paper/coupling_table # the validation slides and the rate

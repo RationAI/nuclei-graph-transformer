@@ -148,6 +148,12 @@
 # -0.008 [-0.010, -0.005] (other slides with carcinoma minus the same slide) and by 0.046
 # [0.039, 0.054] (without carcinoma minus other slides with carcinoma): the gain of the wider
 # context is confined to the slides without carcinoma. The logged run decides.
+# Logged (run b70b32ea, 2026-12-28; 2,000 nuclei drawn from a slide with more), as in scratch:
+# the blocks against the 24 nearest nuclei -0.022 [-0.027, -0.018] inside a slide, -0.030
+# [-0.035, -0.025] against the other slides with carcinoma and +0.016 [0.011, 0.022] against the
+# slides without carcinoma; between the populations 0.039 [0.032, 0.046], -0.008 [-0.010,
+# -0.005] and 0.046 [0.039, 0.054]. Texture on the blocks leads outlines on the blocks in all
+# three (0.045, 0.041 and 0.025).
 #
 # The make-up of the benign side and the pooled score, added on 2026-12-28 after the review's reply
 # asked whether the pooled score that models are compared by shows this switch (tables

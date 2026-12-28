@@ -58,6 +58,29 @@
 # Without a rule: (b1) for outlines and for the short reach, where the other slide costs 0.12 or
 # less, too little to tell the two readings apart with these intervals. Benign tissue beside
 # carcinoma can hold tumour that the masks miss, which would raise the recall in it.
+#
+# Outcome, read on 2026-12-28 by the functions of `reach_by_token` from the logged predictions of
+# the four arms in these crops (one seed per cell with its final weights; the reading ran on the
+# development machine and is not logged yet, see `same_slide_exchange_alone`). Every rule holds
+# at both thresholds; the numbers are those of the stated threshold.
+# (a0) 0.000 for outlines and for texture.
+# (a1) +0.062 [0.031, 0.095] for outlines and +0.035 [0.011, 0.061] for texture. The crops with
+#      gaps do not overstate what the long reach loses. Both intervals lie above zero and reach
+#      above 0.05: a full field of foreign tissue costs slightly more than a thin one.
+# (a2) -0.288 [-0.338, -0.238] for outlines and -0.300 [-0.345, -0.256] for texture (second
+#      threshold -0.236 and -0.267). Half of a piece is found at 83 and at 264 nuclei with
+#      outlines (3.17 times [2.69, 3.81]) and at 73 and at 224 with texture (3.06 times [2.61,
+#      3.59]).
+# (b1) 0.011 [-0.055, 0.078], and 0.216 [0.149, 0.283] against tissue of the own slide. The cost
+#      of foreign tissue for texture belongs to another slide, not to slides without carcinoma.
+# Without a rule: the same difference between the two kinds of other slide is -0.018 [-0.094,
+# 0.052] for outlines with the long reach and -0.008 [-0.061, 0.044] for texture with the short
+# reach.
+# GraphSAGE with outlines (rules of `reach_by_token_sage`), at both thresholds: (a0) 0.000,
+# holds. (a1) +0.108 [0.065, 0.152], holds, and the whole interval lies above 0.05: for this
+# model the crops with gaps understate what the long reach loses. (a2) -0.389 [-0.448, -0.331],
+# holds; half of a piece is found at 70 nuclei with the short reach and not within 320 with the
+# long one.
 
 defaults:
   - /postprocessing/context_paper/same_slide_exchange

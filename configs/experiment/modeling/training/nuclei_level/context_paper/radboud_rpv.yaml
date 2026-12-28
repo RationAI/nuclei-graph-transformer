@@ -77,6 +77,17 @@
 # If (1) fails, the reach does not change how far conflicting tissue moves the model. It is one of
 # several influences: tokens and position encoding change the size too (stored models). (2) can
 # fail alone: a longer reach may help to tell regions apart. Both are reported either way.
+# Outcome, read on 2026-12-28 on the fully trained models of seed 0 (kept weights, one seed per
+# arm, on the pod, not logged). (1) holds for dilation 85 against 1: half of a piece is found
+# from 78 [66, 92] nuclei at dilation 1 and from 324 [260, 375] at dilation 85, difference 246
+# [188, 288]; dilation 9 was not trained, so the order of three dilations is not read. The
+# Jacobian range of (c) is 89 um [85, 93] and 277 um [251, 314], ratio 3.1 [2.9, 3.5], so the
+# sizes are read as an effect of the reach. (2) holds (separation_by_distance on the stored
+# predictions of the 978 test slides): against dilation 1, dilation 85 lowers the AUROC between
+# carcinoma and benign epithelium of the same slide by 0.032 [0.027, 0.037] more than 450 um
+# apart (0.911 to 0.879) and by 0.021 [0.010, 0.031] 25 to 100 um apart (0.679 to 0.658). It
+# lowers the separation at every distance, the distant one by 0.011 [0.000, 0.022] more than the
+# near one. All rules of the arms with their outcomes: reach_by_token.yaml.
 #
 # The control of (a) is due (2026-12-28). With fully trained models half of a piece is found from
 # 3 to 5 times as many nuclei at dilation 85 as at dilation 1 (texture 83 and 209, GraphSAGE with
