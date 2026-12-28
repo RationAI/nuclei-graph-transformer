@@ -50,7 +50,7 @@
 # 346 nuclei at the stated threshold and between 113 and 255 at the rate of the slides without
 # carcinoma. Known when stated: the sizes of the same training at epoch 200 named above.
 #
-# Stated on 2026-12-28 at 02:08 UTC, while outlines with dilation 1 were still training (epoch
+# Stated on 2026-12-28 at 02:03 UTC, while outlines with dilation 1 were still training (epoch
 # 251 of 300): below a range of 178 um the rule gives its floor of 95 nuclei at the stated
 # threshold. This model looked 81 um far at epoch 200 and texture with dilation 1 looks 76 um
 # far, so the rule gives 95 nuclei, and 94 at the rate of the slides without carcinoma if the
