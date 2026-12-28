@@ -1,0 +1,53 @@
+# @package _global_
+
+# Context paper (postprocessing.context_paper.reach_by_token), PANDA Radboud: the encoder control
+# of the token, its second half. Outlines through a linear layer (radboud_rpv) beside the
+# silhouette of the nucleus through the CNN of texture (radboud_rpv_mask), each with the 24
+# nearest nuclei (dilation 1) and with 12 of them moved up to about 400 um away (dilation 85).
+# The two tokens hold nearly the same information, so what the silhouette changes here is the
+# encoder. Stored predictions; no GPU.
+#
+#   uv run -m postprocessing.context_paper.reach_by_token \
+#     postprocessing=context_paper/reach_by_token_mask_outlines
+# after `arm_predictions only=[radboud_rpv,radboud_rpv_mask]` has made the predictions.
+# The silhouette beside texture, the stained interior through the same encoder:
+# reach_by_token_mask.
+#
+# The rules are the expectations (1) and (2) of the training config radboud_rpv_mask, stated
+# there on 2026-12-28 before any piece of a silhouette model was predicted and before the model
+# with dilation 1 was trained. This file gives them the form that the module reads and adds
+# nothing; it was written on 2026-12-28 while the pieces of the model with dilation 85 were being
+# predicted for the first time and none had been read.
+
+defaults:
+  - /postprocessing/context_paper/reach_by_token
+  - _self_
+
+reach_by_token:
+  tokens:
+    - {label: outlines, arm: radboud_rpv}
+    - {label: silhouette, arm: radboud_rpv_mask}
+  rules:
+    - rule: with the long reach the silhouette needs about as many nuclei as outlines
+      quantity: recovery size
+      replaced: all
+      contrast: token
+      of: dilation 85
+      scale: ratio
+      inside: [0.8, 1.25]
+    - rule: with the short reach the silhouette needs about as many nuclei as outlines
+      quantity: recovery size
+      replaced: all
+      contrast: token
+      of: dilation 1
+      scale: ratio
+      inside: [0.8, 1.25]
+
+metadata:
+  run_name: "context paper: the reach with outlines and with the silhouette in the exchange test (PANDA Radboud)"
+  description: >-
+    POST HOC (stored predictions of the arms; no training). Outlines and the silhouette through
+    the CNN, each with the 24 nearest nuclei and with 12 of them moved up to about 400 um away,
+    on the tumour pieces of the exchange test and on the untouched test slides: recall by size,
+    recovery sizes, what the reach and the encoder change, and the stated rules, at two
+    thresholds from the validation slides, with slide-bootstrap intervals.

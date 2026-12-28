@@ -1,0 +1,65 @@
+# @package _global_
+
+# Context paper (postprocessing.context_paper.reach_by_token), PANDA Radboud: the encoder control
+# of the token, crossed with the reach. The silhouette of the nucleus through the CNN of texture
+# (training config radboud_rpv_mask) beside texture (radboud_rpv_texture), each with the 24
+# nearest nuclei (dilation 1) and with 12 of them moved up to about 400 um away (dilation 85).
+# Both tokens pass the same encoder, so what texture changes here is the stained interior.
+# Stored predictions; no GPU.
+#
+#   uv run -m postprocessing.context_paper.reach_by_token \
+#     postprocessing=context_paper/reach_by_token_mask
+# after `arm_predictions only=[radboud_rpv_mask,radboud_rpv_texture]` has made the predictions.
+# The silhouette beside outlines, the same information through another encoder:
+# reach_by_token_mask_outlines.
+#
+# The rules are the expectations (1) to (3) of the training config radboud_rpv_mask, stated there
+# on 2026-12-28 before any piece of a silhouette model was predicted and before the model with
+# dilation 1 was trained. This file gives them the form that the module reads and adds nothing;
+# it was written on 2026-12-28 while the pieces of the model with dilation 85 were being
+# predicted for the first time and none had been read.
+# What follows from them (radboud_rpv_mask): if texture needs less than the silhouette with
+# dilation 85 and the longer reach costs the silhouette more, the stained interior is what lowers
+# the cost of the long reach. If the silhouette pays as little as texture (texture / silhouette
+# with dilation 85 within 0.8 to 1.25 and its interval includes 1), the lower cost belongs to the
+# encoder. Anything between is reported as undecided.
+
+defaults:
+  - /postprocessing/context_paper/reach_by_token
+  - _self_
+
+reach_by_token:
+  tokens:
+    - {label: silhouette, arm: radboud_rpv_mask}
+    - {label: texture, arm: radboud_rpv_texture}
+  rules:
+    - rule: with the long reach texture needs fewer nuclei than the silhouette
+      quantity: recovery size
+      replaced: all
+      contrast: token
+      of: dilation 85
+      scale: ratio
+      inside: [0, 1]
+    - rule: with the short reach texture and the silhouette need about the same
+      quantity: recovery size
+      replaced: all
+      contrast: token
+      of: dilation 1
+      scale: ratio
+      inside: [0.8, 1.25]
+    # the ratio of dilation 85 to dilation 1 of texture over that of the silhouette
+    - rule: the long reach costs the silhouette more than texture
+      quantity: recovery size
+      replaced: all
+      contrast: interaction
+      scale: ratio
+      inside: [0, 1]
+
+metadata:
+  run_name: "context paper: the reach with the silhouette and with texture in the exchange test (PANDA Radboud)"
+  description: >-
+    POST HOC (stored predictions of the arms; no training). The silhouette through the CNN and
+    texture, each with the 24 nearest nuclei and with 12 of them moved up to about 400 um away,
+    on the tumour pieces of the exchange test and on the untouched test slides: recall by size,
+    recovery sizes, what the reach and the stained interior change, and the stated rules, at two
+    thresholds from the validation slides, with slide-bootstrap intervals.

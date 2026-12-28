@@ -578,6 +578,47 @@ def test_a_family_with_one_token_is_read_for_its_reach(family: str) -> None:
     ]
 
 
+@pytest.mark.parametrize(
+    ("silhouette", "beside_texture", "beside_outlines"),
+    [
+        # the silhouette as outlines: texture needs less at the long reach, and loses less to it
+        ((85, 300), ["holds", "holds", "holds"], ["holds", "holds"]),
+        # the silhouette as texture: the smaller size comes with the encoder
+        ((85, 200), ["fails", "holds", "fails"], ["fails", "holds"]),
+    ],
+)
+def test_the_silhouette_is_read_beside_texture_and_beside_outlines(
+    silhouette: tuple[int, int], beside_texture: list[str], beside_outlines: list[str]
+) -> None:
+    # half of a piece is found from these sizes on, with dilation 1 and 85
+    sizes = {"outlines": (80, 320), "silhouette": silhouette, "texture": (83, 210)}
+    short, long = silhouette
+
+    def rules_of(name: str, poor: str, rich: str) -> pd.DataFrame:
+        config = config_of("kinds=[pieces,validation]", name=name)
+        assert list(rbt.tokens_of(config)) == [poor, rich]
+        of_cell = {
+            (token, d): rbt.readings(
+                config, curves_of(config, radii_of(config, 1, 50, size))
+            )
+            for token in (poor, rich)
+            for d, size in zip((1, 85), sizes[token], strict=True)
+        }
+        return rbt.rule_table(config, rbt.contrast_table(config, of_cell))
+
+    rules = rules_of("reach_by_token_mask", "silhouette", "texture")
+    assert rules["of"].tolist() == ["dilation 85", "dilation 1", ""]
+    assert rules["value"].tolist() == pytest.approx(
+        [210 / long, 83 / short, (210 / 83) / (long / short)]
+    )
+    assert rules["read"].tolist() == beside_texture
+
+    rules = rules_of("reach_by_token_mask_outlines", "outlines", "silhouette")
+    assert rules["of"].tolist() == ["dilation 85", "dilation 1"]
+    assert rules["value"].tolist() == pytest.approx([long / 320, short / 80])
+    assert rules["read"].tolist() == beside_outlines
+
+
 def test_the_tokens_are_one_or_two_with_their_own_labels() -> None:
     two = config_of()
     assert rbt.tokens_of(two) == {

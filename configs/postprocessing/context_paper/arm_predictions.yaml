@@ -149,7 +149,8 @@ arms:
     arguments: [data.dilation]
     trained: {logger.tags.intervention: radboud_rpv_mask}
     runs:
-      - 1a80f7de6160410ca61dae9e972d958f
+      - 1a80f7de6160410ca61dae9e972d958f # dilation 85, seed 0
+      - 80b41e906b764a648d27dfcf90c937ac # dilation 1, seed 0 (started on 2026-12-28)
   radboud_self_mask:
     prediction_config: nuclei_level/context_paper/radboud_self_mask
     role: token_by_reach_test_predictions
