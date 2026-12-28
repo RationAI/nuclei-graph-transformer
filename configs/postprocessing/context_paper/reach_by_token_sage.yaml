@@ -21,6 +21,21 @@
 #   attention on 2026-12-27. Known when stated: fully trained texture with the attention finds
 #   0.03 [0.00, 0.06] less at the stated threshold and as much at the rate of the slides without
 #   carcinoma (pod).
+# - the pieces in tissue of their own slide (kind same_slide; stated here on 2026-12-28 at 08:29
+#   UTC, while the first of these predictions was being made and before outlines with the
+#   attention had been read there). Seen just before with fully trained texture and the attention:
+#   in tissue of the own slide within 450 um the longer reach costs it nothing (recovery size
+#   ratio 1.01 [0.81, 1.22]; at 160 nuclei 0.05 [0.01, 0.10] of the recall, at 320 none), in
+#   tissue of another slide 0.24 [0.16, 0.32] and 0.20 [0.13, 0.27], and the other slide costs
+#   the longer reach 0.19 and 0.20 more than the shorter one at these sizes. Outlines carry no
+#   stain. Expected of GraphSAGE with outlines: tissue of another slide costs it nothing at
+#   either reach (own minus other slide, mean recall of 40 to 320 nuclei, inside -0.1 to 0.1
+#   with its interval), and in tissue of the own slide the longer reach finds less of the pieces
+#   of 160 and of 320 nuclei, each with an interval below zero (0.17 and 0.20 less in tissue of
+#   another slide within 450 um, exchange test). If both hold, the longer reach costs outlines
+#   in benign tissue as such, and texture only where the tissue comes from another slide. The
+#   recovery size has no rule there: beyond 450 um the tumour stays, and with it the longer
+#   reach finds more than half of the smallest pieces (0.57 at 20 nuclei, exchange test).
 # Known before this module read the family (pod, kept weights, 2026-12-28; radboud_sage.yaml):
 # half of a piece is found from 62 [52, 74] nuclei with dilation 1 and from 333 [281, 379] with
 # dilation 85, and on the validation slides the separation falls by 0.024 [0.014, 0.034] inside
