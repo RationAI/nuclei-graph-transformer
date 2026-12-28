@@ -36,6 +36,19 @@
 # epoch 200 with 82 and 92 nuclei at 81 um (the rule gives 95 and 94) and with 273 and 261 nuclei
 # at 270 um (219 and 169), and fully trained texture on its 24 nearest nuclei with 83 and 94
 # nuclei at 71 um (95 and 90).
+#
+# Outcome for texture with dilation 85 (pod, fully trained, read on 2026-12-28 at 01:08 UTC; the
+# logged run of reach_by_token decides): 209 [175, 246] and 211 [177, 249] nuclei, 1.21 and 1.34
+# times the predicted sizes: predicted. The 240 um above are the influence of positions. The rule
+# was fitted on the influence of tokens, the only one every stored model has; for this model that
+# is 241 um [218, 272], which gives 174 and 156 nuclei and the same outcome. From here on the
+# range of the rule is the influence of tokens.
+#
+# Stated on 2026-12-28 at 01:55 UTC, while the pieces of fully trained outlines with dilation 85
+# were still being predicted: its range is 277 um [251, 314] (influence of positions 256 um
+# [231, 292]), which gives 230 and 170 nuclei. Predicted means a recovery size between 154 and
+# 346 nuclei at the stated threshold and between 113 and 255 at the rate of the slides without
+# carcinoma. Known when stated: the sizes of the same training at epoch 200 named above.
 
 defaults:
   - /postprocessing/context_paper/jacobian_range
