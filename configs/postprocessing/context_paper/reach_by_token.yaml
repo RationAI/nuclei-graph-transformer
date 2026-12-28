@@ -44,6 +44,40 @@
 # expectations for the further seeds and for other model families (GraphSAGE and message passing
 # with outlines: as outlines here).
 #
+# Three benign populations, stated on 2026-12-28 after a review asked for them and before the
+# outline pair was read on the test slides (its model with dilation 1 was still in training; the
+# test predictions of the one with dilation 85 were stored and not read). The carcinoma of the
+# slides with more carcinoma is told from the benign epithelium of (1) the same slide, (2) the
+# other slides with more carcinoma, every ordered pair of two different slides once, so that the
+# nuclei and the slides are those of (1) and only the pairing differs, and (3) the slides without
+# carcinoma. Known: the stored models, read in scratch (blocks minus the 24 nearest nuclei: -0.022
+# in (1), -0.030 [-0.035, -0.025] in (2), +0.016 in (3); (3) minus (1) is 0.039 [0.032, 0.046]),
+# and of these four the texture pair on the test slides in (1) and (3) (0.00 and +0.02).
+# Expected for outlines, each with its interval: the longer reach separates worse in (1) and in
+# (2) and better in (3), so that its gain is confined to the slides without carcinoma, and (3)
+# minus (1) lies above zero: the preferred reach switches with the comparison. For texture (2)
+# has no rule. (3) minus (1) is expected to be smaller with texture than with outlines
+# (interaction below zero). If (2) lies above zero for outlines, the longer reach ranks nuclei
+# better across slides in general, and the paper says that instead.
+#
+# Seeds, stated on 2026-12-28 before any further seed was read. Every seed is read by itself at
+# its own thresholds. A cell is the mean of its seeds' readings and a contrast is that of these
+# means, over the same resamples of slides; the tables also give every contrast per seed. A rule
+# holds over the seeds if it holds for the mean and its value lies inside the bounds for every
+# seed. The intervals hold the variation between slides for the models at hand, the values of the
+# seeds that between trainings. The seeds to read are named, and a cell that lacks one of them
+# stops the reading, as do two finished runs with the same predictions of one model.
+#
+# Sensitivity beside the recovery size, stated on 2026-12-28 (asked by the same review). The
+# recovery size mixes how well a model knows the nuclei, its threshold and its reaction to the
+# surroundings; a model without context has no recovery size and does not react at all. Beside it
+# the tables give the recall with a tumour donor minus that with a benign donor on the same
+# pieces (40 to 320 nuclei and their mean), and the recall in the own surroundings. Known: the
+# recall with a benign donor of three of the four models, from which this loss follows if the
+# recall with a tumour donor is near 1, as it is for the stored models. Expected: the loss is
+# larger with the longer reach for both tokens (interval above zero) and, at the longer reach,
+# smaller with texture than with outlines.
+#
 # How it is read. Only the kept checkpoints decide; the weights of epoch 200 are a first look. The
 # range of the Jacobian (jacobian_range) of dilation 85 has to lie above that of dilation 1 before
 # a difference between the sizes is read as an effect of the reach. With one seed per cell the
