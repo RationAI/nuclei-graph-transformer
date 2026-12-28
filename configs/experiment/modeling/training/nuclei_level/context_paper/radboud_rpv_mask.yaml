@@ -39,6 +39,24 @@
 # reach. If the silhouette pays as little as texture (texture / silhouette at dilation 85 within
 # 0.8 to 1.25 and its interval includes 1), the lower cost belongs to the encoder and the paper
 # cannot assign it to the content. Anything between is reported as undecided.
+#
+# Read on 2026-12-28 for dilation 85 (seed 0, kept weights, run 1a80f7de; on the reduced set of
+# crops of the development machine as in reach_by_token.yaml, not logged: the logged run of
+# reach_by_token_mask decides). Recovery sizes at the stated threshold: outlines 324 [260, 375],
+# silhouette 295 [246, 352], texture 209 [175, 246] nuclei.
+# (1) holds: silhouette / outlines is 0.91 [0.80, 1.08], its lower end (0.8004) on the bound,
+#     and texture / silhouette is 0.71 [0.60, 0.83]. At the second threshold silhouette /
+#     outlines is 0.90 [0.77, 1.07], undecided, and texture / silhouette 0.83 [0.70, 0.98], holds.
+# The condition for the encoder (texture / silhouette within 0.8 to 1.25 and its interval
+# includes 1) is met at neither threshold. (2) and (3) wait for the model with dilation 1.
+# Beside it, not stated beforehand. Recall lost to a benign donor (mean of 40 to 320 nuclei):
+# outlines 0.69, silhouette 0.70, texture 0.64; texture minus silhouette -0.06 [-0.10, -0.02]
+# (second threshold -0.02 [-0.06, 0.02]). The tissue beyond 450 um counts for more with the
+# silhouette than with outlines: replacing it takes 0.32 against 0.22 of the recall at 160
+# nuclei, 0.105 [0.056, 0.157] more, and texture loses 0.204 [0.159, 0.248] less there than the
+# silhouette. With only the nuclei within 450 um replaced the silhouette reaches half of its
+# recall below the smallest piece of 20 nuclei (outlines 112, texture 135 nuclei). The encoder
+# thus changes where the model leans, toward distant tissue, and not the size that it needs.
 
 defaults:
   - /experiment/modeling/training/nuclei_level/context_paper/radboud_rpv_texture

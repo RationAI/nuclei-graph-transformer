@@ -26,6 +26,19 @@
 # Limit: the patch joins after the context layers and passes one block, in `radboud_rpv_texture`
 # it passes all of them. A difference between these two arms can come from that as well; own
 # against outlines does not have this limit, but the arm has the CNN and one block more.
+#
+# Read on 2026-12-28 for seed 0 (kept weights, run bdc6f1ea; one seed where three were stated; on
+# the reduced set of crops of the development machine as in reach_by_token.yaml, not logged: the
+# logged run of model_pairs decides). Recovery sizes at the stated threshold: outlines 324
+# [260, 375], own 285 [227, 358], texture 209 [175, 246] nuclei.
+# (2) is not met: own / outlines is 0.88 [0.76, 1.04], undecided, and own / texture is 1.36
+#     [1.13, 1.65], fails (second threshold 0.98 [0.84, 1.15] and 1.31 [1.08, 1.60]). With its own
+#     texture alone a nucleus is not found in a clearly smaller piece than with its outline, and
+#     it needs a larger piece than when its neighbors carry texture as well (or when the patch
+#     passes all layers: the limit above).
+# (1) is read on the test slides (same_surroundings). Known from the validation slides: the arm
+#     separates carcinoma from benign epithelium with an AUROC of 0.951, outlines with 0.948 and
+#     texture with 0.976, so the patch adds little to this arm.
 
 defaults:
   - /experiment/modeling/training/nuclei_level/context_paper/radboud_rpv
