@@ -1,0 +1,79 @@
+# @package _global_
+
+# Context paper (postprocessing.context_paper.size_by_range), PANDA Radboud: the recovery size of
+# every model against its measured range, read against the rule that was stated beforehand. No
+# training and no predictions: logged tables, and the sweep's pieces for their dimension.
+#
+#   uv run -m postprocessing.context_paper.size_by_range
+#
+# The rule was stated on 2026-12-28 at 01:04 UTC in jacobian_range_reach.yaml, from the nine
+# stored models (source `stored`) and before the pieces of a fully trained model with the longer
+# reach, of GraphSAGE, of the message passing or of a further seed were read. The range is the
+# influence of tokens, the only one every stored model has. A model counts as predicted within a
+# factor of `margin`, and the rule as carried over to new models if `carried_over.share` of them
+# are predicted and their ranges and sizes rank alike (Spearman above `carried_over.spearman`).
+# A source with `run: null` is not logged yet and is left out.
+
+defaults:
+  - /postprocessing/context_paper/piece_size_sweep # the pieces, for their dimension
+  - _self_
+
+size_by_range:
+  range:
+    influence_of: tokens
+    surroundings: its own (tumour)
+    quantity: range of the influence of others (um)
+  rule: # threshold: the recovery size (nuclei) for a range of r um
+    stated thresholds: {form: square, floor: 95, coefficient: 0.0030} # max(floor, coefficient r^2)
+    no carcinoma: {form: line, intercept: 62, slope: 0.39} # intercept + slope r
+  margin: 1.5
+  carried_over: {share: 0.75, spearman: 0.8, models: 3} # models: fewer new ones decide nothing
+  sources:
+    stored: # the models trained before the context paper
+      rule_made_from: true
+      ranges: {run: 8de7a51adcba468ca91fb9f3b2c33289} # jacobian_range
+      sizes: # natural_foci
+        run: 3ad220aea9484714a07106a02f3b3d1b
+        table: recovery_size_at_same_rate.csv
+        model_column: model
+        where: {surroundings_replaced: all, recall_level: 0.5}
+        threshold_column: same_rate_on
+        thresholds: {stated thresholds: stated thresholds, no carcinoma: no carcinoma}
+        columns: [critical_size, critical_size_lo, critical_size_hi]
+      models: # name in the ranges: name in the sizes, and its title here
+        relpos_knn: {size: outline_exact24, title: "outlines, exact 24 neighbours"}
+        texture_knn: {size: texture_blocks, title: "texture, blocks"}
+        proposed: {size: outline_blocks, title: "outlines, blocks"}
+        order_16: {size: order_16, title: "outlines of order 16, blocks"}
+        order_1: {size: order_1, title: "outlines of order 1, blocks"}
+        rope_knn: {size: outline_blocks_rope, title: "outlines, blocks, rotary positions only"}
+        position_knn: {size: positions_blocks, title: "positions only, blocks"}
+        nopos_knn: {size: outline_blocks_nopos, title: "outlines, blocks, no positions"}
+        dense_nopos: {size: outline_dense_nopos, title: "outlines, all nuclei, no positions"}
+    reach: # token by reach, seed 0, fully trained
+      rule_made_from: false
+      ranges: {run: null} # jacobian_range with jacobian_range_reach
+      sizes: # reach_by_token
+        run: null
+        table: contrasts.csv
+        model_column: what
+        where: {quantity: recovery size, replaced: all}
+        threshold_column: same_rate_on
+        thresholds:
+          stated thresholds: benign epithelium
+          no carcinoma: benign epithelium of slides without carcinoma
+        columns: [value, lo, hi]
+      models:
+        outlines_1: {size: outlines D1, title: "outlines, 24 nearest"}
+        outlines_85: {size: outlines D85, title: "outlines, 12 of 24 up to 400 um"}
+        texture_1: {size: texture D1, title: "texture, 24 nearest"}
+        texture_85: {size: texture D85, title: "texture, 12 of 24 up to 400 um"}
+
+metadata:
+  run_name: "context paper: recovery size against measured range (PANDA Radboud)"
+  description: >-
+    POST HOC (no training, no predictions; logged tables of jacobian_range, natural_foci and
+    reach_by_token). The recovery size of every model with everything around the piece replaced
+    by benign tissue, beside its Jacobian range and the size that the rule stated beforehand
+    gives for that range; how many models the rule predicts within its margin; the recovery
+    sizes as lengths (greatest dimension of the sweep's pieces).
