@@ -20,6 +20,22 @@
 # texture models were computed: with either token the range grows by a factor of 2 or more, and
 # the ranges of the two tokens at one reach differ by less than a fifth (stored block models: 237
 # um texture, 249 outlines).
+#
+# The recovery size predicted from the range, stated on 2026-12-28 at 01:10 UTC, before the pieces
+# of a fully trained model with the longer reach, of GraphSAGE, of the message passing or of a
+# further seed were read. The nine stored models (ranges of run 8de7a51a, recovery sizes of
+# natural_foci run 3ad220ae with everything replaced; ranks agree with 0.98) give for a range of
+# r um
+#   at the stated thresholds: max(95, 0.0030 r^2) nuclei. The eight block and dense models lie
+#     within 13 % of 0.0030 r^2, and 95 is the stored model on its exact 24 neighbours;
+#   at the rate of the slides without carcinoma: 62 + 0.39 r nuclei (least squares, within 20 %).
+# A new model counts as predicted if its recovery size lies within a factor of 1.5 of these, and
+# the relation as carried over to models it was not fitted on if that holds for three in four of
+# them and their ranges and sizes rank alike (Spearman above 0.8). For texture with dilation 85
+# (range 240 um [217, 270]) that is 173 and 157 nuclei. Known when this was stated: outlines at
+# epoch 200 with 82 and 92 nuclei at 81 um (the rule gives 95 and 94) and with 273 and 261 nuclei
+# at 270 um (219 and 169), and fully trained texture on its 24 nearest nuclei with 83 and 94
+# nuclei at 71 um (95 and 90).
 
 defaults:
   - /postprocessing/context_paper/jacobian_range
