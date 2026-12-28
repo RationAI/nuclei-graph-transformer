@@ -93,8 +93,9 @@ size_by_range:
   # lies within this of one half; otherwise the run stops
   half_within: 0.02
   # Per source. `sizes` and each of `curves` describe a logged table: `where` the rows that are
-  # read, `model` the name of the model as a format of the columns, `thresholds` the name of
-  # each threshold in `threshold_column` (or `threshold`: the one threshold of all rows).
+  # read (null: the rows without a value), `model` the name of the model as a format of the
+  # columns, `thresholds` the name of each threshold in `threshold_column` (or `threshold`: the
+  # one threshold of all rows).
   # `models`: name in the ranges: its names in the sizes (`size`) and the curves (`curve`), its
   # title here, and `one_curve` for the models expected to share a curve (true, or the
   # thresholds at which they are: the two models without positions at the stated ones only, as
@@ -165,11 +166,11 @@ size_by_range:
     reach: # token by reach, seed 0, fully trained
       rule_made_from: false
       ranges: {run: null} # jacobian_range with jacobian_range_reach
-      sizes: # reach_by_token
+      sizes: # reach_by_token; the rows without a contrast are the models themselves
         run: null
         table: contrasts.csv
-        model: "{what}"
-        where: {quantity: recovery size, replaced: all}
+        model: "{of}"
+        where: {quantity: recovery size, replaced: all, contrast: null}
         threshold_column: same_rate_on
         thresholds:
           stated thresholds: benign epithelium
@@ -185,16 +186,53 @@ size_by_range:
             stated thresholds: benign epithelium
             no carcinoma: benign epithelium of slides without carcinoma
       models:
-        outlines_1: {size: outlines D1, curve: outlines D1, title: "outlines, 24 nearest"}
+        outlines_1:
+          size: "outlines, dilation 1"
+          curve: outlines D1
+          title: "outlines, 24 nearest"
         outlines_85:
-          size: outlines D85
+          size: "outlines, dilation 85"
           curve: outlines D85
           title: "outlines, 12 of 24 up to 400 um"
-        texture_1: {size: texture D1, curve: texture D1, title: "texture, 24 nearest"}
+        texture_1:
+          size: "texture, dilation 1"
+          curve: texture D1
+          title: "texture, 24 nearest"
         texture_85:
-          size: texture D85
+          size: "texture, dilation 85"
           curve: texture D85
           title: "texture, 12 of 24 up to 400 um"
+    sage: # GraphSAGE with outlines at both reaches, seed 0, fully trained
+      rule_made_from: false
+      ranges: {run: null} # jacobian_range with jacobian_range_reach
+      sizes: # reach_by_token with reach_by_token_sage
+        run: null
+        table: contrasts.csv
+        model: "{of}"
+        where: {quantity: recovery size, replaced: all, contrast: null}
+        threshold_column: same_rate_on
+        thresholds:
+          stated thresholds: benign epithelium
+          no carcinoma: benign epithelium of slides without carcinoma
+        columns: [value, lo, hi]
+      curves:
+        - run: null # the run of the sizes
+          table: recall_by_size.csv
+          model: "{token} D{dilation}"
+          where: {condition: T2, surroundings_replaced: all}
+          threshold_column: same_rate_on
+          thresholds:
+            stated thresholds: benign epithelium
+            no carcinoma: benign epithelium of slides without carcinoma
+      models:
+        sage_1:
+          size: "outlines, dilation 1"
+          curve: outlines D1
+          title: "GraphSAGE, outlines, 24 nearest"
+        sage_85:
+          size: "outlines, dilation 85"
+          curve: outlines D85
+          title: "GraphSAGE, outlines, 12 of 24 up to 400 um"
 
 metadata:
   run_name: "context paper: recovery size against measured range (PANDA Radboud)"

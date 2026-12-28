@@ -1,11 +1,14 @@
 """Recovery size against the measured range, on small tables with known values."""
 
+import io
+
 import numpy as np
 import pandas as pd
 import pytest
 from hydra import compose, initialize_config_dir
 from omegaconf import DictConfig, OmegaConf
 
+import postprocessing.context_paper.reach_by_token as rbt
 import postprocessing.context_paper.size_by_range as sr
 from postprocessing.common import REPO
 
@@ -49,19 +52,37 @@ def stored_sizes(values: dict[str, tuple[float, float]]) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-def reach_sizes(values: dict[str, tuple[float, float]]) -> pd.DataFrame:
-    """The table `contrasts` of reach_by_token, with other rows."""
-    names = ("benign epithelium", "benign epithelium of slides without carcinoma")
-    rows = []
-    for what, pair in values.items():
-        for where, size in zip(names, pair, strict=True):
-            for replaced, factor in (("all", 1.0), ("450 um", 0.5)):
-                for quantity in ("recovery size", "recall at 160"):
-                    value = size * factor if quantity == "recovery size" else 0.5
-                    row = {"same_rate_on": where, "quantity": quantity}
-                    row |= {"replaced": replaced, "what": what, "value": value}
-                    rows.append({**row, "lo": value - 9, "hi": value + 9})
-    return pd.DataFrame(rows)
+def reach_sizes(
+    values: dict[str, tuple[float, float]], family: str = "reach_by_token"
+) -> pd.DataFrame:
+    """The table `contrasts` that reach_by_token writes, read back from its file.
+
+    `values`: per model ("outlines, dilation 1") its recovery sizes at the two thresholds; the
+    other models of the family's tokens and two reaches get 100 nuclei. `family`: the config of
+    reach_by_token that names the tokens.
+    """
+    name = f"+postprocessing=context_paper/{family}"
+    with initialize_config_dir(str(REPO / "configs"), version_base=None):
+        config = compose("postprocessing", overrides=[name])
+    cells = [
+        (t, int(d))
+        for t in rbt.tokens_of(config)
+        for d in config.reach_by_token.dilations
+    ]
+    spread = np.array([0.0, -9.0, 0.0, 9.0])  # the value, then three resamples
+    tables = []
+    for i, where in enumerate((rbt.STATED, rbt.NEGATIVE)):
+        of_cell = {}
+        for token, dilation in cells:
+            size = values.get(f"{token}, dilation {dilation}", (100.0, 100.0))[i]
+            of_cell[token, dilation] = {
+                (rbt.SIZE, "all"): size + spread,
+                (rbt.SIZE, "450 um"): size / 2 + spread,
+                ("recall at 160", "all"): np.full(4, 0.5),
+            }
+        tables.append(rbt.contrast_table(config, of_cell).assign(same_rate_on=where))
+    written = pd.concat(tables, ignore_index=True).to_csv(index=False)
+    return pd.read_csv(io.StringIO(written))
 
 
 def test_the_rule_gives_the_stated_sizes():
@@ -93,10 +114,48 @@ def test_ranges_and_sizes_are_read_from_the_logged_tables():
     assert s.loc[("m", "stated thresholds"), "size"] == 150.0
     assert s.loc[("m", "no carcinoma")].tolist() == [120.0, 111.0, 129.0]
     reach = config.size_by_range.sources.reach.sizes
-    s = sr.sizes(reach, reach_sizes({"texture D85": (209.0, 211.0)}))
-    assert s.loc[("texture D85", "stated thresholds"), "size"] == 209.0
-    assert s.loc[("texture D85", "no carcinoma"), "size"] == 211.0
-    assert len(s) == 2
+    written = reach_sizes({"texture, dilation 85": (209.0, 211.0)})
+    assert (
+        written["contrast"].isna().any()
+    )  # the models themselves: an empty field of the file
+    assert {"reach", "token", "interaction"} <= set(written["contrast"].dropna())
+    s = sr.sizes(reach, written)
+    assert s.loc[("texture, dilation 85", "stated thresholds"), "size"] == 209.0
+    assert s.loc[("texture, dilation 85", "no carcinoma"), "size"] == 211.0
+    assert s.loc[("outlines, dilation 1", "no carcinoma"), "size"] == 100.0
+    assert len(s) == 2 * 4  # two thresholds, four models; no row of a contrast
+    names = {str(m.size) for m in config.size_by_range.sources.reach.models.values()}
+    assert names == set(s.index.get_level_values("model"))
+
+
+def test_a_family_with_one_token_is_read_from_its_own_table():
+    config = config_of()
+    sage = config.size_by_range.sources.sage
+    written = reach_sizes(
+        {"outlines, dilation 85": (333.0, 277.0)}, "reach_by_token_sage"
+    )
+    # one token: the models themselves and what the reach changes, nothing of a second token
+    assert set(written["contrast"].dropna()) == {"reach"}
+    s = sr.sizes(sage.sizes, written)
+    assert s.loc[("outlines, dilation 85", "stated thresholds"), "size"] == 333.0
+    assert s.loc[("outlines, dilation 85", "no carcinoma"), "size"] == 277.0
+    assert s.loc[("outlines, dilation 1", "stated thresholds"), "size"] == 100.0
+    assert len(s) == 2 * 2  # two thresholds, two models
+    assert {str(m.size) for m in sage.models.values()} == set(
+        s.index.get_level_values("model")
+    )
+    # the family's models beside those of the token by reach, each against the rule
+    rule = config.size_by_range.rule
+    ranges = range_table({"sage_1": 65.0, "sage_85": 272.0})
+    rows = sr.model_rows(config, {"sage": sr.Logged(ranges, written, [])})
+    by = rows.set_index(["threshold", "model"])
+    far = by.loc[("stated thresholds", "GraphSAGE, outlines, 12 of 24 up to 400 um")]
+    assert far["size_by_rule"] == pytest.approx(
+        float(sr.predicted(rule["stated thresholds"], 272.0))
+    )
+    assert far["size"] == 333.0 and far["models"] == sr.NEW
+    near = by.loc[("stated thresholds", "GraphSAGE, outlines, 24 nearest")]
+    assert near["size_by_rule"] == 95.0  # the floor of the rule
 
 
 def test_a_source_without_runs_is_left_out():
@@ -110,6 +169,12 @@ def test_a_source_without_runs_is_left_out():
         sr.logged(config_of(*named))
     both = config_of(*named, "size_by_range.sources.reach.curves.0.run=bb")
     assert list(sr.logged(both)) == ["stored", "reach"]
+    family = [
+        "size_by_range.sources.sage.ranges.run=aa",
+        "size_by_range.sources.sage.sizes.run=cc",
+        "size_by_range.sources.sage.curves.0.run=cc",
+    ]
+    assert list(sr.logged(config_of(*family))) == ["stored", "sage"]
 
 
 def test_models_are_set_against_the_rule():

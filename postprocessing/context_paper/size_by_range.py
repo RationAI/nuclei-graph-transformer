@@ -93,12 +93,14 @@ def ranges(config: DictConfig, table: pd.DataFrame) -> pd.DataFrame:
 def named(spec: DictConfig, table: pd.DataFrame) -> pd.DataFrame:
     """The rows of a logged table that `spec` asks for, with model and threshold as named here.
 
-    `spec.where`: the values of the rows that are read; `spec.model`: the name of the model as
-    a format of the columns; `spec.thresholds`: per threshold here its name in the column
-    `spec.threshold_column`, or `spec.threshold`: the one threshold of all the rows.
+    `spec.where`: the values of the rows that are read (null: the rows without a value);
+    `spec.model`: the name of the model as a format of the columns; `spec.thresholds`: per
+    threshold here its name in the column `spec.threshold_column`, or `spec.threshold`: the
+    one threshold of all the rows.
     """
     for column, value in spec.where.items():
-        table = table[table[str(column)] == value]
+        values = table[str(column)]
+        table = table[values.isna() if value is None else values == value]
     if spec.get("threshold_column") is None:
         threshold = pd.Series(str(spec.threshold), index=table.index)
     else:
