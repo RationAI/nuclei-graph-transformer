@@ -77,6 +77,25 @@
 # If (1) fails, the reach does not change how far conflicting tissue moves the model. It is one of
 # several influences: tokens and position encoding change the size too (stored models). (2) can
 # fail alone: a longer reach may help to tell regions apart. Both are reported either way.
+#
+# The control of (a) is due (2026-12-28). With fully trained models half of a piece is found from
+# 3 to 5 times as many nuclei at dilation 85 as at dilation 1 (texture 83 and 209, GraphSAGE with
+# outlines 62 and 333; outlines with the attention 82 and 273 at epoch 200), which is large. It
+# is the 12 nearest nuclei alone, the near half of the lists of dilation 85, with the offsets
+# unscaled as at dilation 1:
+#   uv run -m nuclei_graph experiment/modeling/training=nuclei_level/context_paper/radboud_rpv \
+#     data.k=12 data.dilation=1 seed=0
+# Expectation, stated on 2026-12-28 at 06:46 UTC before the control was trained: its recovery size
+# is not above that of dilation 1 (the ratio to dilation 1 lies below 1.25 with its interval), and
+# dilation 85 needs at least twice its nuclei (ratio above 2 with its interval). Then the larger
+# size at dilation 85 comes from the far neighbors and not from the lost near ones. If the control
+# needs more than 1.25 times the nuclei of dilation 1 with its interval, a part of the effect is
+# the lost near neighbors, and what the far ones add is the ratio of dilation 85 to the control.
+# Known when stated: a shorter range has gone with a smaller size so far (GraphSAGE at dilation 1
+# looks 65 um far and needs 62 nuclei), and at dilation 85 the tissue beyond 450 um alone takes
+# 0.42 of the recall of pieces of 20 nuclei (GraphSAGE), which no near neighbor can do. The same
+# control for GraphSAGE (radboud_sage with data.k=12 data.dilation=1) only if this one leaves the
+# question open.
 
 defaults:
   - /experiment/modeling/training/nuclei_level/small_foci/_base
@@ -118,4 +137,4 @@ logger:
     role: reach
 
 metadata:
-  run_name: "context paper, Radboud: outlines + RPV, 24 neighbors, dilation ${data.dilation}"
+  run_name: "context paper, Radboud: outlines + RPV, ${data.k} neighbors, dilation ${data.dilation}"
