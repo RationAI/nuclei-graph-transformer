@@ -90,6 +90,27 @@
 # of 95 nuclei at the stated threshold (predicted: 63 to 143) and 88 at the rate of the slides
 # without carcinoma if the range stays at 68 um (59 to 133). With the two attention models on
 # their 24 nearest nuclei (texture final 83, outlines at epoch 200 82) the floor has held.
+#
+# Outcome for the GraphSAGE pair (pod, kept weights of both fully trained runs, read on 2026-12-28
+# at 05:36 UTC and written at 05:41 UTC; the logged run of reach_by_token decides). Dilation 85:
+# 333 [281, 379] nuclei at the stated threshold, 1.50 times the predicted size and on the edge of
+# its margin (332.9 against 333.1): predicted. At the rate of the slides without carcinoma 277
+# [234, 334] nuclei, 1.65 times and above its margin: not predicted. The sizes named beside the
+# rule for spread neighbours were 270 to 315 and 225 to 280: above the first, inside the second.
+# Its curve in size_by_range lies 0.04 to 0.14 below the mean curve of the stored models: the 0.1
+# does not hold. Dilation 1: the range on all crops is 65 um [63, 68] (the rule gives 95 and 87
+# nuclei). 62 [52, 74] nuclei at the stated threshold, 0.65 of the floor and below its margin (63):
+# not predicted. 70 [59, 85] at the rate of the slides without carcinoma, 0.80 of the predicted
+# size: predicted.
+#
+# The count so far (four new models: texture and outlines with dilation 85, the GraphSAGE pair).
+# At the stated threshold three of four are predicted and ranges and sizes rank with 0.8, which is
+# not above 0.8. At the rate of the slides without carcinoma two of four are predicted (ranks 1.0).
+# All three models with dilation 85 need more than the rule gives (1.2 to 1.7 times), the
+# GraphSAGE model with dilation 1 less than its floor. Over the nine stored and the five fully
+# trained new models (with texture on its 24 nearest nuclei) ranges and sizes rank with 0.93 and
+# 0.88. Outlines with dilation 1, the message passing pair and the further seeds are still to
+# come; nothing is concluded before them.
 
 defaults:
   - /postprocessing/context_paper/jacobian_range

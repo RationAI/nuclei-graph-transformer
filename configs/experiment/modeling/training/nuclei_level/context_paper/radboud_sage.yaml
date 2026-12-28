@@ -9,6 +9,25 @@
 #     data.dilation=1 seed=0
 # Expectation, stated on 2026-12-24 before any training: the critical piece size is larger with
 # dilation 85 than with 1, as for the attention. If not, the effect of the reach holds for attention models only.
+# Outcome (pod, kept weights of the fully trained runs a55139ee and f62589a3, seed 0, read on
+# 2026-12-28 at 05:36 UTC and written at 05:41 UTC; the logged run of reach_by_token on the
+# predictions of arm_predictions decides): the expectation holds. With everything replaced half of
+# a piece is found from 62 [52, 74] nuclei with dilation 1 and from 333 [281, 379] with dilation
+# 85, 5.4 [4.7, 6.1] times as many; at the rate of the slides without carcinoma from 70 [59, 85]
+# and 277 [234, 334], 4.0 [3.4, 4.6] times. In their own surroundings the pieces are found at
+# 0.95 and 0.98. The attention model with the same token and neighbor lists (radboud_rpv, dilation
+# 85, fully trained) needs 324 [260, 375] and 281 [227, 348] nuclei: GraphSAGE needs 1.03
+# [0.92, 1.20] and 0.99 [0.84, 1.17] times as many, the mean over the neighbors and the attention
+# over them need the same piece. With dilation 1 nothing beyond 450 um reaches the model (the
+# recall with 450 um replaced equals that with everything replaced). With dilation 85 the tissue
+# beyond 450 um carries more than with the attention: with only 450 um replaced 0.57 of a piece of
+# 20 nuclei is found (attention 0.40) against 0.15 with everything replaced, so the recovery size
+# of that condition has no value. The range of the Jacobian is 65 um [63, 68] and 272 um
+# [246, 307] (jacobian_range_reach). Without a threshold, on the validation slides (read at 04:28
+# UTC): inside a slide with more carcinoma the AUROC against the benign epithelium of the same
+# slide is 0.897 with dilation 1 and 0.873 with 85, -0.024 [-0.034, -0.014]; against that of the
+# slides without carcinoma 0.921 and 0.958, +0.037 [0.027, 0.047]. Both separation rules of
+# reach_by_token (stated for outlines) hold on the validation slides.
 
 defaults:
   - /experiment/modeling/training/nuclei_level/context_paper/radboud_rpv
