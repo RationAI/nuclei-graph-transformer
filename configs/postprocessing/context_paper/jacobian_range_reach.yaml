@@ -21,7 +21,7 @@
 # the ranges of the two tokens at one reach differ by less than a fifth (stored block models: 237
 # um texture, 249 outlines).
 #
-# The recovery size predicted from the range, stated on 2026-12-28 at 01:10 UTC, before the pieces
+# The recovery size predicted from the range, stated on 2026-12-28 at 01:04 UTC, before the pieces
 # of a fully trained model with the longer reach, of GraphSAGE, of the message passing or of a
 # further seed were read. The nine stored models (ranges of run 8de7a51a, recovery sizes of
 # natural_foci run 3ad220ae with everything replaced; ranks agree with 0.98) give for a range of
