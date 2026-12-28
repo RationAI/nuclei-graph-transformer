@@ -45,6 +45,7 @@ from postprocessing.run_at_commit import run_worker
 
 OWN, OTHER = "own slide", "other slide"
 UNCHANGED, WHOLE = "own surroundings", "whole slide (stored predictions)"
+ALONE = "no other tumour"  # in the crop: the slide's other carcinoma was left out of it
 
 
 # --------------------------------------------------------------------------
@@ -162,15 +163,23 @@ def build(
     units: Path,
     crops: Path,
     radii: list[float] | None = None,
+    other_carcinoma: str = "kept",
 ) -> None:
     """The crops of the units: as they are and with the tissue around them replaced.
 
     `radii`: those of the sweep if not given. Farther than the finite ones the own slide's tissue
     would bring the tumour itself along, so everything is replaced with the other slide's only.
+    `other_carcinoma`: removed leaves the slide's carcinoma beyond the replaced tissue out of the
+    crops, which grow over the slide's other nuclei instead.
     """
+    assert other_carcinoma in ("kept", "removed"), other_carcinoma
     shards = int(config.ct.shards_cpu)
     job = ps.build_job(config, cohort, units, crops, crops)
     job["radii_um"] = radii or job["radii_um"]
+    if (
+        other_carcinoma == "removed"
+    ):  # a job without it builds the crops as they are stored
+        job["other_carcinoma"] = other_carcinoma
     run_worker(
         "context_transplant_at_commit",
         str(config.ct.commit),
@@ -195,6 +204,11 @@ def read_crops(config: DictConfig, crops: Path) -> pd.DataFrame:
     meta["around"] = np.where(of_donor, meta["condition"] + ", " + label, UNCHANGED)
     free = meta["n_inserted_carcinoma"].fillna(0) == 0
     assert free.all(), "carcinoma in the benign tissue"
+    if "n_left_out" in meta:  # crops without the slide's other carcinoma
+        alone = of_donor & meta["n_left_out"].notna()
+        left = meta.loc[alone, "n_carcinoma_in_crop"]
+        assert (left == 0).all(), "other tumour in the crop"
+        meta.loc[alone, "around"] += f", {ALONE}"
     return meta
 
 

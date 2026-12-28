@@ -8,6 +8,10 @@ within 450 um from another place of their own slide, and for comparison as much 
 another slide. Read are the recall by the size of the piece and the recovery size, at which half
 of a piece is found, per model and between models.
 
+The pieces are cut from the inside of large tumours, so beyond the 450 um a crop still holds the
+tumour they come from. With `same_slide.other_carcinoma` = removed that carcinoma is left out and
+the crop grows over the slide's other nuclei: the piece is then its only tumour.
+
 The own surroundings and the donors of the exchange test are read from its stored logits.
 
 The arms of the paper are predicted in the same crops (stage predict_comparisons, one run per
@@ -85,6 +89,17 @@ def seed_donors(
     return pieces.merge(donors.drop(columns="unit"), on="seed_index")
 
 
+def variant_folder(config: DictConfig, folder: Path) -> Path:
+    """The work folder of this config: the crops without the other carcinoma have their own."""
+    kind = str(config.same_slide.other_carcinoma)
+    assert kind in ("kept", "removed"), kind
+    if kind == "kept":
+        return folder
+    own = folder / "without_other_carcinoma"
+    own.mkdir(exist_ok=True)
+    return own
+
+
 def build(config: DictConfig, cohort: ps.Cohort, folder: Path) -> None:
     """The units, donors and crops in `folder`/crops, once."""
     crops = folder / "crops"
@@ -109,6 +124,7 @@ def build(config: DictConfig, cohort: ps.Cohort, folder: Path) -> None:
             Path(tmp),
             built,
             radii=[float(r) for r in config.same_slide.radii_um],
+            other_carcinoma=str(config.same_slide.other_carcinoma),
         )
         for path in built.glob("crops_*.parquet"):  # the own surroundings are stored
             meta = pd.read_parquet(path)
@@ -299,6 +315,7 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
     work_dir = config.foci_exchange.work_dir
     parent = config.mlflow_parent_run_id  # the training run, when an arm is predicted
     with results_folder(logger, parent) as out, work_folder(work_dir) as folder:
+        folder = variant_folder(config, folder)
         data, ix = rf.test_data(config)
         cohort = ps.Cohort(
             data, np.arange(len(data["slides"])), ct_mod.dataset_params(config)

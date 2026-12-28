@@ -1,10 +1,12 @@
 """Pieces of tumour in benign tissue of their own slide, on small cases with known values."""
 
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 import pytest
 from hydra import compose, initialize_config_dir
-from omegaconf import DictConfig
+from omegaconf import DictConfig, OmegaConf
 
 import postprocessing.context_paper.natural_foci_exchange as nx
 import postprocessing.context_paper.piece_size_sweep as ps
@@ -139,3 +141,26 @@ def test_recovery_sizes_and_their_ratios() -> None:
 def test_a_ratio_leaves_out_resamples_without_a_recovery_size() -> None:
     row = sse.ratio_row(np.array([2.0, 1.0, np.nan, 3.0, np.inf]), 0.95)
     assert row == {"value": 2.0, "lo": 1.0, "hi": np.inf, "resolved": 0.75}
+
+
+def test_the_crops_without_the_other_carcinoma_have_their_own_folder(
+    tmp_path: Path,
+) -> None:
+    assert sse.variant_folder(config_of(), tmp_path) == tmp_path
+    alone = config_of("same_slide.other_carcinoma=removed")
+    assert sse.variant_folder(alone, tmp_path) == tmp_path / "without_other_carcinoma"
+    assert sse.variant_folder(alone, tmp_path).is_dir()  # also when it exists
+    with pytest.raises(AssertionError):
+        sse.variant_folder(config_of("same_slide.other_carcinoma=gone"), tmp_path)
+
+
+def test_the_config_of_the_only_tumour_changes_the_crops_alone() -> None:
+    name = "+postprocessing=context_paper/same_slide_exchange_alone"
+    with initialize_config_dir(str(REPO / "configs"), version_base=None):
+        alone = compose("postprocessing", overrides=[name])
+    alone, base = (OmegaConf.to_container(c) for c in (alone, config_of()))
+    assert base["same_slide"]["other_carcinoma"] == "kept"
+    assert alone["same_slide"].pop("other_carcinoma") == "removed"
+    del base["same_slide"]["other_carcinoma"]
+    assert alone["metadata"] != base["metadata"]
+    assert alone | {"metadata": base["metadata"]} == base

@@ -1,5 +1,6 @@
 """The exchange around natural small tumours, on small cases with known values."""
 
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -117,3 +118,26 @@ def test_the_models_are_those_of_both_configs() -> None:
         if of_sweep != "proposed":
             thresholds = ps.comparison_runs(config)[of_sweep]["threshold"]
             assert list(config.natural.models[name].thresholds) == thresholds.tolist()
+
+
+def test_crops_without_the_other_carcinoma_are_named(tmp_path: Path) -> None:
+    config = config_of("ct.shards_cpu=1")
+    benign = {"R_um": 450.0, "n_inserted_carcinoma": 0.0}
+    alone = benign | {"n_left_out": 7.0, "n_carcinoma_in_crop": 0.0}
+    rows = [
+        {"condition": "none", "R_um": 0.0},
+        {"condition": nfe.OWN} | benign,
+        {"condition": nfe.OWN} | alone,
+        {"condition": nfe.OTHER} | alone,
+    ]
+    pd.DataFrame(rows).to_parquet(tmp_path / "crops_0.parquet")
+    around = nfe.read_crops(config, tmp_path)["around"].tolist()
+    own, other = f"{nfe.OWN}, 450 um", f"{nfe.OTHER}, 450 um"
+    without = [f"{own}, {nfe.ALONE}", f"{other}, {nfe.ALONE}"]
+    assert around == [nfe.UNCHANGED, own, *without]
+    assert nfe.tissue_pairs(around) == [tuple(without)]  # own has no partner here
+
+    rows[2] = rows[2] | {"n_carcinoma_in_crop": 1.0}
+    pd.DataFrame(rows).to_parquet(tmp_path / "crops_0.parquet")
+    with pytest.raises(AssertionError, match="other tumour in the crop"):
+        nfe.read_crops(config, tmp_path)

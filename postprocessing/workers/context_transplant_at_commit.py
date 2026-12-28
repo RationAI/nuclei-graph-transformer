@@ -9,7 +9,9 @@ Modes (`mode` in the job):
     pieces    tumour pieces grown from the piece seeds, cut at the carcinoma count of their focus
     build     unmodified and modified crops: the non-target nuclei within R of the target are
               replaced by donor nuclei, not closer than d_min; no rotation. Donors are of another
-              slide unless their column `own_slide` says so
+              slide unless their column `own_slide` says so. With `other_carcinoma` = removed
+              the slide's carcinoma beyond R is left out too, so that the crop grows over other
+              nuclei and the target is its only tumour
     predict   logits of the target nuclei and those within `spill_um`
 """
 
@@ -26,6 +28,7 @@ from receptive_field_inference_at_commit import Runner
 # member roles in a crop
 OTHER, TARGET, INSERTED_NEAR, HOST_NEAR = 0, 1, 2, 3
 HOST, DONOR = 0, 1
+WITHOUT_OTHERS = 20  # added to the id of a crop without the slide's other carcinoma
 
 
 class Geometry:
@@ -182,6 +185,7 @@ def run_build(job: dict, slides, shard: int) -> None:
     size = int(job["crop_size"])
     spill = float(job["spill_um"])
     factor = float(job["d_min_factor"])
+    alone = job.get("other_carcinoma", "kept") == "removed"
     out = Path(job["out_dir"])
 
     meta, gids, srcs, roles = [], [], [], []
@@ -251,6 +255,7 @@ def run_build(job: dict, slides, shard: int) -> None:
         )
         areas = {R: zone_area_mm2(xy_h[members], tree_t, R) for R in radii}
         mine = donors[(donors["unit"] == t.unit) & (donors["target"] == t.target)]
+        assert len(mine) * len(radii) < WITHOUT_OTHERS
         for c_i, d in enumerate(mine.itertuples()):
             sd = int(d.donor_row)
             dlo, dhi = int(starts[sd]), int(starts[sd + 1])
@@ -262,9 +267,11 @@ def run_build(job: dict, slides, shard: int) -> None:
             d_d, _ = tree_t.query(xy_d2, distance_upper_bound=r_max * 1.01 + 1)
             for r_i, R in enumerate(radii):
                 remove = (~is_t) & (d_h <= R)
-                keep = np.flatnonzero(~remove)
+                others = (~is_t) & ~remove & (y_h == 1) & alone
+                keep = np.flatnonzero(~remove & ~others)
                 ins = np.flatnonzero((d_d <= R) & (d_d >= d_min))
                 xy_m = np.concatenate([xy_h[keep], xy_d2[ins]])
+                y_m = np.r_[y_h[keep], y_d[ins]]
                 gid = np.concatenate([lo + keep, dlo + ins])
                 src = np.r_[np.zeros(len(keep), np.int8), np.ones(len(ins), np.int8)]
                 dist = np.r_[d_h[keep], d_d[ins]]
@@ -283,8 +290,12 @@ def run_build(job: dict, slides, shard: int) -> None:
                         np.where(near, HOST_NEAR, OTHER),
                     ),
                 )
+                without = {  # columns of these crops only: the others stay as they were stored
+                    "n_left_out": int(others.sum()),
+                    "n_carcinoma_in_crop": int(((y_m[crop] == 1) & ~tgt[crop]).sum()),
+                }
                 record(
-                    cid + 1 + c_i * len(radii) + r_i,
+                    cid + 1 + c_i * len(radii) + r_i + (WITHOUT_OTHERS if alone else 0),
                     {
                         **base,
                         "condition": d.condition,
@@ -304,6 +315,7 @@ def run_build(job: dict, slides, shard: int) -> None:
                         "n_inserted_carcinoma": int((y_d[ins] == 1).sum()),
                         "n_inserted_in_crop": in_crop_ins,
                         "n_inserted_near": int((d_d[ins] <= spill).sum()),
+                        **(without if alone else {}),
                     },
                     gid[crop],
                     src[crop],

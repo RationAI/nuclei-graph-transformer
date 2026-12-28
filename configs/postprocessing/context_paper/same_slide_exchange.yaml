@@ -69,6 +69,8 @@ same_slide:
   sizes: [10, 20, 40, 80, 160, 320] # of the nine of the exchange test
   radii_um: [450]
   mean_sizes: [40, 80, 160, 320]
+  # of the slide of the piece, beyond the replaced tissue. removed: `same_slide_exchange_alone`
+  other_carcinoma: kept
 
 metadata:
   run_name: "context paper: pieces of tumour in benign tissue of their own slide (PANDA Radboud)"
