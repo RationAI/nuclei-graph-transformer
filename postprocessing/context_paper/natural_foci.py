@@ -21,7 +21,9 @@ on the same slides (`same_rate_table`), the recovery sizes of the exchange test 
 (`recovery_table`), the isolated foci by the carcinoma elsewhere on the slide (`elsewhere_table`),
 and the agreement among the models that differ in reach or token only. Without a threshold: how
 well carcinoma is told from benign epithelium inside a slide and between slides
-(`separation_table`).
+(`separation_table`), how that changes with the share of the benign side that lies on slides
+without carcinoma (`share_table`, `crossing_table`), and the pooled score over nuclei by the slide
+of the benign nucleus (`pooled_table`).
 
     python -m postprocessing.context_paper.natural_foci
 """
@@ -77,6 +79,10 @@ BETWEEN_POPULATIONS = (
     (MORE, OTHER_MORE, SAME_SLIDE),
     (MORE, NONE, OTHER_MORE),
 )
+# the benign epithelium of the pooled score, by the slide that the nucleus lies on
+POOLED_ALL, POOLED_OTHER = "all slides", "other slides with carcinoma"
+POOLED_WITH, POOLED_WITHOUT = "slides with carcinoma", f"slides with {NONE}"
+ONCE, POOLED = "every slide once", "nuclei pooled"  # how the pairs are weighted
 
 
 class Groups(NamedTuple):
@@ -612,17 +618,10 @@ def separation(
 
 
 def separation_table(
-    config: DictConfig,
-    kinds: dict[str, NDArray[np.bool_]],
-    slide: NDArray,
-    benign_slide: NDArray,
-    readings: dict[str, Reading],
-    W: NDArray,
+    config: DictConfig, sides: Sides, of_model: dict[str, dict]
 ) -> pd.DataFrame:
     """The separation of every model inside a slide and between slides, and the comparisons."""
     level, rows = float(config.rf.ci_level), []
-    sides = sides_of(config, kinds, slide, benign_slide)
-    of_model = {name: separation(sides, r, W) for name, r in readings.items()}
     of_model = {name: v | between_populations(v) for name, v in of_model.items()}
     for of, against in next(iter(of_model.values())):
         vectors = {name: v[of, against] for name, v in of_model.items()}
@@ -634,6 +633,180 @@ def separation_table(
         for (name, minus), x in with_differences(config, vectors).items():
             rows.append({**base, "model": name, "minus": minus, **summary(x, level)})
     return pd.DataFrame(rows).rename(columns={"value": "auroc"})
+
+
+def slide_wins(
+    r: Reading, slide: NDArray, benign_slide: NDArray, n_slides: int
+) -> NDArray[np.float64]:
+    """Per slide (row) and slide (column) the pairs that the carcinoma of the first wins.
+
+    A pair is a carcinoma nucleus of the row's slide and a benign epithelial nucleus of the
+    column's slide; the carcinoma nucleus wins it with the higher score, a tie counts half.
+    Every pair of the pooled AUROC lies in one cell, so the pooled score, its parts by the slide
+    of the benign nucleus and their values in a resample of slides are sums over cells.
+    """
+    order = np.argsort(r.benign, kind="stable")
+    z, column = r.benign[order], benign_slide[order]
+    by_slide = np.argsort(slide, kind="stable")
+    first = np.r_[0, np.cumsum(np.bincount(slide, minlength=n_slides))]
+    wins = np.zeros((n_slides, n_slides))
+    for s in np.flatnonzero(np.diff(first)):
+        own = np.sort(r.carcinoma[by_slide[first[s] : first[s + 1]]])
+        below = np.searchsorted(own, z, "left") + np.searchsorted(own, z, "right")
+        wins[s] = np.bincount(column, len(own) - below / 2, minlength=n_slides)
+    return wins
+
+
+def pooled_parts(
+    wins: NDArray, slide: NDArray, benign_slide: NDArray, W: NDArray
+) -> dict[str, tuple[NDArray[np.float64], NDArray[np.float64]]]:
+    """Wins and pairs of the pooled score by the slide of the benign nucleus.
+
+    For the test set, then for every resample of slides. A slide drawn several times counts as
+    so many slides that are not paired with one another, as in `separation`, so the parts add up
+    to the whole in every resample. Slides with carcinoma: the same slide and the other ones.
+    """
+    n_slides = wins.shape[0]
+    n1 = np.bincount(slide, minlength=n_slides).astype(np.float64)
+    n0 = np.bincount(benign_slide, minlength=n_slides).astype(np.float64)
+    free = n1 == 0
+    w = np.vstack([np.ones(n_slides), W])
+    own, own_pairs = np.diag(wins), n1 * n0
+    against = w @ wins  # of the weighted carcinoma, per slide of the benign nucleus
+    carcinoma = w @ n1
+    same = (w @ own, w @ own_pairs)
+    other = (
+        (against[:, ~free] * w[:, ~free]).sum(1) - (w**2) @ own,
+        carcinoma * (w[:, ~free] @ n0[~free]) - (w**2) @ own_pairs,
+    )
+    without = (
+        (against[:, free] * w[:, free]).sum(1),
+        carcinoma * (w[:, free] @ n0[free]),
+    )
+    parts = {SAME_SLIDE: same, POOLED_OTHER: other, POOLED_WITHOUT: without}
+    parts[POOLED_WITH] = (same[0] + other[0], same[1] + other[1])
+    parts[POOLED_ALL] = (
+        parts[POOLED_WITH][0] + without[0],
+        parts[POOLED_WITH][1] + without[1],
+    )
+    return parts
+
+
+def pooled_table(
+    config: DictConfig,
+    slide: NDArray,
+    benign_slide: NDArray,
+    readings: dict[str, Reading],
+    W: NDArray,
+) -> tuple[pd.DataFrame, dict[str, dict[str, NDArray]]]:
+    """The pooled AUROC of every model by the slide of the benign nucleus, and the comparisons.
+
+    All carcinoma nuclei of the test slides against all benign epithelial nuclei, the score that
+    models are usually compared by, and the same against the benign nuclei of one kind of slides.
+    `share_of_pairs` is the part of the pairs of the test set that the population holds. Returned
+    with the table: per model the AUROC against every population (test set, then resamples).
+    """
+    level, rows = float(config.rf.ci_level), []
+    of_model, pairs = {}, {}
+    for name, r in readings.items():
+        wins = slide_wins(r, slide, benign_slide, W.shape[1])
+        parts = pooled_parts(wins, slide, benign_slide, W)
+        with np.errstate(invalid="ignore", divide="ignore"):
+            of_model[name] = {k: won / of for k, (won, of) in parts.items()}
+        pairs = {k: of[0] for k, (_, of) in parts.items()}
+        print(f"{name}: pooled", flush=True)
+    for population in (
+        POOLED_ALL,
+        SAME_SLIDE,
+        POOLED_OTHER,
+        POOLED_WITH,
+        POOLED_WITHOUT,
+    ):
+        vectors = {name: v[population] for name, v in of_model.items()}
+        base = {
+            "benign_epithelium_of": population,
+            "share_of_pairs": pairs[population] / pairs[POOLED_ALL],
+        }
+        for (name, minus), x in with_differences(config, vectors).items():
+            rows.append({**base, "model": name, "minus": minus, **summary(x, level)})
+    return pd.DataFrame(rows).rename(columns={"value": "auroc"}), of_model
+
+
+def share_ends(
+    once: dict[str, dict], pooled: dict[str, dict]
+) -> dict[str, dict[str, tuple[NDArray, NDArray]]]:
+    """Per weighting and model the separation from the slides with carcinoma and from those without.
+
+    Every slide once: the carcinoma of the slides with more carcinoma against the benign
+    epithelium of the other such slides and of the slides without carcinoma. Nuclei pooled: all
+    carcinoma nuclei against the benign epithelial nuclei of the slides with carcinoma and of
+    those without.
+    """
+    return {
+        ONCE: {k: (v[MORE, OTHER_MORE], v[MORE, NONE]) for k, v in once.items()},
+        POOLED: {k: (v[POOLED_WITH], v[POOLED_WITHOUT]) for k, v in pooled.items()},
+    }
+
+
+def share_table(
+    config: DictConfig, ends: dict[str, dict[str, tuple[NDArray, NDArray]]]
+) -> pd.DataFrame:
+    """The separation by the share of the benign side that lies on slides without carcinoma.
+
+    The AUROC against a mix of two populations is the mean of the two, weighted by their shares
+    of the pairs. So with a share w from the slides without carcinoma it is (1 - w) times the
+    separation from the slides with carcinoma plus w times that from the slides without: the
+    carcinoma nuclei and the scores stay, only the make-up of the benign side changes.
+    """
+    level, rows = float(config.rf.ci_level), []
+    steps = int(config.natural.separation.share_steps)
+    for weighting, of_model in ends.items():
+        for w in np.arange(steps + 1) / steps:
+            vectors = {k: (1 - w) * a + w * b for k, (a, b) in of_model.items()}
+            base = {"weighting": weighting, "share_without_carcinoma": float(w)}
+            for (name, minus), x in with_differences(config, vectors).items():
+                rows.append(
+                    {**base, "model": name, "minus": minus, **summary(x, level)}
+                )
+    return pd.DataFrame(rows).rename(columns={"value": "auroc"})
+
+
+def crossing_table(
+    config: DictConfig,
+    ends: dict[str, dict[str, tuple[NDArray, NDArray]]],
+    in_test_set: dict[str, float],
+) -> pd.DataFrame:
+    """Per comparison the share of slides without carcinoma at which both models score the same.
+
+    `at_share_0` and `at_share_1` are the model minus its reference with the benign side taken
+    from the slides with carcinoma only and from those without only. With opposite signs the
+    two lines cross between them, at `share`; its interval is over the resamples with a
+    crossing, whose part of all resamples is given. `share_in_test_set`: the share that the
+    test set itself has with this weighting, where it has one.
+    """
+    level, rows = float(config.rf.ci_level), []
+    for weighting, of_model in ends.items():
+        for c in config.natural.comparisons:
+            if not {c.model, c.reference} <= of_model.keys():
+                continue
+            (a, b), (ra, rb) = of_model[c.model], of_model[c.reference]
+            at_0, at_1 = a - ra, b - rb
+            crosses = at_0 * at_1 < 0
+            with np.errstate(invalid="ignore", divide="ignore"):
+                share = np.where(crosses, at_0 / (at_0 - at_1), np.nan)
+            rows.append(
+                {
+                    "weighting": weighting,
+                    "model": c.model,
+                    "minus": c.reference,
+                    "at_share_0": float(at_0[0]),
+                    "at_share_1": float(at_1[0]),
+                    **summary(share, level),
+                    "resamples_with_a_crossing": float(crosses[1:].mean()),
+                    "share_in_test_set": in_test_set.get(weighting, np.nan),
+                }
+            )
+    return pd.DataFrame(rows).rename(columns={"value": "share"})
 
 
 def sweep_names(config: DictConfig) -> dict[str, str]:
@@ -788,6 +961,11 @@ def compute(config: DictConfig) -> tuple[dict[str, pd.DataFrame], dict]:
         f"recall on the slides with {MORE}": elsewhere,
     }
     benign = n.slide[n.negatives[EPITHELIUM]]
+    sides = sides_of(config, kinds, slide, benign)
+    once = {name: separation(sides, r, W) for name, r in readings.items()}
+    pooled, of_pooled = pooled_table(config, slide, benign, readings, W)
+    ends = share_ends(once, of_pooled)
+    without = float(kinds[NONE][benign].mean())
     tables = {
         "recall": recall,
         "differences": difference_table(config, vectors),
@@ -800,9 +978,10 @@ def compute(config: DictConfig) -> tuple[dict[str, pd.DataFrame], dict]:
             config, kinds, slide, benign, readings, W
         ),
         **exchange_at_same_rate(config, kinds, benign, readings, W),
-        "separation_by_slide": separation_table(
-            config, kinds, slide, benign, readings, W
-        ),
+        "separation_by_slide": separation_table(config, sides, once),
+        "pooled_separation": pooled,
+        "separation_by_share": share_table(config, ends),
+        "crossing_share": crossing_table(config, ends, {POOLED: without}),
         "isolated_by_carcinoma_elsewhere": elsewhere_table(
             config, groups[ISOLATED], total, values, W
         ),
@@ -812,6 +991,8 @@ def compute(config: DictConfig) -> tuple[dict[str, pd.DataFrame], dict]:
         "foci": len(foci),
         "foci_without_carcinoma_nearby": int((foci["carcinoma"] == 0).sum()),
         "resamples": len(W),
+        "benign_epithelial_nuclei": len(benign),
+        "of_them_on_slides_without_carcinoma": int(kinds[NONE][benign].sum()),
         "models": {
             k: {
                 "seeds": len(m.eval_runs),

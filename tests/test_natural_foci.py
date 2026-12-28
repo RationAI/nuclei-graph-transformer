@@ -1,5 +1,7 @@
 """The exchange test against natural small carcinoma, on small cases with known values."""
 
+from itertools import product
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -227,7 +229,8 @@ def test_separation_inside_a_slide_and_between_slides() -> None:
 
     readings = dict.fromkeys(config.natural.models, tied)
     readings["outline_exact24"] = nf.Reading(carcinoma, benign, 0.0, 0.0)
-    t = nf.separation_table(config, kinds, slide, benign_slide, readings, W)
+    once = {name: nf.separation(sides, r, W) for name, r in readings.items()}
+    t = nf.separation_table(config, sides, once)
     assert len(t) == (len(nf.SEPARATIONS) + len(nf.BETWEEN_POPULATIONS)) * (
         len(config.natural.models) + len(config.natural.comparisons)
     )
@@ -277,6 +280,135 @@ def test_separation_against_the_other_slides_with_carcinoma() -> None:
         (nf.MORE, name),
         (nf.MORE, "slides with no carcinoma minus other slides with more carcinoma"),
     ]
+
+
+def test_slide_wins_hold_every_pair_of_the_pooled_score() -> None:
+    rng = np.random.default_rng(0)
+    # carcinoma on the slides 0 to 3, benign epithelium on 1 to 5; few values, so many ties
+    slide, benign_slide = rng.integers(0, 4, 60), rng.integers(1, 6, 80)
+    carcinoma = rng.integers(0, 8, 60).astype(float)
+    benign = rng.integers(0, 8, 80).astype(float)
+    reading = nf.Reading(carcinoma, benign, 0.0, 0.0)
+    wins = nf.slide_wins(reading, slide, benign_slide, 6)
+    higher = (carcinoma[:, None] > benign) + 0.5 * (carcinoma[:, None] == benign)
+    for s, t in product(range(6), range(6)):
+        assert wins[s, t] == higher[np.ix_(slide == s, benign_slide == t)].sum()
+    # every pair lies in one cell: together the cells are the pooled AUROC
+    positive = np.r_[np.ones(60, bool), np.zeros(80, bool)]
+    assert wins.sum() == sbd.wins_of(np.r_[carcinoma, benign], positive)
+
+
+def pooled_case() -> tuple[np.ndarray, np.ndarray, nf.Reading, np.ndarray]:
+    """Slides 0 and 1 hold carcinoma, slide 2 holds none.
+
+    The pairs that the carcinoma of a slide (row) wins against the benign epithelium of a slide
+    (column), and their number:  [[1, 0, 2.5], [1, 1, 2]]  of  [[2, 4, 4], [1, 2, 2]].
+    """
+    slide, benign_slide = np.array([0, 0, 1]), np.array([0, 1, 1, 2, 2])
+    reading = nf.Reading(np.array([1.0, 3, 5]), np.array([2.0, 4, 6, 0, 3]), 0.0, 0.0)
+    return slide, benign_slide, reading, np.array([[1.0, 1, 1], [2, 0, 1]])
+
+
+def test_the_pooled_score_by_the_slide_of_the_benign_nucleus() -> None:
+    slide, benign_slide, reading, W = pooled_case()
+    wins = nf.slide_wins(reading, slide, benign_slide, 3)
+    assert wins.tolist() == [[1, 0, 2.5], [1, 1, 2], [0, 0, 0]]
+    parts = nf.pooled_parts(wins, slide, benign_slide, W)
+    # the test set, the same again, then slide 0 twice (not paired with itself) and slide 2
+    assert parts[nf.SAME_SLIDE][0].tolist() == [2, 2, 2]
+    assert parts[nf.SAME_SLIDE][1].tolist() == [4, 4, 4]
+    assert parts[nf.POOLED_OTHER][0].tolist() == [1, 1, 0]
+    assert parts[nf.POOLED_OTHER][1].tolist() == [5, 5, 0]
+    assert parts[nf.POOLED_WITHOUT][0].tolist() == [4.5, 4.5, 5]
+    assert parts[nf.POOLED_WITHOUT][1].tolist() == [6, 6, 8]
+    assert parts[nf.POOLED_WITH][0].tolist() == [3, 3, 2]
+    assert parts[nf.POOLED_ALL][0].tolist() == [7.5, 7.5, 7]
+    assert parts[nf.POOLED_ALL][1].tolist() == [15, 15, 12]
+
+    with initialize_config_dir(str(REPO / "configs"), version_base=None):
+        override = "+postprocessing=context_paper/natural_foci"
+        config = compose("postprocessing", overrides=[override])
+    shifted = nf.Reading(reading.carcinoma + 10, reading.benign, 0.0, 0.0)
+    readings = {"outline_exact24": reading, "outline_blocks": shifted}
+    t, of_model = nf.pooled_table(config, slide, benign_slide, readings, W)
+    assert len(t) == 5 * (2 + 1)  # populations, two models and their comparison
+    own = t[(t["model"] == "outline_exact24") & (t["minus"] == "")]
+    own = own.set_index("benign_epithelium_of")
+    assert own["auroc"].to_dict() == pytest.approx(
+        {
+            nf.POOLED_ALL: 0.5,
+            nf.SAME_SLIDE: 0.5,
+            nf.POOLED_OTHER: 0.2,
+            nf.POOLED_WITH: 3 / 9,
+            nf.POOLED_WITHOUT: 0.75,
+        }
+    )
+    assert own["share_of_pairs"].to_dict() == pytest.approx(
+        {
+            nf.POOLED_ALL: 1,
+            nf.SAME_SLIDE: 4 / 15,
+            nf.POOLED_OTHER: 5 / 15,
+            nf.POOLED_WITH: 9 / 15,
+            nf.POOLED_WITHOUT: 6 / 15,
+        }
+    )
+    # the score against all benign epithelium is the mix of its two parts at the test set's share
+    assert own.loc[nf.POOLED_ALL, "auroc"] == pytest.approx(0.6 * 3 / 9 + 0.4 * 0.75)
+    gain = t[(t["model"] == "outline_blocks") & (t["minus"] == "outline_exact24")]
+    assert gain["auroc"].tolist() == pytest.approx([0.5, 0.5, 0.8, 6 / 9, 0.25])
+    assert of_model["outline_blocks"][nf.POOLED_ALL].tolist() == [1, 1, 1]
+
+
+def test_the_separation_by_the_share_of_slides_without_carcinoma() -> None:
+    with initialize_config_dir(str(REPO / "configs"), version_base=None):
+        config = compose(
+            "postprocessing",
+            overrides=[
+                "+postprocessing=context_paper/natural_foci",
+                "natural.separation.share_steps=4",
+            ],
+        )
+    flat = np.ones(3)
+    # against the slides with carcinoma and against those without: test set, two resamples
+    ends = {
+        "outline_exact24": (0.9 * flat, 0.94 * flat),
+        "outline_blocks": (np.array([0.86, 0.88, 0.91]), 0.96 * flat),
+    }
+    t = nf.share_table(config, {nf.ONCE: ends})
+    assert len(t) == 5 * (2 + 1) and set(t["weighting"]) == {nf.ONCE}
+    blocks = t[(t["model"] == "outline_blocks") & (t["minus"] == "")]
+    assert blocks["share_without_carcinoma"].tolist() == [0, 0.25, 0.5, 0.75, 1]
+    assert blocks["auroc"].tolist() == pytest.approx([0.86, 0.885, 0.91, 0.935, 0.96])
+    gain = t[(t["model"] == "outline_blocks") & (t["minus"] == "outline_exact24")]
+    assert gain["auroc"].tolist() == pytest.approx([-0.04, -0.025, -0.01, 0.005, 0.02])
+
+    # the lines cross at 0.04 / 0.06, in the first resample at 0.5 and not in the second
+    c = nf.crossing_table(config, {nf.ONCE: ends, nf.POOLED: ends}, {nf.POOLED: 0.4})
+    assert c["weighting"].tolist() == [nf.ONCE, nf.POOLED]
+    assert (c["model"] == "outline_blocks").all()
+    assert (c["minus"] == "outline_exact24").all()
+    assert c["at_share_0"].tolist() == pytest.approx([-0.04] * 2)
+    assert c["at_share_1"].tolist() == pytest.approx([0.02] * 2)
+    assert c["share"].tolist() == pytest.approx([2 / 3] * 2)
+    assert c["lo"].tolist() == pytest.approx([0.5] * 2)
+    assert c["hi"].tolist() == pytest.approx([0.5] * 2)
+    assert c["resamples_with_a_crossing"].tolist() == [0.5, 0.5]
+    assert np.isnan(c["share_in_test_set"].iloc[0])
+    assert c["share_in_test_set"].iloc[1] == 0.4
+    # a model that is ahead at both ends has no crossing
+    ahead = {"outline_exact24": ends["outline_exact24"], "outline_blocks": (flat, flat)}
+    none = nf.crossing_table(config, {nf.ONCE: ahead}, {})
+    assert none["share"].isna().all() and none[
+        "resamples_with_a_crossing"
+    ].tolist() == [0]
+
+    # the two weightings read the pairs of `separation` and of the pooled score
+    once = {"m": {(nf.MORE, nf.OTHER_MORE): 1, (nf.MORE, nf.NONE): 2}}
+    pooled = {"m": {nf.POOLED_WITH: 3, nf.POOLED_WITHOUT: 4}}
+    assert nf.share_ends(once, pooled) == {
+        nf.ONCE: {"m": (1, 2)},
+        nf.POOLED: {"m": (3, 4)},
+    }
 
 
 def test_isolated_foci_by_the_carcinoma_elsewhere() -> None:

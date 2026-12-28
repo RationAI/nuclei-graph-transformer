@@ -149,6 +149,34 @@
 # [0.039, 0.054] (without carcinoma minus other slides with carcinoma): the gain of the wider
 # context is confined to the slides without carcinoma. The logged run decides.
 #
+# The make-up of the benign side and the pooled score, added on 2026-12-28 after the review's reply
+# asked whether the pooled score that models are compared by shows this switch (tables
+# separation_by_share, crossing_share, pooled_separation). The AUROC against a mix of two benign
+# populations is the mean of the two, weighted by their shares, so with a share w of the benign
+# side taken from the slides without carcinoma it is (1 - w) times the separation from the slides
+# with carcinoma plus w times that from the slides without: every slide counting once (the
+# carcinoma of the slides with more carcinoma against the benign epithelium of the other such
+# slides and of the slides without carcinoma), and with the nuclei pooled (all carcinoma nuclei
+# against the benign epithelial nuclei of the slides with and without carcinoma), where w is the
+# share of the benign epithelial nuclei on the slides without carcinoma and the test set has a
+# share of its own.
+# Stated on 2026-12-28 at 12:28 UTC, before either was computed: (a) 50 to 80 % of the benign
+# epithelial nuclei of the test set lie on slides without carcinoma; (b) pooled, the blocks and
+# the 24 nearest nuclei differ by at most 0.01, so the pooled score prefers neither of them,
+# while inside a slide the 24 nearest lead by 0.02. No rule for the other models.
+# Read in scratch first, from the same predictions (500 nuclei drawn from every slide for the
+# first weighting; all nuclei and 400 resamples of slides for the second). (a) was wrong: the
+# share is 0.438 (844,355 of 1,925,783 nuclei). (b) held: pooled, the blocks score 0.001
+# [-0.001, 0.004] above the 24 nearest. Every slide counting once the blocks pass the 24 nearest
+# at w = 0.65 [0.56, 0.74], RoPE at 0.66 [0.57, 0.77], no positions at 0.86 [0.81, 0.92] and
+# dense at 0.96 [0.93, 0.98]; texture on the blocks leads at every share. Pooled, RoPE scores
+# 0.006 [0.003, 0.009] above the 24 nearest although it scores 0.005 [0.001, 0.008] below them
+# against the benign epithelium of the slides with carcinoma (the blocks 0.007 [0.003, 0.011]
+# below); no positions and dense stay below the 24 nearest (-0.013 and -0.077). So the pooled
+# score hides the lead of the 24 nearest inside the slides with carcinoma for the blocks and
+# turns it for RoPE, by a small amount, and it does show the large deficits. The logged run
+# decides.
+#
 # The recall by piece size at both rates, added on 2026-12-28 (table
 # recall_by_size_at_same_rate): the curves of the exchange test that the recovery sizes are read
 # from, with everything replaced and in the own surroundings, at the stated thresholds and with
@@ -179,6 +207,7 @@ natural:
   separation:
     carcinoma_per_slide: 2000 # of a slide with more carcinoma nuclei so many are drawn at random
     seed: 0
+    share_steps: 20 # the share of the benign side on slides without carcinoma: 0, 0.05, ..., 1
   arms: # the models that differ in their reach (outlines, order 16) or in their token (blocks) only
     reach: [outline_exact24, outline_blocks, outline_blocks_rope, outline_blocks_nopos, outline_dense_nopos]
     token: [positions_blocks, order_1, order_2, order_4, order_8, order_16, texture_blocks]
@@ -291,6 +320,7 @@ natural:
     - {kind: reach, model: outline_dense_nopos, reference: outline_exact24}
     - {kind: reach, model: outline_blocks_nopos, reference: outline_exact24}
     - {kind: reach, model: outline_blocks, reference: outline_exact24}
+    - {kind: reach, model: outline_blocks_rope, reference: outline_exact24} # added on 2026-12-28
     - {kind: seeds, model: order_16, reference: outline_blocks}
 
 metadata:
