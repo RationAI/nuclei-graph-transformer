@@ -1,0 +1,54 @@
+# @package _global_
+
+# Context paper (postprocessing.context_paper.review_answers), PANDA Radboud test slides: the
+# pathologist's answers on the places of `review_regions`, read as that config states it.
+#
+#   uv run -m postprocessing.context_paper.review_answers private_dir=<folder with the key> \
+#     review_answers.form=<the returned form>
+#
+# Written on 2026-12-28, before the page was sent to the pathologist: no answer existed. The
+# config of the places states what is read; this one fixes what that left open, also before any
+# answer:
+#   (1) A place is confirmed if its answer is yes and the masks say carcinoma, or no and the
+#       masks say benign. `both` and `cannot tell` confirm nothing; they are counted apart and
+#       stay in the denominator, which is the answered places. A place without an answer is
+#       left out and counted.
+#   (2) The control rule (at least 9 of 10 confirmed) is read on the three control kinds
+#       together. Below it the reader and the masks disagree even in plain tissue, and the
+#       review cannot judge the other kinds.
+#   (3) Every other kind is read by itself, little carcinoma included: with fewer than 3 of 4
+#       answered places confirmed, the paper's readings on that kind of tissue are given with
+#       this number beside them and the claim is limited to what holds on the confirmed places.
+#   (4) With the pathologist's answer as the label: per kind and answer the share of the
+#       circle's epithelial nuclei that a model calls carcinoma at its stated threshold (the
+#       proposed model's rate on benign epithelium of the validation slides), for the four
+#       models of `reach_by_token`, each the mean of its named seeds; and the long reach minus
+#       the short one per token, paired by place. Intervals over resampled slides. No
+#       expectation is stated for (4): with about 20 places per kind, split by answer, it shows
+#       a direction at most.
+# The intervals of (1) are Wilson intervals of one reader's answers; they hold the number of
+# places and nothing about a second reader.
+
+defaults:
+  - /postprocessing/context_paper/review_regions # the places, the circle and the private folder
+  - /postprocessing/context_paper/reach_by_token # the four models and their thresholds
+  - _self_
+
+kinds: [validation, test] # the predictions of a model that are read
+
+review_answers:
+  form: ${private_dir}/returned/review_form.csv
+  level: 0.95
+  resamples: 2000
+  seed: 20261228
+  controls_confirmed: 0.9 # of the answered control places, the three control kinds together
+  mixed_confirmed: 0.75 # of the answered places of every other kind
+
+metadata:
+  run_name: "context paper: the pathologist's review of mixed tissue (PANDA Radboud)"
+  description: >-
+    The returned review of the places that `review_regions` drew from the annotation alone: per
+    kind of place the share whose mask label the pathologist confirms, and with the
+    pathologist's answer as the label the share of the circle's epithelial nuclei that the four
+    models of the design call carcinoma at their stated thresholds, the two reaches of a token
+    paired by place. One reader; exploratory.
