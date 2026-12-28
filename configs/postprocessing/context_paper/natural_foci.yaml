@@ -129,6 +129,12 @@
 # with more carcinoma with 0.93, 0.90, 0.90, 0.84 and 0.61, and the carcinoma of these slides from
 # the benign epithelium of the slides without carcinoma with 0.94, 0.96, 0.96, 0.96 and 0.96.
 # Outlines without context reach 0.62 in both. The logged run decides.
+#
+# The recall by piece size at both rates, added on 2026-12-28 (table
+# recall_by_size_at_same_rate): the curves of the exchange test that the recovery sizes are read
+# from, with everything replaced and in the own surroundings, at the stated thresholds and with
+# the rate on the slides without carcinoma. size_by_range reads them; what is expected of them
+# is stated there.
 
 defaults:
   - /postprocessing/context_paper/piece_size_sweep_epithelium

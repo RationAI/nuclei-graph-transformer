@@ -123,6 +123,64 @@ def test_the_rate_is_the_same_on_the_chosen_slides() -> None:
     assert nf.rate_threshold(z, slide, chosen, 0.35) == 8
 
 
+def test_the_exchange_test_is_read_at_both_rates(monkeypatch) -> None:
+    with initialize_config_dir(str(REPO / "configs"), version_base=None):
+        override = "+postprocessing=context_paper/natural_foci"
+        config = compose("postprocessing", overrides=[override])
+    everything = float(config.sweep.all_radius_um)
+    pieces = pd.DataFrame(
+        {"condition": ["T2", "T2", "none"], "R_um": [everything, 450.0, 0.0]}
+    )
+    read = []
+
+    def recall_tables(config, pt, units, weights, variants):
+        read.append((pt["R_um"].tolist(), variants["model"]))
+        rows = {"head": "model", "nuclei_set": ["piece", "piece", "core"]}
+        rows |= {"condition": ["T2", "none", "T2"]}
+        rows |= {"surroundings_replaced": ["all", "own", "all"]}
+        recall = pd.DataFrame(rows | {"piece_nuclei": 5, "recall": [0.2, 0.9, 0.3]})
+        recall["threshold"] = variants["model"]
+        sizes = pd.DataFrame(rows | {"recall_level": 0.5, "critical_size": 100.0})
+        return recall, sizes, {}
+
+    monkeypatch.setattr(nf.ps, "sweep_dir", lambda config, name: REPO)
+    monkeypatch.setattr(nf.pd, "read_parquet", lambda path: None)
+    monkeypatch.setattr(nf.ps, "load_sweep", lambda config: (None, None))
+    monkeypatch.setattr(nf.ps, "model_logits", lambda *a: (None, None, None))
+    monkeypatch.setattr(nf.ps, "seed_mean", lambda z, seeds: None)
+    monkeypatch.setattr(nf.ps, "piece_table", lambda *a: (pieces, None))
+    monkeypatch.setattr(nf.ps, "recall_tables", recall_tables)
+    monkeypatch.setattr(nf, "sweep_names", lambda config: {"a": "x", "b": "y"})
+    # slide 0 holds no carcinoma and 35 benign epithelial nuclei, slide 1 is not chosen
+    benign_slide = np.r_[np.zeros(35, int), np.ones(35, int)]
+    z = np.r_[np.arange(35.0), np.full(35, 99.0)]
+    readings = {
+        k: nf.Reading(np.zeros(1), z, t, 0.9) for k, t in (("a", 1.5), ("b", 2.5))
+    }
+    kinds = {nf.NONE: np.array([True, False])}
+    tables = nf.exchange_at_same_rate(
+        config, kinds, benign_slide, readings, np.ones((3, 2))
+    )
+
+    assert set(tables) == {"recall_by_size_at_same_rate", "recovery_size_at_same_rate"}
+    # the pieces with 450 um replaced are left out; a tenth of slide 0 is called from 31 on
+    assert read == [([everything, 0.0], t) for t in (1.5, 31.0, 2.5, 31.0)]
+    recall = tables["recall_by_size_at_same_rate"]
+    assert recall.columns[:3].tolist() == ["model", "same_rate_on", "threshold"]
+    assert {"head", "nuclei_set"}.isdisjoint(recall.columns)
+    assert len(recall) == 2 * 2 * 2  # models, rates, the piece replaced and in its own
+    own = recall[(recall["model"] == "b") & (recall["condition"] == "none")]
+    assert own.set_index("same_rate_on")["threshold"].to_dict() == {
+        nf.STATED: 2.5,
+        nf.NONE: 31.0,
+    }
+    assert own["recall"].tolist() == [0.9, 0.9]
+    sizes = tables["recovery_size_at_same_rate"]
+    assert "condition" not in sizes
+    assert len(sizes) == 2 * 2 and (sizes["surroundings_replaced"] == "all").all()
+    assert sizes["threshold"].tolist() == [1.5, 31.0, 2.5, 31.0]
+
+
 def test_separation_inside_a_slide_and_between_slides() -> None:
     with initialize_config_dir(str(REPO / "configs"), version_base=None):
         config = compose(

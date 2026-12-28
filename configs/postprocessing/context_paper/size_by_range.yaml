@@ -32,7 +32,7 @@
 # are on the curve. Texture on its 24 nearest nuclei (76 um, below the floor) lies 0.39 to 0.45
 # below it; the stored model on its exact 24 neighbours (101 um) lies 0.03 to 0.31 below.
 #
-# Correction of 2026-12-28 at 02:50 UTC. The curves read so far were those of the exchange run
+# Correction of 2026-12-28 at 02:46 UTC. The curves read so far were those of the exchange run
 # 204f4935, whose comparison models are thresholded at another rate than the recovery sizes:
 # natural_foci reads the sizes at the thresholds of the run 78dca8a7 (the proposed model's rate
 # on benign epithelium). A curve has to pass through one half at the recovery size of its
@@ -41,12 +41,24 @@
 # to 640 piece nuclei the five models spread by 0.24 to 0.53, at equal shares by 0.02 to 0.08.
 # Positions only and the outline orders 1 and 16 lie within 0.08 of the mean curve; what was
 # written above about positions only belonged to the other thresholds. The model on its exact
-# 24 neighbours lies 0.04 to 0.33 below. Run 11344798 holds the tables with the other curves.
+# 24 neighbours lies 0.04 to 0.33 below. Run 11344798 holds the tables with the other curves,
+# run 193ce167 those with the curves of 78dca8a7.
 # The expectation stands as stated; what had been seen of the stored models and of texture with
 # dilation 85 before it was written was seen with the other curves. Against the corrected mean
 # curve the fully trained models with dilation 85 lie lower than in the first look above:
 # outlines 0.01 to 0.10 below it (0.095 at the most), texture 0.01 to 0.07 below, both within
 # `share.margin`; texture on its 24 nearest nuclei 0.40 to 0.48 below.
+#
+# The rate of the slides without carcinoma, stated on 2026-12-28 at 02:48 UTC before any curve at
+# that rate was read (natural_foci writes them from now on, table recall_by_size_at_same_rate).
+# Known from the recovery sizes: per (100 um)^2 of squared range the six block models with
+# positions need 23 to 27 piece nuclei for half of a piece at that rate (26 to 32 at the stated
+# thresholds), the model without positions 16 and the dense model 8 (28 and 31). Expected: at
+# that rate the block models with positions keep one curve (spread at equal shares of 0.1 or
+# less among texture, outlines and rotary positions), and the two models without positions lie
+# above it by more than `share.margin`. So the square of the range gives the size at which a
+# piece is found only at the stated thresholds; where the rate is set on slides without
+# carcinoma, the models that attend without positions need less than their range says.
 
 defaults:
   - /postprocessing/context_paper/piece_size_sweep # the pieces, for their dimension

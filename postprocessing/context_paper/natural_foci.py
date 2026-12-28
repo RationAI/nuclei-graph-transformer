@@ -58,6 +58,8 @@ STATED = "stated thresholds"
 PROPOSED = "proposed"
 RANGE = ("exchange_from", "exchange_to")
 SAME_SLIDE = "the same slide"
+RECALL_BY_SIZE = "recall_by_size_at_same_rate"  # tables of the exchange test
+RECOVERY_SIZE = "recovery_size_at_same_rate"
 # carcinoma of the slides with ..., against the benign epithelium of ...
 SEPARATIONS = (
     (MORE, SAME_SLIDE),
@@ -607,16 +609,18 @@ def sweep_names(config: DictConfig) -> dict[str, str]:
     return {str(k): of_title[str(m.curve)] for k, m in models if m.context}
 
 
-def recovery_table(
+def exchange_at_same_rate(
     config: DictConfig,
     kinds: dict[str, NDArray[np.bool_]],
     benign_slide: NDArray,
     readings: dict[str, Reading],
     W: NDArray,
-) -> pd.DataFrame:
-    """The recovery sizes of the exchange test, also at one rate on the slides without carcinoma.
+) -> dict[str, pd.DataFrame]:
+    """The exchange test at the stated thresholds and at one rate on the slides without carcinoma.
 
-    Read from the logits that the exchange test stored, with everything replaced by benign tissue.
+    The recall by piece size and the recovery sizes, read from the logits that the exchange
+    test stored: the pieces with everything replaced by benign tissue, for the recall also in
+    their own surroundings.
     """
     units_dir = ps.sweep_dir(config, "units")
     units = pd.read_parquet(units_dir / "units.parquet")
@@ -625,7 +629,8 @@ def recovery_table(
     enough = np.bincount(benign_slide, minlength=W.shape[1]) >= int(
         config.natural.min_benign
     )
-    rate, tables = float(config.natural.same_rate), []
+    rate = float(config.natural.same_rate)
+    tables: dict[str, list[pd.DataFrame]] = {RECALL_BY_SIZE: [], RECOVERY_SIZE: []}
     for name, of_sweep in sweep_names(config).items():
         z, seeds, _ = ps.model_logits(config, of_sweep, proposed)
         logits = ps.seed_mean(z, seeds)
@@ -636,16 +641,21 @@ def recovery_table(
         r = readings[name]
         same = rate_threshold(r.benign, benign_slide, kinds[NONE] & enough, rate)
         for where, threshold in ((STATED, r.threshold), (NONE, same)):
-            sizes = ps.recall_tables(config, pieces, units, W, {"model": threshold})[1]
+            recall, sizes, _ = ps.recall_tables(
+                config, pieces, units, W, {"model": threshold}
+            )
+            recall = recall[recall["nuclei_set"] == "piece"]
+            recall = recall.drop(columns=["head", "nuclei_set", "threshold"])
             of_pieces = sizes["nuclei_set"] == "piece"
             sizes = sizes[of_pieces & (sizes["condition"] == "T2")]
             sizes = sizes.drop(columns=["head", "nuclei_set", "condition"])
-            sizes.insert(0, "threshold", threshold)
-            sizes.insert(0, "same_rate_on", where)
-            sizes.insert(0, "model", name)
-            tables.append(sizes)
-        print(f"{name}: recovery sizes", flush=True)
-    return pd.concat(tables, ignore_index=True)
+            for key, table in ((RECALL_BY_SIZE, recall), (RECOVERY_SIZE, sizes)):
+                table.insert(0, "threshold", threshold)
+                table.insert(0, "same_rate_on", where)
+                table.insert(0, "model", name)
+                tables[key].append(table)
+        print(f"{name}: recall by size and recovery sizes", flush=True)
+    return {k: pd.concat(v, ignore_index=True) for k, v in tables.items()}
 
 
 def elsewhere_table(
@@ -754,9 +764,7 @@ def compute(config: DictConfig) -> tuple[dict[str, pd.DataFrame], dict]:
         "recall_at_same_rate": same_rate_table(
             config, kinds, slide, benign, readings, W
         ),
-        "recovery_size_at_same_rate": recovery_table(
-            config, kinds, benign, readings, W
-        ),
+        **exchange_at_same_rate(config, kinds, benign, readings, W),
         "separation_by_slide": separation_table(
             config, kinds, slide, benign, readings, W
         ),
