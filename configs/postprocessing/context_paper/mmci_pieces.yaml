@@ -110,6 +110,52 @@ sweep:
   # same quantities of every patient, to be shown beside the intervals (six patients).
   between: []
   per_seed: [proposed, position_knn]
+  # The expectations stated in the training configs of the arms with the exact neighbors, in the
+  # form that `rule_table` reads; this list adds nothing to them. A rule is read on all nuclei of
+  # the piece with a benign donor. It holds if the whole patient-bootstrap interval lies inside
+  # the bounds, fails if it lies outside, and is undecided otherwise (six patients). Its models
+  # get these names when their trainings are added to `comparisons`, and their pair to `between`;
+  # until then the rule is listed as not read.
+  rules:
+    # mmci_rpv, stated on 2026-12-28 before either arm was trained
+    - rule: the long reach needs a larger piece than the short one
+      model: rpv_dilation_85
+      reference: rpv_dilation_1
+      quantity: critical size
+      replaced: all
+      scale: ratio
+      inside: [1, .inf]
+    # mmci_rpv_texture, stated on 2026-12-24
+    - rule: texture does not lower the critical size by more than a fifth (long reach)
+      model: rpv_texture_dilation_85
+      reference: rpv_dilation_85
+      quantity: critical size
+      replaced: all
+      scale: ratio
+      inside: [0.8, .inf]
+    - rule: texture does not lower the critical size by more than a fifth (short reach)
+      model: rpv_texture_dilation_1
+      reference: rpv_dilation_1
+      quantity: critical size
+      replaced: all
+      scale: ratio
+      inside: [0.8, .inf]
+    # mmci_rpv_texture, added on 2026-12-28 after the reading on PANDA Radboud
+    - rule: with the long reach texture needs a smaller piece than outlines
+      model: rpv_texture_dilation_85
+      reference: rpv_dilation_85
+      quantity: critical size
+      replaced: all
+      scale: ratio
+      inside: [0, 1]
+    # mmci_rpv_positions, stated on 2026-12-24
+    - rule: with the long reach positions need a larger piece than outlines
+      model: rpv_positions_dilation_85
+      reference: rpv_dilation_85
+      quantity: critical size
+      replaced: all
+      scale: ratio
+      inside: [1, .inf]
 
 metadata:
   run_name: "context paper: size sweep of tumour pieces in benign surroundings (MMCI)"

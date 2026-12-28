@@ -6,7 +6,8 @@ patients, and the intervals resample patients. Definitions and expectations: the
 
 Stages: prepare (features, labels and carcinoma shares of every test nucleus, on disk), units,
 build and predict_comparisons as in the size sweep (the logits are logged to the run, which the
-config then names), analyze (tables).
+config then names), analyze (tables, and the stated expectations of `sweep.rules` with what
+was read for each).
 
     python -m postprocessing.context_paper.mmci_pieces
 """
@@ -28,7 +29,15 @@ import postprocessing.context_paper.piece_size_sweep as ps
 import postprocessing.context_paper.separation_by_distance as sbd
 import postprocessing.transplants.context_transplant as ct_mod
 from postprocessing.common import results_folder
+from postprocessing.context_paper.reach_by_token import outcome
 from postprocessing.privacy import check_private
+
+
+PIECE, BENIGN_DONOR = (
+    "piece",
+    "T2",
+)  # a rule reads all nuclei of the piece with a benign donor
+NOT_READ = "not read"  # a rule whose models are not both among the comparisons
 
 
 class Test(NamedTuple):
@@ -198,6 +207,62 @@ def per_patient(config: DictConfig, patients: dict) -> pd.DataFrame:
     return pd.concat([single, *pairs], ignore_index=True)
 
 
+def rule_table(config: DictConfig, paired: pd.DataFrame) -> pd.DataFrame:
+    """The stated expectations (`sweep.rules`) with what was read for each.
+
+    A rule names a model and its reference, a quantity of `paired` (the paired differences of
+    every pair of models), the surroundings that benign tissue replaces, and the bounds of the
+    difference or of the ratio. It is read on all nuclei of the piece. The interval is the one
+    of the patient resamples in which both models cross; a rule holds if it lies inside the
+    bounds, fails if it lies outside, and is undecided otherwise. A rule whose pair of models is
+    not compared (a model that is not trained yet) is listed as not read.
+    """
+    pairs = set(ps.model_pairs(config))
+    rows = []
+    for rule in config.sweep.get("rules") or []:
+        inside = tuple(float(b) for b in rule.inside)
+        scale = str(rule.scale)
+        assert scale in ("difference", "ratio"), rule
+        row = {
+            "rule": str(rule.rule),
+            "model": str(rule.model),
+            "reference": str(rule.reference),
+            "quantity": str(rule.quantity),
+            "replaced": str(rule.replaced),
+            "scale": scale,
+            "inside": list(inside),
+        }
+        if (row["model"], row["reference"]) not in pairs:
+            rows.append(row | {"read": NOT_READ})
+            continue
+        chosen = paired[
+            (paired["model"] == row["model"])
+            & (paired["reference"] == row["reference"])
+            & (paired["nuclei_set"] == PIECE)
+            & (paired["condition"] == BENIGN_DONOR)
+            & (paired["quantity"] == row["quantity"])
+            & (paired["surroundings_replaced"] == row["replaced"])
+        ]
+        assert len(chosen) == 1, (dict(rule), len(chosen))
+        r = chosen.iloc[0]
+        lo, hi = (float(r.get(f"{scale}_{end}", np.nan)) for end in ("lo", "hi"))
+        rows.append(
+            row
+            | {
+                "value": float(r.get(scale, np.nan)),
+                "lo": lo,
+                "hi": hi,
+                "resamples_compared": float(r["resamples_compared"]),
+                "read": outcome(lo, hi, inside),
+            }
+        )
+    columns = [
+        *("rule", "model", "reference", "quantity", "replaced", "scale"),
+        *("value", "lo", "hi", "resamples_compared", "inside", "read"),
+    ]
+    return pd.DataFrame(rows, columns=columns)
+
+
 def stage_analyze(config: DictConfig, test: Test, out: Path) -> None:
     units_dir = ps.sweep_dir(config, "units")
     units = pd.read_parquet(units_dir / "units.parquet")
@@ -237,6 +302,7 @@ def stage_analyze(config: DictConfig, test: Test, out: Path) -> None:
         ),
         "crop_composition": ps.composition_table(config, composition, units),
     }
+    tables["rules"] = rule_table(config, tables["paired_differences"])
     for name, table in tables.items():
         table.to_csv(out / f"{name}.csv", index=False)
     slide = units.drop_duplicates("seed_index")["row"].to_numpy()
