@@ -275,6 +275,26 @@ def test_recall_at_equal_shares_and_at_equal_sizes():
     assert "on_the_curve" not in beside or pd.isna(one["on_the_curve"])
 
 
+def test_a_curve_passes_through_one_half_at_the_recovery_size():
+    rows = pd.DataFrame(
+        {
+            "source": "s",
+            "threshold": ["t", "t", "u", "t"],
+            "curve": ["a", "b", "a", None],
+            "size": 80.0,
+        }
+    )
+    names = ["model", "threshold", "piece_nuclei"]
+    index = pd.MultiIndex.from_product([["a", "b"], ["t"], [40, 160]], names=names)
+    curve = {"s": pd.Series([0.25, 0.75, 0.5, 0.9], index=index)}
+    got = sr.recall_at_the_size(rows, curve)
+    # 80 nuclei lie halfway between 40 and 160 on a logarithmic axis
+    assert got[0] == pytest.approx(0.5)
+    assert got[1] == pytest.approx(0.7)  # a curve of another threshold than the size
+    assert np.isnan(got[2])  # no curve at this threshold
+    assert np.isnan(got[3])  # no curve of this model
+
+
 def test_a_new_model_is_set_against_the_mean_curve():
     config = config_of()
     by = pd.DataFrame(

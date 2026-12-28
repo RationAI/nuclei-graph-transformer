@@ -31,6 +31,22 @@
 # and 0.02 above the mean curve and texture (241 um) between 0.04 below and 0.02 above, so both
 # are on the curve. Texture on its 24 nearest nuclei (76 um, below the floor) lies 0.39 to 0.45
 # below it; the stored model on its exact 24 neighbours (101 um) lies 0.03 to 0.31 below.
+#
+# Correction of 2026-12-28 at 02:50 UTC. The curves read so far were those of the exchange run
+# 204f4935, whose comparison models are thresholded at another rate than the recovery sizes:
+# natural_foci reads the sizes at the thresholds of the run 78dca8a7 (the proposed model's rate
+# on benign epithelium). A curve has to pass through one half at the recovery size of its
+# model; those of 204f4935 pass through 0.28 to 0.48 for four of the models, and the module now
+# stops at this (`half_within`). With the curves of 78dca8a7, at the stated thresholds: at 80
+# to 640 piece nuclei the five models spread by 0.24 to 0.53, at equal shares by 0.02 to 0.08.
+# Positions only and the outline orders 1 and 16 lie within 0.08 of the mean curve; what was
+# written above about positions only belonged to the other thresholds. The model on its exact
+# 24 neighbours lies 0.04 to 0.33 below. Run 11344798 holds the tables with the other curves.
+# The expectation stands as stated; what had been seen of the stored models and of texture with
+# dilation 85 before it was written was seen with the other curves. Against the corrected mean
+# curve the fully trained models with dilation 85 lie lower than in the first look above:
+# outlines 0.01 to 0.10 below it (0.095 at the most), texture 0.01 to 0.07 below, both within
+# `share.margin`; texture on its 24 nearest nuclei 0.40 to 0.48 below.
 
 defaults:
   - /postprocessing/context_paper/piece_size_sweep # the pieces, for their dimension
@@ -50,6 +66,9 @@ size_by_range:
     grid: [8, 16, 24, 32, 48, 64, 96, 128] # piece nuclei per (100 um)^2 of squared range
     sizes: [80, 160, 320, 640] # piece nuclei, for the spread at equal size
     margin: 0.1 # recall; a new model within it of the mean curve is on the curve
+  # a curve and a recovery size belong to one threshold if the recall of the curve at the size
+  # lies within this of one half; otherwise the run stops
+  half_within: 0.02
   # Per source. `sizes` and each of `curves` describe a logged table: `where` the rows that are
   # read, `model` the name of the model as a format of the columns, `thresholds` the name of
   # each threshold in `threshold_column` (or `threshold`: the one threshold of all rows).
@@ -67,13 +86,15 @@ size_by_range:
         threshold_column: same_rate_on
         thresholds: {stated thresholds: stated thresholds, no carcinoma: no carcinoma}
         columns: [critical_size, critical_size_lo, critical_size_hi]
-      curves: # piece_size_sweep, the proposed model and its comparisons
-        - run: 204f49353f4040c39891612828fa09ae
+      # piece_size_sweep_epithelium, the proposed model and its comparisons: the exchange run
+      # whose thresholds natural_foci reads the recovery sizes at
+      curves:
+        - run: 78dca8a7953f431cbd23823911f3d8d6
           table: recall_by_size.csv
           model: proposed
           where: {head: model, nuclei_set: piece, condition: T2, surroundings_replaced: all}
           threshold: stated thresholds
-        - run: 204f49353f4040c39891612828fa09ae
+        - run: 78dca8a7953f431cbd23823911f3d8d6
           table: comparison_recall_by_size.csv
           model: "{model}"
           where: {nuclei_set: piece, condition: T2, surroundings_replaced: all}
@@ -93,8 +114,14 @@ size_by_range:
           curve: proposed
           title: "outlines, blocks"
           one_curve: true
-        order_16: {size: order_16, title: "outlines of order 16, blocks"}
-        order_1: {size: order_1, title: "outlines of order 1, blocks"}
+        order_16:
+          size: order_16
+          curve: "outline order 16 with context, trained again (control of the ladder)"
+          title: "outlines of order 16, blocks"
+        order_1:
+          size: order_1
+          curve: outline order 1 (an ellipse) with context
+          title: "outlines of order 1, blocks"
         rope_knn:
           size: outline_blocks_rope
           curve: "shape, positions in the attention weights only (RoPE)"

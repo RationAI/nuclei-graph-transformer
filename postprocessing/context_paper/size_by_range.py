@@ -19,7 +19,8 @@ depends on the piece size divided by the squared range, and the curves of models
 ranges fall on one curve. The recall of every model with a logged curve is therefore given at
 equal piece nuclei per (100 um)^2 of squared range beside the recall at equal piece size, with
 the spread over the models that are expected to share a curve (`one_curve`); a new model above
-the floor of the rule is set against the mean of those curves.
+the floor of the rule is set against the mean of those curves. A curve has to pass through one
+half at the recovery size of its model, or the two were read at different thresholds.
 
     python -m postprocessing.context_paper.size_by_range
 """
@@ -237,6 +238,22 @@ def at(x: NDArray, recall: NDArray, grid: list[float]) -> NDArray:
     return np.interp(np.log(grid), np.log(x), recall, left=np.nan, right=np.nan)
 
 
+def recall_at_the_size(rows: pd.DataFrame, curve: dict[str, pd.Series]) -> NDArray:
+    """The recall that the curve of every model has at its recovery size; NaN without a curve.
+
+    One half where the curve and the recovery size were read at the same threshold.
+    """
+    out = []
+    for r in rows.to_dict("records"):
+        key = (r["curve"], r["threshold"])
+        if r["curve"] is None or key not in curve[r["source"]].index.droplevel(2):
+            out.append(np.nan)
+            continue
+        g = curve[r["source"]].loc[key]
+        out.append(float(at(g.index.to_numpy(float), g.to_numpy(), [r["size"]])[0]))
+    return np.array(out)
+
+
 def recall_by_share(
     config: DictConfig, rows: pd.DataFrame, curve: dict[str, pd.Series]
 ) -> pd.DataFrame:
@@ -308,6 +325,7 @@ def against_the_curve(
 
 def stage_analyze(config: DictConfig, out: Path) -> set[str]:
     """Writes the tables; returns the runs they were read from."""
+    c = config.size_by_range
     sources = logged(config)
     assert sources, "no source with logged runs"
     tables = {
@@ -328,6 +346,12 @@ def stage_analyze(config: DictConfig, out: Path) -> set[str]:
         name: curves(sources[name].get("curves", []), t.curves)
         for name, t in tables.items()
     }
+    rows["recall_at_size"] = recall_at_the_size(rows, curve)
+    off = rows[(rows["recall_at_size"] - 0.5).abs() > float(c.half_within)]
+    columns = ["source", "model", "threshold", "recall_at_size"]
+    assert off.empty, (
+        f"curves of another threshold than the sizes: {off[columns].to_dict('records')}"
+    )
     by_share = recall_by_share(config, rows, curve)
     spread = share_spread(by_share)
     beside = against_the_curve(config, by_share, spread)
@@ -338,7 +362,7 @@ def stage_analyze(config: DictConfig, out: Path) -> set[str]:
     for name, table in named_tables.items():
         table.to_csv(out / f"{name}.csv", index=False)
         print(f"== {name}\n{table.round(3).to_string()}", flush=True)
-    settings = OmegaConf.to_container(config.size_by_range, resolve=True)
+    settings = OmegaConf.to_container(c, resolve=True)
     (out / "settings.json").write_text(json.dumps(settings, indent=1))
     runs = {str(s[k].run) for s in sources.values() for k in ("ranges", "sizes")}
     return runs | {str(c.run) for s in sources.values() for c in s.get("curves", [])}
