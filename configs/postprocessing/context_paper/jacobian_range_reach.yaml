@@ -55,6 +55,23 @@
 # threshold. This model looked 81 um far at epoch 200 and texture with dilation 1 looks 76 um
 # far, so the rule gives 95 nuclei, and 94 at the rate of the slides without carcinoma if the
 # range stays at 81 um. Predicted means between 63 and 143 nuclei at the stated threshold.
+#
+# Outcome for outlines with dilation 85 (pod, fully trained, read on 2026-12-28 at 02:24 UTC; the
+# logged run of reach_by_token decides): 324 [260, 375] nuclei at the stated threshold, 1.41 times
+# the predicted size and inside its margin: predicted. At the rate of the slides without carcinoma
+# 281 [227, 348] nuclei, 1.66 times the predicted size and above its margin: not predicted. Both
+# fully trained models with dilation 85 need more than the rule gives (1.21 to 1.66 times). The
+# models the rule was made from attend to whole blocks or to their 24 nearest nuclei; none of
+# them spreads its neighbours as dilation 85 does.
+#
+# Outcome of the expectation of 2026-12-27 so far (pod, fully trained; the logged run decides).
+# Texture looks 3.2 [2.9, 3.5] times as far with dilation 85 as with dilation 1 (241 um
+# [218, 272] and 76 um [72, 80], influence of tokens), and with dilation 85 it looks 0.87
+# [0.85, 0.89] times as far as outlines (influence of positions 0.94 [0.92, 0.96]): both parts
+# hold there. Outlines with dilation 1 are still training. Beside it, without a rule: with
+# dilation 85 texture needs 0.64 [0.55, 0.78] of the nuclei that outlines need (0.75 [0.61, 0.91]
+# at the rate of the slides without carcinoma), where the rule gives 0.76 from the two ranges,
+# and its own token holds 0.049 of the influence against 0.024 with outlines.
 
 defaults:
   - /postprocessing/context_paper/jacobian_range

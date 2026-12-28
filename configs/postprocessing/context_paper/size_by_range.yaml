@@ -26,6 +26,11 @@
 # Expectation for the models read afterwards (outlines with dilation 85, GraphSAGE, the message
 # passing, further seeds): a model with a token and a range above the floor of the rule (178 um)
 # lies within `share.margin` of the mean curve of the stored `one_curve` models.
+# First look at the fully trained models of the reach arms (pod, 2026-12-28 at 02:27 UTC, stated
+# thresholds; the logged run decides): with dilation 85 outlines (277 um) lie between 0.06 below
+# and 0.02 above the mean curve and texture (241 um) between 0.04 below and 0.02 above, so both
+# are on the curve. Texture on its 24 nearest nuclei (76 um, below the floor) lies 0.39 to 0.45
+# below it; the stored model on its exact 24 neighbours (101 um) lies 0.03 to 0.31 below.
 
 defaults:
   - /postprocessing/context_paper/piece_size_sweep # the pieces, for their dimension
