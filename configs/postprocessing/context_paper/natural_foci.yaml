@@ -182,6 +182,14 @@
 # score hides the lead of the 24 nearest inside the slides with carcinoma for the blocks and
 # turns it for RoPE, by a small amount, and it does show the large deficits. The logged run
 # decides.
+# Logged (run 7734981a, 2026-12-28; 2,000 nuclei drawn from a slide with more), as in scratch:
+# (a) stays wrong, the share is 0.438; (b) holds, pooled the blocks score 0.001 [-0.001, 0.004]
+# above the 24 nearest. Every slide counting once the blocks pass the 24 nearest at w = 0.65
+# [0.56, 0.74], RoPE at 0.66 [0.57, 0.76], no positions at 0.86 [0.81, 0.92] and dense at 0.96
+# [0.93, 0.98]; texture on the blocks leads at every share. Pooled, RoPE scores 0.006
+# [0.003, 0.009] above the 24 nearest and 0.005 [0.001, 0.008] below them against the benign
+# epithelium of the slides with carcinoma (the blocks 0.007 [0.003, 0.010] below); no positions
+# and dense stay below (-0.013 and -0.077).
 #
 # The recall by piece size at both rates, added on 2026-12-28 (table
 # recall_by_size_at_same_rate): the curves of the exchange test that the recovery sizes are read
