@@ -17,6 +17,20 @@
 # The long reach of `radboud_rpv` (the same ranks; the nuclei are denser here, so the farthest
 # neighbor of dilation 85 lies at about 250 um, median of four test slides, against 31 um) adds
 #   data.dilation=85
+#
+# Expectation for the two reaches, stated on 2026-12-28, after the same pair was read on PANDA
+# Radboud and before either arm of this cohort was trained (three runs of 2026-12-23 died within
+# five epochs and left no weights). PANDA (radboud_rpv, seed 0, kept weights): with all tissue
+# around a tumour piece replaced by benign tissue of another slide, half of the piece is found
+# from 78 nuclei at dilation 1 and from 324 at dilation 85, a ratio of 4.1 [3.6, 4.7]. Here the
+# same is read by `mmci_pieces` (tissue of another patient, every model at the false-positive
+# rate of the thesis model): dilation 85 needs a larger piece than dilation 1. The second cohort
+# repeats PANDA if the ratio of the two sizes from which half of a piece is found lies above 1
+# with its patient-bootstrap interval, and contradicts it if the interval lies below 1. Anything
+# between is undecided: the pieces come from six patients. The ratio of every patient is shown
+# beside the interval. The size of the ratio is no part of the expectation: the lists hold the
+# same ranks, but the farthest neighbor of dilation 85 lies at about 250 um here and at about
+# 400 um on PANDA.
 
 defaults:
   - /experiment/modeling/training/nuclei_level/context_paper/mmci_rove
