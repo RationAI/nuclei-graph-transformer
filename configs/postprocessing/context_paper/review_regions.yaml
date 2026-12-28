@@ -1,0 +1,94 @@
+# @package _global_
+
+# Context paper (postprocessing.context_paper.review_regions), PANDA Radboud test slides: the
+# places that a pathologist reviews without the label masks and without any prediction. Labels
+# and positions of the nuclei only; no model, no training, nothing is logged.
+#
+#   uv run -m postprocessing.context_paper.review_regions
+#
+# Why. The paper reads its models where carcinoma and benign epithelium lie close together: on
+# slides with little carcinoma, on small foci among benign glands, and against the benign
+# epithelium of the slide that holds the carcinoma. There a model with a long reach finds less
+# carcinoma and calls more benign epithelium. The labels come from the masks of the cohort, which
+# were made half automatically, and they are least certain in exactly such places. If the masks
+# miss carcinoma beside a tumour, the benign epithelium that a long reach calls there is partly
+# carcinoma; if small foci are not carcinoma, a model that misses them is right. A pathologist
+# therefore judges places of these kinds, and controls far from any border.
+#
+# The rule, committed before any place is drawn and before any prediction is read for one. A
+# place is a circle of 50 um around an epithelial nucleus (carcinoma or benign epithelium of the
+# masks) that holds at least 20 epithelial nuclei, all with the label of its centre. Centres: one
+# epithelial nucleus per square of 25 um. Its surroundings are the epithelial nuclei between the
+# circle and 250 um from the centre. Slides with little carcinoma hold 57 to 1,810 carcinoma
+# nuclei, slides with more carcinoma hold more, as in `natural_foci`. Stroma is not read.
+#   carcinoma among benign glands: carcinoma; at least 100 epithelial nuclei around, at most 10 %
+#     of them carcinoma; on a slide with more carcinoma.
+#   benign gland among carcinoma: benign; at least 100 around, at least 90 % of them carcinoma.
+#   carcinoma beside benign, benign beside carcinoma: at least 100 around, 25 to 75 % of them
+#     carcinoma, and the nearest epithelial nucleus of the other label within 100 um of the centre.
+#   little carcinoma: carcinoma on a slide with little carcinoma, whatever lies around; such a
+#     place is of no other kind.
+#   carcinoma only (control): carcinoma; at least 300 around, all carcinoma; a slide with more.
+#   benign only, slide without carcinoma (control): benign; at least 300 around.
+#   benign only, slide with carcinoma (control): benign; at least 300 around, none carcinoma, no
+#     carcinoma within 1,000 um; on a slide with more carcinoma.
+# The draw: the kinds with places on the fewest slides first. Per kind its slides in a random
+# order, each giving one of its places at random, until the kind has its number; a slide holds
+# at most 2 places, at least 500 um apart, and a kind that lacks places goes through its slides
+# again. A kind with too few places stays short and the shortfall is reported; the rule is not
+# loosened. Slides get aliases and places numbers at random, so that neither tells the kind.
+# How the numbers were set: from counts of places alone, on 2026-12-28, with no place drawn and
+# no prediction read. With at most 5 % of the other label around, carcinoma among benign glands
+# has 34 places on 16 slides and benign glands among carcinoma 118 on 45; with 10 % they have 117
+# on 31 and 306 on 86, so 10 % it is. The other kinds have places on 97 slides or more
+# (side by side 7,276 and 9,344 places on 326 and 359 slides, little carcinoma on 111 slides,
+# the controls on 645, 158 and 97).
+#
+# What the pathologist sees and answers: the slide with numbered circles of 100 um and nothing
+# else; per circle whether the epithelium inside is carcinoma (yes, no, both, cannot tell), a
+# certainty from 1 to 5, a comment.
+#
+# How the answers are read, stated on 2026-12-28 before the draw. The review is exploratory: one
+# reader, about 20 places per kind. (1) Per kind the share of places whose mask label the
+# pathologist confirms, with its interval; `both` and `cannot tell` are counted apart. (2) With
+# the pathologist's answer as the label, the share of the circle's epithelial nuclei that each
+# model of the paper calls carcinoma at its stated threshold, per kind, the two reaches of a
+# token paired by place.
+# No expectation is stated for how often the masks are confirmed in the mixed kinds: that is what
+# the review measures. For the controls at least 9 of 10 are expected to be confirmed; below
+# that the reader and the masks disagree even in plain tissue, and the review cannot judge the
+# mixed kinds. What follows from (1): if fewer than 3 of 4 places of a mixed kind are confirmed,
+# the readings of the paper on that kind of tissue are given with this number beside them, and
+# the claim about it is limited to what holds on the confirmed places.
+# Limits known beforehand: one reader; places with a single label inside 50 um leave out the
+# border itself; the circles of a slide are not independent.
+
+defaults:
+  - /postprocessing/context_paper/natural_foci
+  - _self_
+
+review:
+  seed: 20261228
+  grid_um: 25.0 # centres: one epithelial nucleus per square of this size
+  circle_um: 50.0 # the place: every epithelial nucleus within it has the label of the centre
+  circle_nuclei: 20 # and there are at least so many
+  around_um: 250.0 # the surroundings: epithelial nuclei between the circle and this distance
+  around_nuclei: 100 # at least so many of them for the mixed kinds
+  control_nuclei: 300 # and for the controls
+  few_share: 0.1 # among benign glands: at most this share of carcinoma around (among carcinoma: of benign)
+  mixed_share: [0.25, 0.75] # side by side: the share of carcinoma around
+  beside_um: 100.0 # side by side: the other label lies within this distance of the centre
+  far_um: 1000.0 # benign only, slide with carcinoma: no carcinoma within this distance
+  per_slide: 2 # places on one slide
+  apart_um: 500.0 # between the places of a slide
+  wanted:
+    carcinoma among benign glands: 20
+    benign gland among carcinoma: 20
+    carcinoma beside benign: 10
+    benign beside carcinoma: 10
+    little carcinoma: 20
+    carcinoma only: 10
+    benign only, slide without carcinoma: 10
+    benign only, slide with carcinoma: 10
+
+private_dir: ${project_path}/evaluation/radboud_test/context_review_private
