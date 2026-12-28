@@ -26,12 +26,12 @@
 # The four reach arms (radboud_rpv and radboud_rpv_texture with dilation 1 and 85, seed 0 with its
 # final weights), read on 2026-12-28 on the development machine from their stored test
 # predictions with `tables` (the shares on the CPU; no logged run, one seed per cell): outlines
-# 0.797 [0.782, 0.813] and 0.688 [0.667, 0.708] with dilation 1 and 85, texture 0.840 [0.824,
+# 0.797 [0.782, 0.813] and 0.687 [0.667, 0.707] with dilation 1 and 85, texture 0.840 [0.824,
 # 0.855] and 0.783 [0.765, 0.801]; the share as the score 0.515. H1 holds at both reaches:
-# texture - outlines is +0.042 [0.033, 0.051] and +0.096 [0.082, 0.110] (200 um: +0.024 [0.011,
+# texture - outlines is +0.042 [0.032, 0.051] and +0.096 [0.082, 0.110] (200 um: +0.024 [0.011,
 # 0.037] and +0.081 [0.064, 0.100]; d': +0.23 [0.17, 0.28] and +0.42 [0.36, 0.48]). Not stated
 # beforehand, exploratory: with the surroundings held fixed the longer reach lowers the AUROC by
-# 0.110 [0.096, 0.124] with outlines and by 0.056 [0.046, 0.066] with texture, interaction 0.054
+# 0.110 [0.095, 0.124] with outlines and by 0.056 [0.046, 0.066] with texture, interaction 0.054
 # [0.041, 0.068]. Outlines with dilation 1 lie at the stored model of the exact 24 nearest nuclei.
 
 defaults:

@@ -12,7 +12,7 @@
 # been read on this cohort; outlines and positions have (exchange run 5d97bb63).
 # Added on 2026-12-28, after the reading on PANDA Radboud and before any texture arm of this
 # cohort was trained; the statement above stays as it was made. PANDA (seed 0, kept weights):
-# texture / outlines is 1.05 [0.92, 1.23] at dilation 1 and 0.64 [0.55, 0.78] at dilation 85. The
+# texture / outlines is 1.05 [0.92, 1.22] at dilation 1 and 0.64 [0.55, 0.78] at dilation 85. The
 # margin of 0.8 fails there on the side of texture: with the long reach texture needs less of the
 # tumour than outlines, and the long reach raises the size 4.1 times for outlines and 2.5 times
 # for texture. This cohort repeats that if at dilation 85 the ratio texture / outlines lies below
