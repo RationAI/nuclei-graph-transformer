@@ -377,6 +377,7 @@ def test_validation_stage_predicts_the_missing_runs_per_commit_and_data(
                     "order_1_far": ["e"],
                 },
                 "validation_runs": {"logged": ["d"]},
+                "loader_workers": 3,
             },
         }
     )
@@ -426,6 +427,7 @@ def test_validation_stage_predicts_the_missing_runs_per_commit_and_data(
         ["e.ckpt"],
     ]
     assert jobs[0]["outputs"] == [str(out / "a.parquet")]
+    assert {j["loader_workers"] for j in jobs} == {3}
     assert {r: out / f"{r}.parquet" for r in "abce"} == ct.PREDICTED
     # the predictions of this process come first, then those of the listed run
     seen = []
