@@ -59,6 +59,17 @@
 # above it by more than `share.margin`. So the square of the range gives the size at which a
 # piece is found only at the stated thresholds; where the rate is set on slides without
 # carcinoma, the models that attend without positions need less than their range says.
+# Outcome (run 977cfca1, code 8e2c6f2d, curves of natural_foci run 5f9df3ce; written on
+# 2026-12-28 at 05:59 UTC). At the rate of the slides without carcinoma texture, outlines and
+# rotary positions on the blocks spread by 0.01 to 0.07 at equal shares: one curve, as expected
+# (at equal piece size by 0.04 to 0.10; their ranges differ little). Both models without
+# positions lie above that curve. The dense model lies 0.23 to 0.26 above it, as expected. The
+# block model lies 0.03 to 0.11 above it, by more than `share.margin` only at 8 to 24 piece
+# nuclei per (100 um)^2: expected in part. Half of a piece is found at 24 piece nuclei per
+# (100 um)^2 at this rate and at 30 at the stated thresholds. At the stated thresholds the
+# tables equal those of run 193ce167. Every curve passes through one half at its recovery size
+# at both rates. From this run on the sizes and the curves of the stored models come from one
+# run of natural_foci; `one_curve` names the thresholds for the two models without positions.
 
 defaults:
   - /postprocessing/context_paper/piece_size_sweep # the pieces, for their dimension
