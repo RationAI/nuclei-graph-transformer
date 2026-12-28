@@ -15,6 +15,30 @@
 # texture is information and not the encoder. If the mask reaches texture (paired interval of the
 # difference includes zero and lies within 0.02), the gain belongs to the encoder. For the
 # exchange test nothing is expected; the ratios to both arms are reported with their intervals.
+#
+# The short reach (data.dilation=1), added on 2026-12-28 after a review asked for it. Why: with the
+# long reach texture needs a smaller piece than outlines (0.64 [0.55, 0.78] of their nuclei, one
+# seed, pod), and with the short reach the two need about the same. That could belong to the
+# stained interior or to the encoder, since texture changes both. The silhouette goes through the
+# same CNN as texture and holds the information of the outline, so the pair of silhouette models
+# tells the two apart. Known when this was written: the validation AUROC of the silhouette model
+# with dilation 85 from its training (0.947; outlines 0.945, texture 0.970) and the readings of
+# the texture pair and of outlines with dilation 85. No piece of a silhouette model was predicted
+# and the model with dilation 1 was not trained.
+#   uv run -m nuclei_graph experiment/modeling/training=nuclei_level/context_paper/radboud_rpv_mask \
+#     data.dilation=1 seed=0
+# Expectations (50 % recovery size of the exchange test at the stated thresholds, everything
+# replaced; ratios with 95 % intervals over the slide resamples):
+# (1) Dilation 85: the silhouette needs about as many nuclei as outlines (ratio within 0.8 to
+#     1.25) and more than texture (texture / silhouette below 1 with its interval).
+# (2) Dilation 1: silhouette, outlines and texture need about the same (ratios within 0.8 to
+#     1.25), as outlines and texture do.
+# (3) The long reach costs the silhouette more than texture: the ratio of dilation 85 to dilation
+#     1 is larger for the silhouette, with the interval of the ratio of the two ratios above 1.
+# What follows: if (1) and (3) hold, the stained interior is what lowers the cost of the long
+# reach. If the silhouette pays as little as texture (texture / silhouette at dilation 85 within
+# 0.8 to 1.25 and its interval includes 1), the lower cost belongs to the encoder and the paper
+# cannot assign it to the content. Anything between is reported as undecided.
 
 defaults:
   - /experiment/modeling/training/nuclei_level/context_paper/radboud_rpv_texture
