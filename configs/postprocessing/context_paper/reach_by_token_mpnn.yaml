@@ -22,6 +22,23 @@
 # Known when the last two were written: with GraphSAGE the longer reach raises the recovery size
 # from 62 to 333 nuclei, lowers the separation inside a slide by 0.024 and raises it between
 # slides by 0.037 (pod, validation slides; radboud_sage.yaml).
+#
+# What the way of aggregating changes, stated on 2026-12-28 at 06:55 UTC while both models of the
+# family were still training and nothing of them had been read. With the same lists of neighbours
+# the attention and the mean of GraphSAGE need the same piece at dilation 85: 324 and 333 nuclei
+# at the stated threshold, 281 and 277 at the rate of the slides without carcinoma (pod, kept
+# weights; paired ratio 1.03 [0.92, 1.20] and 0.99 [0.84, 1.17]), and both draw 0.57 of the
+# influence of other nuclei from beyond 200 um. Expected of the message passing:
+# - its recovery size at dilation 85 lies within 0.8 to 1.25 of both (266 to 405 nuclei at the
+#   stated threshold, 225 to 346 at the other rate);
+# - dilation 85 needs at least twice the nuclei of dilation 1 (ratio above 2 with its interval;
+#   texture with the attention 2.5, GraphSAGE 5.4);
+# - at dilation 85 it draws 0.45 to 0.65 of the influence of other nuclei from beyond 200 um.
+# If all three hold, the size from which a piece is found follows the lists of neighbours in
+# three ways of aggregating them; if the first fails, the way of aggregating counts beside the
+# reach. No size is stated for dilation 1 here: there GraphSAGE needs 62 nuclei and the attention
+# 82 at epoch 200 (not final), and the rule of jacobian_range_reach gives a size once the range
+# of the model is measured.
 
 defaults:
   - /postprocessing/context_paper/reach_by_token
