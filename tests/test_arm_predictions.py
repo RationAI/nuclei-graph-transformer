@@ -1,5 +1,6 @@
 """Predictions of the trained arms: the prediction configs and the commands of the runs."""
 
+import importlib
 import re
 from pathlib import Path
 from types import SimpleNamespace
@@ -251,6 +252,14 @@ def test_kinds_of_an_arm() -> None:
     config.kinds = ["crops"]
     with pytest.raises(AssertionError, match="crops"):
         kinds_of(config, "radboud_rpv")
+
+
+@pytest.mark.parametrize("kind", sorted(ROLES))
+def test_the_module_of_a_kind_names_the_training_run_as_its_parent(kind: str) -> None:
+    # `read_run` finds the predictions of a training run among its child runs only
+    source = Path(importlib.import_module(MODULES[kind]).__file__).read_text()
+    main = source[source.index("\ndef main(") :]
+    assert "config.mlflow_parent_run_id" in main, MODULES[kind]
 
 
 @pytest.mark.parametrize("epoch", [None, 199])

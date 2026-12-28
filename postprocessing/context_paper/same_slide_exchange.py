@@ -297,7 +297,8 @@ def stage_analyze(
 @autolog
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
     work_dir = config.foci_exchange.work_dir
-    with results_folder(logger) as out, work_folder(work_dir) as folder:
+    parent = config.mlflow_parent_run_id  # the training run, when an arm is predicted
+    with results_folder(logger, parent) as out, work_folder(work_dir) as folder:
         data, ix = rf.test_data(config)
         cohort = ps.Cohort(
             data, np.arange(len(data["slides"])), ct_mod.dataset_params(config)
