@@ -14,6 +14,9 @@ weights are final gets a command for every kind of predictions that it does not 
                 (same_slide_exchange, stage predict_comparisons); only on request
     same_slide_alone  the same pieces as the only tumour of their crop: the slide's other
                 carcinoma is left out (same_slide.other_carcinoma=removed); only on request
+    same_slide_controls  the controls of these crops (same_slide.crops=controls): an intact
+                field of the other slide, and tissue of another slide that holds carcinoma;
+                only on request
 
 The commands are printed, or run here one after another with `run=true`. The other runs are
 listed and left out, so the call can be repeated as the trainings go on.
@@ -72,17 +75,28 @@ MODULES = {
     "test": "nuclei_graph",
     "same_slide": f"{ANALYSES}.same_slide_exchange",
     "same_slide_alone": f"{ANALYSES}.same_slide_exchange",
+    "same_slide_controls": f"{ANALYSES}.same_slide_exchange",
 }
 ROLES = {
     "pieces": "piece_predictions",
     "validation": "validation_predictions",
     "same_slide": "same_slide_predictions",
     "same_slide_alone": "same_slide_alone_predictions",
+    "same_slide_controls": "same_slide_controls_predictions",
 }
 SAME_SLIDE = (
     "same_slide",
     "same_slide_alone",
+    "same_slide_controls",
 )  # the kinds that `same_slide_exchange` makes
+# the arguments that tell its crops from those of the kind same_slide
+SAME_SLIDE_CROPS = {
+    "same_slide_alone": ["same_slide.other_carcinoma=removed"],
+    "same_slide_controls": [
+        "same_slide.other_carcinoma=removed",
+        "same_slide.crops=controls",
+    ],
+}
 # what a run of each kind has stored once its predictions are made
 STORED = {
     "pieces": "predictions",
@@ -90,6 +104,7 @@ STORED = {
     "test": "predictions",
     "same_slide": "units.parquet",
     "same_slide_alone": "units.parquet",
+    "same_slide_controls": "units.parquet",
 }
 # options added to the code since: a stored config without them was trained at these values
 ADDED_DEFAULTS = {"data.dilation": 1}
@@ -203,8 +218,7 @@ def analysis_arguments(run: TrainingRun, config: DictConfig, kind: str) -> list[
         if kind in SAME_SLIDE:
             # its config names the stored models by the comparisons that are replaced here
             arguments += ["~natural.models", "+natural.models={}"]
-        if kind == "same_slide_alone":
-            arguments.append("same_slide.other_carcinoma=removed")
+        arguments += SAME_SLIDE_CROPS.get(kind, [])
     else:
         arguments = [
             "stages=[validation]",

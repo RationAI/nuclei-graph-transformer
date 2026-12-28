@@ -68,6 +68,9 @@ defaults:
 foci_exchange:
   work_dir: null # keeps the crops and the logits of an interrupted run; null: a temporary folder
   draws: 64 # candidate places per donor
+  # sets of candidates for a place on another slide with carcinoma (the controls of
+  # `same_slide_exchange`), until one holds a similar number of nuclei
+  rounds: 16
   tissue_ratio: 1.5 # largest ratio between the numbers of nuclei around a focus and its donors
   seed: 20261227
   models: [texture_blocks, order_16, outline_blocks, outline_exact24] # of natural.models

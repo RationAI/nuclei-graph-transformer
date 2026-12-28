@@ -36,6 +36,9 @@
 #   in benign tissue as such, and texture only where the tissue comes from another slide. The
 #   recovery size has no rule there: beyond 450 um the tumour stays, and with it the longer
 #   reach finds more than half of the smallest pieces (0.57 at 20 nuclei, exchange test).
+# - the controls of the pieces alone in their crop (kind same_slide_controls; stated on
+#   2026-12-28 in `same_slide_exchange_controls`, before any such crop was built): as for
+#   outlines with the attention, the gaps of a crop do not lower the recall of the long reach.
 # Known before this module read the family (pod, kept weights, 2026-12-28; radboud_sage.yaml):
 # half of a piece is found from 62 [52, 74] nuclei with dilation 1 and from 333 [281, 379] with
 # dilation 85, and on the validation slides the separation falls by 0.024 [0.014, 0.034] inside
@@ -132,6 +135,30 @@ reach_by_token:
       of: outlines
       scale: difference
       inside: [-.inf, -0.1]
+    # the controls of the pieces alone in their crop (`same_slide_exchange_controls`, stated there)
+    - rule: the short reach finds as much in an intact field as with the other slide's 450 um (outlines)
+      kind: same_slide_controls
+      quantity: mean recall of 40 to 320
+      replaced: other slide, 450 um, no other tumour minus other slide, all, no other tumour
+      contrast: ""
+      of: outlines, dilation 1
+      scale: ""
+      inside: [-0.03, 0.03]
+    - rule: the gaps of a crop do not lower the recall of the long reach (outlines)
+      kind: same_slide_controls
+      quantity: mean recall of 40 to 320
+      replaced: other slide, 450 um, no other tumour minus other slide, all, no other tumour
+      contrast: ""
+      of: outlines, dilation 85
+      scale: ""
+      inside: [-0.05, .inf]
+    - rule: in an intact field of the other slide the longer reach finds less
+      kind: same_slide_controls
+      quantity: mean recall of 40 to 320
+      replaced: other slide, all, no other tumour
+      contrast: reach
+      scale: difference
+      inside: [-.inf, -0.05]
 
 metadata:
   run_name: "context paper: the reach with GraphSAGE in the exchange test (PANDA Radboud)"

@@ -71,6 +71,9 @@ same_slide:
   mean_sizes: [40, 80, 160, 320]
   # of the slide of the piece, beyond the replaced tissue. removed: `same_slide_exchange_alone`
   other_carcinoma: kept
+  # the crops that are built. exchange: the tissue within `radii_um` from the own slide and from
+  # a slide without carcinoma. controls: `same_slide_exchange_controls`
+  crops: exchange
 
 metadata:
   run_name: "context paper: pieces of tumour in benign tissue of their own slide (PANDA Radboud)"

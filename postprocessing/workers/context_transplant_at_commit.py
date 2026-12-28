@@ -11,7 +11,8 @@ Modes (`mode` in the job):
               replaced by donor nuclei, not closer than d_min; no rotation. Donors are of another
               slide unless their column `own_slide` says so. With `other_carcinoma` = removed
               the slide's carcinoma beyond R is left out too, so that the crop grows over other
-              nuclei and the target is its only tumour
+              nuclei and the target is its only tumour. `crop_offset` is added to the ids of the
+              modified crops, for a further set of crops of the same units
     predict   logits of the target nuclei and those within `spill_um`
 """
 
@@ -186,6 +187,8 @@ def run_build(job: dict, slides, shard: int) -> None:
     spill = float(job["spill_um"])
     factor = float(job["d_min_factor"])
     alone = job.get("other_carcinoma", "kept") == "removed"
+    # the first id of the modified crops of a unit; a unit and target have 50 ids
+    first_id = 1 + (WITHOUT_OTHERS if alone else 0) + int(job.get("crop_offset", 0))
     out = Path(job["out_dir"])
 
     meta, gids, srcs, roles = [], [], [], []
@@ -256,6 +259,7 @@ def run_build(job: dict, slides, shard: int) -> None:
         areas = {R: zone_area_mm2(xy_h[members], tree_t, R) for R in radii}
         mine = donors[(donors["unit"] == t.unit) & (donors["target"] == t.target)]
         assert len(mine) * len(radii) < WITHOUT_OTHERS
+        assert first_id + len(mine) * len(radii) <= 50
         for c_i, d in enumerate(mine.itertuples()):
             sd = int(d.donor_row)
             dlo, dhi = int(starts[sd]), int(starts[sd + 1])
@@ -295,7 +299,7 @@ def run_build(job: dict, slides, shard: int) -> None:
                     "n_carcinoma_in_crop": int(((y_m[crop] == 1) & ~tgt[crop]).sum()),
                 }
                 record(
-                    cid + 1 + c_i * len(radii) + r_i + (WITHOUT_OTHERS if alone else 0),
+                    cid + first_id + c_i * len(radii) + r_i,
                     {
                         **base,
                         "condition": d.condition,

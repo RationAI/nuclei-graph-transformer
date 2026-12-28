@@ -1,0 +1,77 @@
+# @package _global_
+
+# Context paper (postprocessing.context_paper.same_slide_exchange), PANDA Radboud: two controls
+# of the pieces of tumour that are the only tumour of their crop. Existing checkpoints and
+# labels; no training.
+#
+#   uv run -m postprocessing.context_paper.arm_predictions run=true 'kinds=[same_slide_controls]'
+# predicts the arms of the paper in these crops; `reach_by_token` reads them beside the kinds
+# same_slide and same_slide_alone.
+#
+# Why. (a) The gaps. `same_slide_exchange_alone` leaves the slide's other carcinoma out of a
+# crop. The pieces are cut from the inside of large tumours, so most of what lies beyond the
+# 450 um is left out, a median of 11,500 nuclei. Between 450 and 900 um from the piece such a
+# crop holds a median of 420 nuclei where the crop with the tumour holds 2,200, and it ends
+# 3,100 um from the piece instead of 1,200 um (measured on 2026-12-28 in the stored crops). A
+# model with the long reach reads up to 400 um away in one layer and farther through its eight
+# layers. What it loses in these crops could therefore come from the thin field and not from the
+# lack of other tumour. Here the same pieces get the tissue of the other slide everywhere, around
+# the same place that gave its 450 um: an intact field without tumour and without gaps.
+# (b) The other slide. The donors of the exchange test and of the same-slide test are slides
+# without carcinoma. Against tissue of the own slide theirs costs texture 0.12 of mean recall
+# with the short reach and 0.23 with the long one, and outlines with the long reach 0.09. This
+# can be the cost of any other slide, with its own stain, or that of a slide without carcinoma.
+# Here the 450 um come from benign epithelium of another slide that holds carcinoma, at least
+# 450 um plus the radius of the largest piece away from it, drawn like the other two places and
+# with as many nuclei.
+#
+# Known before, at the stated threshold. In the exchange test, with other donors and all of its
+# 274 seeds, texture with the long reach finds 0.36 of the pieces of 40 to 320 nuclei with
+# everything replaced, and 0.37 in the crops with gaps and the other slide's 450 um; outlines
+# with the long reach 0.31 and 0.37; texture with the short reach 0.59 and 0.63, which cannot be
+# the gaps and shows what other donors and seeds do. No crop of these controls was built; their
+# donors were drawn once without crops: each of the 141 seeds has a place beside carcinoma with
+# 0.8 to 1.5 times the nuclei wanted, on 92 slides, and its other two places are those of the
+# stored crops.
+#
+# Expectations, stated on 2026-12-28 at 11:52 UTC, before any such crop was built. `Mean recall`
+# is that of the pieces of 40, 80, 160 and 320 nuclei at the thresholds of `reach_by_token`;
+# long and short reach are dilation 85 and 1; every tissue is read without the other tumour.
+# (a0) The construction. With the short reach the other slide's tissue gives the same mean
+#      recall within 450 um and everywhere (within 0.03), for outlines and for texture.
+# (a1) The gaps do not lower the recall. With the long reach the crop with gaps (the other
+#      slide's 450 um) minus the intact field lies above -0.05 with its whole interval, for
+#      outlines and for texture. If it lies below, the crops with gaps overstate what the long
+#      reach loses, the reaches are compared in the intact field, and a third set of crops with
+#      the same gaps cut into the intact field tells the gaps from the rest of the own slide. If
+#      it lies above 0.05, a full benign field costs more than a thin one, and the crops with
+#      gaps understate the loss.
+# (a2) In the intact field the long reach finds less than the short one with either token
+#      (interval below -0.05), as in the exchange test.
+# (b1) Texture with the long reach. Tissue of another slide with carcinoma costs as much as that
+#      of a slide without (their difference within 0.1), and so it costs against tissue of the
+#      own slide (interval above zero). The cost then belongs to another slide and its stain. If
+#      instead the difference lies above 0.1, the cost belongs to slides without carcinoma: the
+#      exchange test, whose donors are such slides, then overstates what context costs a small
+#      tumour, which always lies on a slide with carcinoma, and tokens and reaches are read in
+#      tissue of slides with carcinoma.
+# Without a rule: (b1) for outlines and for the short reach, where the other slide costs 0.12 or
+# less, too little to tell the two readings apart with these intervals. Benign tissue beside
+# carcinoma can hold tumour that the masks miss, which would raise the recall in it.
+
+defaults:
+  - /postprocessing/context_paper/same_slide_exchange
+  - _self_
+
+same_slide:
+  other_carcinoma: removed
+  crops: controls
+
+metadata:
+  run_name: "context paper: controls of the pieces of tumour alone in their crop (PANDA Radboud)"
+  description: >-
+    POST HOC (no training; existing checkpoints and labels). Pieces of 10 to 320 carcinoma nuclei
+    of the exchange test as the only tumour of their crop, in an intact field of benign tissue
+    from a slide without carcinoma, and with the tissue within 450 um replaced by benign tissue of
+    another slide that holds carcinoma. Recall by size and recovery size of every model, with
+    slide-bootstrap intervals.

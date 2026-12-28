@@ -64,6 +64,95 @@ def test_donors_are_alike_and_free_of_carcinoma(
     assert donors["own_slide"].tolist() == [True, False]
 
 
+def test_a_third_place_beside_the_carcinoma_of_another_slide(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config = config_of("sweep.radii_um=[10]", "foci_exchange.draws=99")
+    # the slides of the test above, and slide 2 with carcinoma: three benign nuclei too near
+    # to it and three far from it
+    x0 = [0, 1, 5, 6, 7, 100, 101, 102, 200, 201, 202, 203, 204, 205]
+    x1 = [0, 50, 51, 52]
+    x2 = [0, 8, 9, 10, 300, 301, 302]
+    y = np.zeros(len(x0) + len(x1) + len(x2), np.int64)
+    y[[0, 1, len(x0) + len(x1)]] = 1
+    starts = np.cumsum([0, len(x0), len(x1), len(x2)])
+    arrays = {
+        "xy": np.c_[[*x0, *x1, *x2], np.zeros(len(y))].astype(float),
+        "y": y,
+        "slide": np.repeat([0, 1, 2], np.diff(starts)),
+        "starts": starts,
+        "cls": np.full(len(y), int(config.ct.benign_donor_class)),
+    }
+    monkeypatch.setattr(ct_mod, "load_array", lambda _c, name, mmap=True: arrays[name])
+    shares = SimpleNamespace(**arrays)
+    beside = nfe.places_beside_carcinoma(shares, y == 0, 10.5)
+    # of the slides that hold carcinoma only, and not within the radius of it
+    assert arrays["xy"][beside, 0].tolist() == [*x0[5:], 300, 301, 302]
+
+    units = pd.DataFrame(
+        {"unit": [4], "target": "P", "row": 0, "seed": 0, "m": 2, "r_target_um": 0.5}
+    )
+    members = pd.DataFrame({"unit": 4, "target": "P", "gid": [0, 1]})
+    slides = pd.DataFrame({"is_carcinoma": [True, False, True]})
+    cohort = SimpleNamespace(data={"slides": slides})
+    two = nfe.pick_donors(config, cohort, units, members)
+    three = nfe.pick_donors(config, cohort, units, members, with_carcinoma=True)
+    assert two["condition"].tolist() == [nfe.OWN, nfe.OTHER]
+    pd.testing.assert_frame_equal(three.iloc[:2], two)  # drawn as without the third
+    third = three.iloc[2]
+    assert (third["condition"], third["donor_row"]) == (nfe.MIXED, 2)
+    assert 300 <= arrays["xy"][third["donor_gid"], 0] <= 302
+    # as many nuclei as the place on the own slide holds, as wanted of the other slide
+    assert (third["wanted"], third["nuclei"], third["places"]) == (3, 3, 3)
+    assert not third["own_slide"]
+
+    # nine lone nuclei on that slide: a single candidate seldom fits, further ones do
+    lone = np.arange(9) * 100.0 + 1000
+    arrays["xy"] = np.r_[arrays["xy"], np.c_[lone, np.zeros(9)]]
+    arrays["y"] = np.r_[y, np.zeros(9, np.int64)]
+    arrays["slide"] = np.r_[arrays["slide"], np.full(9, 2)]
+    arrays["starts"] = np.r_[starts[:-1], len(arrays["y"])]
+    arrays["cls"] = np.full(len(arrays["y"]), int(config.ct.benign_donor_class))
+    few = config_of("sweep.radii_um=[10]", "foci_exchange.draws=1")
+    third = nfe.pick_donors(few, cohort, units, members, with_carcinoma=True).iloc[2]
+    assert (third["places"], third["nuclei"], third["wanted"]) == (12, 3, 3)
+    once = config_of(
+        "sweep.radii_um=[10]", "foci_exchange.draws=1", "foci_exchange.rounds=1"
+    )
+    third = nfe.pick_donors(once, cohort, units, members, with_carcinoma=True).iloc[2]
+    assert third["nuclei"] in (1, 3)
+
+
+def test_tissue_of_a_slide_with_carcinoma_is_not_read_everywhere(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = config_of("ct.shards_cpu=1")
+    everything = float(config.sweep.all_radius_um)
+    tissues = (nfe.OWN, nfe.OTHER, nfe.MIXED)
+    rows = [(c, r) for c in tissues for r in (450.0, everything)]
+    jobs = []
+
+    def worker(_w: str, _c: str, job: dict, crops: Path, _m: str, shards: int) -> None:
+        jobs.append(job)
+        table = pd.DataFrame(rows, columns=["condition", "R_um"])
+        table.to_parquet(crops / "crops_0.parquet")
+
+    monkeypatch.setattr(nfe, "run_worker", worker)
+    monkeypatch.setattr(ps, "build_job", lambda *_: {"radii_um": [200.0, 450.0]})
+    radii = [450.0, everything]
+    nfe.build(config, None, tmp_path, tmp_path, radii, "removed", crop_offset=20)
+    assert jobs == [
+        {"radii_um": radii, "other_carcinoma": "removed", "crop_offset": 20}
+    ]
+    kept = pd.read_parquet(tmp_path / "crops_0.parquet")
+    assert kept.loc[kept["R_um"] == 450.0, "condition"].tolist() == list(tissues)
+    # farther the tissue of a slide with carcinoma would bring its tumour along
+    assert kept.loc[kept["R_um"] > 450.0, "condition"].tolist() == [nfe.OTHER]
+
+    nfe.build(config, None, tmp_path, tmp_path)  # the crops as they are stored
+    assert jobs[1] == {"radii_um": [200.0, 450.0]}
+
+
 def test_units_need_both_donors_of_a_similar_size() -> None:
     donors = pd.DataFrame(
         {
@@ -129,12 +218,15 @@ def test_crops_without_the_other_carcinoma_are_named(tmp_path: Path) -> None:
         {"condition": nfe.OWN} | benign,
         {"condition": nfe.OWN} | alone,
         {"condition": nfe.OTHER} | alone,
+        {"condition": nfe.MIXED} | alone,
+        {"condition": nfe.OTHER} | alone | {"R_um": 1e6, "n_left_out": 0.0},
     ]
     pd.DataFrame(rows).to_parquet(tmp_path / "crops_0.parquet")
     around = nfe.read_crops(config, tmp_path)["around"].tolist()
     own, other = f"{nfe.OWN}, 450 um", f"{nfe.OTHER}, 450 um"
     without = [f"{own}, {nfe.ALONE}", f"{other}, {nfe.ALONE}"]
-    assert around == [nfe.UNCHANGED, own, *without]
+    controls = [f"{nfe.MIXED}, 450 um, {nfe.ALONE}", f"{nfe.OTHER}, all, {nfe.ALONE}"]
+    assert around == [nfe.UNCHANGED, own, *without, *controls]
     assert nfe.tissue_pairs(around) == [tuple(without)]  # own has no partner here
 
     rows[2] = rows[2] | {"n_carcinoma_in_crop": 1.0}

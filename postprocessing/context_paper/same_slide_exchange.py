@@ -12,6 +12,12 @@ The pieces are cut from the inside of large tumours, so beyond the 450 um a crop
 tumour they come from. With `same_slide.other_carcinoma` = removed that carcinoma is left out and
 the crop grows over the slide's other nuclei: the piece is then its only tumour.
 
+Two controls of these crops (`same_slide.crops` = controls), each of the same pieces as their
+only tumour: in an intact field of the other slide, with everything replaced, so without the
+gaps that the left-out carcinoma leaves beyond the 450 um; and with the 450 um from another
+slide that holds carcinoma, far from it, which tells the tissue of another slide from the tissue
+of a slide without carcinoma.
+
 The own surroundings and the donors of the exchange test are read from its stored logits.
 
 The arms of the paper are predicted in the same crops (stage predict_comparisons, one run per
@@ -43,6 +49,10 @@ from postprocessing.privacy import check_private
 
 
 STORED = "other slide, donors of the exchange test"
+# the crops that are built (`same_slide.crops`)
+EXCHANGE, CONTROLS = "exchange", "controls"
+# added to the ids of the control crops: after those of the crops without the other carcinoma
+CONTROL_OFFSET = 20
 SIZE, RELATIVE = "recovery size", "recovery size, relative to the own surroundings"
 Curves = dict[tuple[str, str], NDArray[np.float64]]  # (model, tissue): draws x sizes
 
@@ -67,6 +77,16 @@ def piece_units(config: DictConfig) -> tuple[pd.DataFrame, pd.DataFrame]:
     return units, members[members["unit"].isin(units["unit"])]
 
 
+def crops_built(config: DictConfig) -> str:
+    """The crops of this config: those of the test, or its controls (of a piece alone only)."""
+    kind, other = str(config.same_slide.crops), str(config.same_slide.other_carcinoma)
+    assert kind in (EXCHANGE, CONTROLS), kind
+    assert other in ("kept", "removed"), other
+    alone = kind == EXCHANGE or other == "removed"
+    assert alone, "the controls are those of a piece alone in its crop"
+    return kind
+
+
 def seed_donors(
     config: DictConfig, cohort: ps.Cohort, units: pd.DataFrame, members: pd.DataFrame
 ) -> pd.DataFrame:
@@ -74,15 +94,21 @@ def seed_donors(
 
     Drawn as around the natural tumours, for the largest piece of the seed: free of carcinoma
     within 450 um around it, so also around the smaller ones. Kept are the seeds whose two
-    tissues hold a similar number of nuclei.
+    tissues hold a similar number of nuclei. For the controls every such seed also has a place
+    on another slide that holds carcinoma, with a similar number of nuclei.
     """
+    controls = crops_built(config) == CONTROLS
     largest = units.loc[units.groupby("seed_index")["m"].idxmax()]
     reach = units.groupby("seed_index")["r_target_um"].max()
     largest = largest.assign(r_target_um=largest["seed_index"].map(reach))
-    donors = nx.pick_donors(config, cohort, largest, members)
-    other = donors[donors["condition"] == nx.OTHER]
-    off = np.abs(np.log(other["nuclei"] / other["wanted"]))
-    kept = other.loc[off <= np.log(float(config.foci_exchange.tissue_ratio)), "unit"]
+    donors = nx.pick_donors(config, cohort, largest, members, controls)
+    off = np.abs(np.log(donors["nuclei"] / donors["wanted"]))
+    alike = off <= np.log(float(config.foci_exchange.tissue_ratio))
+    kept = donors.loc[alike & (donors["condition"] == nx.OTHER), "unit"]
+    if controls:
+        beside = donors.loc[alike & (donors["condition"] == nx.MIXED), "unit"]
+        lacking = sorted(set(kept) - set(beside))
+        assert not lacking, f"{len(lacking)} seeds without a place beside carcinoma"
     donors = donors[donors["unit"].isin(kept)]
     donors["seed_index"] = donors["unit"].map(largest.set_index("unit")["seed_index"])
     pieces = units[["unit", "seed_index"]]
@@ -90,14 +116,25 @@ def seed_donors(
 
 
 def variant_folder(config: DictConfig, folder: Path) -> Path:
-    """The work folder of this config: the crops without the other carcinoma have their own."""
-    kind = str(config.same_slide.other_carcinoma)
-    assert kind in ("kept", "removed"), kind
-    if kind == "kept":
+    """The work folder of this config: every set of crops but the first has its own."""
+    if crops_built(config) == CONTROLS:
+        own = folder / "controls"
+    elif str(config.same_slide.other_carcinoma) == "removed":
+        own = folder / "without_other_carcinoma"
+    else:
         return folder
-    own = folder / "without_other_carcinoma"
     own.mkdir(exist_ok=True)
     return own
+
+
+def control_crops(config: DictConfig, meta: pd.DataFrame) -> pd.Series:
+    """Which crops are the controls: the other slide's tissue everywhere, and the third tissue.
+
+    The third tissue within the finite radii only: farther it would bring its tumour along.
+    """
+    everything = meta["R_um"] >= float(config.sweep.all_radius_um)
+    field = everything & (meta["condition"] == nx.OTHER)
+    return field | (~everything & (meta["condition"] == nx.MIXED))
 
 
 def build(config: DictConfig, cohort: ps.Cohort, folder: Path) -> None:
@@ -107,6 +144,8 @@ def build(config: DictConfig, cohort: ps.Cohort, folder: Path) -> None:
         return
     units, members = piece_units(config)
     donors = seed_donors(config, cohort, units, members)
+    controls = crops_built(config) == CONTROLS
+    radii = [float(r) for r in config.same_slide.radii_um]
     with TemporaryDirectory(dir=folder) as tmp:
         kept = donors["unit"].unique()
         tables = {
@@ -116,6 +155,10 @@ def build(config: DictConfig, cohort: ps.Cohort, folder: Path) -> None:
         }
         for name, table in tables.items():
             table.to_parquet(Path(tmp) / f"{name}.parquet", index=False)
+        if controls:  # the own slide's tissue is not built again
+            used = donors[donors["condition"] != nx.OWN]
+            used.to_parquet(Path(tmp) / "donors.parquet", index=False)
+            radii.append(float(config.sweep.all_radius_um))
         built = Path(tmp) / "crops"
         built.mkdir()
         nx.build(
@@ -123,12 +166,16 @@ def build(config: DictConfig, cohort: ps.Cohort, folder: Path) -> None:
             cohort,
             Path(tmp),
             built,
-            radii=[float(r) for r in config.same_slide.radii_um],
+            radii=radii,
             other_carcinoma=str(config.same_slide.other_carcinoma),
+            crop_offset=CONTROL_OFFSET if controls else 0,
         )
         for path in built.glob("crops_*.parquet"):  # the own surroundings are stored
             meta = pd.read_parquet(path)
-            meta[meta["condition"] != "none"].to_parquet(path)
+            wanted = meta["condition"] != "none"
+            if controls:
+                wanted &= control_crops(config, meta)
+            meta[wanted].to_parquet(path)
         for name, table in tables.items():
             table.to_parquet(built / f"{name}.parquet", index=False)
         built.rename(crops)

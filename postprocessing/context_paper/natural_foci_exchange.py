@@ -44,6 +44,9 @@ from postprocessing.run_at_commit import run_worker
 
 
 OWN, OTHER = "own slide", "other slide"
+MIXED = (
+    "other slide with carcinoma"  # a control: its benign tissue, far from the carcinoma
+)
 UNCHANGED, WHOLE = "own surroundings", "whole slide (stored predictions)"
 ALONE = "no other tumour"  # in the crop: the slide's other carcinoma was left out of it
 
@@ -90,8 +93,27 @@ def places_without_carcinoma(
     return at[cKDTree(xy[y == 1]).query(xy[at])[0] > radius]
 
 
+def places_beside_carcinoma(
+    shares: ct_mod.Shares, allowed: NDArray[np.bool_], radius: float
+) -> NDArray[np.int64]:
+    """The allowed nuclei of the slides that hold carcinoma, without any within the radius."""
+    places = []
+    for row in range(len(shares.starts) - 1):
+        of = slice(int(shares.starts[row]), int(shares.starts[row + 1]))
+        if (shares.y[of] == 1).any():
+            free = places_without_carcinoma(
+                shares.xy[of], shares.y[of], allowed[of], radius
+            )
+            places.append(of.start + free)
+    return np.concatenate(places) if places else np.zeros(0, np.int64)
+
+
 def pick_donors(
-    config: DictConfig, cohort: ps.Cohort, units: pd.DataFrame, members: pd.DataFrame
+    config: DictConfig,
+    cohort: ps.Cohort,
+    units: pd.DataFrame,
+    members: pd.DataFrame,
+    with_carcinoma: bool = False,
 ) -> pd.DataFrame:
     """Per focus a place on its own slide and one on a slide without carcinoma (one row each).
 
@@ -99,11 +121,22 @@ def pick_donors(
     focus would take. `nuclei` counts those within this radius, `wanted` the number that was
     looked for among the candidates: the focus's own other nuclei for its own slide, then the
     number found there for the other slide, so that the two tissues are alike in amount.
+
+    `with_carcinoma`: also a place on another slide that holds carcinoma (`MIXED`), without any
+    within the widest radius of the units and with the number of nuclei wanted of the other
+    slide. It is drawn last, so the first two places are those drawn without it, and from
+    further candidates (`foci_exchange.rounds`) until its nuclei are within `tissue_ratio`.
     """
     ex, shares = config.foci_exchange, ct_mod.Shares(config)
     epithelium = ps.donor_class(config) & (shares.y == 0)
     negative = ~cohort.data["slides"]["is_carcinoma"].to_numpy(bool)
     elsewhere = np.flatnonzero(epithelium & negative[shares.slide])
+    widest = max(float(r) for r in config.sweep.radii_um) + units["r_target_um"].max()
+    beside = (
+        places_beside_carcinoma(shares, epithelium, float(widest))
+        if with_carcinoma
+        else np.zeros(0, np.int64)
+    )
 
     def around(gid: int, radius: float) -> int:
         tree = shares.tree(int(shares.slide[gid]))
@@ -122,12 +155,18 @@ def pick_donors(
             centre, radius, return_length=True
         )
         wanted = max(int(wanted) - int(u.m), 1)
-        for tissue, pool in ((OWN, here), (OTHER, elsewhere)):
+        tissues = [(OWN, here), (OTHER, elsewhere)]
+        if with_carcinoma:
+            tissues.append((MIXED, beside[shares.slide[beside] != u.row]))
+        for tissue, pool in tissues:
             if not len(pool):
                 break
-            draws = rng.choice(pool, min(int(ex.draws), len(pool)), replace=False)
-            count = np.array([around(int(g), radius) for g in draws])
-            best = int(np.argmin(np.abs(np.log(count / wanted))))
+            for _ in range(int(ex.rounds) if tissue == MIXED else 1):
+                draws = rng.choice(pool, min(int(ex.draws), len(pool)), replace=False)
+                count = np.array([around(int(g), radius) for g in draws])
+                best = int(np.argmin(np.abs(np.log(count / wanted))))
+                if abs(np.log(count[best] / wanted)) <= np.log(float(ex.tissue_ratio)):
+                    break
             rows.append(
                 {
                     "unit": int(u.unit),
@@ -141,7 +180,8 @@ def pick_donors(
                     "wanted": wanted,
                 }
             )
-            wanted = int(count[best])
+            if tissue == OWN:  # what the places on other slides are to hold
+                wanted = int(count[best])
     return pd.DataFrame(rows)
 
 
@@ -164,13 +204,16 @@ def build(
     crops: Path,
     radii: list[float] | None = None,
     other_carcinoma: str = "kept",
+    crop_offset: int = 0,
 ) -> None:
     """The crops of the units: as they are and with the tissue around them replaced.
 
-    `radii`: those of the sweep if not given. Farther than the finite ones the own slide's tissue
-    would bring the tumour itself along, so everything is replaced with the other slide's only.
+    `radii`: those of the sweep if not given. Farther than the finite ones the tissue of a slide
+    with carcinoma would bring a tumour along, so everything is replaced with the other slide's
+    only.
     `other_carcinoma`: removed leaves the slide's carcinoma beyond the replaced tissue out of the
-    crops, which grow over the slide's other nuclei instead.
+    crops, which grow over the slide's other nuclei instead. `crop_offset`: added to the ids of
+    the modified crops, for a further set of crops of the same units.
     """
     assert other_carcinoma in ("kept", "removed"), other_carcinoma
     shards = int(config.ct.shards_cpu)
@@ -180,6 +223,8 @@ def build(
         other_carcinoma == "removed"
     ):  # a job without it builds the crops as they are stored
         job["other_carcinoma"] = other_carcinoma
+    if crop_offset:
+        job["crop_offset"] = crop_offset
     run_worker(
         "context_transplant_at_commit",
         str(config.ct.commit),
@@ -192,14 +237,14 @@ def build(
         path = crops / f"crops_{j}.parquet"
         meta = pd.read_parquet(path)
         everything = meta["R_um"] >= float(config.sweep.all_radius_um)
-        meta[~(everything & (meta["condition"] == OWN))].to_parquet(path)
+        meta[~(everything & meta["condition"].isin([OWN, MIXED]))].to_parquet(path)
 
 
 def read_crops(config: DictConfig, crops: Path) -> pd.DataFrame:
     """One row per crop, with the name of its surroundings."""
     parts = [f"crops_{j}.parquet" for j in range(int(config.ct.shards_cpu))]
     meta = pd.concat([pd.read_parquet(crops / f) for f in parts], ignore_index=True)
-    of_donor = meta["condition"].isin([OWN, OTHER])
+    of_donor = meta["condition"].isin([OWN, OTHER, MIXED])
     label = meta["R_um"].map(lambda r: ps.radius_label(config, float(r)))
     meta["around"] = np.where(of_donor, meta["condition"] + ", " + label, UNCHANGED)
     free = meta["n_inserted_carcinoma"].fillna(0) == 0

@@ -276,6 +276,42 @@ def test_the_kinds_of_crops_of_the_own_slide() -> None:
     assert rbt.same_slide_kinds(config_of()) == []
     with pytest.raises(AssertionError):  # nothing to compare the pieces alone with
         rbt.same_slide_kinds(config_of("kinds=[pieces,validation,same_slide_alone]"))
+    three = [*both, "same_slide_controls"]
+    kinds = "kinds=[same_slide_controls,pieces,same_slide,validation,same_slide_alone]"
+    assert rbt.same_slide_kinds(config_of(kinds)) == three
+    with pytest.raises(AssertionError):  # the controls are those of the pieces alone
+        rbt.same_slide_kinds(config_of("kinds=[same_slide,same_slide_controls]"))
+
+
+def test_the_control_crops_are_compared_with_the_pieces_alone() -> None:
+    config = config_of("same_slide.mean_sizes=[20,40]")
+    own, other, beside = (
+        f"{t}, 450 um, {nx.ALONE}" for t in (nx.OWN, nx.OTHER, nx.MIXED)
+    )
+    field = f"{nx.OTHER}, all, {nx.ALONE}"
+    tissues = [own, other, field, beside]
+    assert rbt.control_pairs(tissues) == [
+        (other, field),
+        (own, beside),
+        (beside, other),
+    ]
+    assert rbt.control_pairs([own, other]) == []
+    # with the other tumour in view there is no control
+    assert rbt.control_pairs([t.removesuffix(f", {nx.ALONE}") for t in tissues]) == []
+    recall = dict(
+        zip(
+            tissues,
+            ([0.2, 0.5, 0.9], [0.1, 0.3, 0.5], [0.1, 0.2, 0.4], [0.1, 0.4, 0.6]),
+            strict=True,
+        )
+    )
+    curves = {t: np.tile(np.array(r), (3, 1)) for t, r in recall.items()}
+    read = rbt.same_slide_readings(config, [10, 20, 40], curves)
+    mean = "mean recall of 20 to 40"
+    assert read[mean, f"{other} minus {field}"] == pytest.approx([0.1] * 3)
+    assert read[mean, f"{own} minus {beside}"] == pytest.approx([0.2] * 3)
+    assert read[mean, f"{beside} minus {other}"] == pytest.approx([0.1] * 3)
+    assert read["recall at 40", field] == pytest.approx([0.4] * 3)
 
 
 def test_the_crops_of_both_kinds_are_read_together(
@@ -615,6 +651,48 @@ def test_rules_for_a_piece_that_is_alone_in_its_crop() -> None:
     rules = rbt.rule_table(for_sage, rbt.contrast_table(for_sage, of_sage))
     rules = rules[rules["replaced"].str.contains(nx.ALONE)]
     assert (len(rules), set(rules["read"])) == (2 + 2, {"holds"})
+
+
+def test_rules_for_the_controls_of_a_piece_alone_in_its_crop() -> None:
+    kinds = "kinds=[pieces,validation,same_slide,same_slide_alone,same_slide_controls]"
+    config = config_of(kinds)
+    own, other, beside = (f"{t}, 450 um" for t in (nx.OWN, nx.OTHER, nx.MIXED))
+    alone = {t: f"{t}, {nx.ALONE}" for t in (own, other, beside)}
+    field = f"{nx.OTHER}, all, {nx.ALONE}"
+    ms = [int(m) for m in config.same_slide.sizes]
+    pieces = rbt.readings(config, curves_of(config, radii_of(config, 1, 50, 100)))
+    # recall at every size, alone in the crop: own slide, other slide within 450 um, the other
+    # slide everywhere, another slide with carcinoma
+    level = {
+        ("outlines", 1): (0.8, 0.8, 0.8, 0.8),
+        ("outlines", 85): (0.5, 0.45, 0.4, 0.5),
+        ("texture", 1): (0.8, 0.7, 0.7, 0.7),
+        ("texture", 85): (0.6, 0.4, 0.5, 0.42),
+    }
+    of_cell = {}
+    for cell, (in_own, in_other, in_field, in_beside) in level.items():
+        at = {own: 0.8, other: 0.8, alone[own]: in_own, alone[other]: in_other}
+        at |= {field: in_field, alone[beside]: in_beside}
+        recall = {t: np.full((4, len(ms)), v) for t, v in at.items()}
+        of_cell[cell] = pieces | rbt.same_slide_readings(config, ms, recall)
+    rules = rbt.rule_table(config, rbt.contrast_table(config, of_cell))
+    rules = rules[rules["rule"].str.contains("intact field|gaps|with carcinoma")]
+    assert len(rules) == 2 + 2 + 2 + 2
+    read = rules.set_index(["rule", "of"])["read"]
+    gaps = "the gaps of a crop do not lower the recall of the long reach"
+    # texture finds 0.1 less in the crop with gaps than in the intact field
+    assert read[f"{gaps} (texture)", "texture, dilation 85"] == "fails"
+    assert read[f"{gaps} (outlines)", "outlines, dilation 85"] == "holds"
+    assert set(read.drop(index=f"{gaps} (texture)", level=0)) == {"holds"}
+    value = rules.set_index("rule")["value"]
+    costs = [r for r in value.index if "with carcinoma" in r]
+    assert value[costs].tolist() == pytest.approx([0.02, 0.18])
+
+    for_sage = config_of(kinds, name="reach_by_token_sage")
+    of_sage = {cell: read for cell, read in of_cell.items() if cell[0] == "outlines"}
+    rules = rbt.rule_table(for_sage, rbt.contrast_table(for_sage, of_sage))
+    rules = rules[rules["rule"].str.contains("intact field|gaps")]
+    assert (len(rules), set(rules["read"])) == (3, {"holds"})
 
 
 @pytest.mark.parametrize(

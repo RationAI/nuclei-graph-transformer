@@ -13,8 +13,10 @@ slides and for the separation without a threshold inside a slide and between sli
 `natural_foci`), and with the kind same_slide for the pieces in benign tissue of their own slide
 and of another one (`same_slide_exchange`): what the stain of the other slide costs a token at
 either reach. With the kind same_slide_alone beside it the same pieces are read as the only
-tumour of their crop, where the two reaches can be compared in tissue of the own slide. The
-expectations stated beforehand are read as rules (`reach_by_token.rules`).
+tumour of their crop, where the two reaches can be compared in tissue of the own slide, and
+with same_slide_controls beside both the controls of these crops: an intact field of the other
+slide, and tissue of another slide that holds carcinoma. The expectations stated beforehand are
+read as rules (`reach_by_token.rules`).
 
 The predictions are those of `arm_predictions`, found on MLflow as the child runs of the arms'
 training runs. Every seed is read by itself, at two thresholds from its validation slides: the
@@ -197,11 +199,11 @@ def piece_logits(config: DictConfig, run: arms.TrainingRun) -> pd.DataFrame:
 def same_slide_kinds(config: DictConfig) -> list[str]:
     """The kinds of crops of `same_slide_exchange` that are read.
 
-    Those without the slide's other carcinoma only beside those with it, which they are
-    compared with.
+    Those without the slide's other carcinoma only beside those with it, and their controls
+    only beside both: each kind is compared with the ones before it.
     """
     kinds = [k for k in arms.SAME_SLIDE if k in config.kinds]
-    assert kinds in ([], ["same_slide"], list(arms.SAME_SLIDE)), kinds
+    assert kinds == list(arms.SAME_SLIDE[: len(kinds)]), kinds
     return kinds
 
 
@@ -404,6 +406,25 @@ def flip_readings(
     return out
 
 
+def control_pairs(tissues: list[str]) -> list[tuple[str, str]]:
+    """The comparisons that the control crops allow, all of a piece alone in its crop.
+
+    The other slide's tissue within a radius minus that slide's tissue everywhere, an intact
+    field: what the gaps beyond the radius and the rest of the own slide change. The own
+    slide's tissue minus that of another slide with carcinoma, and that minus the tissue of a
+    slide without carcinoma: what another slide costs, and what the lack of carcinoma on it.
+    """
+    alone, field = f", {nx.ALONE}", f"{nx.OTHER}, all, {nx.ALONE}"
+    pairs = []
+    for t in tissues:
+        if t.startswith(f"{nx.OTHER}, ") and t.endswith(alone) and t != field:
+            pairs.append((t, field))
+        if t.startswith(f"{nx.MIXED}, ") and t.endswith(alone):
+            pairs.append((t.replace(nx.MIXED, nx.OWN, 1), t))
+            pairs.append((t, t.replace(nx.MIXED, nx.OTHER, 1)))
+    return [(a, b) for a, b in pairs if a in tissues and b in tissues]
+
+
 def same_slide_readings(
     config: DictConfig, ms: list[int], curves: dict[str, NDArray]
 ) -> Readings:
@@ -411,13 +432,15 @@ def same_slide_readings(
 
     `curves`: per tissue the recall at the sizes `ms`. The own slide's tissue minus the other's
     is what the other slide costs, also as a mean over `mean_sizes`; a tissue without the
-    slide's other carcinoma minus the same tissue with it is what that tumour in view adds.
+    slide's other carcinoma minus the same tissue with it is what that tumour in view adds;
+    with the control crops also their comparisons (`control_pairs`).
     """
     of_mean, span = mean_sizes(config, ms)
     mean = f"mean recall of {span}"
     out = {(SIZE, t): recovery_sizes(config, ms, r) for t, r in curves.items()}
     pairs = nx.tissue_pairs(list(curves))
     pairs += [(f"{t}, {nx.ALONE}", t) for t in curves if f"{t}, {nx.ALONE}" in curves]
+    pairs += control_pairs(list(curves))
     costs = {f"{a} minus {b}": curves[a] - curves[b] for a, b in pairs}
     for tissue, recall in (curves | costs).items():
         out |= {(f"recall at {m}", tissue): recall[:, i] for i, m in enumerate(ms)}

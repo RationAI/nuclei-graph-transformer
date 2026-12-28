@@ -285,13 +285,16 @@ def test_analyses_predict_one_model(epoch: int | None) -> None:
         kind
     ) in ROLES:  # the run stores its config resolved: nothing may point at what is gone
         assert composed_for(kind, resolve=True)["stages"] == all_made[kind]["stages"]
-    carcinoma = {"same_slide": "kept", "same_slide_alone": "removed"}
-    for (
-        kind,
-        other,
-    ) in carcinoma.items():  # the same crops but for the slide's other tumour
+    crops = {
+        "same_slide": ("kept", "exchange"),
+        "same_slide_alone": ("removed", "exchange"),
+        "same_slide_controls": ("removed", "controls"),
+    }
+    assert set(crops) == set(SAME_SLIDE)
+    for kind, (other, built) in crops.items():  # the same pieces in other crops
         assert all_made[kind]["natural"]["models"] == {}
         assert all_made[kind]["same_slide"]["other_carcinoma"] == other
+        assert all_made[kind]["same_slide"]["crops"] == built
     for kind in ("pieces", *SAME_SLIDE):
         pieces = all_made[kind]
         assert pieces["stages"] == ["predict_comparisons"]
