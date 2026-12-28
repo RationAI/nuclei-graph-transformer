@@ -1,6 +1,7 @@
 """Token and reach crossed in the exchange test, on small cases with known values."""
 
 import math
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -126,6 +127,77 @@ def test_the_tissue_of_another_slide_has_a_cost() -> None:
     assert read["mean recall of 20 to 40", own] == pytest.approx([0.7] * 3)
     cost = read["mean recall of 20 to 40", f"{own} minus {other}"]
     assert cost == pytest.approx([0.3] * 3)
+
+
+def test_the_other_tumour_in_view_is_read_beside_the_tissue() -> None:
+    config = config_of("same_slide.mean_sizes=[20,40]")
+    own, other = (f"{t}, 450 um" for t in (nx.OWN, nx.OTHER))
+    alone, other_alone = (f"{t}, {nx.ALONE}" for t in (own, other))
+    curves = {
+        own: [0.2, 0.5, 0.9],
+        alone: [0.1, 0.3, 0.5],
+        other_alone: [0.1, 0.1, 0.3],
+    }
+    curves = {t: np.tile(np.array(r), (3, 1)) for t, r in curves.items()}
+    read = rbt.same_slide_readings(config, [10, 20, 40], curves)
+    mean = "mean recall of 20 to 40"
+    assert read[mean, f"{alone} minus {own}"] == pytest.approx([-0.3] * 3)
+    assert read[mean, f"{alone} minus {other_alone}"] == pytest.approx([0.2] * 3)
+    assert read["recall at 40", f"{alone} minus {own}"] == pytest.approx([-0.4] * 3)
+    # the other slide's tissue was not read with the other tumour: nothing to compare with
+    assert not [key for key in read if "minus" in key[1] and key[1].endswith(other)]
+
+
+def test_the_kinds_of_crops_of_the_own_slide() -> None:
+    both = ["same_slide", "same_slide_alone"]
+    kinds = "kinds=[pieces,validation,same_slide_alone,same_slide]"
+    assert rbt.same_slide_kinds(config_of(kinds)) == both
+    assert rbt.same_slide_kinds(config_of()) == []
+    with pytest.raises(AssertionError):  # nothing to compare the pieces alone with
+        rbt.same_slide_kinds(config_of("kinds=[pieces,validation,same_slide_alone]"))
+
+
+def test_the_crops_of_both_kinds_are_read_together(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    kinds = ["same_slide", "same_slide_alone"]
+    made = dict.fromkeys(kinds, "FINISHED")
+    runs = [run_of("radboud_rpv", d, 0, **made) for d in (1, 85)]
+    units = pd.DataFrame({"unit": [3], "m": [10]})
+    for run in runs:
+        for i, kind in enumerate(kinds):
+            folder = tmp_path / rbt.predicted(run, kind)
+            folder.mkdir(exist_ok=True)
+            crops = pd.DataFrame({"crop_id": [351 + 20 * i], "unit": 3, "around": kind})
+            crops.to_parquet(folder / "crops.parquet")
+            units.to_parquet(folder / "units.parquet")
+            z = pd.DataFrame(
+                {"crop_id": [351 + 20 * i], "gid": 7, "z_model": [1.0 + i]}
+            )
+            z.to_parquet(
+                folder
+                / f"logits_radboud_rpv_dilation_{run.arguments['data.dilation']}.parquet"
+            )
+    monkeypatch.setattr(
+        ps, "downloaded", lambda run, artifact: tmp_path / run / artifact
+    )
+    of_units, crops = rbt.same_slide_tables(runs, kinds)
+    assert of_units.equals(units)
+    assert crops[["crop_id", "around"]].to_numpy().tolist() == [
+        [351, "same_slide"],
+        [371, "same_slide_alone"],
+    ]
+    z = rbt.same_slide_logits(runs[1], kinds)
+    assert z[["crop_id", "gid", "z"]].to_numpy().tolist() == [
+        [351, 7, 1.0],
+        [371, 7, 2.0],
+    ]
+    assert rbt.same_slide_tables(runs, kinds[:1])[1]["crop_id"].tolist() == [351]
+
+    other = tmp_path / rbt.predicted(runs[1], "same_slide_alone") / "units.parquet"
+    units.assign(m=20).to_parquet(other)  # not the pieces of the other crops
+    with pytest.raises(AssertionError):
+        rbt.same_slide_tables(runs, kinds)
 
 
 def test_seeds_are_averaged_by_nucleus() -> None:
@@ -295,6 +367,44 @@ def test_rules_for_the_tissue_of_the_own_slide() -> None:
     assert set(rules["read"]) == {"holds"}
     ratio = rules.loc[rules["scale"] == "ratio", "value"]
     assert ratio.tolist() == pytest.approx([2 / 3] * 2)
+
+
+def test_rules_for_a_piece_that_is_alone_in_its_crop() -> None:
+    kinds = "kinds=[pieces,validation,same_slide,same_slide_alone]"
+    config = config_of(kinds)
+    own, other = (f"{t}, 450 um" for t in (nx.OWN, nx.OTHER))
+    alone, other_alone = (f"{t}, {nx.ALONE}" for t in (own, other))
+    ms = [int(m) for m in config.same_slide.sizes]
+    pieces = rbt.readings(config, curves_of(config, radii_of(config, 1, 50, 100)))
+    # recall at every size: with the other tumour in view every model finds 0.8; alone the
+    # short reach as much, outlines 0.3 less with the long reach and texture 0.02 less, and in
+    # tissue of another slide texture 0.2 less again with the long reach
+    level = {
+        ("outlines", 1): (0.8, 0.8),
+        ("outlines", 85): (0.5, 0.5),
+        ("texture", 1): (0.8, 0.8),
+        ("texture", 85): (0.78, 0.58),
+    }
+    of_cell = {}
+    for cell, (in_own, in_other) in level.items():
+        at = {own: 0.8, other: 0.8, alone: in_own, other_alone: in_other}
+        recall = {t: np.full((4, len(ms)), v) for t, v in at.items()}
+        of_cell[cell] = pieces | rbt.same_slide_readings(config, ms, recall)
+    rules = rbt.rule_table(config, rbt.contrast_table(config, of_cell))
+    rules = rules[rules["replaced"].str.contains(nx.ALONE)].set_index("rule")
+    assert len(rules) == 4 + 2 + 3
+    costs_texture = "the longer reach costs texture also in tissue of its own slide"
+    assert rules.loc[costs_texture, "read"] == "fails"  # 0.02 is nothing that matters
+    assert rules.loc[costs_texture, "value"] == pytest.approx(-0.02)
+    assert set(rules.drop(index=costs_texture)["read"]) == {"holds"}
+    less = "the longer reach costs the richer token less of a piece that is alone in its crop"
+    assert rules.loc[less, "value"] == pytest.approx(0.28)
+
+    for_sage = config_of(kinds, name="reach_by_token_sage")
+    of_sage = {cell: read for cell, read in of_cell.items() if cell[0] == "outlines"}
+    rules = rbt.rule_table(for_sage, rbt.contrast_table(for_sage, of_sage))
+    rules = rules[rules["replaced"].str.contains(nx.ALONE)]
+    assert (len(rules), set(rules["read"])) == (2 + 2, {"holds"})
 
 
 @pytest.mark.parametrize(

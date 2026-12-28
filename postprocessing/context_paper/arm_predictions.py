@@ -12,6 +12,8 @@ weights are final gets a command for every kind of predictions that it does not 
                 repeats the model of the run's stored config
     same_slide  pieces of the exchange test with tissue of their own slide around them
                 (same_slide_exchange, stage predict_comparisons); only on request
+    same_slide_alone  the same pieces as the only tumour of their crop: the slide's other
+                carcinoma is left out (same_slide.other_carcinoma=removed); only on request
 
 The commands are printed, or run here one after another with `run=true`. The other runs are
 listed and left out, so the call can be repeated as the trainings go on.
@@ -69,18 +71,25 @@ MODULES = {
     "validation": f"{ANALYSES}.coupling_table",
     "test": "nuclei_graph",
     "same_slide": f"{ANALYSES}.same_slide_exchange",
+    "same_slide_alone": f"{ANALYSES}.same_slide_exchange",
 }
 ROLES = {
     "pieces": "piece_predictions",
     "validation": "validation_predictions",
     "same_slide": "same_slide_predictions",
+    "same_slide_alone": "same_slide_alone_predictions",
 }
+SAME_SLIDE = (
+    "same_slide",
+    "same_slide_alone",
+)  # the kinds that `same_slide_exchange` makes
 # what a run of each kind has stored once its predictions are made
 STORED = {
     "pieces": "predictions",
     "validation": "validation",
     "test": "predictions",
     "same_slide": "units.parquet",
+    "same_slide_alone": "units.parquet",
 }
 # options added to the code since: a stored config without them was trained at these values
 ADDED_DEFAULTS = {"data.dilation": 1}
@@ -180,7 +189,7 @@ def analysis_arguments(run: TrainingRun, config: DictConfig, kind: str) -> list[
     )
     name, weights = model_name(run), weights_name(config)
     ref = weights_reference(run, config)
-    if kind in ("pieces", "same_slide"):
+    if kind in ("pieces", *SAME_SLIDE):
         model = (
             f"from_training_runs:true,title:{name},eval_runs:['{ref}'],"
             f"commits:['{run.commit[:8]}'],thresholds:[0.0]"  # the logits need none
@@ -191,9 +200,11 @@ def analysis_arguments(run: TrainingRun, config: DictConfig, kind: str) -> list[
             f"+sweep.comparisons={{{name}:{{{model}}}}}",
             f"ct.shards_gpu={int(config.crop_workers)}",
         ]
-        if kind == "same_slide":
+        if kind in SAME_SLIDE:
             # its config names the stored models by the comparisons that are replaced here
             arguments += ["~natural.models", "+natural.models={}"]
+        if kind == "same_slide_alone":
+            arguments.append("same_slide.other_carcinoma=removed")
     else:
         arguments = [
             "stages=[validation]",

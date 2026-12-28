@@ -76,6 +76,39 @@ reach_by_token:
       contrast: reach
       scale: difference
       inside: [0, .inf]
+    # the pieces as the only tumour of their crop (`same_slide_exchange_alone`, stated there)
+    - rule: without the other tumour the short reach finds as much (outlines, own slide)
+      kind: same_slide_alone
+      quantity: mean recall of 40 to 320
+      replaced: own slide, 450 um, no other tumour minus own slide, 450 um
+      contrast: ""
+      of: outlines, dilation 1
+      scale: ""
+      inside: [-0.03, 0.03]
+    - rule: without the other tumour the short reach finds as much (outlines, other slide)
+      kind: same_slide_alone
+      quantity: mean recall of 40 to 320
+      replaced: other slide, 450 um, no other tumour minus other slide, 450 um
+      contrast: ""
+      of: outlines, dilation 1
+      scale: ""
+      inside: [-0.03, 0.03]
+    - rule: alone in its crop a piece of 160 nuclei is found less with the longer reach (outlines)
+      kind: same_slide_alone
+      quantity: recall at 160
+      replaced: own slide, 450 um, no other tumour
+      contrast: reach
+      of: outlines
+      scale: difference
+      inside: [-.inf, -0.1]
+    - rule: alone in its crop a piece of 320 nuclei is found less with the longer reach (outlines)
+      kind: same_slide_alone
+      quantity: recall at 320
+      replaced: own slide, 450 um, no other tumour
+      contrast: reach
+      of: outlines
+      scale: difference
+      inside: [-.inf, -0.1]
 
 metadata:
   run_name: "context paper: the reach with GraphSAGE in the exchange test (PANDA Radboud)"

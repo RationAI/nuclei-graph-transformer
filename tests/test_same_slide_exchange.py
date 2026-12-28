@@ -1,5 +1,6 @@
 """Pieces of tumour in benign tissue of their own slide, on small cases with known values."""
 
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -15,6 +16,7 @@ from postprocessing.common import REPO
 
 
 OWN, OTHER = f"{nx.OWN}, 450 um", f"{nx.OTHER}, 450 um"
+WORKERS = REPO / "postprocessing" / "workers"
 OWN_RECALL = {"texture_blocks": 0.8, "order_16": 1.0}  # in the own surroundings
 
 
@@ -164,3 +166,123 @@ def test_the_config_of_the_only_tumour_changes_the_crops_alone() -> None:
     del base["same_slide"]["other_carcinoma"]
     assert alone["metadata"] != base["metadata"]
     assert alone | {"metadata": base["metadata"]} == base
+
+
+def grid(nx_: int, ny: int) -> np.ndarray:
+    """Nuclei 10 um apart."""
+    x, y = np.meshgrid(np.arange(nx_) * 10.0, np.arange(ny) * 10.0)
+    return np.c_[x.ravel(), y.ravel()]
+
+
+def built_crops(tmp_path: Path, name: str, **options: str) -> tuple[pd.DataFrame, dict]:
+    """The crops that the worker builds of one piece of tumour on a slide of two halves.
+
+    Slide 0 is carcinoma left of x = 200 and benign right of it, slide 1 is benign. The piece
+    are the nine nuclei around (100, 120); 40 um around it are replaced.
+    """
+    sys.path.insert(0, str(WORKERS))
+    try:
+        import context_transplant_at_commit as worker
+    finally:
+        sys.path.remove(str(WORKERS))
+    host, other = grid(40, 25), grid(20, 20)
+    xy = np.r_[host, other]
+    y = np.r_[(host[:, 0] < 200).astype(np.int64), np.zeros(len(other), np.int64)]
+    arrays = tmp_path / "arrays"
+    arrays.mkdir(exist_ok=True)
+    for key, values in {
+        "xy": xy,
+        "y": y,
+        "starts": np.array([0, len(host), len(xy)]),
+    }.items():
+        np.save(arrays / f"{key}.npy", values)
+    piece = np.flatnonzero(np.linalg.norm(host - [100, 120], axis=1) < 15)
+    assert len(piece) == 9
+    seed = int(np.flatnonzero((host == [100, 120]).all(1))[0])
+    pd.DataFrame({"unit": [4], "target": "P", "row": 0, "seed": seed}).to_parquet(
+        tmp_path / "targets.parquet"
+    )
+    pd.DataFrame({"unit": 4, "target": "P", "gid": piece}).to_parquet(
+        tmp_path / "members.parquet"
+    )
+    places = {  # benign, and without carcinoma within the 40 um around the piece
+        nx.OWN: int(np.flatnonzero((host == [300, 120]).all(1))[0]),
+        nx.OTHER: len(host) + int(np.flatnonzero((other == [100, 100]).all(1))[0]),
+    }
+    donors = pd.DataFrame(
+        {
+            "unit": 4,
+            "target": "P",
+            "condition": list(places),
+            "donor_gid": list(places.values()),
+            "donor_row": [0, 1],
+            "own_slide": [True, False],
+        }
+    )
+    donors.to_parquet(tmp_path / "donors.parquet")
+    out = tmp_path / name
+    out.mkdir()
+    job = {
+        "arrays": str(arrays),
+        "targets": str(tmp_path / "targets.parquet"),
+        "target_members": str(tmp_path / "members.parquet"),
+        "donors": str(tmp_path / "donors.parquet"),
+        "radii_um": [40.0],
+        "crop_size": 128,
+        "spill_um": 5.0,
+        "d_min_factor": 0.8,
+        "out_dir": str(out),
+        "n_shards": 1,
+        "embedding_mode": "efd",
+        "alpha": 0.8,
+        "efd_order": 16,
+        **options,
+    }
+    worker.run_build(job, pd.DataFrame({"slide": [0, 1]}), 0)
+    meta = pd.read_parquet(out / "crops_0.parquet").set_index("condition")
+    with np.load(out / "members_0.npz") as z:
+        members = {k: z[k] for k in ("gid", "src", "role")}
+    crops = {}
+    for condition, c in meta.iterrows():
+        of = slice(int(c["start"]), int(c["start"] + c["length"]))
+        gid, src, role = (members[k][of] for k in ("gid", "src", "role"))
+        crops[condition] = {
+            "piece": set(gid[role == worker.TARGET]),
+            "inserted": set(gid[src == worker.DONOR]),
+            "kept": gid[(src == worker.HOST) & (role != worker.TARGET)],
+            "y": y,
+            "xy": xy,
+        }
+    return meta, crops
+
+
+def test_the_other_carcinoma_of_the_slide_is_left_out_of_a_crop(tmp_path: Path) -> None:
+    meta, crops = built_crops(tmp_path, "kept")
+    alone, crops_alone = built_crops(tmp_path, "alone", other_carcinoma="removed")
+    # the crops as they are stored: their ids and columns do not change
+    assert meta["crop_id"].to_dict() == {"none": 450, nx.OWN: 451, nx.OTHER: 452}
+    assert alone["crop_id"].to_dict() == {"none": 450, nx.OWN: 471, nx.OTHER: 472}
+    assert set(alone.columns) - set(meta.columns) == {
+        "n_left_out",
+        "n_carcinoma_in_crop",
+    }
+    assert (meta["n_crop"] == 128).all() and (alone["n_crop"] == 128).all()
+    for tissue in (nx.OWN, nx.OTHER):
+        with_others, without = crops[tissue], crops_alone[tissue]
+        y, xy = with_others["y"], with_others["xy"]
+        # the same piece in the same replaced tissue
+        assert without["piece"] == with_others["piece"] and len(without["piece"]) == 9
+        assert without["inserted"] == with_others["inserted"]
+        assert alone.loc[tissue, "n_inserted"] == meta.loc[tissue, "n_inserted"]
+        assert alone.loc[tissue, "n_removed"] == meta.loc[tissue, "n_removed"]
+        # beyond it the tumour that the piece was cut from, or the slide's benign half
+        assert (y[with_others["kept"]] == 1).all() and len(with_others["kept"])
+        assert (y[without["kept"]] == 0).all() and len(without["kept"])
+        assert (xy[without["kept"], 0] >= 200).all()
+        assert alone.loc[tissue, "n_carcinoma_in_crop"] == 0
+        zone = meta.loc[tissue, "n_removed_carcinoma"]
+        assert alone.loc[tissue, "n_left_out"] == (y == 1).sum() - 9 - zone
+    # the crop as it is on the slide is not touched
+    assert pd.isna(alone.loc["none", "n_left_out"])
+    assert crops_alone["none"]["piece"] == crops["none"]["piece"]
+    assert set(crops_alone["none"]["kept"]) == set(crops["none"]["kept"])

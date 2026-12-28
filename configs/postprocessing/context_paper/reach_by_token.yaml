@@ -59,7 +59,7 @@ defaults:
 
 stages: null # no stages: one pass
 # the predictions that are read; test: the untouched slides; same_slide: the pieces in tissue of
-# their own slide
+# their own slide; same_slide_alone beside it: the same pieces as the only tumour of their crop
 kinds: [pieces, validation, test]
 
 reach_by_token:
@@ -177,6 +177,78 @@ reach_by_token:
       contrast: interaction
       scale: difference
       inside: [-0.1, 0.1]
+    # the pieces as the only tumour of their crop (`same_slide_exchange_alone`, stated there)
+    - rule: without the other tumour the short reach finds as much (outlines, own slide)
+      kind: same_slide_alone
+      quantity: mean recall of 40 to 320
+      replaced: own slide, 450 um, no other tumour minus own slide, 450 um
+      contrast: ""
+      of: outlines, dilation 1
+      scale: ""
+      inside: [-0.03, 0.03]
+    - rule: without the other tumour the short reach finds as much (outlines, other slide)
+      kind: same_slide_alone
+      quantity: mean recall of 40 to 320
+      replaced: other slide, 450 um, no other tumour minus other slide, 450 um
+      contrast: ""
+      of: outlines, dilation 1
+      scale: ""
+      inside: [-0.03, 0.03]
+    - rule: without the other tumour the short reach finds as much (texture, own slide)
+      kind: same_slide_alone
+      quantity: mean recall of 40 to 320
+      replaced: own slide, 450 um, no other tumour minus own slide, 450 um
+      contrast: ""
+      of: texture, dilation 1
+      scale: ""
+      inside: [-0.03, 0.03]
+    - rule: without the other tumour the short reach finds as much (texture, other slide)
+      kind: same_slide_alone
+      quantity: mean recall of 40 to 320
+      replaced: other slide, 450 um, no other tumour minus other slide, 450 um
+      contrast: ""
+      of: texture, dilation 1
+      scale: ""
+      inside: [-0.03, 0.03]
+    - rule: alone in its crop a piece of 160 nuclei is found less with the longer reach (outlines)
+      kind: same_slide_alone
+      quantity: recall at 160
+      replaced: own slide, 450 um, no other tumour
+      contrast: reach
+      of: outlines
+      scale: difference
+      inside: [-.inf, -0.1]
+    - rule: alone in its crop a piece of 320 nuclei is found less with the longer reach (outlines)
+      kind: same_slide_alone
+      quantity: recall at 320
+      replaced: own slide, 450 um, no other tumour
+      contrast: reach
+      of: outlines
+      scale: difference
+      inside: [-.inf, -0.1]
+    - rule: the longer reach costs the richer token less of a piece that is alone in its crop
+      kind: same_slide_alone
+      quantity: mean recall of 40 to 320
+      replaced: own slide, 450 um, no other tumour
+      contrast: interaction
+      scale: difference
+      inside: [0, .inf]
+    - rule: tissue of another slide costs texture more with the longer reach, also around a piece alone
+      kind: same_slide_alone
+      quantity: mean recall of 40 to 320
+      replaced: own slide, 450 um, no other tumour minus other slide, 450 um, no other tumour
+      contrast: reach
+      of: texture
+      scale: difference
+      inside: [0, .inf]
+    - rule: the longer reach costs texture also in tissue of its own slide
+      kind: same_slide_alone
+      quantity: mean recall of 40 to 320
+      replaced: own slide, 450 um, no other tumour
+      contrast: reach
+      of: texture
+      scale: difference
+      inside: [-.inf, -0.05]
 
 metadata:
   run_name: "context paper: token and reach crossed in the exchange test (PANDA Radboud)"

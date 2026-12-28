@@ -14,6 +14,7 @@ from postprocessing.context_paper.arm_predictions import (
     MODULES,
     REMOVED_DEFAULTS,
     ROLES,
+    SAME_SLIDE,
     TrainingRun,
     analysis_arguments,
     command,
@@ -284,8 +285,14 @@ def test_analyses_predict_one_model(epoch: int | None) -> None:
         kind
     ) in ROLES:  # the run stores its config resolved: nothing may point at what is gone
         assert composed_for(kind, resolve=True)["stages"] == all_made[kind]["stages"]
-    assert all_made["same_slide"]["natural"]["models"] == {}
-    for kind in ("pieces", "same_slide"):
+    carcinoma = {"same_slide": "kept", "same_slide_alone": "removed"}
+    for (
+        kind,
+        other,
+    ) in carcinoma.items():  # the same crops but for the slide's other tumour
+        assert all_made[kind]["natural"]["models"] == {}
+        assert all_made[kind]["same_slide"]["other_carcinoma"] == other
+    for kind in ("pieces", *SAME_SLIDE):
         pieces = all_made[kind]
         assert pieces["stages"] == ["predict_comparisons"]
         model = pieces["sweep"]["comparisons"].pop("radboud_rpv_dilation_85")

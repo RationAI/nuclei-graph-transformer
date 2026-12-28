@@ -12,8 +12,9 @@ With the test slides predicted, too, the same for the recall of small carcinoma 
 slides and for the separation without a threshold inside a slide and between slides (as
 `natural_foci`), and with the kind same_slide for the pieces in benign tissue of their own slide
 and of another one (`same_slide_exchange`): what the stain of the other slide costs a token at
-either reach. The expectations stated beforehand are read as rules
-(`reach_by_token.rules`).
+either reach. With the kind same_slide_alone beside it the same pieces are read as the only
+tumour of their crop, where the two reaches can be compared in tissue of the own slide. The
+expectations stated beforehand are read as rules (`reach_by_token.rules`).
 
 The predictions are those of `arm_predictions`, found on MLflow as the child runs of the arms'
 training runs. A cell is the mean logit of its seeds, the same seeds in every cell. It is read at
@@ -114,27 +115,49 @@ def piece_logits(config: DictConfig, run: arms.TrainingRun) -> pd.DataFrame:
     return z[[*th_mod.KEYS, f"{name}_1"]].rename(columns={f"{name}_1": "z"})
 
 
-def same_slide_logits(run: arms.TrainingRun) -> pd.DataFrame:
+def same_slide_kinds(config: DictConfig) -> list[str]:
+    """The kinds of crops of `same_slide_exchange` that are read.
+
+    Those without the slide's other carcinoma only beside those with it, which they are
+    compared with.
+    """
+    kinds = [k for k in arms.SAME_SLIDE if k in config.kinds]
+    assert kinds in ([], ["same_slide"], list(arms.SAME_SLIDE)), kinds
+    return kinds
+
+
+def same_slide_logits(run: arms.TrainingRun, kinds: list[str]) -> pd.DataFrame:
     """The logits of one training run in the crops of `same_slide_exchange` (column z)."""
     file = f"logits_{arms.model_name(run)}.parquet"
-    z = pd.read_parquet(ps.downloaded(predicted(run, "same_slide"), file))
+    parts = [pd.read_parquet(ps.downloaded(predicted(run, k), file)) for k in kinds]
+    z = pd.concat(parts, ignore_index=True)
+    assert not z.duplicated(["crop_id", "gid"]).any()
     return z.rename(columns={"z_model": "z"})
 
 
 def same_slide_tables(
-    runs: list[arms.TrainingRun],
+    runs: list[arms.TrainingRun], kinds: list[str]
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """The pieces and the crops of `same_slide_exchange`, which all these runs were read on."""
+    """The pieces and the crops of `same_slide_exchange`, which all these runs were read on.
 
-    def table(run: arms.TrainingRun, name: str) -> pd.DataFrame:
-        logged = predicted(run, "same_slide")
+    The crops of every kind in `kinds`, of the same pieces.
+    """
+
+    def table(run: arms.TrainingRun, kind: str, name: str) -> pd.DataFrame:
+        logged = predicted(run, kind)
         return pd.read_parquet(ps.downloaded(logged, f"{name}.parquet"))
 
     first, *others = runs
-    units, crops = table(first, "units"), table(first, "crops")
-    for run in others:
-        pd.testing.assert_frame_equal(units, table(run, "units"))
-        pd.testing.assert_frame_equal(crops, table(run, "crops"))
+    units, crops = table(first, kinds[0], "units"), []
+    for kind in kinds:
+        of_kind = table(first, kind, "crops")
+        pd.testing.assert_frame_equal(units, table(first, kind, "units"))
+        for run in others:
+            pd.testing.assert_frame_equal(units, table(run, kind, "units"))
+            pd.testing.assert_frame_equal(of_kind, table(run, kind, "crops"))
+        crops.append(of_kind)
+    crops = pd.concat(crops, ignore_index=True)
+    assert not crops["crop_id"].duplicated().any()
     return units, crops
 
 
@@ -253,15 +276,15 @@ def same_slide_readings(
     """As `readings`, of the pieces in tissue of their own slide and of another slide.
 
     `curves`: per tissue the recall at the sizes `ms`. The own slide's tissue minus the other's
-    is what the other slide costs, also as a mean over `mean_sizes`.
+    is what the other slide costs, also as a mean over `mean_sizes`; a tissue without the
+    slide's other carcinoma minus the same tissue with it is what that tumour in view adds.
     """
     of_mean = [ms.index(int(m)) for m in config.same_slide.mean_sizes]
     mean = f"mean recall of {ms[of_mean[0]]} to {ms[of_mean[-1]]}"
     out = {(SIZE, t): recovery_sizes(config, ms, r) for t, r in curves.items()}
     pairs = nx.tissue_pairs(list(curves))
-    costs = {
-        f"{own} minus {other}": curves[own] - curves[other] for own, other in pairs
-    }
+    pairs += [(f"{t}, {nx.ALONE}", t) for t in curves if f"{t}, {nx.ALONE}" in curves]
+    costs = {f"{a} minus {b}": curves[a] - curves[b] for a, b in pairs}
     for tissue, recall in (curves | costs).items():
         out |= {(f"recall at {m}", tissue): recall[:, i] for i, m in enumerate(ms)}
         out[mean, tissue] = recall[:, of_mean].mean(1)
@@ -414,7 +437,8 @@ def inputs_of(config: DictConfig, runs: list[arms.TrainingRun]) -> Inputs:
         benign_slide = n.slide[n.negatives[nf.EPITHELIUM]]
         sides = nf.sides_of(config, kinds, slide, benign_slide)
     folder = ps.sweep_dir(config, "units")
-    same_slide = same_slide_tables(runs) if "same_slide" in config.kinds else None
+    kinds = same_slide_kinds(config)
+    same_slide = same_slide_tables(runs, kinds) if kinds else None
     return Inputs(
         val=val,
         rate=ctab.baseline_fpr(config, val)[0],
@@ -456,7 +480,9 @@ def read_cell(
     mean = mean_logit([piece_logits(config, run) for run in runs], th_mod.KEYS)
     pieces, _ = ps.piece_table(config, mean, on.crops, on.units, on.members)
     if on.same_slide is not None:
-        near = mean_logit([same_slide_logits(run) for run in runs], ["crop_id", "gid"])
+        kinds = same_slide_kinds(config)
+        near = [same_slide_logits(run, kinds) for run in runs]
+        near = mean_logit(near, ["crop_id", "gid"])
     if on.nuclei is not None:
         natural = [untouched_logits(config, on.nuclei, run) for run in runs]
         natural = np.mean(natural, axis=0)
