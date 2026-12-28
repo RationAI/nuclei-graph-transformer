@@ -102,10 +102,13 @@ def test_ranges_and_sizes_are_read_from_the_logged_tables():
 def test_a_source_without_runs_is_left_out():
     config = config_of()
     assert list(sr.logged(config)) == ["stored"]
-    both = config_of(
+    named = [
         "size_by_range.sources.reach.ranges.run=aa",
         "size_by_range.sources.reach.sizes.run=bb",
-    )
+    ]
+    with pytest.raises(AssertionError, match="name the run of the curves"):
+        sr.logged(config_of(*named))
+    both = config_of(*named, "size_by_range.sources.reach.curves.0.run=bb")
     assert list(sr.logged(both)) == ["stored", "reach"]
 
 
@@ -144,8 +147,8 @@ def test_models_are_set_against_the_rule():
         for k, m in reach.models.items()
     }
     tables = {
-        "stored": (range_table(r_stored), stored_sizes(s_stored)),
-        "reach": (range_table(r_reach), reach_sizes(s_reach)),
+        "stored": sr.Logged(range_table(r_stored), stored_sizes(s_stored), []),
+        "reach": sr.Logged(range_table(r_reach), reach_sizes(s_reach), []),
     }
     rows = sr.model_rows(config, tables)
     assert len(rows) == 2 * (len(stored.models) + 4)
@@ -199,3 +202,104 @@ def test_greatest_dimension_and_its_interpolation():
     got = sr.across(d, [5.0, 17.0, np.sqrt(5 * 17), 4.0, 18.0])
     assert got[:3] == pytest.approx([6.0, 24.0, 12.0])
     assert np.isnan(got[3:]).all()
+
+
+def curve_table(models: dict[str, float], **columns: str) -> pd.DataFrame:
+    """Recall by piece size of models whose recall is the share of what they look at.
+
+    `models`: name: range in um. The recall is a tenth of the binary logarithm of the piece
+    nuclei per (100 um)^2 of squared range, so models with different ranges share one curve,
+    and the reading between two sizes on a logarithmic axis is exact.
+    """
+    rows = []
+    for model, r in models.items():
+        for m in (20, 40, 80, 160, 320, 640):
+            for condition in ("T2", "S2"):
+                share = m / (r / 100.0) ** 2
+                recall = np.log2(share) / 10 if condition == "T2" else 0.99
+                row = {"model": model, "piece_nuclei": m, "condition": condition}
+                rows.append({**row, **columns, "recall": recall})
+    return pd.DataFrame(rows)
+
+
+def test_recall_at_equal_shares_and_at_equal_sizes():
+    config = config_of()
+    stored = config.size_by_range.sources.stored
+    # three stored models with a curve of their own name; two of them are to share one
+    kept = ["proposed", "dense_nopos", "relpos_knn"]
+    r = dict(zip(kept, (200.0, 400.0, 100.0), strict=True))
+    ranges = range_table({k: r.get(k, 250.0) for k in stored.models})
+    sized = stored_sizes({str(m.size): (150.0, 120.0) for m in stored.models.values()})
+    shared = {"nuclei_set": "piece", "surroundings_replaced": "all"}
+    own = curve_table({"x": r["proposed"]}, head="model", **shared)
+    names = {str(stored.models[k].curve): r[k] for k in ("dense_nopos", "relpos_knn")}
+    others = curve_table(names, **shared)
+    rows = sr.model_rows(config, {"stored": sr.Logged(ranges, sized, [own, others])})
+    curve = {"stored": sr.curves(stored.curves, [own, others])}
+    at_160 = curve["stored"].loc[("proposed", "stated thresholds", 160)]
+    assert at_160 == pytest.approx(np.log2(40) / 10)
+    assert len(curve["stored"]) == 3 * 6  # the rows of the other condition are left out
+
+    by = sr.recall_by_share(config, rows, curve)
+    assert set(by["model"]) == {
+        "outlines, blocks",
+        "outlines, all nuclei, no positions",
+        "outlines, exact 24 neighbours",
+    }
+    assert set(by["threshold"]) == {"stated thresholds"}  # the curves have no other
+    share = by[by["axis"] == sr.SHARE].set_index(["model", "value"])["recall"]
+    # at equal shares the two ranges give the same recall: 32 nuclei per (100 um)^2 is 0.5
+    assert share["outlines, blocks", 32.0] == pytest.approx(0.5)
+    assert share["outlines, all nuclei, no positions", 32.0] == pytest.approx(0.5)
+    # the range of 400 um reaches 40 nuclei per (100 um)^2 at most: nothing beyond it
+    assert np.isnan(share["outlines, all nuclei, no positions", 48.0])
+    size = by[by["axis"] == sr.SIZE].set_index(["model", "value"])["recall"]
+    assert size["outlines, blocks", 160.0] == pytest.approx(np.log2(40) / 10)
+    assert size["outlines, all nuclei, no positions", 160.0] == pytest.approx(
+        np.log2(10) / 10
+    )
+
+    spread = sr.share_spread(by).set_index(["axis", "value"])
+    assert (
+        spread.loc[(sr.SHARE, 32.0), "models"] == 2
+    )  # exact 24 is not of the one curve
+    assert spread.loc[(sr.SHARE, 32.0), "spread"] == pytest.approx(0.0, abs=1e-9)
+    assert spread.loc[(sr.SIZE, 160.0), "spread"] == pytest.approx(0.2)
+    assert spread.loc[(sr.SHARE, 48.0), "models"] == 1
+
+    # exact 24 lies on the same curve here, and its range is below the floor of the rule
+    beside = sr.against_the_curve(config, by, spread.reset_index())
+    one = beside.set_index("model").loc["outlines, exact 24 neighbours"]
+    assert one["values"] > 0
+    assert abs(one["highest_minus_mean"]) < 1e-9
+    assert "on_the_curve" not in beside or pd.isna(one["on_the_curve"])
+
+
+def test_a_new_model_is_set_against_the_mean_curve():
+    config = config_of()
+    by = pd.DataFrame(
+        [
+            ("a", True, sr.MADE_FROM, 250.0, 16.0, 0.30),
+            ("b", True, sr.MADE_FROM, 300.0, 16.0, 0.40),
+            ("a", True, sr.MADE_FROM, 250.0, 32.0, 0.50),
+            ("b", True, sr.MADE_FROM, 300.0, 32.0, 0.60),
+            ("near", False, sr.NEW, 240.0, 16.0, 0.41),
+            ("near", False, sr.NEW, 240.0, 32.0, 0.47),
+            ("far", False, sr.NEW, 240.0, 16.0, 0.36),
+            ("far", False, sr.NEW, 240.0, 32.0, 0.70),
+            ("short", False, sr.NEW, 80.0, 32.0, 0.20),
+        ],
+        columns=["model", "one_curve", "models", "range_um", "value", "recall"],
+    ).assign(threshold="stated thresholds", source="s", axis=sr.SHARE)
+    spread = sr.share_spread(by)
+    assert spread.set_index("value")["mean"].to_dict() == pytest.approx(
+        {16.0: 0.35, 32.0: 0.55}
+    )
+    beside = sr.against_the_curve(config, by, spread).set_index("model")
+    assert beside.loc["near", "lowest_minus_mean"] == pytest.approx(-0.08)
+    assert beside.loc["near", "highest_minus_mean"] == pytest.approx(0.06)
+    assert beside.loc["near", "on_the_curve"]
+    assert not beside.loc["far", "on_the_curve"]  # 0.15 above the mean at 32
+    # below the floor of the rule a model is not expected on the curve
+    assert pd.isna(beside.loc["short", "on_the_curve"])
+    assert beside.loc["short", "lowest_minus_mean"] == pytest.approx(-0.35)

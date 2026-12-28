@@ -14,11 +14,20 @@ rank alike. A source whose runs are not named yet is left out.
 The recovery size is also given as a length: the greatest dimension of the sweep's pieces of
 that many nuclei (median over the pieces, between the sizes of the sweep on logarithmic axes).
 
+The share. If a piece is found once it fills a fixed share of what a model looks at, the recall
+depends on the piece size divided by the squared range, and the curves of models with different
+ranges fall on one curve. The recall of every model with a logged curve is therefore given at
+equal piece nuclei per (100 um)^2 of squared range beside the recall at equal piece size, with
+the spread over the models that are expected to share a curve (`one_curve`); a new model above
+the floor of the rule is set against the mean of those curves.
+
     python -m postprocessing.context_paper.size_by_range
 """
 
 import json
+from collections.abc import Iterable
 from pathlib import Path
+from typing import NamedTuple
 
 import hydra
 import numpy as np
@@ -38,16 +47,28 @@ from postprocessing.stats import spearman
 
 MADE_FROM = "the rule was made from them"
 NEW = "new to the rule"
+SHARE = "piece nuclei per (100 um)^2 of squared range"
+SIZE = "piece nuclei"
+
+
+class Logged(NamedTuple):
+    """The logged tables of a source: ranges, recovery sizes and recall by piece size."""
+
+    ranges: pd.DataFrame
+    sizes: pd.DataFrame
+    curves: list[pd.DataFrame]
 
 
 def logged(config: DictConfig) -> dict[str, DictConfig]:
     """The sources whose runs are named."""
-    sources = config.size_by_range.sources
-    return {
-        str(name): s
-        for name, s in sources.items()
-        if s.ranges.run is not None and s.sizes.run is not None
-    }
+    out = {}
+    for name, s in config.size_by_range.sources.items():
+        if s.ranges.run is None or s.sizes.run is None:
+            continue
+        missing = [c.table for c in s.get("curves", []) if c.run is None]
+        assert not missing, f"{name}: name the run of the curves {missing}"
+        out[str(name)] = s
+    return out
 
 
 def logged_table(run: str, artifact: str) -> pd.DataFrame:
@@ -67,23 +88,44 @@ def ranges(config: DictConfig, table: pd.DataFrame) -> pd.DataFrame:
     return out.rename(columns={"value": "range_um", "lo": "range_lo", "hi": "range_hi"})
 
 
-def sizes(spec: DictConfig, table: pd.DataFrame) -> pd.DataFrame:
-    """Recovery size, lo and hi per (model, threshold), from a table described by `spec`."""
+def named(spec: DictConfig, table: pd.DataFrame) -> pd.DataFrame:
+    """The rows of a logged table that `spec` asks for, with model and threshold as named here.
+
+    `spec.where`: the values of the rows that are read; `spec.model`: the name of the model as
+    a format of the columns; `spec.thresholds`: per threshold here its name in the column
+    `spec.threshold_column`, or `spec.threshold`: the one threshold of all the rows.
+    """
     for column, value in spec.where.items():
         table = table[table[str(column)] == value]
-    theirs = {str(v): str(k) for k, v in spec.thresholds.items()}
-    table = table[table[str(spec.threshold_column)].isin(theirs)]
-    out = pd.DataFrame(
-        {
-            "model": table[str(spec.model_column)].astype(str),
-            "threshold": table[str(spec.threshold_column)].map(theirs),
-        }
-    )
+    if spec.get("threshold_column") is None:
+        threshold = pd.Series(str(spec.threshold), index=table.index)
+    else:
+        theirs = {str(v): str(k) for k, v in spec.thresholds.items()}
+        table = table[table[str(spec.threshold_column)].isin(theirs)]
+        threshold = table[str(spec.threshold_column)].map(theirs)
+    model = [str(spec.model).format(**row) for row in table.to_dict("records")]
+    return table.assign(model=model, threshold=threshold)
+
+
+def sizes(spec: DictConfig, table: pd.DataFrame) -> pd.DataFrame:
+    """Recovery size, lo and hi per (model, threshold), from a table described by `spec`."""
+    table = named(spec, table)
+    out = table[["model", "threshold"]].copy()
     for ours, column in zip(("size", "size_lo", "size_hi"), spec.columns, strict=True):
         out[ours] = table[str(column)].astype(float)
     out = out.set_index(["model", "threshold"])
     assert out.index.is_unique, "several recovery sizes per model and threshold"
     return out
+
+
+def curves(specs: Iterable[DictConfig], tables: Iterable[pd.DataFrame]) -> pd.DataFrame:
+    """Recall per (model, threshold, piece nuclei), from tables of recall by piece size."""
+    columns = ["model", "threshold", "piece_nuclei", "recall"]
+    parts = [named(s, t)[columns] for s, t in zip(specs, tables, strict=True)]
+    out = pd.concat(parts) if parts else pd.DataFrame(columns=columns)
+    out = out.set_index(columns[:3])["recall"].astype(float)
+    assert out.index.is_unique, "several recalls per model, threshold and size"
+    return out.sort_index()
 
 
 def predicted(rule: DictConfig, range_um: NDArray | float) -> NDArray:
@@ -131,17 +173,15 @@ def across(dimension: pd.DataFrame, nuclei: NDArray | float) -> NDArray:
         return np.exp(np.interp(np.log(n), m, d, left=np.nan, right=np.nan))
 
 
-def model_rows(
-    config: DictConfig, tables: dict[str, tuple[pd.DataFrame, pd.DataFrame]]
-) -> pd.DataFrame:
+def model_rows(config: DictConfig, tables: dict[str, Logged]) -> pd.DataFrame:
     """One row per model and threshold: range, recovery size and what the rule gives.
 
-    `tables`: per source its tables of ranges and of recovery sizes, as logged.
+    `tables`: per source its tables as logged.
     """
     c = config.size_by_range
     margin = float(c.margin)
     rows = []
-    for name, (range_table, size_table) in tables.items():
+    for name, (range_table, size_table, _) in tables.items():
         source = c.sources[name]
         rng, siz = ranges(config, range_table), sizes(source.sizes, size_table)
         for model, m in source.models.items():
@@ -160,6 +200,8 @@ def model_rows(
                         "source": name,
                         "models": MADE_FROM if source.rule_made_from else NEW,
                         "model": str(m.title),
+                        "curve": m.get("curve"),
+                        "one_curve": bool(m.get("one_curve", False)),
                         **rng.loc[model].to_dict(),
                         **found.to_dict(),
                         "size_by_rule": given,
@@ -190,14 +232,89 @@ def rule_summary(config: DictConfig, rows: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(out)
 
 
+def at(x: NDArray, recall: NDArray, grid: list[float]) -> NDArray:
+    """Recall at the values of `grid`, between the points on a logarithmic axis; NaN outside."""
+    return np.interp(np.log(grid), np.log(x), recall, left=np.nan, right=np.nan)
+
+
+def recall_by_share(
+    config: DictConfig, rows: pd.DataFrame, curve: dict[str, pd.Series]
+) -> pd.DataFrame:
+    """Recall of every model with a curve at equal shares and at equal piece sizes.
+
+    `curve`: per source the recall per (model, threshold, piece nuclei). `axis` says what the
+    value is: piece nuclei per (100 um)^2 of squared range, or piece nuclei.
+    """
+    c = config.size_by_range.share
+    grids = {SHARE: [float(x) for x in c.grid], SIZE: [float(m) for m in c.sizes]}
+    out = []
+    for r in rows.itertuples():
+        key = (r.curve, r.threshold)
+        if r.curve is None or key not in curve[r.source].index.droplevel(2):
+            continue
+        g = curve[r.source].loc[key]
+        m = g.index.to_numpy(float)
+        x = {SHARE: m / (r.range_um / 100.0) ** 2, SIZE: m}
+        info = {"threshold": r.threshold, "source": r.source, "models": r.models}
+        info |= {"model": r.model, "one_curve": r.one_curve, "range_um": r.range_um}
+        for axis, grid in grids.items():
+            for value, recall in zip(
+                grid, at(x[axis], g.to_numpy(), grid), strict=True
+            ):
+                out.append({**info, "axis": axis, "value": value, "recall": recall})
+    return pd.DataFrame(out)
+
+
+def share_spread(by_share: pd.DataFrame) -> pd.DataFrame:
+    """Per threshold, axis and value: the recall of the models that share a curve."""
+    one = by_share[by_share["one_curve"] & by_share["recall"].notna()]
+    g = one.groupby(["threshold", "axis", "value"], sort=False)["recall"]
+    out = g.agg(models="size", mean="mean", lowest="min", highest="max").reset_index()
+    return out.assign(spread=out["highest"] - out["lowest"])
+
+
+def against_the_curve(
+    config: DictConfig, by_share: pd.DataFrame, spread: pd.DataFrame
+) -> pd.DataFrame:
+    """Every model outside `one_curve` against the mean curve, at equal shares.
+
+    A model whose range lies above the floor of the rule is on the curve if its recall differs
+    from the mean by no more than `share.margin` wherever both are known.
+    """
+    c = config.size_by_range
+    stated = next(r for r in c.rule.values() if str(r.form) == "square")
+    floor_range = (float(stated.floor) / float(stated.coefficient)) ** 0.5
+    mean = spread[spread["axis"] == SHARE].set_index(["threshold", "value"])["mean"]
+    others = by_share[~by_share["one_curve"] & (by_share["axis"] == SHARE)]
+    out = []
+    keys = ["threshold", "source", "models", "model", "range_um"]
+    for key, g in others.groupby(keys, sort=False):
+        d = (
+            g["recall"].to_numpy()
+            - mean.reindex(
+                pd.MultiIndex.from_arrays([g["threshold"], g["value"]])
+            ).to_numpy()
+        )
+        d = d[np.isfinite(d)]
+        row = dict(zip(keys, key, strict=True)) | {"values": len(d)}
+        if len(d):
+            row |= {"lowest_minus_mean": float(d.min())}
+            row |= {"highest_minus_mean": float(d.max())}
+            if row["range_um"] >= floor_range:
+                row["on_the_curve"] = bool(np.abs(d).max() <= float(c.share.margin))
+        out.append(row)
+    return pd.DataFrame(out)
+
+
 def stage_analyze(config: DictConfig, out: Path) -> set[str]:
     """Writes the tables; returns the runs they were read from."""
     sources = logged(config)
     assert sources, "no source with logged runs"
     tables = {
-        name: (
+        name: Logged(
             logged_table(s.ranges.run, "ranges.csv"),
             logged_table(s.sizes.run, s.sizes.table),
+            [logged_table(spec.run, spec.table) for spec in s.get("curves", [])],
         )
         for name, s in sources.items()
     }
@@ -207,16 +324,24 @@ def stage_analyze(config: DictConfig, out: Path) -> set[str]:
         name = column.replace("size", "across_um", 1)
         rows[name] = across(dimension, rows[column].to_numpy())
     summary = rule_summary(config, rows)
-    rows.to_csv(out / "sizes_by_range.csv", index=False)
-    summary.to_csv(out / "rule_summary.csv", index=False)
-    dimension.to_csv(out / "piece_dimension.csv", index=False)
+    curve = {
+        name: curves(sources[name].get("curves", []), t.curves)
+        for name, t in tables.items()
+    }
+    by_share = recall_by_share(config, rows, curve)
+    spread = share_spread(by_share)
+    beside = against_the_curve(config, by_share, spread)
+    named_tables = {"sizes_by_range": rows, "rule_summary": summary}
+    named_tables |= {"piece_dimension": dimension, "recall_by_share": by_share}
+    named_tables |= {"share_spread": spread, "against_the_curve": beside}
+    pd.set_option("display.width", 250)
+    for name, table in named_tables.items():
+        table.to_csv(out / f"{name}.csv", index=False)
+        print(f"== {name}\n{table.round(3).to_string()}", flush=True)
     settings = OmegaConf.to_container(config.size_by_range, resolve=True)
     (out / "settings.json").write_text(json.dumps(settings, indent=1))
-    pd.set_option("display.width", 250)
-    print(rows.round(2).to_string())
-    print(summary.round(3).to_string())
-    print(dimension.round(1).to_string())
-    return {str(s[k].run) for s in sources.values() for k in ("ranges", "sizes")}
+    runs = {str(s[k].run) for s in sources.values() for k in ("ranges", "sizes")}
+    return runs | {str(c.run) for s in sources.values() for c in s.get("curves", [])}
 
 
 @with_cli_args(["+postprocessing=context_paper/size_by_range"])
