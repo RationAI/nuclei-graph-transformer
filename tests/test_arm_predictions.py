@@ -260,16 +260,22 @@ def test_analyses_predict_one_model(epoch: int | None) -> None:
     ref = TRAINING_RUN if epoch is None else f"{TRAINING_RUN}@epoch=199"
     weights = "checkpoint" if epoch is None else "epoch=199"
 
-    def composed_for(kind: str) -> dict:
+    def composed_for(kind: str, resolve: bool = False) -> dict:
         module = MODULES[kind].rpartition(".")[-1]
         return composed(
             f"+postprocessing=context_paper/{module}",
             *analysis_arguments(run, config, kind),
+            *(["project_path=/project"] if resolve else []),
             name="postprocessing",
-            resolve=False,
+            resolve=resolve,
         )
 
     all_made = {kind: composed_for(kind) for kind in ROLES}
+    for (
+        kind
+    ) in ROLES:  # the run stores its config resolved: nothing may point at what is gone
+        assert composed_for(kind, resolve=True)["stages"] == all_made[kind]["stages"]
+    assert all_made["same_slide"]["natural"]["models"] == {}
     for kind in ("pieces", "same_slide"):
         pieces = all_made[kind]
         assert pieces["stages"] == ["predict_comparisons"]

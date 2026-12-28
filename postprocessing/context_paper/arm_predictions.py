@@ -191,6 +191,9 @@ def analysis_arguments(run: TrainingRun, config: DictConfig, kind: str) -> list[
             f"+sweep.comparisons={{{name}:{{{model}}}}}",
             f"ct.shards_gpu={int(config.crop_workers)}",
         ]
+        if kind == "same_slide":
+            # its config names the stored models by the comparisons that are replaced here
+            arguments += ["~natural.models", "+natural.models={}"]
     else:
         arguments = [
             "stages=[validation]",
