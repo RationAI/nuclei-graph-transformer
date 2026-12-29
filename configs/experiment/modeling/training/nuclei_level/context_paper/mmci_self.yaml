@@ -5,6 +5,16 @@
 # reference of the exchange test: its score of a nucleus does not depend on the surroundings.
 # It serves both model families, since neither the attention nor the mean has neighbors to read.
 #   uv run -m nuclei_graph experiment/modeling/training=nuclei_level/context_paper/mmci_self seed=0
+#
+# Which weights are read, stated on 2026-12-29 while seed 0 still trains and before any piece of
+# an MMCI arm is predicted. The checkpoint that this run keeps is no trained model: its validation
+# loss is lowest within the first ten epochs and only fluctuates afterwards, while its validation
+# AUROC and average precision rise for several hundred epochs and then stay flat. A model that
+# ranks weakly is scored by the loss mostly on its mean score, and the sampled training crops
+# hold a larger share of carcinoma than the whole validation slides. So this arm is read at the
+# weights after 200 epochs and at the end of its training (`<run>@epoch=199` and the final
+# epoch; if the run is stopped before the end, at its last stored weights, with the epoch named),
+# and its kept checkpoint is reported beside them. The rule for every MMCI arm is in `mmci_rpv`.
 
 defaults:
   - /experiment/modeling/training/nuclei_level/context_paper/mmci_rpv
