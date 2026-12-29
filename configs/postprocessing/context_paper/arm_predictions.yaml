@@ -108,6 +108,7 @@ arms:
       - 2f6ce89831d44e61a64eaba366e62c89 # dilation 85, seed 1
       - a37be908a8184d54959f7ca5d0bff957 # dilation 1, seed 1
       - c44f6c2b7be5436a9ee7add71249c55e # dilation 1, seed 2
+      - 2bb4917b46474d539949a8642d3be4eb # dilation 85, seed 2 (started on 2026-12-29)
   # The control of the reach: `radboud_rpv` trained with data.k=12 data.dilation=1, the 12
   # nearest nuclei alone (the near half of the lists of dilation 85). An arm of its own, because
   # the number of neighbors names its model beside the dilation.
@@ -134,6 +135,15 @@ arms:
     runs:
       - c0ae05a50d354528a794a6dd0b549a61 # dilation 85, seed 0
       - 071d368ccf87425d94c55eb807dd035a # dilation 1, seed 0
+  # Message passing with texture tokens, started on 2026-12-29.
+  radboud_mpnn_texture:
+    prediction_config: nuclei_level/context_paper/radboud_mpnn_texture
+    role: token_by_reach_test_predictions
+    arguments: [data.dilation]
+    trained: {logger.tags.intervention: radboud_mpnn_texture}
+    runs:
+      - ed50425450bc491c8a827b1b6f50a3fa # dilation 85, seed 0
+      - f07e951adbd846edad087b152afdf1b0 # dilation 1, seed 0
   radboud_rpv_texture:
     prediction_config: nuclei_level/context_paper/radboud_rpv_texture
     role: token_by_reach_test_predictions
