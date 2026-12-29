@@ -127,6 +127,17 @@ arms:
     runs:
       - f62589a3f2ba4470a7e99ae56fa50fc1 # dilation 85, seed 0, from epoch 30 of 0f7e2357 on
       - a55139ee9db8445594c386ed654eb610 # dilation 1, seed 0
+      - 2120d17c9649494b9dbf1f0edfe46df9 # dilation 85, seed 1 (started on 2026-12-29)
+      - 86b3e50fd92b4518b4d855dcc55d7160 # dilation 1, seed 1 (started on 2026-12-29)
+  # GraphSAGE with texture tokens, started on 2026-12-29.
+  radboud_sage_texture:
+    prediction_config: nuclei_level/context_paper/radboud_sage_texture
+    role: token_by_reach_test_predictions
+    arguments: [data.dilation]
+    trained: {logger.tags.intervention: radboud_sage_texture}
+    runs:
+      - 1f1d41e3aed74908aefbdd0d75cefedd # dilation 85, seed 0
+      - 2203c8b66b4341828f15fed60f8d2791 # dilation 1, seed 0
   radboud_mpnn:
     prediction_config: nuclei_level/context_paper/radboud_mpnn
     role: reach_test_predictions
@@ -195,3 +206,4 @@ arms:
     trained: {logger.tags.intervention: radboud_rpv_positions}
     runs:
       - 213406861330480782a063634eb2a45b
+      - ed65f7fa0ebd47ab918a402d21ab835e # dilation 1, seed 0 (started on 2026-12-29)
