@@ -36,9 +36,17 @@
 #     texture alone a nucleus is not found in a clearly smaller piece than with its outline, and
 #     it needs a larger piece than when its neighbors carry texture as well (or when the patch
 #     passes all layers: the limit above).
-# (1) is read on the test slides (same_surroundings). Known from the validation slides: the arm
+# (1) holds, read on 2026-12-29 on the 978 test slides (test predictions run 2d19411a; by the
+#     functions of same_surroundings on the development machine, not logged). AUROC among nuclei
+#     with the same surroundings (450 um, carcinoma outside small foci against benign
+#     epithelium): outlines 0.687, own 0.724 [0.704, 0.742], texture 0.783. The arm leads
+#     outlines by 0.036 [0.026, 0.047] (all carcinoma as positives: 0.038 [0.028, 0.048]) and
+#     texture leads it by 0.060 [0.046, 0.073]: it uses its patch and gains about three eighths
+#     of what texture gains. So the comparison of (2) says something: better evidence of the
+#     nucleus itself raises the discrimination in equal surroundings, and the size of the piece
+#     it needs is not clearly lower (0.88 [0.76, 1.04]). On the validation slides the arm
 #     separates carcinoma from benign epithelium with an AUROC of 0.951, outlines with 0.948 and
-#     texture with 0.976, so the patch adds little to this arm.
+#     texture with 0.976.
 
 defaults:
   - /experiment/modeling/training/nuclei_level/context_paper/radboud_rpv

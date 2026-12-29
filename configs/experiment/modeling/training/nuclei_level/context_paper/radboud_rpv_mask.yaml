@@ -57,6 +57,18 @@
 # silhouette. With only the nuclei within 450 um replaced the silhouette reaches half of its
 # recall below the smallest piece of 20 nuclei (outlines 112, texture 135 nuclei). The encoder
 # thus changes where the model leans, toward distant tissue, and not the size that it needs.
+#
+# The expectation of 2026-12-24, read on 2026-12-29 on the 978 test slides (seed 0, kept weights,
+# test predictions run 645312f1; by the functions of same_surroundings on the development machine,
+# not logged). AUROC among nuclei with the same surroundings (450 um, carcinoma outside small
+# foci against benign epithelium), all with dilation 85: outlines 0.687, silhouette 0.706
+# [0.687, 0.726], texture 0.783. The silhouette lies nearer to outlines than to texture: it
+# leads outlines by 0.019 [0.006, 0.030] and texture leads it by 0.077 [0.066, 0.089], the
+# difference of the two steps is -0.059 [-0.077, -0.040]. It does not reach texture. The
+# expectation holds: about four fifths of the lead of texture belong to the stained interior.
+# The small lead over outlines is there with all carcinoma as positives only in part (0.008
+# [-0.005, 0.019]), and with 200 um the difference of the steps is undecided (-0.019
+# [-0.043, 0.007]).
 
 defaults:
   - /experiment/modeling/training/nuclei_level/context_paper/radboud_rpv_texture
