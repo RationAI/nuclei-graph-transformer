@@ -150,6 +150,32 @@
 # with 450 um replaced 1.44 [0.92, 2.25], holds (kept: undecided). The kept checkpoints decide, as
 # stated. Both readings point the same way; how much less the richer token needs with the long
 # reach is not settled by this one seed.
+#
+# Outcome for seeds 0 and 1 together: run 3dcf8312 (2026-12-30, code 95c43baa), called with
+# `reach_by_token.seeds=[0,1]` and every kind, the kept checkpoints of all eight models. Seed 2
+# waits for its outline model with dilation 85. A cell is the mean of the two seeds; the values
+# of seed 0 and seed 1 follow in round brackets. Exchange test, tissue of other slides, stated
+# threshold: outlines 79 [66, 92] and 327 [268, 378] nuclei with dilation 1 and 85, texture 78
+# [67, 91] and 188 [158, 222]. The longer reach raises the size 4.16 [3.64, 4.63] times with
+# outlines (4.13, 4.19) and 2.41 [2.17, 2.69] times with texture (2.53, 2.28): holds for both.
+# The effect of the reach depends on the token: -139 [-173, -96] where +-60 were allowed (-120,
+# -157), FAILS, and now also at the second threshold, -110 [-150, -71] (-78, -141), FAILS. The
+# richer token needs 0.99 [0.88, 1.15] of the nuclei with dilation 1 (1.05, 0.93; holds) and 0.57
+# [0.51, 0.67] with dilation 85 (0.64, 0.51), where at least 0.8 was predicted, FAILS; second
+# threshold 0.63 [0.55, 0.74] (0.75, 0.54), FAILS. Recall lost to a benign donor: the longer
+# reach loses 0.307 [0.280, 0.336] more with outlines and 0.240 [0.219, 0.262] more with texture
+# (holds), and at dilation 85 texture loses 0.075 [0.040, 0.109] less (0.051, 0.100; holds, and
+# at the second threshold 0.052 [0.018, 0.086], which seed 0 alone left undecided).
+# Untouched test slides, separation without a threshold: inside a slide the longer reach costs
+# outlines 0.022 [0.017, 0.027] (0.026, 0.018) and texture 0.001 [-0.002, 0.003]; against other
+# slides with carcinoma it costs outlines 0.028 [0.023, 0.034]; against the slides without
+# carcinoma it gains 0.011 [0.005, 0.017] with outlines and 0.016 [0.011, 0.022] with texture.
+# All nine of these readings hold in both seeds. Recall on the slides with little carcinoma,
+# stated threshold: the longer reach finds 0.048 [0.012, 0.084] less with outlines (holds) and
+# 0.012 [-0.007, 0.032] less with texture (undecided); the richer token finds 0.100 and 0.136
+# more (holds). Of the 85 rows 66 hold, 15 are undecided and 4 fail (seed 0 alone: 65, 18, 2).
+# The four failures are the two expectations of 24 December that the token would leave the cost
+# of the reach alone, each at both thresholds; both seeds lie on the same side of every one.
 
 defaults:
   - /postprocessing/context_paper/coupling_table # the validation slides and the rate
