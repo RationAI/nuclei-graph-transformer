@@ -23,6 +23,20 @@
 # the cost of the long reach. If the silhouette pays as little as texture (texture / silhouette
 # with dilation 85 within 0.8 to 1.25 and its interval includes 1), the lower cost belongs to the
 # encoder. Anything between is reported as undecided.
+#
+# Outcome: run 854b6deb (2026-12-30, code 89b9261e), the kept checkpoints of the four models
+# (seed 0), every kind. All three rules hold at both thresholds. The recovery size of the
+# silhouette is 78 [64, 90] nuclei with dilation 1 and 294 [245, 351] with dilation 85, that of
+# texture 83 [69, 98] and 209 [175, 246]. With dilation 85 texture needs 0.71 [0.60, 0.84] times
+# the nuclei of the silhouette, with dilation 1 1.05 [0.92, 1.25] times; the longer reach raises
+# the size of the silhouette 3.75 [3.34, 4.37] times and that of texture 2.53 [2.25, 2.86] times,
+# a ratio of 0.67 [0.56, 0.78]. At the rate of the slides without carcinoma: 92 [80, 104] and 252
+# [210, 311] against 94 [79, 110] and 211 [177, 248]; 0.84 [0.71, 0.98] with dilation 85, 1.02
+# [0.90, 1.15] with dilation 1, ratio of the two reaches 0.82 [0.70, 0.95]. On the untouched
+# slides the longer reach lowers the separation inside a slide by 0.013 [0.009, 0.017] for the
+# silhouette and by 0.001 [-0.001, 0.004] for texture. Read by what was stated in
+# radboud_rpv_mask: both tokens pass the same encoder, so the stained interior is what lowers
+# the cost of the long reach. One seed; the intervals hold the variation between slides.
 
 defaults:
   - /postprocessing/context_paper/reach_by_token

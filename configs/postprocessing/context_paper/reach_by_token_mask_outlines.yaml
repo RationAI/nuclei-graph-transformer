@@ -18,6 +18,17 @@
 # with dilation 1 was trained. This file gives them the form that the module reads and adds
 # nothing; it was written on 2026-12-28 while the pieces of the model with dilation 85 were being
 # predicted for the first time and none had been read.
+#
+# Outcome: run e118e719 (2026-12-30, code 89b9261e), the kept checkpoints of the four models
+# (seed 0), every kind. With dilation 1 the rule holds at both thresholds: the silhouette needs
+# 1.00 [0.89, 1.09] times the nuclei of outlines (78 [64, 90] against 78 [66, 92]), at the rate
+# of the slides without carcinoma 1.06 [0.98, 1.16] times. With dilation 85 it is undecided at
+# both: 0.91 [0.80, 1.07] times (294 [245, 351] against 324 [260, 375]; the lower end is 0.797),
+# at the other rate 0.89 [0.76, 1.06] times. The longer reach raises the size of outlines 4.13
+# [3.56, 4.67] times and that of the silhouette 3.75 [3.34, 4.37] times. So the encoder alone is
+# not shown to change the recovery size; of the 116 nuclei between outlines and texture with
+# dilation 85, 86 [43, 131] lie between the silhouette and texture (reach_by_token_mask) and 30
+# [-21, 68] between outlines and the silhouette. One seed.
 
 defaults:
   - /postprocessing/context_paper/reach_by_token

@@ -18,6 +18,18 @@
 # of the effect is the lost near neighbors, and what the far ones add is the ratio of dilation
 # 85 to the control. This file gives the expectation the form that the module reads and adds
 # nothing; it was written on 2026-12-28 while the control was still training.
+#
+# Outcome: run 80457a8f (2026-12-30, code 89b9261e), the kept checkpoints of the three models
+# (seed 0), pieces, validation and test slides. Both rules hold at both thresholds. The
+# recovery size is 52 [45, 60] nuclei with the 12 nearest, 78 [66, 92] with the 24 nearest and
+# 324 [260, 375] with the 12 nearest and 12 far. The 12 nearest need 0.67 [0.60, 0.74] times
+# the nuclei of the 24 nearest (at the rate of the slides without carcinoma 0.69 [0.62, 0.77]),
+# and the 12 far ones beside them raise the size 6.20 [5.20, 7.03] times (4.72 [4.00, 5.58]).
+# So the larger size at dilation 85 comes from the far neighbors and none of it from the lost
+# near ones; fewer near neighbors lower the size further. On the untouched slides the 12
+# nearest find 0.037 [0.017, 0.056] less of little carcinoma than the 24 nearest (0.627 against
+# 0.664) and as much of the isolated foci (0.617 and 0.617); with the 12 far ones the recall on
+# isolated foci falls by 0.138 [0.081, 0.197] to 0.478. One seed.
 
 defaults:
   - /postprocessing/context_paper/model_pairs
