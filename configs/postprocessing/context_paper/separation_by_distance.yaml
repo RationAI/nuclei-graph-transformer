@@ -120,6 +120,32 @@ separation:
     order_16:
       label: outline order 16, k-NN blocks (control)
       eval_runs: [f77c20ec5f164e748730f73a5672cbdc, 4f27031e5885454a98ea1f372500558e, a82578e6f60549e692c2a2bf8a0fb999]
+    # Token and reach crossed, added on 2026-12-30: the test predictions of the reach arms (children
+    # of their training runs, listed in arm_predictions). The four cells of the attention hold
+    # seeds 0 and 1; seed 2 joins all four when outlines with dilation 85 have it. The control
+    # models and the other families have one seed, so they are compared with seed 0 of a cell.
+    rpv_outline_1:
+      label: outlines, 24 nearest nuclei (dilation 1), seeds 0 and 1
+      eval_runs: [91718ae88a05425099f1bde49a9b649d, 8dbcc89917a44130acee1e17af11c46b]
+    rpv_outline_85:
+      label: outlines, 12 nearest and 12 far nuclei (dilation 85), seeds 0 and 1
+      eval_runs: [dff184e5192c4f4b865020b76022b681, c95fd57be0d74c0c81d07aceb255cd33]
+    rpv_texture_1:
+      label: texture, dilation 1, seeds 0 and 1
+      eval_runs: [aca4e5b0579c479a941fddf06a4662f8, 206beafe20ca4a90ad8927c12463c368]
+    rpv_texture_85:
+      label: texture, dilation 85, seeds 0 and 1
+      eval_runs: [34e374b55ae84f3eab8bda16db72a015, f9b456e10cbf420ea9d7e3d0e3a2d517]
+    rpv_outline_85_seed0: {label: "outlines, dilation 85, seed 0", eval_runs: [dff184e5192c4f4b865020b76022b681]}
+    rpv_texture_85_seed0: {label: "texture, dilation 85, seed 0", eval_runs: [34e374b55ae84f3eab8bda16db72a015]}
+    silhouette_85: {label: "silhouette through the texture encoder, dilation 85", eval_runs: [645312f175aa4229aa46c2080aeb511b]}
+    own_texture_85: {label: "outlines, texture of the own nucleus only, dilation 85", eval_runs: [2d19411a9b5a4fda9e3a18493b5ae54a]}
+    rpv_positions_85: {label: "positions only, dilation 85", eval_runs: [ed750c407e6042daaf1cb3911c7ffc22]}
+    sage_outline_1: {label: "GraphSAGE, outlines, dilation 1", eval_runs: [c4631a28a581475f8bb67414cbf21ae2]}
+    sage_outline_85: {label: "GraphSAGE, outlines, dilation 85", eval_runs: [6326422e680247aba7253fc0598488fb]}
+    sage_positions_85: {label: "GraphSAGE, positions only, dilation 85", eval_runs: [28f40cedb8d2464b928e3e9daa3c1b13]}
+    mpnn_outline_1: {label: "message passing, outlines, dilation 1", eval_runs: [bc8ef225765c4ac0b74499b9a757a26f]}
+    mpnn_outline_85: {label: "message passing, outlines, dilation 85", eval_runs: [c8c157173cc94505bae6d2321059f746]}
 
   # model minus reference. context: the same tokens without context; reach: more nuclei in the
   # attention (the stored designs change the number of nuclei and their distance together);
@@ -142,6 +168,19 @@ separation:
     - {kind: token, model: order_4, reference: order_16}
     - {kind: token, model: order_8, reference: order_16}
     - {kind: seeds, model: order_16, reference: outline_blocks}
+    # the reach arms (2026-12-30): here `reach` changes the distance of the neighbours alone
+    - {kind: token, model: rpv_texture_1, reference: rpv_outline_1}
+    - {kind: token, model: rpv_texture_85, reference: rpv_outline_85}
+    - {kind: reach, model: rpv_outline_85, reference: rpv_outline_1}
+    - {kind: reach, model: rpv_texture_85, reference: rpv_texture_1}
+    - {kind: reach, model: sage_outline_85, reference: sage_outline_1}
+    - {kind: reach, model: mpnn_outline_85, reference: mpnn_outline_1}
+    - {kind: token, model: silhouette_85, reference: rpv_outline_85_seed0}
+    - {kind: token, model: rpv_texture_85_seed0, reference: silhouette_85}
+    - {kind: token, model: own_texture_85, reference: rpv_outline_85_seed0}
+    - {kind: token, model: rpv_texture_85_seed0, reference: own_texture_85}
+    - {kind: token, model: rpv_positions_85, reference: rpv_outline_85_seed0}
+    - {kind: token, model: sage_positions_85, reference: sage_outline_85}
   # how much more a model changes at the first place than at the second
   # The central question since 2026-12-24: does the effect of context depend on what a token
   # carries? The change along `step` minus the change along `against` (postprocessing.stats
@@ -161,6 +200,11 @@ separation:
     - {name: texture against outlines, step: [texture_self, texture_blocks], against: [outline_self, outline_blocks]}
     - {name: outlines against positions, step: [outline_self, outline_blocks], against: [null, positions_blocks]}
     - {name: "seeds, outlines", step: [outline_self, order_16], against: [outline_self, outline_blocks]}
+    # the reach arms (2026-12-30): what the longer reach changes with texture minus what it changes
+    # with outlines; and the step from outlines to the silhouette minus that from the silhouette
+    # to texture (radboud_rpv_mask: the encoder alone explains little of the gain of texture)
+    - {name: "reach, texture against outlines", step: [rpv_texture_1, rpv_texture_85], against: [rpv_outline_1, rpv_outline_85]}
+    - {name: "long reach, silhouette step against texture step", step: [rpv_outline_85_seed0, silhouette_85], against: [silhouette_85, rpv_texture_85_seed0]}
   contrasts:
     - [distant, near]
     - [slides without carcinoma, distant]

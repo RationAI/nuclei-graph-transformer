@@ -33,6 +33,23 @@
 # beforehand, exploratory: with the surroundings held fixed the longer reach lowers the AUROC by
 # 0.110 [0.095, 0.124] with outlines and by 0.056 [0.046, 0.066] with texture, interaction 0.054
 # [0.041, 0.068]. Outlines with dilation 1 lie at the stored model of the exact 24 nearest nuclei.
+#
+# The reach arms in a logged run, stated on 2026-12-30 before it was made (models, comparisons
+# and interactions added to separation_by_distance that day). Known beforehand: the four cells
+# of seed 0 above, and the two control models read on the development machine on 2026-12-29
+# (radboud_rpv_mask.yaml, radboud_rpv_own_texture.yaml). Not read before: seed 1 of the four
+# cells, GraphSAGE, message passing, and positions with dilation 85. Expected at the primary
+# reading, each with its interval:
+# - the mean of seeds 0 and 1: texture above outlines at both reaches (H1); the longer reach
+#   lowers the AUROC with both tokens, by less with texture (interaction above zero), as seed 0;
+# - the control models as on the development machine: the silhouette above outlines by less than
+#   texture lies above the silhouette (difference of the steps below zero), and the own texture
+#   above outlines;
+# - GraphSAGE and message passing with outlines: the longer reach lowers the AUROC, as with the
+#   attention;
+# - positions with dilation 85 lie below outlines with dilation 85, with the attention and with
+#   GraphSAGE.
+# The stored models have to repeat their values above.
 
 defaults:
   - /postprocessing/context_paper/separation_by_distance
