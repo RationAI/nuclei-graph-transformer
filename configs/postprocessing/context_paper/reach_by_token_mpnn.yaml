@@ -39,6 +39,23 @@
 # reach. No size is stated for dilation 1 here: there GraphSAGE needs 62 nuclei and the attention
 # 82 at epoch 200 (not final), and the rule of jacobian_range_reach gives a size once the range
 # of the model is measured.
+#
+# Outcome: run 3dfbb9a8 (2026-12-30, code 3e28c3cd), the kept checkpoints of the two models
+# (seed 0), pieces, validation and test slides. All ten rows of `rules` hold. The recovery size
+# is 81 [65, 99] nuclei with dilation 1 and 340 [286, 399] with dilation 85, 4.18 [3.65, 4.89]
+# times (at the rate of the slides without carcinoma 91 [73, 111] and 327 [274, 384], 3.60
+# [3.17, 4.15] times). The longer reach loses 0.328 [0.290, 0.365] more recall to a benign donor,
+# finds 0.102 [0.062, 0.141] less of little carcinoma on the untouched slides (second rate 0.059
+# [0.019, 0.098]), lowers the separation inside a slide by 0.028 [0.022, 0.034] and against
+# other slides with carcinoma by 0.037 [0.031, 0.043], and raises it against the slides without
+# carcinoma by 0.026 [0.019, 0.033].
+# The way of aggregating, against the three expectations above. (1) The size at dilation 85
+# lies in the band at the stated threshold, with its whole interval (340 [286, 399] in 266 to
+# 405): holds; at the other rate the value lies in the band and the interval does not (327 [274,
+# 384] against 225 to 346): undecided. (2) Dilation 85 needs more than twice the nuclei of
+# dilation 1 at both rates: holds. (3) The share of the influence from beyond 200 um is not
+# measured yet (jacobian_range). The three ways of aggregating raise the size 4.13 (attention,
+# seed 0), 5.40 (GraphSAGE) and 4.18 times (here).
 
 defaults:
   - /postprocessing/context_paper/reach_by_token
