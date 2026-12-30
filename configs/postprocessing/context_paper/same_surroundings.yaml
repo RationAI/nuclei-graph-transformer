@@ -50,6 +50,23 @@
 # - positions with dilation 85 lie below outlines with dilation 85, with the attention and with
 #   GraphSAGE.
 # The stored models have to repeat their values above.
+# Outcome: run ffefb21a (2026-12-30, code 4d82933f), primary reading. The stored models repeat
+# their values (0.574, 0.729, 0.615, 0.819, 0.658; interaction 0.050 [0.034, 0.066]; share as
+# the score 0.515), and the control models repeat the reading of the development machine to the
+# third decimal: the silhouette 0.706, 0.019 [0.006, 0.030] above outlines and 0.077 [0.066,
+# 0.089] below texture, difference of the steps -0.059 [-0.077, -0.040] (holds); the own texture
+# 0.724, 0.036 [0.026, 0.047] above outlines (holds) and 0.060 [0.046, 0.073] below texture.
+# Mean of seeds 0 and 1: outlines 0.799 [0.783, 0.815] and 0.701 [0.680, 0.720] with dilation 1
+# and 85, texture 0.845 [0.830, 0.858] and 0.790 [0.772, 0.807]. H1 holds at both reaches:
+# texture - outlines is +0.046 [0.036, 0.054] and +0.089 [0.076, 0.102]. The longer reach lowers
+# the AUROC by 0.098 [0.086, 0.111] with outlines and by 0.055 [0.045, 0.064] with texture
+# (holds for both), by less with texture: interaction 0.044 [0.033, 0.056] (holds).
+# Other families, outlines, seed 0: GraphSAGE 0.771 and 0.618, the longer reach lowers the AUROC
+# by 0.153 [0.134, 0.174] (holds); message passing 0.784 and 0.665, by 0.120 [0.104, 0.135]
+# (holds). Positions with dilation 85: with the attention 0.624, 0.063 [0.045, 0.080] below
+# outlines (holds); with GraphSAGE 0.634 against 0.618 for outlines, +0.016 [-0.008, 0.042],
+# UNDECIDED with the value on the other side: at the long reach the mean of GraphSAGE gains
+# nothing from the outlines among nuclei in the same surroundings.
 
 defaults:
   - /postprocessing/context_paper/separation_by_distance
