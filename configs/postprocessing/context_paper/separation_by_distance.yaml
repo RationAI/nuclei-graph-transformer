@@ -146,6 +146,13 @@ separation:
     sage_positions_85: {label: "GraphSAGE, positions only, dilation 85", eval_runs: [28f40cedb8d2464b928e3e9daa3c1b13]}
     mpnn_outline_1: {label: "message passing, outlines, dilation 1", eval_runs: [bc8ef225765c4ac0b74499b9a757a26f]}
     mpnn_outline_85: {label: "message passing, outlines, dilation 85", eval_runs: [c8c157173cc94505bae6d2321059f746]}
+    # added on 2026-12-30 in the evening, when their trainings had ended (seed 0 each)
+    rpv_outline_1_seed0: {label: "outlines, dilation 1, seed 0", eval_runs: [91718ae88a05425099f1bde49a9b649d]}
+    rpv_texture_1_seed0: {label: "texture, dilation 1, seed 0", eval_runs: [aca4e5b0579c479a941fddf06a4662f8]}
+    silhouette_1: {label: "silhouette through the texture encoder, dilation 1", eval_runs: [39a86f9c7352416d9e78d60824dbf393]}
+    nearest_12: {label: "outlines, the 12 nearest nuclei alone", eval_runs: [a8af49fa379a40b2a176c6f914e34057]}
+    rpv_positions_1: {label: "positions only, dilation 1", eval_runs: [997dd58f542a4455bb68d31a518dce3d]}
+    sage_positions_1: {label: "GraphSAGE, positions only, dilation 1", eval_runs: [beae764dd06f4ee9afb8324603be4437]}
 
   # model minus reference. context: the same tokens without context; reach: more nuclei in the
   # attention (the stored designs change the number of nuclei and their distance together);
@@ -181,6 +188,16 @@ separation:
     - {kind: token, model: rpv_texture_85_seed0, reference: own_texture_85}
     - {kind: token, model: rpv_positions_85, reference: rpv_outline_85_seed0}
     - {kind: token, model: sage_positions_85, reference: sage_outline_85}
+    # 2026-12-30, evening: the short-reach partners of the control models and the 12 nearest alone
+    - {kind: token, model: silhouette_1, reference: rpv_outline_1_seed0}
+    - {kind: token, model: rpv_texture_1_seed0, reference: silhouette_1}
+    - {kind: reach, model: silhouette_85, reference: silhouette_1}
+    - {kind: token, model: rpv_positions_1, reference: rpv_outline_1_seed0}
+    - {kind: token, model: sage_positions_1, reference: sage_outline_1}
+    - {kind: reach, model: rpv_positions_85, reference: rpv_positions_1}
+    - {kind: reach, model: sage_positions_85, reference: sage_positions_1}
+    - {kind: reach, model: rpv_outline_1_seed0, reference: nearest_12}
+    - {kind: reach, model: rpv_outline_85_seed0, reference: nearest_12}
   # how much more a model changes at the first place than at the second
   # The central question since 2026-12-24: does the effect of context depend on what a token
   # carries? The change along `step` minus the change along `against` (postprocessing.stats
@@ -205,6 +222,13 @@ separation:
     # to texture (radboud_rpv_mask: the encoder alone explains little of the gain of texture)
     - {name: "reach, texture against outlines", step: [rpv_texture_1, rpv_texture_85], against: [rpv_outline_1, rpv_outline_85]}
     - {name: "long reach, silhouette step against texture step", step: [rpv_outline_85_seed0, silhouette_85], against: [silhouette_85, rpv_texture_85_seed0]}
+    # 2026-12-30, evening (seed 0 each): the same step with the short reach; what the longer reach
+    # changes with texture minus with the silhouette; and with outlines minus with positions
+    # (radboud_rpv_positions: at or below zero, the longer reach helps positions at least as much)
+    - {name: "short reach, silhouette step against texture step", step: [rpv_outline_1_seed0, silhouette_1], against: [silhouette_1, rpv_texture_1_seed0]}
+    - {name: "reach, texture against silhouette", step: [rpv_texture_1_seed0, rpv_texture_85_seed0], against: [silhouette_1, silhouette_85]}
+    - {name: "reach, outlines against positions", step: [rpv_outline_1_seed0, rpv_outline_85_seed0], against: [rpv_positions_1, rpv_positions_85]}
+    - {name: "reach, GraphSAGE, outlines against positions", step: [sage_outline_1, sage_outline_85], against: [sage_positions_1, sage_positions_85]}
   contrasts:
     - [distant, near]
     - [slides without carcinoma, distant]

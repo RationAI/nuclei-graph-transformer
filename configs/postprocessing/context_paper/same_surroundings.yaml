@@ -67,6 +67,26 @@
 # outlines (holds); with GraphSAGE 0.634 against 0.618 for outlines, +0.016 [-0.008, 0.042],
 # UNDECIDED with the value on the other side: at the long reach the mean of GraphSAGE gains
 # nothing from the outlines among nuclei in the same surroundings.
+#
+# The short-reach partners of the control models, stated on 2026-12-30 at 19:00 UTC before any of
+# their test predictions was read here (models, comparisons and interactions added to
+# separation_by_distance that evening; seed 0 each). Known beforehand: everything above, and the
+# exchange test of the same day (the silhouette needs the piece of outlines with dilation 1 and
+# pays for the long reach nearly as outlines do, reach_by_token_mask; the 12 nearest alone need
+# a smaller piece than the 24 nearest, model_pairs_nearest_12). Expected at the primary reading,
+# each with its interval:
+# - the silhouette with dilation 1 lies above outlines by less than texture lies above the
+#   silhouette (difference of the steps below zero), as with dilation 85;
+# - the longer reach lowers the AUROC of the silhouette, by more than that of texture
+#   (interaction "reach, texture against silhouette" above zero);
+# - positions with dilation 1 lie below outlines with dilation 1, with the attention and with
+#   GraphSAGE;
+# - the longer reach lowers the AUROC of positions by no more than that of outlines (the
+#   expectation of radboud_rpv_positions of 2026-12-24 on this measure: interaction outlines
+#   against positions at or below zero), with the attention and with GraphSAGE;
+# - the 12 nearest nuclei alone lie at or below the 24 nearest (fewer neighbors say less about
+#   the nucleus's own tissue) and above the 12 nearest with 12 far ones: also here the cost of
+#   the long reach belongs to the far neighbors.
 
 defaults:
   - /postprocessing/context_paper/separation_by_distance
