@@ -1,0 +1,131 @@
+# @package _global_
+
+# Context paper (postprocessing.context_paper.neighbor_average), PANDA Radboud: the averaging
+# baseline on the neighbor lists of the arms. The logit of the stored model without context is
+# averaged over the list that a model with context reads (the 24 nearest nuclei, or the 12
+# nearest and 12 far ones; the nucleus itself among them), once and 8 times (the models have 8
+# layers and read the list in each). The averages get their own thresholds by the two rules of
+# `reach_by_token` and are read on the same pieces and untouched slides as the trained models
+# of both tokens and both reaches (three seeds each). Stored predictions; no GPU.
+#
+#   uv run -m postprocessing.context_paper.neighbor_average
+#
+# Why. An earlier baseline (`averaging_baseline`) averaged within a radius, at one test rate,
+# beside the stored models of the thesis: the outline average needed about as many nuclei as
+# the outline model (173 against 162), the texture average more than the texture model (301
+# against 176). A review of 2026-12-31 asked for the same with the models of the arms, their
+# thresholds and their neighbor lists, because two readings rest on it: that the outline model
+# does little more than smooth its own scores, and that the texture model does more.
+#
+# Expectations, written on 2026-12-31 before any average on a neighbor list was computed. The
+# average of 8 passes is the stated one (its field is that of the model); that of one pass is
+# reported beside it and read by the rules among the averages only.
+#   (a) Outlines: the average needs as many nuclei as the trained model at both reaches (ratio
+#       of the recovery sizes within 0.8 to 1.25 with its interval). If the trained model needs
+#       clearly fewer, it learned more than smoothing; if clearly more, it relies on its
+#       neighbors beyond what their own scores justify.
+#   (b) Texture at the long reach: the trained model needs fewer nuclei than the average (ratio
+#       of the average to the model above 1.25). The short reach is reported without a rule.
+#   (c) Among the averages the long reach raises the recovery size for both tokens (ratio above
+#       1.25): far nuclei in the list cost an average as they cost a model.
+#   (d) Among the averages texture is not protected at the long reach: the texture average
+#       does not need fewer than 0.8 times the nuclei of the outline average, and the effect of
+#       the reach falls by less than half of what it falls for the trained models (-138 nuclei
+#       in run e994af8b, so above -69). If (d) fails, smoothing of better separated scores
+#       gives the protection by itself, and the lower cost of the trained texture model says
+#       nothing about how it uses its neighbors. If (d) holds and (b) holds, the protection is
+#       learned.
+# Each rule is read at both thresholds; the first threshold is the stated one.
+
+defaults:
+  - /postprocessing/context_paper/reach_by_token # inputs, thresholds, arms, kinds
+  - _self_
+
+neighbor_average:
+  without_context: # per token of `reach_by_token.tokens` the stored models, one per seed
+    outlines: ${sweep.reference.eval_runs}
+    texture: ${sweep.comparisons.texture_knn.reference.eval_runs}
+  k: 24 # the length of the lists of the arms
+  dilations: ${reach_by_token.dilations}
+  passes: [1, 8]
+  workers: 6
+
+reach_by_token:
+  seeds: [0, 1, 2]
+  rules:
+    - rule: (a) outlines, 24 nearest, the average needs as many nuclei as the trained model
+      quantity: recovery size
+      replaced: all
+      contrast: pair
+      of: outlines averaged 8x, dilation 1 against outlines, dilation 1
+      scale: ratio
+      inside: [0.8, 1.25]
+    - rule: (a) outlines, 12 nearest and 12 far, the average needs as many nuclei as the trained model
+      quantity: recovery size
+      replaced: all
+      contrast: pair
+      of: outlines averaged 8x, dilation 85 against outlines, dilation 85
+      scale: ratio
+      inside: [0.8, 1.25]
+    - rule: (b) texture, 12 nearest and 12 far, the trained model needs fewer nuclei than the average
+      quantity: recovery size
+      replaced: all
+      contrast: pair
+      of: texture averaged 8x, dilation 85 against texture, dilation 85
+      scale: ratio
+      inside: [1.25, .inf]
+    - rule: (c) the long reach raises the recovery size of the averages of 8 passes
+      models: averaged 8x
+      quantity: recovery size
+      replaced: all
+      contrast: reach
+      scale: ratio
+      inside: [1.25, .inf]
+    - rule: (d) at the long reach the texture average of 8 passes needs no fewer nuclei than the outline average
+      models: averaged 8x
+      quantity: recovery size
+      replaced: all
+      contrast: token
+      of: dilation 85
+      scale: ratio
+      inside: [0.8, .inf]
+    - rule: (d) the reach costs the texture average of 8 passes as much as the outline average
+      models: averaged 8x
+      quantity: recovery size
+      replaced: all
+      contrast: interaction
+      scale: difference
+      inside: [-69, .inf]
+    - rule: (c) the long reach raises the recovery size of the averages of one pass
+      models: averaged 1x
+      quantity: recovery size
+      replaced: all
+      contrast: reach
+      scale: ratio
+      inside: [1.25, .inf]
+    - rule: (d) at the long reach the texture average of one pass needs no fewer nuclei than the outline average
+      models: averaged 1x
+      quantity: recovery size
+      replaced: all
+      contrast: token
+      of: dilation 85
+      scale: ratio
+      inside: [0.8, .inf]
+    - rule: (d) the reach costs the texture average of one pass as much as the outline average
+      models: averaged 1x
+      quantity: recovery size
+      replaced: all
+      contrast: interaction
+      scale: difference
+      inside: [-69, .inf]
+
+metadata:
+  run_name: "context paper: averages over the neighbor lists beside the trained models (PANDA Radboud)"
+  description: >-
+    POST HOC (stored predictions; no training). The logits of the stored models without context
+    averaged over the neighbor lists of the arms (24 nearest; 12 nearest and 12 far), once and
+    8 times, with their own thresholds from the validation slides, beside the trained models of
+    both tokens and both reaches (three seeds): recall by size and recovery sizes on the tumour
+    pieces of the exchange test, the readings on the untouched test slides, every average
+    against its trained model and against the model without context, what the reach and the
+    token change among the averages, and the stated rules, with slide-bootstrap intervals.

@@ -120,13 +120,18 @@ def predictions_read(
     return pd.DataFrame(rows)
 
 
-def pair_table(config: DictConfig, of_model: dict[str, rbt.Readings]) -> pd.DataFrame:
+def pair_table(
+    config: DictConfig,
+    of_model: dict[str, rbt.Readings],
+    pairs: list[tuple[str, str]] | None = None,
+) -> pd.DataFrame:
     """Every reading per model, and the model against its reference for every pair.
 
     `scale` tells a difference from a ratio (recovery sizes only). A recovery size that does
-    not exist has its `bound` in words.
+    not exist has its `bound` in words. `pairs`: (model, reference), if not `pairs_named`.
     """
     level, rows = float(config.rf.ci_level), []
+    pairs = pairs_named(config) if pairs is None else pairs
     for quantity, replaced in next(iter(of_model.values())):
         x = {model: r[quantity, replaced] for model, r in of_model.items()}
         base = {"quantity": quantity, "replaced": replaced}
@@ -138,7 +143,7 @@ def pair_table(config: DictConfig, of_model: dict[str, rbt.Readings]) -> pd.Data
         if quantity in (rbt.SIZE, rbt.RELATIVE):
             scales["ratio"] = np.divide
         for scale, minus in scales.items():
-            for model, reference in pairs_named(config):
+            for model, reference in pairs:
                 of = pair_name(model, reference)
                 row = {**base, "contrast": PAIR, "of": of, "scale": scale}
                 v = minus(x[model], x[reference])
@@ -147,11 +152,13 @@ def pair_table(config: DictConfig, of_model: dict[str, rbt.Readings]) -> pd.Data
 
 
 def pairs_of(
-    config: DictConfig, of_model: dict[str, dict[str, rbt.Readings]]
+    config: DictConfig,
+    of_model: dict[str, dict[str, rbt.Readings]],
+    pairs: list[tuple[str, str]] | None = None,
 ) -> pd.DataFrame:
     """`pair_table` at every threshold (and without one)."""
     tables = [
-        pair_table(config, read).assign(same_rate_on=where)
+        pair_table(config, read, pairs).assign(same_rate_on=where)
         for where, read in of_model.items()
     ]
     return pd.concat(tables, ignore_index=True)

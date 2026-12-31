@@ -583,9 +583,14 @@ def outcome(lo: float, hi: float, inside: tuple[float, float]) -> str:
 
 
 def rule_table(
-    config: DictConfig, contrasts: pd.DataFrame, by_seed: pd.DataFrame | None = None
+    config: DictConfig,
+    contrasts: pd.DataFrame,
+    by_seed: pd.DataFrame | None = None,
+    rules: list | None = None,
 ) -> pd.DataFrame:
     """The stated expectations with what was read, for every threshold and every contrast.
+
+    `rules`: those that are read on these contrasts, if not all of `reach_by_token.rules`.
 
     A rule with a `kind` is left out if these predictions are not read (`kinds`); one with
     `of` is read for that row of its contrast only (a token, or a dilation). `contrasts` are
@@ -595,7 +600,7 @@ def rule_table(
     """
     rows = []
     row_keys = ["quantity", "replaced", "contrast", "scale", "of", "same_rate_on"]
-    for rule in config.reach_by_token.rules:
+    for rule in config.reach_by_token.rules if rules is None else rules:
         if rule.get("kind") not in (None, *config.kinds):
             continue
         keys = ("quantity", "replaced", "contrast", "scale")
@@ -678,14 +683,44 @@ def models_of_cell(
     config: DictConfig, on: Inputs, runs: list[arms.TrainingRun]
 ) -> pd.DataFrame:
     """Per seed the thresholds and the separation on the validation slides."""
-    rows = []
-    for run in runs:
-        z = validation_logits(config, on.val["data"], run)
-        carcinoma = on.val["data"]["y"] == 1
-        auroc = lp.auroc(z[carcinoma], z[on.val["g"]["benign_epi"]])
-        row = {"seed": run.seed, "validation AUROC against benign epithelium": auroc}
-        rows.append(row | dict(thresholds(config, z, on.val, on.rate)))
+    rows = [
+        model_row(config, on, validation_logits(config, on.val["data"], run), run.seed)
+        for run in runs
+    ]
     return pd.DataFrame(rows)
+
+
+def model_row(config: DictConfig, on: Inputs, z: NDArray, seed: int) -> dict:
+    """The thresholds and the separation of one model from its logits on the validation slides."""
+    carcinoma = on.val["data"]["y"] == 1
+    auroc = lp.auroc(z[carcinoma], z[on.val["g"]["benign_epi"]])
+    row = {"seed": seed, "validation AUROC against benign epithelium": auroc}
+    return row | dict(thresholds(config, z, on.val, on.rate))
+
+
+class Logits(NamedTuple):
+    """The logits of one model on what it is read on beside the validation slides.
+
+    `pieces`: every crop of the exchange test (`transplant_heads.KEYS` and z_model).
+    `same_slide`: the crops of `same_slide_exchange` (crop_id, gid, z_model), `untouched`: the
+    nuclei of the test slides; each only if it is read (`Inputs`).
+    """
+
+    pieces: pd.DataFrame
+    same_slide: pd.DataFrame | None = None
+    untouched: NDArray[np.float64] | None = None
+
+
+def logits_of(config: DictConfig, on: Inputs, run: arms.TrainingRun) -> Logits:
+    """The stored predictions of one training run."""
+    near, natural = None, None
+    if on.same_slide is not None:
+        near = same_slide_logits(run, same_slide_kinds(config))
+        near = near.rename(columns={"z": "z_model"})
+    if on.nuclei is not None:
+        natural = untouched_logits(config, on.nuclei, run)
+    pieces = piece_logits(config, run).rename(columns={"z": "z_model"})
+    return Logits(pieces, near, natural)
 
 
 def read_model(
@@ -694,17 +729,27 @@ def read_model(
     run: arms.TrainingRun,
     threshold: dict[str, float],
 ) -> dict[str, tuple[pd.DataFrame | None, Readings]]:
-    """Per threshold the recall by size and the readings of one training run.
+    """Per threshold the recall by size and the readings of one training run (`read_logits`)."""
+    return read_logits(config, on, logits_of(config, on, run), threshold)
+
+
+def read_logits(
+    config: DictConfig,
+    on: Inputs,
+    logits: Logits,
+    threshold: dict[str, float],
+) -> dict[str, tuple[pd.DataFrame | None, Readings]]:
+    """Per threshold the recall by size and the readings of one model.
 
     With the untouched slides also what is read without a threshold (`FREE`, no recall by size).
     """
-    logits = piece_logits(config, run).rename(columns={"z": "z_model"})
-    pieces, _ = ps.piece_table(config, logits, on.crops, on.units, on.members)
+    pieces, _ = ps.piece_table(config, logits.pieces, on.crops, on.units, on.members)
     if on.same_slide is not None:
-        near = same_slide_logits(run, same_slide_kinds(config))
-        near = near.rename(columns={"z": "z_model"})
+        assert logits.same_slide is not None
+        near = logits.same_slide
     if on.nuclei is not None:
-        natural = untouched_logits(config, on.nuclei, run)
+        assert logits.untouched is not None
+        natural = logits.untouched
         benign = natural[on.nuclei.negatives[nf.EPITHELIUM]]
         natural = natural[on.nuclei.y == 1]
     out = {}
