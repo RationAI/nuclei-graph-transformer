@@ -5,8 +5,9 @@
 # together: combined per nucleus (weighted means of the logits, the higher and the lower of the
 # two, the long reach kept within a bound of the short reach), as a perfect choice between the
 # calls of the two, and as what the calls of the long reach change by the confidence of the
-# short reach. The control of each is a second training of the same reach in place of the other
-# reach. Three seeds; stored predictions; no GPU.
+# short reach. The control of each is a second training of the short reach in place of the long
+# reach, joined by the same rule: two trainings together are better than one, and by how much
+# depends on the rule. Three seeds; stored predictions; no GPU.
 #
 #   uv run -m postprocessing.context_paper.reach_combination
 #
@@ -26,17 +27,18 @@
 # the nucleus, and two views that are trained together, stay open. The perfect choice bounds
 # the first of them at these thresholds; nothing here bounds the second. So the outcome is
 # read in three steps:
-#   1. ROOM of a fixed rule. On the untouched test slides, against two trainings of the short
-#      reach, a candidate keeps at least half of the gain of the long reach at no more than a
-#      quarter of each loss (`room`; the bounds are half and a quarter of the changes above).
+#   1. ROOM of a fixed rule. On the untouched test slides, against its control (the same rule
+#      on two trainings of the short reach), a candidate keeps at least half of the gain of
+#      the long reach at no more than a quarter of each loss (`room`; the bounds are half and
+#      a quarter of the changes above).
 #      The recovery size of the exchange test is reported in pairs.csv without a rule: the 12
 #      nearest neighbours alone need a smaller piece than the 24 nearest and still find less of
 #      the small carcinoma of untouched slides (run 80457a8f), so a smaller recovery size is
 #      no proof of a remedy. Candidates: the weighted mean and the bounded correction, one
 #      member each chosen on the validation slides (`chosen`: the member with the most of the
-#      long reach whose loss inside a validation slide stays within a quarter of the loss of
-#      the long reach), and the higher and the lower of both reaches. Every other member is
-#      in pairs.csv without a rule.
+#      long reach whose loss inside a validation slide, against its control, stays within a
+#      quarter of the loss of the long reach), and the higher and the lower of both reaches.
+#      Every other member is in pairs.csv without a rule.
 #   2. CEILING of a choice per nucleus. The perfect choice between both reaches against the
 #      perfect choice between two trainings of the short reach (rules below).
 #   3. WHERE the long reach changes calls (by_confidence.csv), against another training of the
@@ -90,7 +92,7 @@ reach_combination:
     kind: more carcinoma # the slides inside which carcinoma is told from benign epithelium
     part_of_loss: 0.25 # of the loss of two trainings of the long reach that a member may show
   margins: [1, 2] # logits from the local threshold at which the calls are split
-  room: # per candidate against two trainings of the short reach; `inside` per token
+  room: # per candidate against its control (its rule on two short trainings); `inside` per token
     - rule: keeps at least half of the gain
       gain: true
       quantity: AUROC, slides with more carcinoma, against benign epithelium of slides with no carcinoma
@@ -147,7 +149,8 @@ metadata:
     (weighted means, the higher, the lower, the long reach within a bound of the short reach;
     of the means and of the bounds one member each chosen on the validation slides), a perfect
     choice between the calls of the two models, and the calls that the long reach changes by
-    the local margin of the short reach; a second training of the same reach as the control of
-    each. Three seeds: the readings on the untouched test slides and on the tumour pieces of the
-    exchange test, the stated pairs and the stated rules, at two thresholds from the validation
-    slides and without one, with slide-bootstrap intervals.
+    the local margin of the short reach; a second training of the short reach in place of the
+    long reach, joined by the same rule, as the control of each. Three seeds: the readings on
+    the untouched test slides and on the tumour pieces of the exchange test, the stated pairs
+    and the stated rules, at two thresholds from the validation slides and without one, with
+    slide-bootstrap intervals.

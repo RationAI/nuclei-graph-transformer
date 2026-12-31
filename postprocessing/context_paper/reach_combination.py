@@ -18,9 +18,12 @@ stored models of the short and of the long reach of one token are read together 
 - What the calls of the long reach change in place of those of the short reach, by how far the
   score of the short reach lies from its threshold (`by_confidence`).
 
-The control of all three is a second training of the SAME reach in place of the other reach
-(`control_name`, the choice between two trainings, another training in place of the short
-reach): two trainings together are better than one whatever their reach.
+The control of all three is a second training of the SAME reach in place of the other reach:
+two trainings together are better than one whatever their reach, and by how much depends on
+the rule that joins them. So every combination is read against its own rule applied to two
+trainings of the short reach (`reference_name`), the choice between both reaches against the
+choice between two trainings, and the long reach in place of the short reach against another
+training of the short reach in its place.
 
 A combination, a choice and a control join the seed with the next of the named seeds, so each
 joins two different trainings. A pair against the second of the two models is therefore exact
@@ -61,6 +64,7 @@ from postprocessing.privacy import check_private
 
 
 WEIGHT, BOUND = "the weighted mean", "the bounded correction"  # one member is chosen
+SAME_REACH = "with another training in place of the long reach"  # the control of a rule
 BOTH = "both reaches"
 FAR, AGAIN = "the long reach", "another training"  # in place of the short reach
 CHANGE, BACK, ADDED = "change by the other model", "calls taken back", "calls added"
@@ -86,6 +90,26 @@ def control_name(token: str, dilation: int) -> str:
 
 def combination_name(token: str, label: str) -> str:
     return f"{token}, {label}"
+
+
+def reference_name(config: DictConfig, token: str, combination: DictConfig) -> str:
+    """The control of a combination: its rule applied to two trainings of the short reach.
+
+    The mean of two trainings is the control of the reach itself (`control_name`).
+    """
+    short = int(config.reach_by_token.dilations[0])
+    if family(combination) == WEIGHT and float(combination.short) == 0.5:
+        return control_name(token, short)
+    return f"{combination_name(token, str(combination.label))}, {SAME_REACH}"
+
+
+def references(config: DictConfig) -> dict[str, str]:
+    """Every combination of every token: its control."""
+    return {
+        combination_name(token, str(c.label)): reference_name(config, token, c)
+        for token in rbt.tokens_of(config)
+        for c in config.reach_combination.combinations
+    }
 
 
 def two_trainings(dilation: int) -> str:
@@ -203,11 +227,12 @@ def chosen_table(
 ) -> pd.DataFrame:
     """Per family and member the loss inside the validation slides and which member is chosen.
 
-    `inside`: per model the validation AUROC inside a slide of every seed. The loss is that
-    against two trainings of the short reach; allowed is the stated part of the loss of two
-    trainings of the long reach, and no loss where the long reach has none.
+    `inside`: per model the validation AUROC inside a slide of every seed. The loss of a member
+    is that against its control (`reference_name`); allowed is the stated part of the loss of
+    two trainings of the long reach against two of the short reach, and no loss where the long
+    reach has none.
     """
-    cfg = config.reach_combination
+    cfg, control = config.reach_combination, references(config)
     short, long = (int(d) for d in config.reach_by_token.dilations)
     near = float(np.mean(inside[control_name(token, short)]))
     far = float(np.mean(inside[control_name(token, long)]))
@@ -215,14 +240,18 @@ def chosen_table(
     rows = []
     for kind, members in families(config).items():
         labels = [combination_name(token, m) for m in members]
-        loss = {label: near - float(np.mean(inside[label])) for label in labels}
+        own = {label: float(np.mean(inside[label])) for label in labels}
+        loss = {
+            label: float(np.mean(inside[control[label]])) - own[label]
+            for label in labels
+        }
         kept = chosen_member(labels, loss, allowed)
         rows += [
             {
                 "token": token,
                 "family": kind,
                 "model": label,
-                "validation_auroc_inside_a_slide": near - loss[label],
+                "validation_auroc_inside_a_slide": own[label],
                 "loss": loss[label],
                 "allowed": allowed,
                 "loss_of_the_long_reach": near - far,
@@ -371,13 +400,14 @@ def pairs_named(
 ) -> list[tuple[str, str]]:
     """(model, reference): what a combination, a choice and a control are read against.
 
-    A combination and the control of the long reach against the control of the short reach, a
-    combination against the control of the long reach, a control against one training; the
-    choice between both reaches against the choice between two trainings of either reach, every
-    choice against one training of its first model; and the chosen bound against the chosen
-    weight (`chosen`: (token, family) to the model).
+    A combination against its control and against two trainings of the long reach, two
+    trainings of the long reach against two of the short reach, every control against one
+    training; the choice between both reaches against the choice between two trainings of
+    either reach and against one training of each reach (what the other reach alone gets
+    right), a choice between two trainings against one of them; and the chosen bound against
+    the chosen weight (`chosen`: (token, family) to the model).
     """
-    cfg, pairs = config.reach_combination, []
+    cfg, pairs, control = config.reach_combination, [], references(config)
     short, long = (int(d) for d in config.reach_by_token.dilations)
     for token in rbt.tokens_of(config):
         near, far = control_name(token, short), control_name(token, long)
@@ -387,9 +417,11 @@ def pairs_named(
         ]
         for combination in cfg.combinations:
             label = combination_name(token, str(combination.label))
-            pairs += [(label, near), (label, far)]
+            pairs += [(label, control[label]), (label, far)]
+            if control[label] != near:
+                pairs += [(control[label], trained_name(token, short))]
         both = choice_name(token, BOTH)
-        pairs += [(both, trained_name(token, short))]
+        pairs += [(both, trained_name(token, d)) for d in (short, long)]
         for d in (short, long):
             again = choice_name(token, two_trainings(d))
             pairs += [(both, again), (again, trained_name(token, d))]
@@ -422,10 +454,10 @@ def room_rules(
     """(threshold, rule) of `reach_combination.room` for every token and candidate.
 
     The candidates are the chosen member of each family and the combinations by a rule, each
-    against two trainings of the short reach within the token's bounds. Two trainings of the
-    long reach are read against the same reference: above 0 for a gain, below for a loss.
+    against its control (`reference_name`) within the token's bounds. Two trainings of the
+    long reach are read against two of the short reach: above 0 for a gain, below for a loss.
     """
-    cfg, out = config.reach_combination, []
+    cfg, out, control = config.reach_combination, [], references(config)
     short, long = (int(d) for d in config.reach_by_token.dilations)
     for token in rbt.tokens_of(config):
         near, far = control_name(token, short), control_name(token, long)
@@ -456,7 +488,7 @@ def room_rules(
             for name, model in candidates:
                 rule = {
                     "rule": f"{token}, {name}: {spec.rule}",
-                    "of": pairs_mod.pair_name(model, near),
+                    "of": pairs_mod.pair_name(model, control[model]),
                     "inside": [float(b) for b in spec.inside[token]],
                 }
                 out.append((str(spec.same_rate_on), OmegaConf.create(base | rule)))
@@ -516,10 +548,10 @@ def tables(
 ) -> tuple[pairs_mod.ModelsRead, dict[str, pd.DataFrame], dict[str, str]]:
     """Every model read from the logits of `source`: the models, the tables by name, the chosen.
 
-    Token by token: the trainings, then per seed the controls, the combinations, the choices
-    and the calls by the local margin, each of the seed with the next one.
+    Token by token: the trainings, then per seed the controls, the combinations with their
+    controls, the choices and the calls by the local margin, each of the seed with the next one.
     """
-    cfg = config.reach_combination
+    cfg, control = config.reach_combination, references(config)
     assert on.nuclei is not None, "the untouched slides are read"
     read = pairs_mod.ModelsRead(config, on, seeds)
     short, long = (int(d) for d in config.reach_by_token.dilations)
@@ -556,8 +588,11 @@ def tables(
                 both = join(of[dilation, seed], of[dilation, other], half)
                 add(control_name(token, dilation), seed, both)
             for combination in cfg.combinations:
-                both = join(of[short, seed], of[long, other], combination)
-                add(combination_name(token, str(combination.label)), seed, both)
+                label = combination_name(token, str(combination.label))
+                add(label, seed, join(of[short, seed], of[long, other], combination))
+                if control[label] != control_name(token, short):
+                    again = join(of[short, seed], of[short, other], combination)
+                    add(control[label], seed, again)
             joined = {
                 BOTH: ((short, seed), (long, other)),
                 two_trainings(short): ((short, seed), (short, other)),

@@ -84,21 +84,25 @@ def test_the_families_and_their_chosen_members() -> None:
     assert rc.chosen_member(members, loss, -1.0) == "a"
     assert rc.chosen_member(members, {"a": 0.0, "b": 0.01, "c": 0.0}, 0.002) == "a"
 
+    control = rc.references(cfg)
+    assert control["outlines, the mean of both reaches"] == rc.control_name(
+        "outlines", 1
+    )
+    assert (
+        control[f"texture, {BOUND_KEPT}"] == f"texture, {BOUND_KEPT}, {rc.SAME_REACH}"
+    )
+    assert len(control) == 2 * 9 and len(set(control.values())) == 2 * 9
+
     def inside(far: float, weights: list[float], bounds: list[float]) -> dict:
-        named = {
-            rc.control_name("outlines", 1): 0.9,
-            rc.control_name("outlines", 85): far,
-        }
-        named |= dict(zip(of[rc.WEIGHT], weights, strict=True))
+        """The controls of the members at 0.9, but for one that lies 0.1 lower."""
+        named = dict(zip(of[rc.WEIGHT], weights, strict=True))
         named |= dict(zip(of[rc.BOUND], bounds, strict=True))
-        return {
-            (k if k.startswith("outlines") else rc.combination_name("outlines", k)): [
-                v - 0.01,
-                v,
-                v + 0.01,
-            ]
-            for k, v in named.items()
-        }
+        named = {rc.combination_name("outlines", k): v for k, v in named.items()}
+        named |= {control[k]: 0.9 for k in named}
+        lower = f"outlines, {of[rc.BOUND][-1]}"
+        named[control[lower]], named[lower] = 0.8, named[lower] - 0.1
+        named[rc.control_name("outlines", 85)] = far
+        return {k: [v - 0.01, v, v + 0.01] for k, v in named.items()}
 
     # a quarter of the loss of the long reach (0.04) is allowed
     table = rc.chosen_table(
@@ -113,6 +117,9 @@ def test_the_families_and_their_chosen_members() -> None:
     }
     assert table["allowed"].to_numpy() == pytest.approx(0.01)
     assert table["loss"].iloc[1] == pytest.approx(0.015)
+    # the loss of a member is that against its own control
+    assert table["loss"].iloc[-1] == pytest.approx(0.03)
+    assert table["validation_auroc_inside_a_slide"].iloc[-1] == pytest.approx(0.77)
     # where the long reach loses nothing no loss is allowed, and the first member is kept
     table = rc.chosen_table(
         cfg, "outlines", inside(0.91, [0.899] * 3, [0.9, 0.9, 0.899, 0.9])
@@ -259,7 +266,11 @@ def test_every_rule_names_a_pair_that_is_read() -> None:
     assert len(set(labels)) == 9
     listed = rc.pairs_named(cfg)
     pairs = {mp.pair_name(m, r) for m, r in listed}
-    assert len(pairs) == len(listed) == 2 * (1 + 2 + 2 * 9 + 1 + 2 * 2)
+    # per token: the long reach, 2 controls, 9 combinations twice, 8 controls of a rule,
+    # the choice between both reaches against a training of each reach and two choices twice
+    assert len(pairs) == len(listed) == 2 * (1 + 2 + 2 * 9 + 8 + 2 + 2 * 2)
+    control = rc.references(cfg)
+    assert all(mp.pair_name(label, of) in pairs for label, of in control.items())
     rules = cfg.reach_by_token.rules
     assert len(rules) == 4 and len({r.rule for r in rules}) == 4
     assert all(r.contrast == "pair" and r.of in pairs for r in rules)
@@ -272,6 +283,8 @@ def test_every_rule_names_a_pair_that_is_read() -> None:
     assert len({rule.rule for _, rule in room}) == 2 * (2 + 3 * 4)
     assert {where for where, _ in room} == {rbt.FREE, rbt.STATED}
     assert all(rule.of in with_chosen for _, rule in room)
+    against = [rule.of.split(" against ")[1] for _, rule in room]
+    assert sum(a.endswith(rc.SAME_REACH) for a in against) == 2 * 3 * 4
     assert all(rule.replaced == NOTHING for _, rule in room)
     gains = [rule for _, rule in room if rule.rule.endswith("a gain")]
     assert [list(rule.inside) for rule in gains] == [[0.0, np.inf]] * 2
