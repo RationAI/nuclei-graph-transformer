@@ -58,6 +58,33 @@ def test_a_combination_is_a_weighted_mean_a_rule_or_a_bound() -> None:
     assert np.allclose(both.pieces, [1.0, 1.0])
 
 
+def test_the_logits_of_a_model_are_fitted_to_its_validation_labels() -> None:
+    rng = np.random.default_rng(0)
+    n = 60_000
+    carcinoma = rng.random(n) < 0.2
+    benign = ~carcinoma & (
+        rng.random(n) < 0.5
+    )  # the other nuclei take no part in the fit
+    # two normal scores one apart on each side of 0: the log odds of equal classes are twice the score
+    odds = 2 * rng.normal(np.where(carcinoma, 1.0, -1.0), 1.0)
+    stored = (odds - 1.0) / 3.0
+    stored[~carcinoma & ~benign] = 40.0
+    val = {"data": {"y": carcinoma.astype(int)}, "g": {"benign_epi": benign}}
+    scores = rc.Scores(stored, stored[:5] - 2.0, stored[5:9])
+    fitted, slope, offset = rc.calibrated(val, scores)
+    assert slope == pytest.approx(3.0, abs=0.1) and offset == pytest.approx(
+        1.0, abs=0.1
+    )
+    for part, of in zip(
+        fitted, scores, strict=True
+    ):  # one line for all nuclei of the model
+        assert np.allclose(part, slope * of + offset)
+    use = carcinoma | benign
+    assert np.allclose(fitted.validation[use], odds[use], atol=0.25)
+    with pytest.raises(AssertionError):  # a model that scores carcinoma lower
+        rc.calibrated(val, rc.Scores(-stored, stored[:5], stored[5:9]))
+
+
 def test_a_perfect_choice_finds_with_either_and_calls_with_both() -> None:
     a = np.array([True, True, False, False] * 2)
     b = np.array([True, False, True, False] * 2)

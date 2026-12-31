@@ -47,6 +47,14 @@
 #      takes back (carcinoma) lie further from the local threshold than those it rightly
 #      takes back (benign epithelium of slides without carcinoma).
 #
+# The scale of the logits (added on 2026-12-31, also before any combination was computed). Two
+# trainings need not store their logits on one scale, and a mean, a bound and a margin in
+# logits presume that they do. So the logits of every training are first fitted to the labels
+# of its validation nuclei (carcinoma against benign epithelium, both weighing alike; slope
+# and offset in calibration.csv). The combinations, their controls and the margins use the
+# fitted logits, and "logit" in this file means a fitted logit. A training by itself and the
+# perfect choice are read from the stored logits: the fit keeps their order.
+#
 # Expectations, stated on 2026-12-31 before any of this was computed:
 #   (a) With two trainings the long reach still shows the gain and both losses for outlines;
 #       for texture the gain and the loss of isolated foci.

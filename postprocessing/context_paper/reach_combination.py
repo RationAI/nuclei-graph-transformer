@@ -18,6 +18,11 @@ stored models of the short and of the long reach of one token are read together 
 - What the calls of the long reach change in place of those of the short reach, by how far the
   score of the short reach lies from its threshold (`by_confidence`).
 
+The stored logits of two trainings need not lie on one scale, and a mean, a bound and a
+margin in logits presume that they do. So the logits of every training are first fitted to
+the labels of its validation nuclei (`calibrated`); a training by itself is read from its
+stored logits, which the fit does not reorder.
+
 The control of all three is a second training of the SAME reach in place of the other reach:
 two trainings together are better than one whatever their reach, and by how much depends on
 the rule that joins them. So every combination is read against its own rule applied to two
@@ -53,6 +58,7 @@ from rationai.mlkit import autolog, with_cli_args
 from rationai.mlkit.lightning.loggers import MLFlowLogger
 
 import postprocessing.context_paper.arm_predictions as arms
+import postprocessing.context_paper.late_fusion as lf
 import postprocessing.context_paper.model_pairs as pairs_mod
 import postprocessing.context_paper.natural_foci as nf
 import postprocessing.context_paper.piece_size_sweep as ps
@@ -162,6 +168,20 @@ def combined(short: NDArray, long: NDArray, combination: DictConfig) -> NDArray:
     weight = float(combination.short)
     assert 0 < weight < 1, combination
     return weight * short + (1 - weight) * long
+
+
+def calibrated(val: dict, scores: Scores) -> tuple[Scores, float, float]:
+    """The logits of one model on the scale of its validation labels: scores, slope, offset.
+
+    A logistic fit of carcinoma against benign epithelium on the validation nuclei, both
+    weighing alike (`late_fusion.fit`), applied to all of its logits.
+    """
+    carcinoma, benign = val["data"]["y"] == 1, val["g"]["benign_epi"]
+    use = carcinoma | benign
+    z, y = scores.validation[use, None], carcinoma[use].astype(np.float64)
+    slope, offset = (float(b) for b in lf.fit(z, y))
+    assert slope > 0, "the logits do not rise with the label"
+    return Scores(*(slope * x + offset for x in scores)), slope, offset
 
 
 def join(a: Scores, b: Scores, combination: DictConfig) -> Scores:
@@ -548,8 +568,9 @@ def tables(
 ) -> tuple[pairs_mod.ModelsRead, dict[str, pd.DataFrame], dict[str, str]]:
     """Every model read from the logits of `source`: the models, the tables by name, the chosen.
 
-    Token by token: the trainings, then per seed the controls, the combinations with their
-    controls, the choices and the calls by the local margin, each of the seed with the next one.
+    Token by token: the trainings from their stored logits, then per seed from the calibrated
+    logits the controls, the combinations with their controls, the choices and the calls by
+    the local margin, each of the seed with the next one.
     """
     cfg, control = config.reach_combination, references(config)
     assert on.nuclei is not None, "the untouched slides are read"
@@ -563,7 +584,7 @@ def tables(
     confidence: OfSeed = {seed: {where: {} for where in wheres} for seed in seeds}
     inside: dict[str, list[float]] = {}
     chosen: dict[tuple[str, str], str] = {}
-    chosen_rows, started = [], time.monotonic()
+    chosen_rows, scales, started = [], [], time.monotonic()
 
     def add(label: str, seed: int, scores: Scores) -> None:
         assert source.keys is not None
@@ -575,11 +596,20 @@ def tables(
         inside.setdefault(label, []).append(auroc)
 
     for token in rbt.tokens_of(config):
+        raw: dict[tuple[int, int], Scores] = {}
         of: dict[tuple[int, int], Scores] = {}
+        at: dict[tuple[int, int], dict[str, float]] = {}  # calibrated thresholds
         for dilation in (short, long):
             for seed in seeds:
-                of[dilation, seed] = source(token, dilation, seed)
-                add(trained_name(token, dilation), seed, of[dilation, seed])
+                label = trained_name(token, dilation)
+                raw[dilation, seed] = source(token, dilation, seed)
+                add(label, seed, raw[dilation, seed])
+                fit = calibrated(on.val, raw[dilation, seed])
+                of[dilation, seed], slope, offset = fit
+                stored = read.thresholds[label, seed]
+                at[dilation, seed] = {w: slope * stored[w] + offset for w in wheres}
+                row = {"model": label, "seed": seed, "slope": slope, "offset": offset}
+                scales.append(row)
         assert source.keys is not None
         keys, of_piece = source.keys, source.keys["role"].to_numpy() == 1
         for i, seed in enumerate(seeds):
@@ -598,18 +628,16 @@ def tables(
                 two_trainings(short): ((short, seed), (short, other)),
                 two_trainings(long): ((long, seed), (long, other)),
             }
-            at = {
-                (d, s): read.thresholds[trained_name(token, d), s]
-                for d in (short, long)
-                for s in (seed, other)
-            }
             for name, (a, b) in joined.items():
                 calls = {}
-                for where in wheres:
-                    t_a, t_b = at[a][where], at[b][where]
-                    pieces = choice(of[a].pieces >= t_a, of[b].pieces >= t_b, of_piece)
+                for where in wheres:  # the calls of a training, from its stored logits
+                    t_a = read.thresholds[trained_name(token, a[0]), a[1]][where]
+                    t_b = read.thresholds[trained_name(token, b[0]), b[1]][where]
+                    pieces = choice(
+                        raw[a].pieces >= t_a, raw[b].pieces >= t_b, of_piece
+                    )
                     untouched = choice(
-                        of[a].untouched >= t_a, of[b].untouched >= t_b, carcinoma
+                        raw[a].untouched >= t_a, raw[b].untouched >= t_b, carcinoma
                     )
                     calls[where] = rbt.Logits(
                         keys.assign(z_model=pieces), None, untouched
@@ -648,6 +676,7 @@ def tables(
         "pairs_by_seed": by_seed,
         "rules": rule_tables(config, pairs, by_seed, chosen),
         "chosen": pd.concat(chosen_rows, ignore_index=True),
+        "calibration": pd.DataFrame(scales),
         "by_confidence": by_margin,
     }
     kept = {f"{token}, {family}": model for (token, family), model in chosen.items()}
