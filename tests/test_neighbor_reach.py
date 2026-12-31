@@ -143,6 +143,8 @@ TOKENS = {
     "radboud_rpv_own_texture": ("radboud_rpv", TEXTURE),
     "radboud_sage_texture": ("radboud_sage", TEXTURE),
     "radboud_mpnn_texture": ("radboud_mpnn", TEXTURE),
+    "radboud_mpnn_apart": ("radboud_mpnn", {"model.net.config.attention_variant"}),
+    "radboud_mpnn_apart_texture": ("radboud_mpnn_apart", TEXTURE),
     "mmci_rpv_texture": ("mmci_rpv", TEXTURE - {"data.dataset.patch_size"}),
     "radboud_rpv_positions": (
         "radboud_rpv",
@@ -211,7 +213,10 @@ def test_prediction_repeats_the_training(arm: str) -> None:
     assert train["model.net.config.offset_scale"] in (7.3, 8.0)
 
 
-@pytest.mark.parametrize("arm", ["radboud_rpv", "radboud_sage", "radboud_mpnn"])
+MESSAGES = ["radboud_rpv", "radboud_sage", "radboud_mpnn", "radboud_mpnn_apart"]
+
+
+@pytest.mark.parametrize("arm", MESSAGES)
 def test_model_sees_its_neighbors_and_no_other_sample(arm: str) -> None:
     config = composed(f"{TRAIN}/{arm}", "data.dilation=9", "seed=0")["model"]["net"]
     config["config"]["num_layers"] = 1
@@ -244,7 +249,7 @@ def test_model_sees_its_neighbors_and_no_other_sample(arm: str) -> None:
     assert float(difference[sees].min()) > 1e-6
 
 
-@pytest.mark.parametrize("arm", ["radboud_rpv", "radboud_sage", "radboud_mpnn"])
+@pytest.mark.parametrize("arm", MESSAGES)
 def test_offsets_enter_the_messages_on_the_scale_of_the_reach(arm: str) -> None:
     config = composed(f"{TRAIN}/{arm}", "data.dilation=85", "seed=0")["model"]["net"]
     assert config["config"]["offset_scale"] == 7.3
@@ -267,7 +272,8 @@ def test_offsets_enter_the_messages_on_the_scale_of_the_reach(arm: str) -> None:
 
 
 @pytest.mark.parametrize(
-    ("arm", "pairs"), [("radboud_sage", False), ("radboud_mpnn", True)]
+    ("arm", "pairs"),
+    [("radboud_sage", False), ("radboud_mpnn", True), ("radboud_mpnn_apart", False)],
 )
 def test_only_the_messages_tell_which_neighbor_lies_where(
     arm: str, pairs: bool
@@ -365,3 +371,43 @@ def test_own_texture_reaches_no_other_nucleus() -> None:
     outline[source] += 3.0
     difference = (logits(outline, patches) - base).abs()
     assert float(difference[others].max()) > 1e-4  # its outline does
+
+
+def test_the_control_of_the_pairing_keeps_the_weights_and_the_nonlinearity() -> None:
+    paired, apart = (
+        instantiate(
+            OmegaConf.create(
+                composed(f"{TRAIN}/{arm}", "data.dilation=1", "seed=0")["model"]["net"]
+            )
+        )
+        for arm in ("radboud_mpnn", "radboud_mpnn_apart")
+    )
+    shapes = [
+        {k: tuple(v.shape) for k, v in m.state_dict().items()} for m in (paired, apart)
+    ]
+    assert shapes[0] == shapes[1]
+    layer = apart.layers[0].self_attn
+    assert not layer.paired and paired.layers[0].self_attn.paired
+    torch.manual_seed(0)
+    n = 60
+    x = torch.randn(1, n, layer.features.in_features)
+    pos = torch.rand(1, n, 2) * 100
+    links = torch.as_tensor(nearest_neighbors(pos[0].numpy(), 24)).long()
+    valid = torch.ones_like(links, dtype=torch.bool)
+    with torch.no_grad():
+        out = layer(x, pos, links, valid)
+        # the mean of the messages is that of the features plus that of the offsets
+        others = links[:, 1:]
+        of_features = layer.activation(layer.features(x))[0][others].mean(1)
+        offsets = pos[0][others] - pos[0][:, None]
+        of_offsets = layer.activation(layer.pos_mlp(offsets)).mean(1)
+        expected = layer.own(x)[0] + layer.neighbors(of_features + of_offsets)
+        torch.testing.assert_close(out[0], expected, atol=1e-5, rtol=1e-4)
+        # not linear in the features of a neighbor, unlike the plain mean
+        doubled = x.clone()
+        doubled[0, links[0, 1]] *= 2
+        tripled = x.clone()
+        tripled[0, links[0, 1]] *= 3
+        step = layer(doubled, pos, links, valid)[0, 0] - out[0, 0]
+        steps = layer(tripled, pos, links, valid)[0, 0] - out[0, 0]
+    assert float((steps - 2 * step).abs().max()) > 1e-4

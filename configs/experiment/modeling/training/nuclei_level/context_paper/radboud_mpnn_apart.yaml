@@ -1,0 +1,38 @@
+# @package _global_
+# Context paper, the control of the message passing (PANDA Radboud): `radboud_mpnn` with the
+# message of a neighbor split in two, one of its features and one of its offset, each through
+# the nonlinearity by itself (`NeighborMessages` without `paired`). Dilation 1 and 85.
+#   uv run -m nuclei_graph experiment/modeling/training=nuclei_level/context_paper/radboud_mpnn_apart \
+#     data.dilation=1 seed=0
+# Why. With texture the message passing needs a smaller piece at the long reach than with
+# outlines, as the attention does, and GraphSAGE does not (one seed each: runs 4adfa2e0 and
+# be15b9eb). The two layers differ in three things: the projection of the features of a
+# neighbor, the nonlinearity before the mean, and the pairing of features and offset inside
+# it. This layer keeps the first two with the same weights to learn and drops the pairing, so
+# its mean splits into one of the features and one of the offsets, as that of GraphSAGE.
+# NOT TO BE TRAINED before the second seeds of `radboud_mpnn_texture` and
+# `radboud_sage_texture` are read: if the difference between the two aggregations does not
+# repeat, there is nothing for this control to explain.
+# Expectation, stated on 2026-12-31 before any model of this arm was trained. If the pairing
+# is what protects texture, this arm behaves as GraphSAGE: with `radboud_mpnn_apart_texture`
+# the recovery size at dilation 85 is not below 0.8 times that of this arm, and the reach
+# costs texture as much as outlines (interaction above half of that of the message passing,
+# -109 nuclei in run 4adfa2e0, so above -55). If this arm shows the protection of the message
+# passing (ratio below 0.8 with its interval), the pairing is not needed for it, and the
+# projection with its nonlinearity is what GraphSAGE lacks.
+
+defaults:
+  - /experiment/modeling/training/nuclei_level/context_paper/radboud_mpnn
+  - _self_
+
+model:
+  net:
+    config:
+      attention_variant: mpnn_apart
+
+logger:
+  tags:
+    intervention: radboud_mpnn_apart
+
+metadata:
+  run_name: "context paper, Radboud: outlines + message passing without the pairing, 24 neighbors, dilation ${data.dilation}"

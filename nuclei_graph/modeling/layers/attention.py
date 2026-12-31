@@ -201,15 +201,26 @@ class NeighborMessages(nn.Module):
     nonlinearity before the mean pairs the two. The output layer of the MLP is applied after
     the mean, with which it commutes.
 
+    Without `paired` a neighbor sends one message of its features and one of its offset, each
+    through the nonlinearity by itself. The layer keeps the projection of the features and the
+    nonlinearity before the mean, with the same weights to learn, but the mean splits again
+    into one of the features and one of the offsets, and which neighbor lies where is lost as
+    in `NeighborMean`. It is the control of what the pairing adds.
+
     Reference:
         "Neural Message Passing for Quantum Chemistry" (https://arxiv.org/abs/1704.01212)
     """
 
     def __init__(
-        self, dim: int, mlp_hidden: int = 64, offset_scale: float = 1.0
+        self,
+        dim: int,
+        mlp_hidden: int = 64,
+        offset_scale: float = 1.0,
+        paired: bool = True,
     ) -> None:
         super().__init__()
         self.offset_scale = offset_scale
+        self.paired = paired
         self.own = nn.Linear(dim, dim, bias=False)
         self.features = nn.Linear(dim, dim, bias=False)
         self.pos_mlp = nn.Sequential(
@@ -229,7 +240,10 @@ class NeighborMessages(nn.Module):
         mask = (neighbor_mask & (neighbor_idx != itself)).unsqueeze(-1).to(x.dtype)
         safe_idx = neighbor_idx.clamp(min=0)
         offsets = (pos[0][safe_idx] - pos[0].unsqueeze(1)) / self.offset_scale
-        hidden = self.features(x)[:, safe_idx] + self.pos_mlp(offsets)
-        messages = self.activation(hidden) * mask
+        features, code = self.features(x)[:, safe_idx], self.pos_mlp(offsets)
+        if self.paired:
+            messages = self.activation(features + code) * mask
+        else:
+            messages = (self.activation(features) + self.activation(code)) * mask
         mean = messages.sum(dim=2) / mask.sum(dim=1).clamp(min=1)
         return self.own(x) + self.neighbors(mean)

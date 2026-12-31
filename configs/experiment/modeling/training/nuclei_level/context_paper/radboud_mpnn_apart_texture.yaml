@@ -1,0 +1,22 @@
+# @package _global_
+# Context paper, the control of the message passing with texture (PANDA Radboud): the layer of
+# `radboud_mpnn_apart` with the texture tokens of `radboud_rpv_texture`. Dilation 1 and 85.
+#   uv run -m nuclei_graph experiment/modeling/training=nuclei_level/context_paper/radboud_mpnn_apart_texture \
+#     data.dilation=1 seed=0
+# Why, when and what is expected: radboud_mpnn_apart.
+
+defaults:
+  - /experiment/modeling/training/nuclei_level/context_paper/radboud_mpnn_texture
+  - _self_
+
+model:
+  net:
+    config:
+      attention_variant: mpnn_apart
+
+logger:
+  tags:
+    intervention: radboud_mpnn_apart_texture
+
+metadata:
+  run_name: "context paper, Radboud: texture + message passing without the pairing, 24 neighbors, dilation ${data.dilation}"

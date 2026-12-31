@@ -165,8 +165,9 @@ def test_a_source_without_runs_is_left_out():
         "size_by_range.sources.reach.ranges.run=aa",
         "size_by_range.sources.reach.sizes.run=bb",
     ]
+    unnamed = "size_by_range.sources.reach.curves.0.run=null"
     with pytest.raises(AssertionError, match="name the run of the curves"):
-        sr.logged(config_of(*named))
+        sr.logged(config_of(*named, unnamed))
     both = config_of(*named, "size_by_range.sources.reach.curves.0.run=bb")
     assert list(sr.logged(both)) == ["stored", "reach"]
     family = [

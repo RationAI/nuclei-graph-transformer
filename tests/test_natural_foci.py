@@ -448,7 +448,9 @@ def test_the_models_are_those_of_the_exchange_test() -> None:
             configs[name] = compose("postprocessing", overrides=[override])
     models = configs["natural_foci"].natural.models
     others = configs["separation_by_distance"].separation.models
-    assert set(models) == set(others)
+    assert set(models) <= set(
+        others
+    )  # the separation also reads the models of the arms
     for name, m in models.items():
         runs = list(others[name].eval_runs)
         # the exchange test leaves out a seed of this model

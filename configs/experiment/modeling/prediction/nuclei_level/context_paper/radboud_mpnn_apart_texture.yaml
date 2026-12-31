@@ -1,0 +1,19 @@
+# @package _global_
+# Context paper: test predictions of a `radboud_mpnn_apart_texture` training run, used as
+# `radboud_rpv`; the dilation has to be the one of the training run.
+
+defaults:
+  - /experiment/modeling/prediction/nuclei_level/context_paper/radboud_mpnn_texture
+  - _self_
+
+model:
+  net:
+    config:
+      attention_variant: mpnn_apart
+
+logger:
+  tags:
+    intervention: radboud_mpnn_apart_texture
+
+metadata:
+  run_name: "context paper, Radboud: test predictions, texture + message passing without the pairing, dilation ${data.dilation}"

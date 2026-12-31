@@ -48,7 +48,8 @@ class CNN(nn.Module):
         return self.head(self.features(x))
 
 
-EXACT_NEIGHBORS = ("rel_value", "sage", "mpnn")  # variants that read the neighbor lists
+# variants that read the neighbor lists
+EXACT_NEIGHBORS = ("rel_value", "sage", "mpnn", "mpnn_apart")
 
 
 class Layer(nn.Module):
@@ -84,8 +85,12 @@ class Layer(nn.Module):
             )
         elif attention_variant == "sage":
             self.self_attn = NeighborMean(dim=config.dim, offset_scale=offset_scale)
-        elif attention_variant == "mpnn":
-            self.self_attn = NeighborMessages(dim=config.dim, offset_scale=offset_scale)
+        elif attention_variant in ("mpnn", "mpnn_apart"):
+            self.self_attn = NeighborMessages(
+                dim=config.dim,
+                offset_scale=offset_scale,
+                paired=attention_variant == "mpnn",
+            )
         else:
             raise ValueError(f"Unknown attention_variant: {attention_variant}")
 
