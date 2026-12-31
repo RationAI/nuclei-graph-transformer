@@ -1,7 +1,12 @@
 """Separation by distance: pairs in the right bins, exact shares, places and weights."""
 
+import json
+from pathlib import Path
+
 import numpy as np
+import pandas as pd
 import pytest
+from omegaconf import OmegaConf
 from scipy.spatial.distance import cdist
 from sklearn.metrics import roc_auc_score
 
@@ -121,3 +126,59 @@ def test_a_score_of_the_region_separates_distant_and_not_near_pairs() -> None:
     assert rate[0] < 0.65
     assert rate[-1] > 0.95
     assert (np.diff(rate) > 0).all()
+
+
+def test_fetched_test_predictions_are_kept_where_the_config_says(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stored = pd.DataFrame(
+        {
+            "slide": np.array([0, 0, 1], np.int16),
+            "key": np.array([3, 9, 4], np.uint64),
+            "p": np.array([0.2, 0.7, 0.9], np.float32),
+        }
+    )
+    fetched = []
+
+    def fetch(run: str, slide_ids: list[str], folder: Path, artifact: str) -> tuple:
+        """As `predictions.load_run`: what the folder holds, else fetched and written there."""
+        path = folder / f"{run}.parquet"
+        if path.exists() and path.with_suffix(".json").exists():
+            return pd.read_parquet(path), {}
+        fetched.append((run, folder))
+        folder.mkdir(parents=True, exist_ok=True)
+        stored.to_parquet(path, index=False)
+        path.with_suffix(".json").write_text(json.dumps({"nuclei": len(stored)}))
+        return stored, {}
+
+    monkeypatch.setattr(sbd, "load_run", fetch)
+    n = sbd.Nuclei(
+        slide_ids=["a", "b"],
+        slide=np.array([0, 1]),
+        key=np.array([9, 4], np.uint64),
+        kept=np.array([False, True, True]),
+        xy=np.zeros((2, 2)),
+        y=np.zeros(2, np.int8),
+        negatives={},
+        weights=np.ones((1, 2)),
+        private=[],
+    )
+    shared, kept = tmp_path / "shared", tmp_path / "kept"
+    shared.mkdir()
+    settings = {"test_cache_dirs": [str(shared)], "predictions_artifact": "predictions"}
+    config = OmegaConf.create(settings)
+    # without a folder to keep them in, the predictions are fetched at every reading
+    for _ in range(2):
+        assert sbd.probabilities(config, n, "r1").tolist() == pytest.approx([0.7, 0.9])
+    assert len(fetched) == 2 and not list(shared.iterdir())
+    assert all(folder not in (shared, kept) for _, folder in fetched)
+    # with one, they are fetched once and read from there afterwards
+    config = OmegaConf.create(settings | {"kept_test_predictions": str(kept)})
+    for _ in range(2):
+        assert sbd.probabilities(config, n, "r1").tolist() == pytest.approx([0.7, 0.9])
+    assert fetched[2:] == [("r1", kept)] and (kept / "r1.parquet").exists()
+    # a run that a shared folder holds is read from there and not kept again
+    stored.to_parquet(shared / "r2.parquet", index=False)
+    (shared / "r2.json").write_text("{}")
+    assert sbd.probabilities(config, n, "r2").tolist() == pytest.approx([0.7, 0.9])
+    assert len(fetched) == 3 and not (kept / "r2.parquet").exists()

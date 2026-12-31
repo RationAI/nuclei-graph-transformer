@@ -306,13 +306,19 @@ def probabilities(config: DictConfig, n: Nuclei, run: str) -> NDArray[np.float32
 
     From the first of `test_cache_dirs` that holds them, else from MLflow, one run at a time: a
     run holds a file per slide, and several runs at once slow the server down for everyone.
+    What is fetched is kept in `kept_test_predictions` if that names a folder (read like one
+    of `test_cache_dirs`), so that a run is fetched to a machine once.
     """
     files = (f"{run}.parquet", f"{run}.json")
-    dirs = [Path(d) for d in config.test_cache_dirs]
+    kept = config.get("kept_test_predictions")
+    dirs = [Path(d) for d in config.test_cache_dirs] + ([Path(kept)] if kept else [])
     cache = next((d for d in dirs if all((d / f).exists() for f in files)), None)
     with TemporaryDirectory() as tmp, nullcontext() if cache else DOWNLOAD:
         df = load_run(
-            run, n.slide_ids, cache or Path(tmp), str(config.predictions_artifact)
+            run,
+            n.slide_ids,
+            cache or Path(kept or tmp),
+            str(config.predictions_artifact),
         )[0]
     same = df["slide"].to_numpy()[n.kept], df["key"].to_numpy()[n.kept]
     assert np.array_equal(same[0], n.slide), f"{run[:8]}: other slides"

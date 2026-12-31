@@ -40,6 +40,9 @@ proposed_model:
   eval_commits: ["96860cec", "96860cec", "96860cec"]
 test_cache_dirs:
   - ${project_path}/evaluation/radboud_test/predictions
+# a folder of this machine in which the context paper's analyses keep the test predictions that
+# they fetch from MLflow (a run holds a file per slide and takes minutes); null: not kept
+kept_test_predictions: null
 predictions_artifact: predictions
 logit_clip: 16.0 # float32 probabilities saturate at |logit| ~ 16.6
 
