@@ -27,6 +27,21 @@
 # hold instead (ratio at dilation 85 not below 0.8, the reach alike for both tokens), the lower
 # cost with texture belongs to the attention and the paper says so. Anything between is undecided:
 # one seed.
+#
+# Outcome: run be15b9eb (2026-12-31, code 1d5c265d), seed 0, kept checkpoints. The expectation
+# is not met: in this family texture does not lower the cost of the long reach. Recovery sizes
+# with everything replaced, stated threshold: outlines 62 [52, 74] and 333 [281, 379] with
+# dilation 1 and 85, texture 73 [59, 95] and 367 [318, 421]. Texture against outlines with
+# dilation 85: 1.10 [0.96, 1.27] of the nuclei (second threshold 1.22 [1.00, 1.42]), so the row
+# of 2026-12-24 holds; with dilation 1: 1.19 [0.99, 1.48] (1.23 [1.01, 1.52]), undecided against
+# 0.8 to 1.25. The reach multiplies the size by 5.40 [4.73, 6.10] with outlines and by 5.00
+# [4.09, 5.89] with texture; it raises the size of texture by 22 nuclei more [-25, 69] (second
+# 45 [-13, 88]), undecided against +-60 and far from the -138 of the attention. Inside a slide
+# the longer reach costs texture more AUROC than outlines here (0.012 [0.005, 0.018]). Of the 85
+# rows 60 hold, 21 are undecided and 4 fail. By the sentence above, the lower cost with texture
+# does not belong to every aggregation; with the message passing it is there (run 4adfa2e0,
+# reach_by_token_mpnn_texture), so it belongs to the models whose layer can tell the neighbors
+# apart, not to the attention alone. One seed; seed 1 of radboud_sage_texture trains.
 
 defaults:
   - /postprocessing/context_paper/reach_by_token

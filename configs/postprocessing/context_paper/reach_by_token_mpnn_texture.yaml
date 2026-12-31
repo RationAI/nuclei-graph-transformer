@@ -26,6 +26,20 @@
 # hold instead (ratio at dilation 85 not below 0.8, the reach alike for both tokens), the lower
 # cost with texture belongs to the attention and the paper says so. Anything between is undecided:
 # one seed.
+#
+# Outcome: run 4adfa2e0 (2026-12-31, code 1d5c265d), seed 0, kept checkpoints. The expectation
+# is met in the two rows that carry it: both fail on the side of the attention. Recovery sizes
+# with everything replaced, stated threshold: outlines 81 [65, 99] and 340 [286, 399] with
+# dilation 1 and 85, texture 68 [59, 81] and 218 [188, 257]. Texture against outlines with
+# dilation 85: 0.64 [0.56, 0.74] of the nuclei (second threshold 0.66 [0.58, 0.76]; attention,
+# seed 0: 0.64), fails. The reach multiplies the size by 4.18 [3.65, 4.89] with outlines and by
+# 3.19 [2.83, 3.57] with texture; it raises the size of texture by 109 nuclei less [71, 148]
+# (second 102 [63, 140]), fails. With dilation 1 the ratio is 0.84 [0.72, 1.01] (0.89 [0.76,
+# 1.05]): undecided against 0.8 to 1.25. Inside a slide the longer reach costs both tokens the
+# same AUROC here (difference 0.000 [-0.005, 0.006]), where the attention spares texture. Of
+# the 85 rows 55 hold, 25 are undecided and 5 fail. The plain mean does not repeat this (run
+# be15b9eb, reach_by_token_sage_texture). One seed; seed 1 of radboud_mpnn_texture is not
+# trained yet.
 
 defaults:
   - /postprocessing/context_paper/reach_by_token
