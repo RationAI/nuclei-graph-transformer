@@ -70,6 +70,20 @@
 # 0.116 [0.056, 0.187] less of the pieces of 320 nuclei, as expected, and the piece of 160 nuclei
 # is undecided (-0.033 [-0.117, 0.041]). That version understates the cost of the reach, because
 # the long reach still sees the rest of the tumour: see same_slide_exchange_alone.
+#
+# Outcome for seeds 0 and 1 together: run 9413ddba (2026-12-31, code f0e7829c), called with
+# `reach_by_token.seeds=[0,1]` and every kind, the kept checkpoints of the four models (seed 1:
+# training runs 86b3e50f and 2120d17c). A cell is the mean of the two seeds. Of the 24 rows 22
+# hold and the same two are undecided as with seed 0, both at the rate of the slides without
+# carcinoma: little carcinoma on untouched slides (+0.031 [-0.014, 0.074]) and the piece of 320
+# nuclei alone (-0.134 [-0.217, -0.063] against the bound of -0.1). Every row that holds does so
+# in both seeds. Half of a piece is found from 62 [54, 73] nuclei with dilation 1 and from 325
+# [271, 370] with dilation 85, 5.23 [4.59, 5.77] times (seeds 5.40 and 5.07); at the rate of
+# the slides without carcinoma from 71 [61, 85] and 261 [218, 319], 3.66 [3.20, 4.20] times
+# (3.96 and 3.38). The longer reach loses 0.377 [0.343, 0.411] more recall to a benign donor,
+# finds 0.091 [0.049, 0.135] less of little carcinoma on untouched slides, lowers the
+# separation inside a slide by 0.020 [0.013, 0.027] and against other slides with carcinoma by
+# 0.028 [0.021, 0.035], and raises it against slides without carcinoma by 0.038 [0.031, 0.046].
 
 defaults:
   - /postprocessing/context_paper/reach_by_token
