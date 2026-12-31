@@ -1,0 +1,47 @@
+# @package _global_
+
+# Context paper (postprocessing.context_paper.reach_by_token), PANDA Radboud: token and reach
+# crossed in message passing. Outlines (radboud_mpnn) and texture (radboud_mpnn_texture), each with the 24 nearest nuclei
+# (dilation 1) and with 12 of them moved up to about 400 um away (dilation 85); tokens, neighbor
+# lists and training as with the attention. Stored predictions; no GPU.
+#
+#   uv run -m postprocessing.context_paper.reach_by_token \
+#     postprocessing=context_paper/reach_by_token_mpnn_texture \
+#     'kinds=[pieces,validation,test,same_slide,same_slide_alone,same_slide_controls]'
+# after `arm_predictions only=[radboud_mpnn,radboud_mpnn_texture]` has made the predictions.
+#
+# The rules are those of reach_by_token, unchanged: the config names the two arms and adds
+# nothing. Among them is the expectation of radboud_mpnn_texture, stated on 2026-12-25 before any model of
+# this family was trained: texture does not need less than 0.8 of the nuclei of outlines at
+# either reach with everything replaced, and the reach raises the size of both tokens alike
+# (+-60 nuclei).
+# What is expected now, stated on 2026-12-31 at 06:05 UTC while the pieces of the texture models
+# of this family were being predicted for the first time and none had been read. Known: with the
+# attention these two expectations fail at both thresholds in all three seeds (run e994af8b:
+# texture needs 0.58 [0.51, 0.67] of the nuclei of outlines with dilation 85 and 1.00 with
+# dilation 1; the reach raises the size of texture by 138 nuclei less [95, 172]), and with
+# outlines the reach raises the size in this family as it does with the attention (run 3dfbb9a8: 4.18 times).
+# Expected, each at the stated threshold with its interval: the same two rows fail on the same
+# side, so that the richer token lowers the cost of the long reach in this family too; with
+# dilation 1 the two tokens need about the same piece (ratio inside 0.8 to 1.25). If the two
+# rows hold instead (ratio at dilation 85 not below 0.8, the reach alike for both tokens), the
+# lower cost with texture belongs to the attention and the paper says so. Anything between is
+# undecided: one seed.
+
+defaults:
+  - /postprocessing/context_paper/reach_by_token
+  - _self_
+
+reach_by_token:
+  tokens:
+    - {label: outlines, arm: radboud_mpnn}
+    - {label: texture, arm: radboud_mpnn_texture}
+
+metadata:
+  run_name: "context paper: token and reach crossed with message passing in the exchange test (PANDA Radboud)"
+  description: >-
+    POST HOC (stored predictions of the arms; no training). Message passing with outlines and with
+    texture, each with the 24 nearest nuclei and with 12 of them moved up to about 400 um away,
+    on the tumour pieces of the exchange test and on the untouched test slides: recall by size,
+    recovery sizes, what the reach and the token change, and the stated rules, at two thresholds
+    from the validation slides, with slide-bootstrap intervals.
