@@ -462,3 +462,16 @@ def test_the_models_are_those_of_the_exchange_test() -> None:
         assert {c.model, c.reference} <= set(models)
     for arm in natural.arms.values():
         assert all(models[name].context for name in arm)
+
+
+def test_the_shares_below_ranked_scores_are_those_of_each_score() -> None:
+    rng = np.random.default_rng(0)
+    for many, few in ((500, 40), (7, 300), (1, 5), (50, 1)):
+        # scores with ties, inside and between the two sides
+        z = rng.integers(0, 12, many).astype(np.float64)
+        ordered = np.sort(rng.integers(-2, 14, few).astype(np.float64))
+        order = np.argsort(z, kind="stable")
+        ranked = nf.shares_below(ordered, z[order])
+        assert np.array_equal(ranked, nf.share_below(ordered, z[order]))
+        back = np.argsort(order, kind="stable")
+        assert np.array_equal(ranked[back], nf.share_below(ordered, z))

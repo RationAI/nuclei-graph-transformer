@@ -550,6 +550,19 @@ def share_below(ordered: NDArray, z: NDArray) -> NDArray[np.float64]:
     return (left + right) / (2.0 * len(ordered))
 
 
+def shares_below(ordered: NDArray, ranked: NDArray) -> NDArray[np.float64]:
+    """`share_below` of scores `ranked` in rising order: the same values, found faster.
+
+    The few ordered scores are placed among the many ranked ones, and not each of the many
+    among the few: with r ranked scores at or below an ordered one, that one lies below every
+    ranked score from place r on.
+    """
+    n = len(ranked)
+    left = np.bincount(np.searchsorted(ranked, ordered, "right"), minlength=n + 1)
+    right = np.bincount(np.searchsorted(ranked, ordered, "left"), minlength=n + 1)
+    return (np.cumsum(left)[:n] + np.cumsum(right)[:n]) / (2.0 * len(ordered))
+
+
 def population(against: str) -> str:
     """The benign epithelium that carcinoma is told from, in words."""
     return against if against in (SAME_SLIDE, OTHER_MORE) else f"slides with {against}"
@@ -599,8 +612,10 @@ def separation(
                 continue
             columns = rows if against == OTHER_MORE else sides.slides[against]
             pairs = np.empty((len(rows), len(columns)))
+            order = np.argsort(z, kind="stable")
+            ranked, back = z[order], np.argsort(order, kind="stable")
             for j, s in enumerate(columns):
-                below = share_below(benign_of(s), z)
+                below = shares_below(benign_of(s), ranked)[back]
                 pairs[:, j] = np.bincount(place, below, minlength=len(rows)) / count
             v = W[:, columns]
             if against == OTHER_MORE:

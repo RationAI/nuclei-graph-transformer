@@ -1,24 +1,41 @@
-r"""The models of both reaches of one token combined: is there room for a model with two views?
+r"""The models of both reaches of one token read together: what could a second view gain?
 
 A model with the long reach separates carcinoma better from the benign epithelium of slides
-without carcinoma and needs a larger tumour piece (`reach_by_token`). A model with two views,
-one near and one far, is the common design against such a cost. Before one is trained, the
-stored models answer whether its simplest form has any room: the logits of a model with the
-short reach and of one with the long reach, of the same token, are combined per nucleus
-(`reach_combination.combinations`: a weighted mean, the higher or the lower of the two), and
-the combination is read as `model_pairs` reads a model, with its own thresholds from the
-validation slides.
+without carcinoma and loses inside a slide and on small carcinoma (`reach_by_token`). A model
+with a near and a far view is the common design against such a cost. Before one is trained, the
+stored models of the short and of the long reach of one token are read together in three ways:
 
-Two trainings together are better than one whatever their reach. The control is therefore the
-mean of two trainings of the same reach (`controls`), and a combination is compared with the
-controls: it has room if it keeps a stated part of what the long reach gains at a stated part
-of what it costs. A combination and a control are made of the seed and the next of the named
-seeds, so both join two different trainings.
+- Combined per nucleus (`reach_combination.combinations`): a weighted mean of the logits, the
+  higher or the lower of the two, and the long reach kept within a bound of the short reach
+  (short + clip(long - short, -bound, bound)). A combination is read as `model_pairs` reads a
+  model, with its own thresholds from the validation slides. Of the weighted means and of the
+  bounds one member each is chosen on the validation slides (`chosen_member`), and the stated
+  rules are read for that member only.
+- A perfect choice between the calls of the two models at their own thresholds (`choice`): a
+  carcinoma nucleus is found if either model finds it, benign epithelium is called only if
+  both call it. No rule that takes one of the two calls per nucleus does better at these
+  thresholds. Against one of its two models it shows what the other alone gets right.
+- What the calls of the long reach change in place of those of the short reach, by how far the
+  score of the short reach lies from its threshold (`by_confidence`).
+
+The control of all three is a second training of the SAME reach in place of the other reach
+(`control_name`, the choice between two trainings, another training in place of the short
+reach): two trainings together are better than one whatever their reach.
+
+A combination, a choice and a control join the seed with the next of the named seeds, so each
+joins two different trainings. A pair against the second of the two models is therefore exact
+in the mean over the seeds and not seed by seed.
+
+None of this is a model whose two views are trained together. Such a model can form what
+neither stored model holds, and no outcome here speaks about it.
 
     python -m postprocessing.context_paper.reach_combination
 """
 
 import json
+import time
+from functools import partial
+from itertools import pairwise
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import NamedTuple
@@ -34,12 +51,21 @@ from rationai.mlkit.lightning.loggers import MLFlowLogger
 
 import postprocessing.context_paper.arm_predictions as arms
 import postprocessing.context_paper.model_pairs as pairs_mod
+import postprocessing.context_paper.natural_foci as nf
 import postprocessing.context_paper.piece_size_sweep as ps
 import postprocessing.context_paper.reach_by_token as rbt
 import postprocessing.context_paper.transplant_heads as th_mod
 import postprocessing.transplants.context_transplant as ct_mod
 from postprocessing.common import results_folder
 from postprocessing.privacy import check_private
+
+
+WEIGHT, BOUND = "the weighted mean", "the bounded correction"  # one member is chosen
+BOTH = "both reaches"
+FAR, AGAIN = "the long reach", "another training"  # in place of the short reach
+CHANGE, BACK, ADDED = "change by the other model", "calls taken back", "calls added"
+SHARE = "share of all taken back"
+OfSeed = dict[int, dict[str, dict[str, rbt.Readings]]]  # seed, threshold, model
 
 
 class Scores(NamedTuple):
@@ -62,12 +88,53 @@ def combination_name(token: str, label: str) -> str:
     return f"{token}, {label}"
 
 
+def two_trainings(dilation: int) -> str:
+    return f"two trainings, dilation {dilation}"
+
+
+def choice_name(token: str, of: str) -> str:
+    """`of`: `BOTH`, or `two_trainings` of one reach."""
+    return f"{token}, a perfect choice between {of}"
+
+
+def in_place_name(token: str, other: str) -> str:
+    """`other`: `FAR` or `AGAIN`."""
+    return f"{token}, {other} in place of the short reach"
+
+
+def family(combination: DictConfig) -> str | None:
+    """The family of which one member is chosen on the validation slides; none for a rule."""
+    given = [k for k in ("short", "rule", "bound") if combination.get(k) is not None]
+    assert len(given) == 1, combination
+    return {"short": WEIGHT, "bound": BOUND, "rule": None}[given[0]]
+
+
+def families(config: DictConfig) -> dict[str, list[str]]:
+    """Per family the labels of its members, from the least to the most of the long reach."""
+    members: dict[str, list[tuple[float, str]]] = {WEIGHT: [], BOUND: []}
+    for c in config.reach_combination.combinations:
+        if family(c) == WEIGHT:
+            members[WEIGHT].append((-float(c.short), str(c.label)))
+        elif family(c) == BOUND:
+            members[BOUND].append((float(c.bound), str(c.label)))
+    return {kind: [label for _, label in sorted(of)] for kind, of in members.items()}
+
+
 def combined(short: NDArray, long: NDArray, combination: DictConfig) -> NDArray:
-    """The logits of a combination: `short` is the weight of the short reach, or a `rule`."""
-    if combination.get("rule") is not None:
-        assert combination.get("short") is None, combination
+    """The logits of a combination.
+
+    `short`: the weight of the short reach in the mean; `rule`: the higher or the lower of
+    the two; `bound`: the short reach plus what the long reach differs from it, by no more than
+    the bound either way.
+    """
+    kind = family(combination)
+    if kind is None:
         rule = {"higher": np.maximum, "lower": np.minimum}[str(combination.rule)]
         return rule(short, long)
+    if kind == BOUND:
+        bound = float(combination.bound)
+        assert bound > 0, combination
+        return short + np.clip(long - short, -bound, bound)
     weight = float(combination.short)
     assert 0 < weight < 1, combination
     return weight * short + (1 - weight) * long
@@ -77,11 +144,238 @@ def join(a: Scores, b: Scores, combination: DictConfig) -> Scores:
     return Scores(*(combined(x, y, combination) for x, y in zip(a, b, strict=True)))
 
 
-def pairs_named(config: DictConfig) -> list[tuple[str, str]]:
-    """(model, reference): what a combination and a control are read against.
+def choice(
+    a: NDArray[np.bool_], b: NDArray[np.bool_], carcinoma: NDArray[np.bool_]
+) -> NDArray[np.float64]:
+    """A perfect choice between the calls of two models, as logits that are read at 0.
 
-    A combination and the control of the long reach against the control of the short reach,
-    a combination against the control of the long reach, and a control against one training.
+    A carcinoma nucleus is found if either model finds it; any other nucleus is called only if
+    both call it.
+    """
+    return np.where(carcinoma, a | b, a & b) - 0.5
+
+
+# --------------------------------------------------------------------------
+# The member of a family that is chosen on the validation slides
+# --------------------------------------------------------------------------
+
+
+def validation_sides(config: DictConfig, val: dict) -> nf.Sides:
+    """The validation slides on which the separation inside a slide is read."""
+    y, slide = val["data"]["y"], val["data"]["slide"].astype(np.int64)
+    total = np.bincount(slide[y == 1], minlength=len(val["data"]["slides"]))
+    kinds = nf.slide_kinds(config, total)
+    return nf.sides_of(config, kinds, slide[y == 1], slide[val["g"]["benign_epi"]])
+
+
+def inside_a_slide(
+    sides: nf.Sides, kind: str, carcinoma: NDArray, benign: NDArray
+) -> float:
+    """AUROC of carcinoma against the benign epithelium of its own slide, every slide once.
+
+    As `natural_foci.separation` reads it on the test slides, without resamples.
+    """
+    z, place = carcinoma[sides.carcinoma[kind]], sides.place[kind]
+    ends = np.r_[0, np.cumsum(np.bincount(place, minlength=len(sides.slides[kind])))]
+    values = []
+    for s, (lo, hi) in zip(sides.slides[kind], pairwise(ends), strict=True):
+        own = np.sort(benign[sides.benign[sides.start[s] : sides.start[s + 1]]])
+        values.append(nf.share_below(own, z[lo:hi]).mean())
+    return float(np.mean(values))
+
+
+def chosen_member(members: list[str], loss: dict[str, float], allowed: float) -> str:
+    """The member with the most of the long reach whose loss and that of all before it is allowed.
+
+    `members` from the least to the most of the long reach; the first if its own loss is not
+    allowed.
+    """
+    kept = members[0]
+    for label in members:
+        if loss[label] > allowed:
+            break
+        kept = label
+    return kept
+
+
+def chosen_table(
+    config: DictConfig, token: str, inside: dict[str, list[float]]
+) -> pd.DataFrame:
+    """Per family and member the loss inside the validation slides and which member is chosen.
+
+    `inside`: per model the validation AUROC inside a slide of every seed. The loss is that
+    against two trainings of the short reach; allowed is the stated part of the loss of two
+    trainings of the long reach, and no loss where the long reach has none.
+    """
+    cfg = config.reach_combination
+    short, long = (int(d) for d in config.reach_by_token.dilations)
+    near = float(np.mean(inside[control_name(token, short)]))
+    far = float(np.mean(inside[control_name(token, long)]))
+    allowed = float(cfg.chosen.part_of_loss) * max(near - far, 0.0)
+    rows = []
+    for kind, members in families(config).items():
+        labels = [combination_name(token, m) for m in members]
+        loss = {label: near - float(np.mean(inside[label])) for label in labels}
+        kept = chosen_member(labels, loss, allowed)
+        rows += [
+            {
+                "token": token,
+                "family": kind,
+                "model": label,
+                "validation_auroc_inside_a_slide": near - loss[label],
+                "loss": loss[label],
+                "allowed": allowed,
+                "loss_of_the_long_reach": near - far,
+                "chosen": label == kept,
+            }
+            for label in labels
+        ]
+    return pd.DataFrame(rows)
+
+
+# --------------------------------------------------------------------------
+# The calls of another model by the confidence of the short reach
+# --------------------------------------------------------------------------
+
+
+def margin_bins(config: DictConfig) -> tuple[NDArray[np.float64], list[str]]:
+    """The edges of the local margin (logits above the local threshold) and its bins in words."""
+    ends = sorted(float(m) for m in config.reach_combination.margins)
+    assert ends and ends[0] > 0, ends
+    edges = np.array([-e for e in reversed(ends)] + [0.0] + ends)
+    names = [f"below {edges[0]:g}"]
+    names += [f"{lo:g} to {hi:g}" for lo, hi in pairwise(edges)]
+    return edges, [*names, f"{edges[-1]:g} or more"]
+
+
+def back_name(end: float) -> str:
+    return f"{BACK}, local margin below {end:g}"
+
+
+def once(
+    x: NDArray,
+    member: NDArray,
+    groups: int,
+    use: NDArray,
+    slide: NDArray,
+    weights: NDArray,
+) -> NDArray[np.float64]:
+    """The mean of `x` in every group of nuclei, then over the groups in use, each once."""
+    return nf.over_slides(nf.per_group(x, member, groups)[use], slide, weights)
+
+
+def by_confidence(
+    config: DictConfig,
+    on: rbt.Inputs,
+    local: NDArray,
+    other: NDArray,
+    t_local: float,
+    t_other: float,
+) -> rbt.Readings:
+    """What the calls of another model change, by how sure the local model is of a nucleus.
+
+    `local`, `other`: the logits of the two models on the untouched test nuclei, each called at
+    its own threshold. The margin of a nucleus is its local logit minus the local threshold.
+    Per population (the small carcinoma of `natural_readings`, the benign epithelium of the
+    slides without and with carcinoma) and per bin of the margin: the share of the population
+    in the bin, and what the bin adds to the recall or to the rate of the population when the
+    other model's calls replace the local ones; the bins add up to the whole change. The calls
+    that the other model takes back (margin of 0 or more) and those that it adds are also
+    summed, the former also below each stated margin: a bound on what the other model may
+    change keeps a call whose margin exceeds it. Every slide or focus counts once.
+    """
+    n, W = on.nuclei, on.weights
+    assert n is not None
+    edges, names = margin_bins(config)
+    margin = local - t_local
+    change = (other >= t_other).astype(np.float64) - (margin >= 0)
+    place = np.digitize(margin, edges)
+    lo, hi = (float(e) for e in config.natural.nuclei)
+    carcinoma, benign = n.y == 1, n.negatives[nf.EPITHELIUM]
+    slides = W.shape[1]
+    # per population: its nuclei, their groups, the groups in use and the slide of each of those
+    populations: dict[str, tuple[NDArray, NDArray, int, NDArray, NDArray]] = {}
+    for kind, g in on.groups.items():
+        use = (g.nuclei >= lo) & (g.nuclei < hi)
+        of_kind = carcinoma, g.member, len(g.nuclei), use, g.slide[use]
+        populations[f"carcinoma, {kind}"] = of_kind
+    for where, chosen in rbt.benign_slides(config, n, slides).items():
+        populations[where] = benign, n.slide[benign], slides, chosen, chosen
+    out: rbt.Readings = {}
+    for population, (mask, member, groups, use, slide) in populations.items():
+        mean = partial(
+            once, member=member, groups=groups, use=use, slide=slide, weights=W
+        )
+        c, m, p = change[mask], margin[mask], place[mask]
+        for i, name in enumerate(names):
+            inside = (p == i).astype(np.float64)
+            out[f"share with a local margin {name}", population] = mean(inside)
+            out[f"{CHANGE}, local margin {name}", population] = mean(c * inside)
+        out[CHANGE, population] = mean(c)
+        out[ADDED, population] = mean(np.maximum(c, 0))
+        back = np.minimum(c, 0)
+        out[BACK, population] = mean(back)
+        for end in edges[edges > 0]:
+            out[back_name(end), population] = mean(back * (m < end))
+    return out
+
+
+def confidence_table(
+    config: DictConfig, of_model: dict[str, dict[str, rbt.Readings]]
+) -> pd.DataFrame:
+    """`by_confidence` per model, and the long reach against another training per token.
+
+    Beside the differences the share of all calls that the long reach takes back beyond
+    another training whose local margin lies below each stated margin (`SHARE`).
+    """
+    level, tables = float(config.rf.ci_level), []
+    edges, _ = margin_bins(config)
+    pairs = [
+        (in_place_name(token, FAR), in_place_name(token, AGAIN))
+        for token in rbt.tokens_of(config)
+    ]
+    for where, read in of_model.items():
+        rows = []
+        for far, again in pairs:
+            for quantity, population in read[far]:
+                if quantity != BACK:
+                    continue
+                total = read[far][BACK, population] - read[again][BACK, population]
+                for end in edges[edges > 0]:
+                    name = back_name(end)
+                    within = read[far][name, population] - read[again][name, population]
+                    with np.errstate(invalid="ignore", divide="ignore"):
+                        share = np.where(total != 0, within / total, np.nan)
+                    row = {
+                        "quantity": name,
+                        "replaced": population,
+                        "contrast": pairs_mod.PAIR,
+                        "of": pairs_mod.pair_name(far, again),
+                        "scale": SHARE,
+                    }
+                    rows.append(row | rbt.interval_row(share, level) | {"bound": ""})
+        table = pairs_mod.pair_table(config, read, pairs)
+        table = pd.concat([table, pd.DataFrame(rows)], ignore_index=True)
+        tables.append(table.assign(same_rate_on=where))
+    table = pd.concat(tables, ignore_index=True).drop(columns="bound")
+    return table.rename(columns={"replaced": "population"})
+
+
+# --------------------------------------------------------------------------
+# Pairs and rules
+# --------------------------------------------------------------------------
+
+
+def pairs_named(
+    config: DictConfig, chosen: dict[tuple[str, str], str] | None = None
+) -> list[tuple[str, str]]:
+    """(model, reference): what a combination, a choice and a control are read against.
+
+    A combination and the control of the long reach against the control of the short reach, a
+    combination against the control of the long reach, a control against one training; the
+    choice between both reaches against the choice between two trainings of either reach, every
+    choice against one training of its first model; and the chosen bound against the chosen
+    weight (`chosen`: (token, family) to the model).
     """
     cfg, pairs = config.reach_combination, []
     short, long = (int(d) for d in config.reach_by_token.dilations)
@@ -94,49 +388,168 @@ def pairs_named(config: DictConfig) -> list[tuple[str, str]]:
         for combination in cfg.combinations:
             label = combination_name(token, str(combination.label))
             pairs += [(label, near), (label, far)]
+        both = choice_name(token, BOTH)
+        pairs += [(both, trained_name(token, short))]
+        for d in (short, long):
+            again = choice_name(token, two_trainings(d))
+            pairs += [(both, again), (again, trained_name(token, d))]
+        if chosen is not None:
+            pairs += [(chosen[token, BOUND], chosen[token, WEIGHT])]
     assert len(set(pairs)) == len(pairs), "a combination is named twice"
     return pairs
 
 
-def analyze(
-    config: DictConfig, cells: dict[rbt.Cell, dict[int, arms.TrainingRun]], out: Path
-) -> None:
-    """Writes the tables of all models to `out`: models, recall, pairs and rules."""
-    assert not rbt.same_slide_kinds(config), "the crops of the own slide are not read"
-    cfg, seeds = config.reach_combination, rbt.seeds_of(config, cells)
-    assert len(seeds) >= 2, "a combination joins two trainings"
-    print(f"weights: {arms.weights_name(config)}; seeds: {seeds}", flush=True)
-    on = rbt.inputs_of(config, [of[seed] for of in cells.values() for seed in seeds])
-    read, keys = pairs_mod.ModelsRead(config, on, seeds), None
+def pairs_at(
+    config: DictConfig,
+    of_model: dict[str, dict[str, rbt.Readings]],
+    listed: list[tuple[str, str]],
+) -> pd.DataFrame:
+    """`model_pairs.pair_table` at every threshold, for the pairs whose models are read at it.
+
+    A choice exists at a threshold only, so its pairs are not read without one.
+    """
+    tables = []
+    for where, read in of_model.items():
+        known = [(m, r) for m, r in listed if m in read and r in read]
+        table = pairs_mod.pair_table(config, read, known)
+        tables.append(table.assign(same_rate_on=where))
+    return pd.concat(tables, ignore_index=True)
+
+
+def room_rules(
+    config: DictConfig, chosen: dict[tuple[str, str], str]
+) -> list[tuple[str, DictConfig]]:
+    """(threshold, rule) of `reach_combination.room` for every token and candidate.
+
+    The candidates are the chosen member of each family and the combinations by a rule, each
+    against two trainings of the short reach within the token's bounds. Two trainings of the
+    long reach are read against the same reference: above 0 for a gain, below for a loss.
+    """
+    cfg, out = config.reach_combination, []
+    short, long = (int(d) for d in config.reach_by_token.dilations)
+    for token in rbt.tokens_of(config):
+        near, far = control_name(token, short), control_name(token, long)
+        candidates = [
+            (f"{kind} chosen on the validation slides", chosen[token, kind])
+            for kind in (WEIGHT, BOUND)
+        ]
+        candidates += [
+            (str(c.label), combination_name(token, str(c.label)))
+            for c in cfg.combinations
+            if family(c) is None
+        ]
+        for spec in cfg.room:
+            base = {
+                "quantity": str(spec.quantity),
+                "replaced": rbt.UNTOUCHED,
+                "contrast": pairs_mod.PAIR,
+                "scale": "difference",
+            }
+            gain = bool(spec.gain)
+            rule = {
+                "rule": f"{token}, two trainings of the long reach: "
+                + ("a gain" if gain else "a loss"),
+                "of": pairs_mod.pair_name(far, near),
+                "inside": [0.0, np.inf] if gain else [-np.inf, 0.0],
+            }
+            out.append((str(spec.same_rate_on), OmegaConf.create(base | rule)))
+            for name, model in candidates:
+                rule = {
+                    "rule": f"{token}, {name}: {spec.rule}",
+                    "of": pairs_mod.pair_name(model, near),
+                    "inside": [float(b) for b in spec.inside[token]],
+                }
+                out.append((str(spec.same_rate_on), OmegaConf.create(base | rule)))
+    return out
+
+
+def rule_tables(
+    config: DictConfig,
+    pairs: pd.DataFrame,
+    by_seed: pd.DataFrame,
+    chosen: dict[tuple[str, str], str],
+) -> pd.DataFrame:
+    """The stated rules of the choices at every threshold, and those of `room_rules`."""
+    tables = [rbt.rule_table(config, pairs, by_seed)]
+    for where, rule in room_rules(config, chosen):
+        at, at_seed = pairs["same_rate_on"] == where, by_seed["same_rate_on"] == where
+        tables.append(rbt.rule_table(config, pairs[at], by_seed[at_seed], [rule]))
+    return pd.concat(tables, ignore_index=True)
+
+
+# --------------------------------------------------------------------------
+
+
+class Stored:
+    """The stored logits of the arms' runs, the pieces of every run in the order of the first.
+
+    `keys`: the read nuclei of the crops of the exchange test, known after the first run.
+    """
+
+    def __init__(
+        self,
+        config: DictConfig,
+        on: rbt.Inputs,
+        cells: dict[rbt.Cell, dict[int, arms.TrainingRun]],
+    ) -> None:
+        self.config, self.on, self.cells = config, on, cells
+        self.keys: pd.DataFrame | None = None
+
+    def __call__(self, token: str, dilation: int, seed: int) -> Scores:
+        run = self.cells[token, dilation][seed]
+        logits = rbt.logits_of(self.config, self.on, run)
+        assert logits.untouched is not None, "the untouched slides are read"
+        if self.keys is None:
+            self.keys = logits.pieces[th_mod.KEYS].reset_index(drop=True)
+        z = self.keys.merge(logits.pieces, on=th_mod.KEYS, how="left", validate="1:1")
+        assert z["z_model"].notna().all() and len(logits.pieces) == len(self.keys)
+        validation = rbt.validation_logits(self.config, self.on.val["data"], run)
+        return Scores(
+            validation.astype(np.float64),
+            z["z_model"].to_numpy(np.float64),
+            logits.untouched,
+        )
+
+
+def tables(
+    config: DictConfig, on: rbt.Inputs, seeds: list[int], source: Stored
+) -> tuple[pairs_mod.ModelsRead, dict[str, pd.DataFrame], dict[str, str]]:
+    """Every model read from the logits of `source`: the models, the tables by name, the chosen.
+
+    Token by token: the trainings, then per seed the controls, the combinations, the choices
+    and the calls by the local margin, each of the seed with the next one.
+    """
+    cfg = config.reach_combination
+    assert on.nuclei is not None, "the untouched slides are read"
+    read = pairs_mod.ModelsRead(config, on, seeds)
     short, long = (int(d) for d in config.reach_by_token.dilations)
     half = OmegaConf.create({"short": 0.5})
+    wheres = (rbt.STATED, rbt.NEGATIVE)
+    sides, kind = validation_sides(config, on.val), str(cfg.chosen.kind)
+    y_val, benign_val = on.val["data"]["y"] == 1, on.val["g"]["benign_epi"]
+    carcinoma = on.nuclei.y == 1
+    confidence: OfSeed = {seed: {where: {} for where in wheres} for seed in seeds}
+    inside: dict[str, list[float]] = {}
+    chosen: dict[tuple[str, str], str] = {}
+    chosen_rows, started = [], time.monotonic()
 
     def add(label: str, seed: int, scores: Scores) -> None:
-        assert keys is not None
-        pieces = keys.assign(z_model=scores.pieces)
+        assert source.keys is not None
+        pieces = source.keys.assign(z_model=scores.pieces)
         logits = rbt.Logits(pieces, None, scores.untouched)
         read.add(label, seed, scores.validation, logits)
+        z = scores.validation
+        auroc = inside_a_slide(sides, kind, z[y_val], z[benign_val])
+        inside.setdefault(label, []).append(auroc)
 
     for token in rbt.tokens_of(config):
         of: dict[tuple[int, int], Scores] = {}
         for dilation in (short, long):
             for seed in seeds:
-                run = cells[token, dilation][seed]
-                logits = rbt.logits_of(config, on, run)
-                assert logits.untouched is not None, "the untouched slides are read"
-                if keys is None:
-                    keys = logits.pieces[th_mod.KEYS].reset_index(drop=True)
-                z = keys.merge(
-                    logits.pieces, on=th_mod.KEYS, how="left", validate="1:1"
-                )
-                assert z["z_model"].notna().all() and len(logits.pieces) == len(keys)
-                validation = rbt.validation_logits(config, on.val["data"], run)
-                of[dilation, seed] = Scores(
-                    validation.astype(np.float64),
-                    z["z_model"].to_numpy(np.float64),
-                    logits.untouched,
-                )
+                of[dilation, seed] = source(token, dilation, seed)
                 add(trained_name(token, dilation), seed, of[dilation, seed])
+        assert source.keys is not None
+        keys, of_piece = source.keys, source.keys["role"].to_numpy() == 1
         for i, seed in enumerate(seeds):
             other = seeds[(i + 1) % len(seeds)]
             for dilation in (short, long):
@@ -145,22 +558,80 @@ def analyze(
             for combination in cfg.combinations:
                 both = join(of[short, seed], of[long, other], combination)
                 add(combination_name(token, str(combination.label)), seed, both)
-        print(f"{token}: read", flush=True)
+            joined = {
+                BOTH: ((short, seed), (long, other)),
+                two_trainings(short): ((short, seed), (short, other)),
+                two_trainings(long): ((long, seed), (long, other)),
+            }
+            at = {
+                (d, s): read.thresholds[trained_name(token, d), s]
+                for d in (short, long)
+                for s in (seed, other)
+            }
+            for name, (a, b) in joined.items():
+                calls = {}
+                for where in wheres:
+                    t_a, t_b = at[a][where], at[b][where]
+                    pieces = choice(of[a].pieces >= t_a, of[b].pieces >= t_b, of_piece)
+                    untouched = choice(
+                        of[a].untouched >= t_a, of[b].untouched >= t_b, carcinoma
+                    )
+                    calls[where] = rbt.Logits(
+                        keys.assign(z_model=pieces), None, untouched
+                    )
+                read.add_calls(choice_name(token, name), seed, calls)
+            local = of[short, seed].untouched
+            for where in wheres:
+                for name, b in ((FAR, (long, other)), (AGAIN, (short, other))):
+                    confidence[seed][where][in_place_name(token, name)] = by_confidence(
+                        config,
+                        on,
+                        local,
+                        of[b].untouched,
+                        at[short, seed][where],
+                        at[b][where],
+                    )
+            minutes = (time.monotonic() - started) / 60
+            print(f"{token}, seed {seed}: read after {minutes:.0f} min", flush=True)
+        table = chosen_table(config, token, inside)
+        chosen_rows.append(table)
+        for row in table[table["chosen"]].to_dict("records"):
+            chosen[token, row["family"]] = row["model"]
 
-    listed = pairs_named(config)
-    pairs = pairs_mod.pairs_of(config, read.mean(), listed)
+    listed = pairs_named(config, chosen)
+    pairs = pairs_at(config, read.mean(), listed)
     by_seed = pd.concat(
         [
-            pairs_mod.pairs_of(config, of, listed).assign(seed=seed)
+            pairs_at(config, of, listed).assign(seed=seed)
             for seed, of in read.of_seed.items()
         ],
         ignore_index=True,
     )
-    rules = rbt.rule_table(config, pairs, by_seed)
+    by_margin = confidence_table(config, rbt.mean_of_seeds(confidence))  # type: ignore[arg-type]
+    named = {
+        "pairs": pairs,
+        "pairs_by_seed": by_seed,
+        "rules": rule_tables(config, pairs, by_seed, chosen),
+        "chosen": pd.concat(chosen_rows, ignore_index=True),
+        "by_confidence": by_margin,
+    }
+    kept = {f"{token}, {family}": model for (token, family), model in chosen.items()}
+    return read, named, kept
+
+
+def analyze(
+    config: DictConfig, cells: dict[rbt.Cell, dict[int, arms.TrainingRun]], out: Path
+) -> None:
+    """Writes the tables of all models to `out`: models, recall, pairs, rules, confidence."""
+    assert not rbt.same_slide_kinds(config), "the crops of the own slide are not read"
+    seeds = rbt.seeds_of(config, cells)
+    assert len(seeds) >= 2, "a combination joins two trainings"
+    print(f"weights: {arms.weights_name(config)}; seeds: {seeds}", flush=True)
+    on = rbt.inputs_of(config, [of[seed] for of in cells.values() for seed in seeds])
+    read, named, kept = tables(config, on, seeds, Stored(config, on, cells))
     read.write(out)
-    pairs.to_csv(out / "pairs.csv", index=False)
-    by_seed.to_csv(out / "pairs_by_seed.csv", index=False)
-    rules.to_csv(out / "rules.csv", index=False)
+    for name, table in named.items():
+        table.to_csv(out / f"{name}.csv", index=False)
     rbt.predictions_read(config, cells, seeds).to_csv(
         out / "predictions_read.csv", index=False
     )
@@ -168,10 +639,13 @@ def analyze(
         "weights": arms.weights_name(config),
         "seeds": seeds,
         "rate_on_benign_epithelium": on.rate,
+        "chosen": kept,
     }
     (out / "checks.json").write_text(json.dumps(checks, indent=1))
     pd.set_option("display.width", 250)
-    print(rules.round(3).to_string(index=False))
+    print(named["chosen"].round(4).to_string(index=False))
+    shown = ["rule", "same_rate_on", "value", "lo", "hi", "inside", "over_seeds"]
+    print(named["rules"][shown].round(3).to_string(index=False))
 
 
 @with_cli_args(["+postprocessing=context_paper/reach_combination"])

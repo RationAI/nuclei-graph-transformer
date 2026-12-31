@@ -169,28 +169,48 @@ class ModelsRead:
     """Models read one by one from their logits, whatever made the logits.
 
     `add` reads a model of one seed as `reach_by_token` reads a training run: its two
-    thresholds from its logits on the validation slides, then every reading at each of them.
+    thresholds from its logits on the validation slides (kept in `thresholds`), then every
+    reading at each of them. `add_calls` reads a model that exists as calls only.
     """
 
     def __init__(self, config: DictConfig, on: rbt.Inputs, seeds: list[int]) -> None:
         self.config, self.on = config, on
         self.tables: list[dict] = []
         self.recalls: list[pd.DataFrame] = []
+        self.thresholds: dict[tuple[str, int], dict[str, float]] = {}
         self.of_seed: dict[int, dict[str, dict[str, rbt.Readings]]] = {
             seed: {} for seed in seeds
         }
 
-    def add(self, label: str, seed: int, z_val: NDArray, logits: rbt.Logits) -> None:
-        row = rbt.model_row(self.config, self.on, z_val, seed)
-        self.tables.append(row | {"model": label})
-        threshold = {where: row[where] for where in (rbt.STATED, rbt.NEGATIVE)}
-        read = rbt.read_logits(self.config, self.on, logits, threshold)
+    def keep(
+        self,
+        label: str,
+        seed: int,
+        read: dict[str, tuple[pd.DataFrame | None, rbt.Readings]],
+    ) -> None:
         for where, (recall, readings) in read.items():
             if recall is not None:
                 named = {"model": label, "seed": seed, "same_rate_on": where}
                 self.recalls.append(recall.assign(**named))
             assert label not in self.of_seed[seed].setdefault(where, {}), label
             self.of_seed[seed][where][label] = readings
+
+    def add(self, label: str, seed: int, z_val: NDArray, logits: rbt.Logits) -> None:
+        row = rbt.model_row(self.config, self.on, z_val, seed)
+        self.tables.append(row | {"model": label})
+        threshold = {where: row[where] for where in (rbt.STATED, rbt.NEGATIVE)}
+        self.thresholds[label, seed] = threshold
+        self.keep(label, seed, rbt.read_logits(self.config, self.on, logits, threshold))
+
+    def add_calls(self, label: str, seed: int, calls: dict[str, rbt.Logits]) -> None:
+        """A model given by its calls at each threshold: above 0 where it calls carcinoma.
+
+        Such calls hold at their threshold only, so nothing is read without a threshold.
+        """
+        for where, logits in calls.items():
+            at = {where: 0.0}
+            read = rbt.read_logits(self.config, self.on, logits, at, free=False)
+            self.keep(label, seed, read)
 
     def mean(self) -> dict[str, dict[str, rbt.Readings]]:
         """Per threshold and model the mean of the seeds' readings."""

@@ -466,6 +466,19 @@ def natural_readings(
     return out
 
 
+def benign_slides(
+    config: DictConfig, n: sbd.Nuclei, slides: int
+) -> dict[str, NDArray[np.int64]]:
+    """The slides with enough benign epithelium to read a rate: without carcinoma, with it."""
+    carcinoma = np.bincount(n.slide[n.y == 1], minlength=slides)
+    benign = np.bincount(n.slide[n.negatives[nf.EPITHELIUM]], minlength=slides)
+    enough = benign >= int(config.reach_by_token.min_benign)
+    return {
+        NEGATIVE: np.flatnonzero((carcinoma == 0) & enough),
+        POSITIVE: np.flatnonzero((carcinoma > 0) & enough),
+    }
+
+
 def rate_readings(
     config: DictConfig, n: sbd.Nuclei, called: NDArray, W: NDArray
 ) -> Readings:
@@ -476,18 +489,11 @@ def rate_readings(
     every slide counting once, as `NEGATIVE` is: the rates that the thresholds reach here.
     """
     slide, slides = n.slide[n.negatives[nf.EPITHELIUM]], W.shape[1]
-    carcinoma = np.bincount(n.slide[n.y == 1], minlength=slides)
-    enough = np.bincount(slide, minlength=slides) >= int(
-        config.reach_by_token.min_benign
-    )
-    negative = np.flatnonzero((carcinoma == 0) & enough)
-    positive = np.flatnonzero((carcinoma > 0) & enough)
     rate = nf.per_group(called, slide, slides)
-    return {
-        (f"rate on {STATED}", UNTOUCHED): nf.over_slides(called, slide, W),
-        (f"rate on {NEGATIVE}", UNTOUCHED): nf.over_slides(rate[negative], negative, W),
-        (f"rate on {POSITIVE}", UNTOUCHED): nf.over_slides(rate[positive], positive, W),
-    }
+    out = {(f"rate on {STATED}", UNTOUCHED): nf.over_slides(called, slide, W)}
+    for where, chosen in benign_slides(config, n, slides).items():
+        out[f"rate on {where}", UNTOUCHED] = nf.over_slides(rate[chosen], chosen, W)
+    return out
 
 
 def matched_name(recall: float, where: str) -> str:
@@ -798,10 +804,12 @@ def read_logits(
     on: Inputs,
     logits: Logits,
     threshold: dict[str, float],
+    free: bool = True,
 ) -> dict[str, tuple[pd.DataFrame | None, Readings]]:
     """Per threshold the recall by size and the readings of one model.
 
-    With the untouched slides also what is read without a threshold (`FREE`, no recall by size).
+    With the untouched slides also what is read without a threshold (`FREE`, no recall by size),
+    unless the logits are calls that hold at their threshold only (`free`).
     """
     pieces, _ = ps.piece_table(config, logits.pieces, on.crops, on.units, on.members)
     if on.same_slide is not None:
@@ -833,11 +841,11 @@ def read_logits(
             by_tissue = sse.size_curves(ms, of_piece, units, on.weights)
             read |= same_slide_readings(config, ms, by_tissue)
         out[where] = recall.drop(columns=["head", "nuclei_set"]), read
-    if on.nuclei is not None:
+    if on.nuclei is not None and free:
         assert on.sides is not None
-        free = separation_readings(on.sides, natural, benign, on.weights)
-        free |= matched_readings(config, on.nuclei, natural, benign, on.weights)
-        out[FREE] = None, free
+        apart = separation_readings(on.sides, natural, benign, on.weights)
+        apart |= matched_readings(config, on.nuclei, natural, benign, on.weights)
+        out[FREE] = None, apart
     return out
 
 
