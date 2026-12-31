@@ -151,6 +151,21 @@
 # stated. Both readings point the same way; how much less the richer token needs with the long
 # reach is not settled by this one seed.
 #
+# At equal length of training with three seeds: run 16935d24 (2026-12-31, code f5061909), called
+# with `epoch=299 'kinds=[pieces,validation]' 'reach_by_token.seeds=[0,1,2]'`, the weights of the
+# last epoch of all twelve models. The recovery sizes are 84 [71, 98] and 315 [260, 366] nuclei
+# with outlines and 86 [73, 100] and 207 [176, 243] with texture; the longer reach raises the size
+# 3.73 [3.29, 4.19] times with outlines and 2.42 [2.22, 2.66] times with texture. 21 of the 24
+# rows read as at the kept checkpoints, and every rule on the reach holds. At the stated threshold
+# both rows that one seed left undecided now read as at the kept checkpoints: the effect of the
+# reach on the size depends on the token by -109 [-144, -68] (seeds -108, -95, -124), beyond the
+# 60, and the richer token needs 0.66 [0.58, 0.77] of the nuclei with dilation 85 (seeds 0.69,
+# 0.67, 0.61), below the 0.8. Three rows differ. At the second threshold the same two rows are
+# undecided where the kept checkpoints fail: -95 [-133, -56] and 0.70 [0.61, 0.82]. With 450 um
+# replaced the richer token needs 1.19 [0.85, 1.81], holds (kept: undecided). So the dependence on
+# the token is not a matter of which epoch was kept; it is smaller at equal length (-109 against
+# -138, 0.66 against 0.58), and the kept checkpoints decide, as stated.
+#
 # Outcome for seeds 0 and 1 together: run 3dcf8312 (2026-12-30, code 95c43baa), called with
 # `reach_by_token.seeds=[0,1]` and every kind, the kept checkpoints of all eight models. Seed 2
 # waits for its outline model with dilation 85. A cell is the mean of the two seeds; the values
