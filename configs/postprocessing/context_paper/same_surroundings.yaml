@@ -68,7 +68,7 @@
 # UNDECIDED with the value on the other side: at the long reach the mean of GraphSAGE gains
 # nothing from the outlines among nuclei in the same surroundings.
 #
-# The short-reach partners of the control models, stated on 2026-12-30 at 19:00 UTC before any of
+# The short-reach partners of the control models, stated on 2026-12-30 at 18:58 UTC before any of
 # their test predictions was read here (models, comparisons and interactions added to
 # separation_by_distance that evening; seed 0 each). Known beforehand: everything above, and the
 # exchange test of the same day (the silhouette needs the piece of outlines with dilation 1 and
@@ -87,6 +87,20 @@
 # - the 12 nearest nuclei alone lie at or below the 24 nearest (fewer neighbors say less about
 #   the nucleus's own tissue) and above the 12 nearest with 12 far ones: also here the cost of
 #   the long reach belongs to the far neighbors.
+# Outcome: run cc73281b (2026-12-31, code d52e493c), primary reading; every row of run ffefb21a
+# is repeated without a change. The silhouette with dilation 1 reaches 0.795, outlines 0.797
+# and texture 0.840 (seed 0): the silhouette lies 0.002 below outlines [-0.009, 0.005] and
+# texture 0.045 [0.036, 0.054] above the silhouette, difference of the steps -0.047 [-0.060,
+# -0.035] (holds; the silhouette gains nothing over outlines here). The longer reach lowers the
+# AUROC of the silhouette by 0.089 [0.078, 0.100] (holds), by more than that of texture:
+# interaction 0.032 [0.022, 0.044] (holds). Positions with dilation 1: with the attention 0.715,
+# 0.082 [0.069, 0.095] below outlines (holds); with GraphSAGE 0.717, 0.054 [0.039, 0.069] below
+# outlines (holds). The longer reach lowers the AUROC of positions by 0.091 [0.075, 0.107] with
+# the attention and by 0.083 [0.063, 0.103] with GraphSAGE, less than that of outlines:
+# interaction -0.019 [-0.035, -0.003] and -0.070 [-0.096, -0.045] (both hold). The 12 nearest
+# alone reach 0.793: the 24 nearest lie 0.004 above them [-0.002, 0.010], UNDECIDED with the
+# value on the expected side (the two are equal within 0.01), and the 12 nearest with 12 far
+# ones lie 0.106 [0.091, 0.121] below them (holds).
 
 defaults:
   - /postprocessing/context_paper/separation_by_distance
