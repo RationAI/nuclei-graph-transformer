@@ -101,6 +101,14 @@
 # alone reach 0.793: the 24 nearest lie 0.004 above them [-0.002, 0.010], UNDECIDED with the
 # value on the expected side (the two are equal within 0.01), and the 12 nearest with 12 far
 # ones lie 0.106 [0.091, 0.121] below them (holds).
+#
+# Seed 2 of the four cells (outlines and texture, dilation 1 and 85), stated on 2026-12-31 at
+# 05:20 UTC before any test prediction of a seed 2 was read here. Known beforehand: everything
+# above, and the exchange test of seed 2 for texture with dilation 85 and for both tokens with
+# dilation 1 (the reading of the three seeds in reach_by_token was still running). Expected at
+# the primary reading for the mean of seeds 0 to 2, each with its interval, as for seeds 0 and
+# 1: texture above outlines at both reaches (H1); the longer reach lowers the AUROC with both
+# tokens, by less with texture (interaction above zero). Every other row repeats run cc73281b.
 
 defaults:
   - /postprocessing/context_paper/separation_by_distance

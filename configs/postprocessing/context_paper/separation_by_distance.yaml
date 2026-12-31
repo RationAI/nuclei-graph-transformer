@@ -124,18 +124,19 @@ separation:
     # of their training runs, listed in arm_predictions). The four cells of the attention hold
     # seeds 0 and 1; seed 2 joins all four when outlines with dilation 85 have it. The control
     # models and the other families have one seed, so they are compared with seed 0 of a cell.
+    # seed 2 joined all four cells on 2026-12-31, when outlines with dilation 85 had it
     rpv_outline_1:
-      label: outlines, 24 nearest nuclei (dilation 1), seeds 0 and 1
-      eval_runs: [91718ae88a05425099f1bde49a9b649d, 8dbcc89917a44130acee1e17af11c46b]
+      label: outlines, 24 nearest nuclei (dilation 1), seeds 0 to 2
+      eval_runs: [91718ae88a05425099f1bde49a9b649d, 8dbcc89917a44130acee1e17af11c46b, 9bef6b1b1034487fa937e679cc9a1f64]
     rpv_outline_85:
-      label: outlines, 12 nearest and 12 far nuclei (dilation 85), seeds 0 and 1
-      eval_runs: [dff184e5192c4f4b865020b76022b681, c95fd57be0d74c0c81d07aceb255cd33]
+      label: outlines, 12 nearest and 12 far nuclei (dilation 85), seeds 0 to 2
+      eval_runs: [dff184e5192c4f4b865020b76022b681, c95fd57be0d74c0c81d07aceb255cd33, c2e096908d604e46be7ef11a2dcb0f1e]
     rpv_texture_1:
-      label: texture, dilation 1, seeds 0 and 1
-      eval_runs: [aca4e5b0579c479a941fddf06a4662f8, 206beafe20ca4a90ad8927c12463c368]
+      label: texture, dilation 1, seeds 0 to 2
+      eval_runs: [aca4e5b0579c479a941fddf06a4662f8, 206beafe20ca4a90ad8927c12463c368, 2233b8ca208648ecb208f987975c5a51]
     rpv_texture_85:
-      label: texture, dilation 85, seeds 0 and 1
-      eval_runs: [34e374b55ae84f3eab8bda16db72a015, f9b456e10cbf420ea9d7e3d0e3a2d517]
+      label: texture, dilation 85, seeds 0 to 2
+      eval_runs: [34e374b55ae84f3eab8bda16db72a015, f9b456e10cbf420ea9d7e3d0e3a2d517, 8600390ada8b468dbf351e1fead9c1ed]
     rpv_outline_85_seed0: {label: "outlines, dilation 85, seed 0", eval_runs: [dff184e5192c4f4b865020b76022b681]}
     rpv_texture_85_seed0: {label: "texture, dilation 85, seed 0", eval_runs: [34e374b55ae84f3eab8bda16db72a015]}
     silhouette_85: {label: "silhouette through the texture encoder, dilation 85", eval_runs: [645312f175aa4229aa46c2080aeb511b]}
