@@ -383,6 +383,55 @@ def test_rates_that_the_thresholds_reach_on_the_untouched_slides() -> None:
     read = rbt.rate_readings(config, n, called, np.ones((2, 4)))
     assert read[f"rate on {rbt.STATED}", "nothing"] == pytest.approx([5 / 9] * 3)
     assert read[f"rate on {rbt.NEGATIVE}", "nothing"] == pytest.approx([0.625] * 3)
+    assert read[f"rate on {rbt.POSITIVE}", "nothing"] == pytest.approx([0.5] * 3)
+
+
+def test_rates_at_a_matched_recall_follow_the_resample() -> None:
+    config = config_of(
+        "reach_by_token.min_benign=3",
+        "reach_by_token.matched_recalls=[0.5,0.75]",
+        "reach_by_token.matched_bins=3200",
+    )
+    rng = np.random.default_rng(0)
+    # slides 0 and 1 hold carcinoma, 2 and 3 none; slide 4 has too little benign epithelium
+    slide = np.repeat([0, 1, 2, 3, 4], [60, 50, 30, 40, 2])
+    y = np.zeros(len(slide), np.int8)
+    y[:20], y[60:90] = 1, 1
+    n = sbd.Nuclei(
+        [],
+        slide,
+        slide,
+        slide >= 0,
+        np.zeros((len(slide), 2)),
+        y,
+        {nf.EPITHELIUM: y == 0},
+        None,
+        [],
+    )
+    # every score in the middle of a bin of 0.01
+    z = np.round(rng.normal(size=len(slide)) + 1.5 * y, 2) + 0.005
+    W = np.array([[1.0, 1, 1, 1, 1], [2, 0, 1, 2, 0], [0, 3, 0, 1, 1]])
+    read = rbt.matched_readings(config, n, z[y == 1], z[y == 0], W)
+
+    def brute(w: np.ndarray, level: float) -> tuple[float, float]:
+        of = np.repeat(z[y == 1], w[slide[y == 1]].astype(int))
+        candidates = np.sort(np.unique(of))[::-1]
+        t = next(c for c in candidates if (of >= c).mean() >= level)
+        rates = []
+        for kind in ((0, 1), (2, 3)):
+            per_slide = [(z[(slide == s) & (y == 0)] >= t).mean() for s in kind]
+            rates.append(float(np.average(per_slide, weights=w[list(kind)])))
+        return rates[0], rates[1]
+
+    for level in (0.5, 0.75):
+        expected = [brute(w, level) for w in (np.ones(5), *W)]
+        for k, where in enumerate((rbt.POSITIVE, rbt.NEGATIVE)):
+            got = read[rbt.matched_name(level, where), "nothing"]
+            assert got == pytest.approx([e[k] for e in expected], abs=1e-9)
+        between = f"{rbt.POSITIVE} minus slides without carcinoma"
+        got = read[rbt.matched_name(level, between), "nothing"]
+        assert got == pytest.approx([e[0] - e[1] for e in expected], abs=1e-9)
+    assert len(read) == 6
 
 
 def test_natural_carcinoma_counts_by_slide_and_by_focus() -> None:
@@ -438,6 +487,13 @@ def test_contrasts_and_rules() -> None:
         (nf.MORE, nf.OTHER_MORE): (0.9, 0.87, 0.94, 0.945),
         GAIN: (0.03, 0.06, 0.01, 0.03),  # between slides minus inside a slide
     }
+    # benign epithelium called at a matched recall: slides with carcinoma, without, the gap
+    gap = f"{rbt.POSITIVE} minus slides without carcinoma"
+    called = {
+        rbt.POSITIVE: (0.10, 0.14, 0.09, 0.11),
+        rbt.NEGATIVE: (0.08, 0.06, 0.07, 0.04),
+        gap: (0.02, 0.08, 0.02, 0.07),
+    }
     # with a tumour donor every model finds all, texture with the long reach 0.9
     tumour = {("texture", 85): 0.9}
     of_cell = {
@@ -449,6 +505,10 @@ def test_contrasts_and_rules() -> None:
         | {
             (rbt.separation_name(*pair), "nothing"): np.full(4, values[i])
             for pair, values in separation.items()
+        }
+        | {
+            (rbt.matched_name(0.9, where), "nothing"): np.full(4, values[i])
+            for where, values in called.items()
         }
         for i, (cell, size) in enumerate(everywhere.items())
     }
@@ -469,10 +529,13 @@ def test_contrasts_and_rules() -> None:
     rules = rbt.rule_table(config, table)
     # per token or reach, once; then the separation: a token each, both together twice, per
     # token; the three benign populations; the recall lost to a benign donor
-    populations, lost = 1 + 1 + 1, 2 + 1
+    populations, lost, matched = 1 + 1 + 1, 2 + 1, 2 + 2 + 2
     assert len(rules) == (2 + 1 + 2 + 2 + 2 + 2 + 2) + (1 + 1 + 1 + 1 + 2) + (
-        populations + lost
+        populations + lost + matched
     )
+    wider = rules[rules["quantity"] == rbt.matched_name(0.9, gap)]
+    assert wider["of"].tolist() == ["outlines", "texture"]
+    assert wider["value"].tolist() == pytest.approx([0.06, 0.05])
     assert set(rules["read"]) == {"holds"}
     of_slide = rules[rules["quantity"] == rbt.separation_name(*inside)]
     assert of_slide["of"].tolist() == ["outlines", "texture", ""]

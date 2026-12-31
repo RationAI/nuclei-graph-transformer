@@ -6,6 +6,11 @@ are those outside small foci, as in `environment_auroc`; all carcinoma nuclei ar
 are those listed in the config, so new trainings only have to be added there. On the scale of the
 AUROC and of d' = sqrt(2) probit(AUROC). On MMCI also for every patient alone.
 
+A model with several trainings is read by the mean of their scores. For the models of
+`same_surroundings.per_seed` every training is also read by itself, and the model as the mean
+of the AUROC of its trainings, as `reach_by_token` reads a cell (per_seed_auroc.csv): the mean
+score is an ensemble and separates better than a single training does.
+
     python -m postprocessing.context_paper.same_surroundings
     python -m postprocessing.context_paper.same_surroundings \
         postprocessing=context_paper/same_surroundings_mmci
@@ -35,22 +40,37 @@ from postprocessing.stats import percentile_interval
 SCALES = (em.AUROC, D_PRIME)
 
 
-def quantities(config: DictConfig, auroc: dict[str, NDArray]) -> list[tuple]:
+SEED = "{model}, training {k}"  # a single training of a model of `per_seed`
+MEAN_OF_SEEDS = "per_seed_auroc.csv"
+
+
+def quantities(
+    config: DictConfig, auroc: dict[str, NDArray], among: bool = False
+) -> list[tuple]:
     """(kind, name, scale, vector) of every model, comparison and interaction.
 
     Every vector holds the value of the test set, then those of the resamples. An interaction
     is the change along `step` minus the change along `against`; a step from null starts at 0.5.
+    `among`: only the comparisons and interactions between the models of `auroc`.
     """
     sp, out = config.separation, []
     half = np.full(len(next(iter(auroc.values()))), 0.5)
+
+    def known(*names: str | None) -> bool:
+        return not among or all(name is None or name in auroc for name in names)
+
     for scale in SCALES:
         v = {name: on_scale(x, scale) for name, x in auroc.items()}
         start = on_scale(half, scale)
         out += [("model", name, scale, x) for name, x in v.items()]
         for c in sp.comparisons:
+            if not known(c.model, c.reference):
+                continue
             name = f"{c.model} - {c.reference}"
             out.append((str(c.kind), name, scale, v[c.model] - v[c.reference]))
         for c in sp.get("interactions") or []:
+            if not known(*c.step, *c.against):
+                continue
             change = [
                 v[after] - (start if before is None else v[before])
                 for before, after in (c.step, c.against)
@@ -65,11 +85,22 @@ def tables(
     share: dict[float, NDArray],
     scores: dict[str, NDArray],
     patients: tuple[list[str], NDArray] | None,
-) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """The quantities with their intervals, and the values of the single patients.
+    seeds: dict[str, list[NDArray]] | None = None,
+) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    """The quantities with their intervals, the values of the single patients, and per seed.
 
     The patients are read as further rows of the resampling weights: one patient, its slides once.
+    `seeds`: per model of `per_seed` the scores of its trainings; the third table holds every
+    training, and the models as the means of the AUROC of their trainings with the comparisons
+    and interactions between them.
     """
+    seeds = seeds or {}
+    alone = {
+        SEED.format(model=model, k=k): score
+        for model, of in seeds.items()
+        for k, score in enumerate(of)
+    }
+    assert not set(alone) & set(scores)
     ss, level = config.same_surroundings, float(config.separation.ci_level)
     B = len(n.weights)
     labels, one_hot = patients or ([], n.weights[:0])
@@ -77,17 +108,35 @@ def tables(
     nuc = {"slide": n.slide, "share": share}
     carcinoma = {**(n.positives or {}), sbd.ALL_CARCINOMA: n.y == 1}
     pops = {**carcinoma, **n.negatives}
-    rows, single = [], []
+    rows, single, of_seeds = [], [], []
     for positives, negatives in product(carcinoma, n.negatives):
         pair = {"positives": positives, "negatives": negatives}
         for r, of_nuclei in share.items():
-            by_score = scores | {em.SHARE_SCORE: of_nuclei.astype(np.float64)}
+            by_score = scores | {em.SHARE_SCORE: of_nuclei.astype(np.float64)} | alone
             vectors = em.same_bin_vectors(
                 nuc, pops, W, r, int(ss.bins), pair, by_score, int(ss.score_bins)
             )
             info = {"positives": positives, "negatives": negatives}
             info |= {"radius_um": r, "bins": int(ss.bins)}
             auroc = {k: v[em.SAME_BIN_AUROC] for k, v in vectors.items()}
+            single_trainings = {k: auroc.pop(k) for k in alone}
+            mean = {
+                model: np.mean(
+                    [
+                        single_trainings[SEED.format(model=model, k=k)]
+                        for k in range(len(of))
+                    ],
+                    axis=0,
+                )
+                for model, of in seeds.items()
+            }
+            read = [("training", k, em.AUROC, x) for k, x in single_trainings.items()]
+            for kind, name, scale, x in read + (
+                quantities(config, mean, True) if mean else []
+            ):
+                key = {**info, "kind": kind, "name": name, "scale": scale}
+                lo, hi = percentile_interval(x[1 : B + 1], level)
+                of_seeds.append({**key, "value": float(x[0]), "lo": lo, "hi": hi})
             for kind, name, scale, x in quantities(config, auroc):
                 key = {**info, "kind": kind, "name": name, "scale": scale}
                 lo, hi = percentile_interval(x[1 : B + 1], level)
@@ -97,7 +146,7 @@ def tables(
                     for patient, value in zip(labels, x[B + 1 :], strict=True)
                 ]
             print(f"{positives}, {negatives}, {r:g} um", flush=True)
-    return pd.DataFrame(rows), pd.DataFrame(single)
+    return pd.DataFrame(rows), pd.DataFrame(single), pd.DataFrame(of_seeds)
 
 
 @with_cli_args(["+postprocessing=context_paper/same_surroundings"])
@@ -112,21 +161,23 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
         radii = [float(r) for r in ss.radii_um]
         found, _ = ct_mod.shares_within(n.xy, n.y, n.slide, radii)
         share = {r: found[:, j] for j, r in enumerate(radii)}
-        scores = {
-            name: np.mean(
-                [
-                    sbd.probabilities(config, n, r).astype(np.float64)
-                    for r in m.eval_runs
-                ],
-                axis=0,
-            )
-            for name, m in sp.models.items()
-        }
+        per_seed = [str(name) for name in ss.get("per_seed") or []]
+        assert set(per_seed) <= set(sp.models), (
+            "per_seed names a model that is not read"
+        )
+        scores, seeds = {}, {}
+        for name, m in sp.models.items():
+            of_runs = [sbd.probabilities(config, n, r) for r in m.eval_runs]
+            scores[name] = np.mean(of_runs, axis=0, dtype=np.float64)
+            if name in per_seed:
+                seeds[name] = of_runs
         patients = None
         if sp.cohort == "mmci":
             patients = mp.patient_rows(config, sbd.mmci_slides(config))
-        table, single = tables(config, n, share, scores, patients)
+        table, single, of_seeds = tables(config, n, share, scores, patients, seeds)
         table.to_csv(out / "same_surroundings_auroc.csv", index=False)
+        if len(of_seeds):
+            of_seeds.to_csv(out / MEAN_OF_SEEDS, index=False)
         if len(single):
             single.to_csv(out / "per_patient.csv", index=False)
         checks = {

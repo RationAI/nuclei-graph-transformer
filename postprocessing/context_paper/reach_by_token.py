@@ -70,6 +70,7 @@ from postprocessing.privacy import check_private
 Cell = tuple[str, int]  # token, dilation
 Readings = dict[tuple[str, str], NDArray[np.float64]]  # (quantity, replaced): resamples
 STATED, NEGATIVE = "benign epithelium", "benign epithelium of slides without carcinoma"
+POSITIVE = "benign epithelium of slides with carcinoma"
 SIZE, RELATIVE = sse.SIZE, sse.RELATIVE
 REACH, TOKEN, BOTH = "reach", "token", "interaction"
 UNTOUCHED = "nothing"  # replaced on the untouched slides
@@ -480,11 +481,70 @@ def rate_readings(
         config.reach_by_token.min_benign
     )
     negative = np.flatnonzero((carcinoma == 0) & enough)
+    positive = np.flatnonzero((carcinoma > 0) & enough)
     rate = nf.per_group(called, slide, slides)
     return {
         (f"rate on {STATED}", UNTOUCHED): nf.over_slides(called, slide, W),
         (f"rate on {NEGATIVE}", UNTOUCHED): nf.over_slides(rate[negative], negative, W),
+        (f"rate on {POSITIVE}", UNTOUCHED): nf.over_slides(rate[positive], positive, W),
     }
+
+
+def matched_name(recall: float, where: str) -> str:
+    return f"rate at recall {recall:g} on {where}"
+
+
+def matched_readings(
+    config: DictConfig, n: sbd.Nuclei, carcinoma: NDArray, benign: NDArray, W: NDArray
+) -> Readings:
+    """The benign epithelium called carcinoma when a stated share of the carcinoma is found.
+
+    `carcinoma`, `benign`: the logits of the carcinoma nuclei and of the benign epithelial
+    nuclei of the untouched test slides. Per recall of `reach_by_token.matched_recalls` the
+    threshold at which that share of all carcinoma nuclei is found, set anew in every resample
+    of slides, and at it the rate on the benign epithelium of the slides with and of those
+    without carcinoma (every slide with enough of it counting once, as for `NEGATIVE`), and
+    the first minus the second. So two models are compared at the same recall and not at
+    thresholds from their validation slides. Logits are read in `matched_bins` equal bins.
+    """
+    cfg, slides = config.reach_by_token, W.shape[1]
+    clip, bins = float(config.logit_clip), int(cfg.matched_bins)
+    edges = np.linspace(-clip, clip, bins + 1)[1:-1]
+    of_carcinoma, of_benign = n.slide[n.y == 1], n.slide[n.negatives[nf.EPITHELIUM]]
+
+    def counts(z: NDArray, slide: NDArray) -> NDArray[np.float64]:
+        """(slides, bins): the nuclei of a slide at or above the lower edge of each bin."""
+        flat = slide * bins + np.digitize(z, edges)
+        found = np.bincount(flat, minlength=slides * bins).reshape(slides, bins)
+        return found[:, ::-1].cumsum(1)[:, ::-1].astype(np.float64)
+
+    found, called = counts(carcinoma, of_carcinoma), counts(benign, of_benign)
+    total = called[:, 0]
+    with np.errstate(invalid="ignore", divide="ignore"):
+        rate = called / total[:, None]
+    enough = total >= int(cfg.min_benign)
+    kinds = {POSITIVE: found[:, 0] > 0, NEGATIVE: found[:, 0] == 0}
+    weights = np.concatenate([np.ones((1, slides)), W])
+    recall = weights @ found
+    with np.errstate(invalid="ignore", divide="ignore"):
+        recall /= recall[:, :1]
+    out: Readings = {}
+    for level in map(float, cfg.matched_recalls):
+        # the highest threshold at which the share is found
+        at = (recall >= level).sum(1) - 1
+        of_kind = {}
+        for where, kind in kinds.items():
+            chosen = np.flatnonzero(kind & enough)
+            w = weights[:, chosen]
+            with np.errstate(invalid="ignore", divide="ignore"):
+                x = (w * rate[chosen][:, at].T).sum(1) / w.sum(1)
+            of_kind[where] = np.where(at >= 0, x, np.nan)
+            out[matched_name(level, where), UNTOUCHED] = of_kind[where]
+        between = f"{POSITIVE} minus slides without carcinoma"
+        out[matched_name(level, between), UNTOUCHED] = (
+            of_kind[POSITIVE] - of_kind[NEGATIVE]
+        )
+    return out
 
 
 def separation_name(of: str, against: str) -> str:
@@ -775,7 +835,9 @@ def read_logits(
         out[where] = recall.drop(columns=["head", "nuclei_set"]), read
     if on.nuclei is not None:
         assert on.sides is not None
-        out[FREE] = None, separation_readings(on.sides, natural, benign, on.weights)
+        free = separation_readings(on.sides, natural, benign, on.weights)
+        free |= matched_readings(config, on.nuclei, natural, benign, on.weights)
+        out[FREE] = None, free
     return out
 
 

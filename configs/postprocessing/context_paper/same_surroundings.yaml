@@ -125,6 +125,8 @@ same_surroundings:
   radii_um: [450, 200]
   bins: 100
   score_bins: 1024
+  # models whose trainings are also read one by one, and as the mean of their AUROC
+  per_seed: [rpv_outline_1, rpv_outline_85, rpv_texture_1, rpv_texture_85]
 
 metadata:
   run_name: "context paper: AUROC in the same surroundings (PANDA Radboud)"

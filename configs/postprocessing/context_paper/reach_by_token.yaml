@@ -206,6 +206,18 @@
 # dilation 85 (0.74 [0.55, 0.99], stated threshold), and what the tissue of another slide costs
 # texture does not depend on the reach (0.020 [-0.047, 0.086]; second threshold 0.016 [-0.052,
 # 0.082]).
+#
+# Benign epithelium called at a matched recall, added on 2026-12-31 after a review asked for the
+# false positives of each benign population at one recall of carcinoma instead of at thresholds
+# from the validation slides (`matched_recalls`; the rate on the benign epithelium of the slides
+# with carcinoma is also read at the two thresholds now). Expectation, stated before these rows
+# were computed but after the rates at the validation thresholds were read (run e994af8b: with
+# the long reach more benign epithelium is called over all test slides and less on the slides
+# without carcinoma), so it is no blind prediction: at recall 0.9 the long reach calls more of
+# the benign epithelium of slides with carcinoma, less of that of slides without carcinoma, and
+# the gap between the two grows, for both tokens. If the rate on the slides with carcinoma does
+# not rise at a matched recall, the higher rate at the validation thresholds came from the
+# thresholds and the long reach has no cost in false positives beside its gain.
 
 defaults:
   - /postprocessing/context_paper/coupling_table # the validation slides and the rate
@@ -234,6 +246,8 @@ reach_by_token:
   read: []
   same_rate: 0.1 # of the benign epithelium of slides without carcinoma
   min_benign: 30 # benign epithelial nuclei of a slide on which the rate is read
+  matched_recalls: [0.8, 0.9] # of all carcinoma nuclei of the untouched test slides
+  matched_bins: 4000 # of the logits, for the threshold of a recall in every resample
   # A rule holds if the whole interval lies inside the bounds, fails if it lies outside, and is
   # undecided otherwise. `replaced`: what the benign tissue of another slide takes the place of.
   # `kind`: the rule needs these predictions.
@@ -506,6 +520,27 @@ reach_by_token:
       contrast: ""
       of: texture, dilation 85
       scale: ""
+      inside: [0, .inf]
+    - rule: at a matched recall the longer reach calls more benign epithelium on slides with carcinoma
+      kind: test
+      quantity: rate at recall 0.9 on benign epithelium of slides with carcinoma
+      replaced: nothing
+      contrast: reach
+      scale: difference
+      inside: [0, .inf]
+    - rule: at a matched recall the longer reach calls less benign epithelium on slides without carcinoma
+      kind: test
+      quantity: rate at recall 0.9 on benign epithelium of slides without carcinoma
+      replaced: nothing
+      contrast: reach
+      scale: difference
+      inside: [-.inf, 0]
+    - rule: at a matched recall the longer reach widens the gap between the two kinds of slides
+      kind: test
+      quantity: rate at recall 0.9 on benign epithelium of slides with carcinoma minus slides without carcinoma
+      replaced: nothing
+      contrast: reach
+      scale: difference
       inside: [0, .inf]
 
 metadata:

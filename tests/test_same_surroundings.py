@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 from omegaconf import OmegaConf
 
+import postprocessing.context_paper.environment_auroc as em
 import postprocessing.context_paper.same_surroundings as ss
 import postprocessing.context_paper.separation_by_distance as sbd
 from postprocessing.transplants.context_transplant import shares_within
@@ -55,9 +56,20 @@ def test_values_differences_interactions_and_patients() -> None:
         }
     )
     one_hot = np.array([[1.0, 1, 1, 0, 0, 0], [0, 0, 0, 1, 1, 1]])
-    table, single = ss.tables(
-        config, n, {450.0: share}, scores, (["P1", "P2"], one_hot)
+    trainings = {"a": [scores["a"] + 0.3 * rng.normal(size=N) for _ in range(3)]}
+    trainings["b"] = [scores["b"]]
+    table, single, of_seeds = ss.tables(
+        config, n, {450.0: share}, scores, (["P1", "P2"], one_hot), trainings
     )
+    assert set(table["name"]) == {"a", "b", "a - b", "x", em.SHARE_SCORE}
+    s = of_seeds[
+        (of_seeds["scale"] == "AUROC") & (of_seeds["positives"] == sbd.ALL_CARCINOMA)
+    ].set_index("name")["value"]
+    alone = [s[f"a, training {k}"] for k in range(3)]
+    assert s["a"] == pytest.approx(np.mean(alone)) and len(set(alone)) == 3
+    assert s["b"] == pytest.approx(s["b, training 0"])
+    assert s["a - b"] == pytest.approx(s["a"] - s["b"])
+    assert set(of_seeds["kind"]) == {"training", "model", "token", "interaction"}
 
     def direct(p: np.ndarray, use: np.ndarray) -> float:
         wins = pairs = 0.0
