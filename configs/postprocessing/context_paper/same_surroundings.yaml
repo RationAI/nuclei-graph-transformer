@@ -116,6 +116,24 @@
 # 0.098]. The longer reach lowers the AUROC by 0.097 [0.085, 0.110] with outlines and by 0.064
 # [0.054, 0.073] with texture (holds for both), by less with texture: interaction 0.034 [0.023,
 # 0.045] (holds; seeds 0 and 1: 0.044 [0.033, 0.056]).
+#
+# Texture in GraphSAGE and in the message passing (sage_texture_*, mpnn_texture_*, seed 0 each),
+# added on 2026-12-31. Expectation, stated before these four models were read here, and after
+# their exchange test and their separation inside a slide were read (runs be15b9eb, 4adfa2e0):
+# in the exchange test texture needs a smaller piece at the long reach in the message passing
+# (as in the attention) and not in GraphSAGE; inside a slide of untouched tissue neither shows
+# texture losing less to the long reach (message passing 0.000 [-0.005, 0.006], GraphSAGE 0.012
+# more). This test is also read on untouched tissue, so it is expected to follow the second
+# reading: the longer reach lowers the AUROC with both tokens in both aggregations, texture
+# stays above outlines at both reaches, and the interaction (what the longer reach changes with
+# texture minus with outlines) stays below half of that of the attention (0.034 in run
+# b4c1151f, so below 0.017 with its interval) in both. If the message passing shows an
+# interaction as large as the attention, its protection in the exchange test extends to
+# untouched tissue, and the two aggregations differ in more than the exchange test.
+# The trainings of the four models of the attention are also read one by one (`per_seed`,
+# per_seed_auroc.csv): the mean score of three trainings is an ensemble, while `reach_by_token`
+# reads the mean of the trainings' own values. Expected: each training lies below its
+# ensemble, and the comparisons keep their signs.
 
 defaults:
   - /postprocessing/context_paper/separation_by_distance

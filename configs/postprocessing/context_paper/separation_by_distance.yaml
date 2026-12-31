@@ -154,6 +154,11 @@ separation:
     nearest_12: {label: "outlines, the 12 nearest nuclei alone", eval_runs: [a8af49fa379a40b2a176c6f914e34057]}
     rpv_positions_1: {label: "positions only, dilation 1", eval_runs: [997dd58f542a4455bb68d31a518dce3d]}
     sage_positions_1: {label: "GraphSAGE, positions only, dilation 1", eval_runs: [beae764dd06f4ee9afb8324603be4437]}
+    # added on 2026-12-31: texture in the two other aggregations (seed 0 each)
+    sage_texture_1: {label: "GraphSAGE, texture, dilation 1", eval_runs: [9d405c3f1a034e52b30adc674d1b9eb1]}
+    sage_texture_85: {label: "GraphSAGE, texture, dilation 85", eval_runs: [b3efa191d90349b8bb54e1bc8a5d28cd]}
+    mpnn_texture_1: {label: "message passing, texture, dilation 1", eval_runs: [8cf0cf03746c4493aa65e7046699e172]}
+    mpnn_texture_85: {label: "message passing, texture, dilation 85", eval_runs: [7d5166f437a74404a484c36754e3c0be]}
 
   # model minus reference. context: the same tokens without context; reach: more nuclei in the
   # attention (the stored designs change the number of nuclei and their distance together);
@@ -198,6 +203,13 @@ separation:
     - {kind: reach, model: rpv_positions_85, reference: rpv_positions_1}
     - {kind: reach, model: sage_positions_85, reference: sage_positions_1}
     - {kind: reach, model: rpv_outline_1_seed0, reference: nearest_12}
+    # 2026-12-31: token and reach in GraphSAGE and in the message passing (seed 0 each)
+    - {kind: token, model: sage_texture_1, reference: sage_outline_1}
+    - {kind: token, model: sage_texture_85, reference: sage_outline_85}
+    - {kind: reach, model: sage_texture_85, reference: sage_texture_1}
+    - {kind: token, model: mpnn_texture_1, reference: mpnn_outline_1}
+    - {kind: token, model: mpnn_texture_85, reference: mpnn_outline_85}
+    - {kind: reach, model: mpnn_texture_85, reference: mpnn_texture_1}
     - {kind: reach, model: rpv_outline_85_seed0, reference: nearest_12}
   # how much more a model changes at the first place than at the second
   # The central question since 2026-12-24: does the effect of context depend on what a token
@@ -230,6 +242,9 @@ separation:
     - {name: "reach, texture against silhouette", step: [rpv_texture_1_seed0, rpv_texture_85_seed0], against: [silhouette_1, silhouette_85]}
     - {name: "reach, outlines against positions", step: [rpv_outline_1_seed0, rpv_outline_85_seed0], against: [rpv_positions_1, rpv_positions_85]}
     - {name: "reach, GraphSAGE, outlines against positions", step: [sage_outline_1, sage_outline_85], against: [sage_positions_1, sage_positions_85]}
+    # 2026-12-31: what the longer reach changes with texture minus with outlines, per aggregation
+    - {name: "reach, GraphSAGE, texture against outlines", step: [sage_texture_1, sage_texture_85], against: [sage_outline_1, sage_outline_85]}
+    - {name: "reach, message passing, texture against outlines", step: [mpnn_texture_1, mpnn_texture_85], against: [mpnn_outline_1, mpnn_outline_85]}
   contrasts:
     - [distant, near]
     - [slides without carcinoma, distant]
