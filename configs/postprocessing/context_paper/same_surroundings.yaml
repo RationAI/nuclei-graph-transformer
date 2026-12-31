@@ -109,6 +109,13 @@
 # the primary reading for the mean of seeds 0 to 2, each with its interval, as for seeds 0 and
 # 1: texture above outlines at both reaches (H1); the longer reach lowers the AUROC with both
 # tokens, by less with texture (interaction above zero). Every other row repeats run cc73281b.
+# Outcome: run b4c1151f (2026-12-31, code 01fc691b), primary reading, mean of seeds 0 to 2. The
+# other 73 rows repeat run cc73281b without a change. Outlines 0.798 [0.782, 0.813] and 0.700
+# [0.681, 0.719] with dilation 1 and 85, texture 0.849 [0.836, 0.863] and 0.786 [0.767, 0.803].
+# H1 holds at both reaches: texture - outlines is +0.052 [0.043, 0.060] and +0.086 [0.073,
+# 0.098]. The longer reach lowers the AUROC by 0.097 [0.085, 0.110] with outlines and by 0.064
+# [0.054, 0.073] with texture (holds for both), by less with texture: interaction 0.034 [0.023,
+# 0.045] (holds; seeds 0 and 1: 0.044 [0.033, 0.056]).
 
 defaults:
   - /postprocessing/context_paper/separation_by_distance
