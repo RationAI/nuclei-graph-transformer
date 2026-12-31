@@ -80,6 +80,79 @@
 # not reach, and a trained correction with a limit is the candidate. If (b), (c) and (d) all
 # hold, the two stored models give no support for fusing them; two views trained together
 # stay untested, and the cause is then looked for in the training signal.
+#
+# Outcome: run bbb4fe77 (2026-12-31, code ac6849d5), three seeds, untouched test slides. Every
+# number is a difference against the control of its row (the same rule on two trainings of the
+# short reach) with its interval over the slides; recalls and rates at the stated threshold.
+# Chosen on the validation slides: the mean of both reaches (outlines), one quarter of the short
+# reach (texture), and for both tokens the long reach within 1 logit of the short reach. The
+# fits to the validation labels have slopes of 0.93 to 1.14.
+#   (a) Holds for outlines: gain +0.0118 [0.0065, 0.0168], inside a slide -0.0215 [-0.0265,
+#       -0.0166], isolated foci -0.1268 [-0.1810, -0.0722]. Texture: gain +0.0129 [0.0088,
+#       0.0176] holds, isolated foci -0.0371 [-0.0824, 0.0016] undecided; inside a slide
+#       -0.0036 [-0.0060, -0.0012].
+#   (b) First half not met. Only the higher of both reaches fails the rule (inside a slide
+#       -0.0130 [-0.0166, -0.0097] and -0.0028 [-0.0044, -0.0011]). No candidate passes it
+#       whole either, because the isolated foci stay undecided against a quarter of the loss
+#       for every candidate.
+#       Outlines, the mean: gain +0.0126 [0.0098, 0.0155] holds, inside a slide -0.0005
+#       [-0.0028, 0.0016] holds, isolated foci -0.0433 [-0.0771, -0.0129] (a quarter of the
+#       loss: -0.0311). Outlines, within 1 logit: +0.0106 [0.0080, 0.0132] holds, -0.0012
+#       [-0.0031, 0.0007] holds, -0.0284 [-0.0524, -0.0054].
+#       Texture, one quarter of the short reach: +0.0116 [0.0081, 0.0154] holds, +0.0007
+#       [-0.0010, 0.0024] undecided by the end of its interval (a quarter: -0.0009), -0.0265
+#       [-0.0605, 0.0039] (a quarter: -0.0100). Texture, within 1 logit: +0.0075 [0.0055,
+#       0.0096] undecided (half of the gain: 0.0067), +0.0018 [0.0006, 0.0030] holds, -0.0111
+#       [-0.0365, 0.0116].
+#       Second half holds. Within 1 logit keeps less of the gain than the chosen weighted mean,
+#       -0.0036 [-0.0043, -0.0029] (outlines) and -0.0040 [-0.0059, -0.0025] (texture), and
+#       finds more of the isolated foci, +0.0104 [0.0010, 0.0208] and +0.0164 [0.0029, 0.0322].
+#       All members (pairs.csv, no rule) lie on one curve, weighted means and bounds alike: the
+#       more of the long reach, the more of its gain and of its losses. As shares of what the
+#       long reach changes, first the calls taken off the benign epithelium of slides without
+#       carcinoma, then the isolated foci lost: outlines, three quarters of the short reach 0.34
+#       and 0.11, within 1 logit 0.44 and 0.22, the mean 0.58 and 0.34, one quarter 0.87 and
+#       0.67; texture 0.25 and 0.14, 0.42 and 0.30, 0.50 and 0.36, 0.77 and 0.72 (its loss of
+#       isolated foci is itself undecided, so these shares are loose). The gain in AUROC is
+#       reached sooner: 0.72, 0.90 and 1.08 of it for the first three members with outlines,
+#       0.42, 0.58 and 0.70 with texture. So a limit on the correction buys nothing beyond a
+#       smaller weight, and the curve bends toward the gain more for outlines than for texture.
+#       Read after the fact, three quarters of the short reach would meet all three bounds for
+#       outlines (gain +0.0084 [0.0069, 0.0099], inside a slide +0.0017 [0.0006, 0.0027],
+#       isolated foci -0.0134 [-0.0303, 0.0013]); it was not the candidate.
+#       Every member calls more of the benign epithelium of slides with carcinoma: the mean
+#       +0.0414 [0.0346, 0.0488] with outlines (the long reach +0.0814), one quarter of the
+#       short reach +0.0538 [0.0457, 0.0621] with texture (+0.0682). Exchange test, recovery
+#       size: outlines 129 [107, 158] for the mean and 100 [84, 115] within 1 logit (two
+#       trainings of the short reach 77, of the long reach 315); texture 145 [125, 173] and 97
+#       [84, 112] (77 and 182).
+#   (c) First half holds at both thresholds and in every seed: the choice between both reaches
+#       calls 0.0302 [0.0230, 0.0373] (outlines) and 0.0323 [0.0218, 0.0433] (texture) less of
+#       the benign epithelium of slides without carcinoma than the choice between two trainings
+#       of the short reach (second threshold 0.0216 and 0.0234). Second half undecided around
+#       zero: isolated foci -0.0005 [-0.0213, 0.0216] and +0.0064 [-0.0096, 0.0233] (second
+#       threshold +0.0168 [-0.0053, 0.0419] and +0.0157 [-0.0033, 0.0364]). No rule: on slides
+#       with little carcinoma it finds 0.0142 [0.0037, 0.0257] and 0.0069 [-0.0001, 0.0140]
+#       more, and in the exchange test it needs 1.16 [1.11, 1.21] and 1.14 [1.11, 1.18] times
+#       the piece of the choice between two trainings of the short reach.
+#   (d) Not met for outlines. Within 1 logit above the local threshold lie 0.32 [0.25, 0.41] of
+#       the calls taken back on isolated foci and 0.40 [0.34, 0.45] of those taken back on the
+#       benign epithelium of slides without carcinoma (within 2 logits 0.68 [0.59, 0.77] and
+#       0.76 [0.70, 0.80]). Texture, undecided against a half: 0.42 [0.17, 0.62] and 0.47 [0.39,
+#       0.56] (0.72 [0.51, 0.86] and 0.81 [0.71, 0.89]). With outlines most of the calls that
+#       the long reach takes back lay more than 1 logit above the threshold of the short reach,
+#       and the two populations spread over the local margin in nearly the same way. So the
+#       margin does not tell the calls that are wrongly taken back from those that are rightly
+#       taken back, which is why a bound does what a smaller weight does.
+# None of the three outcomes set out above applies whole. Fixed rules trade the two reaches
+# along one curve, and no member is free of the loss of isolated foci: with outlines the mean
+# keeps the gain in AUROC against the benign epithelium of slides without carcinoma and the
+# separation inside a slide, and it loses a third of the isolated foci that the long reach
+# loses. What a far view adds to a perfect choice beyond a second training of the short reach
+# is calls taken off benign epithelium; it finds no isolated foci that two trainings of the
+# short reach miss. A model trained with two views could gain over these rules only by telling
+# the calls to take back from the calls to keep by something other than the local margin;
+# nothing here says whether it can.
 
 defaults:
   - /postprocessing/context_paper/reach_by_token # inputs, thresholds, arms, kinds
