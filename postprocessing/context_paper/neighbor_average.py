@@ -5,7 +5,9 @@ reads: the list of the collator (`nearest_neighbors`: the 24 nearest nuclei, or 
 and 12 far ones), the nucleus itself among them. The average needs no training and uses the
 list in the simplest way. It is taken once, and as often as the models have layers
 (`neighbor_average.passes`): each layer of a model reads the list once, so its field grows with
-the layers, and so does that of a repeated average.
+the layers, and so does that of a repeated average. What is averaged is the logit, or the
+probability (`neighbor_average.averaged`): a logit is unbounded, so the nuclei that a model is
+sure of weigh more in its average than they do in an average of probabilities.
 
 Each average is read as `model_pairs` reads a model: the same two thresholds, from its own
 scores on the validation slides, the same pieces, readings and resamples of slides as the
@@ -37,6 +39,7 @@ from numpy.typing import NDArray
 from omegaconf import DictConfig
 from rationai.mlkit import autolog, with_cli_args
 from rationai.mlkit.lightning.loggers import MLFlowLogger
+from scipy.special import expit
 from tqdm import tqdm
 
 import postprocessing.context_paper.arm_predictions as arms
@@ -54,6 +57,8 @@ from postprocessing.privacy import check_private
 
 
 TRAINED = "trained"  # the models of the arms, in the column `models` of the contrasts
+# what is averaged over a list (`neighbor_average.averaged`)
+LOGIT, PROBABILITY = "logit", "probability"
 _G: dict = {}
 
 
@@ -71,6 +76,23 @@ def passes_name(passes: int) -> str:
 
 def average_name(token: str, dilation: int, passes: int) -> str:
     return f"{token} {passes_name(passes)}, dilation {dilation}"
+
+
+def on_scale(z: NDArray, scale: str) -> NDArray[np.float64]:
+    """The logits `z` as what is averaged: themselves, or their probabilities."""
+    assert scale in (LOGIT, PROBABILITY), scale
+    z = z.astype(np.float64)
+    return z if scale == LOGIT else expit(z)
+
+
+def as_logits(v: NDArray, scale: str, clip: float) -> NDArray:
+    """Averages on the scale they were taken on, as logits.
+
+    The readings need only the order of the scores of a model, so an average of probabilities
+    is read as its logit. An average of logits is returned as it is.
+    """
+    assert scale in (LOGIT, PROBABILITY), scale
+    return v if scale == LOGIT else fr.to_logit(v, clip).astype(np.float64)
 
 
 def averaged(
@@ -270,7 +292,8 @@ def analyze(
     assert keys is not None
 
     val_xy = sbd.positions(val["slides"], val["slide"], val["key"])
-    clip = float(config.logit_clip)
+    clip, scale = float(config.logit_clip), str(cfg.averaged)
+    print(f"averaged: the {scale}", flush=True)
     for token, stored in cfg.without_context.items():
         assert len(stored) == len(seeds), f"{token}: a model without context per seed"
         z_val = [ctab.validation_logits(config, val, str(run)) for run in stored]
@@ -278,7 +301,8 @@ def analyze(
         z_val = np.stack(z_val, 1)
         z_test = [sbd.probabilities(config, n, str(run)) for run in stored]
         z_test = np.stack([fr.to_logit(p, clip) for p in z_test], 1).astype(np.float64)
-        crops = crop_averages(config, n.xy, z_test)
+        v_val, v_test = on_scale(z_val, scale), on_scale(z_test, scale)
+        crops = crop_averages(config, n.xy, v_test)
         # the same nuclei of the same crops as the trained models are read on
         crops = keys.merge(crops, on=th_mod.KEYS, how="left", validate="1:1")
         assert crops.notna().all(axis=None) and len(crops) == len(keys)
@@ -291,19 +315,20 @@ def analyze(
                 z_val[:, k],
                 rbt.Logits(pieces, None, z_test[:, k]),
             )
-        on_val = slide_averages(cfg, val_xy, z_val, val["slide"], len(val["slides"]))
-        on_test = slide_averages(cfg, n.xy, z_test, n.slide, len(n.slide_ids))
+        on_val = slide_averages(cfg, val_xy, v_val, val["slide"], len(val["slides"]))
+        on_test = slide_averages(cfg, n.xy, v_test, n.slide, len(n.slide_ids))
         for d, dilation in enumerate(map(int, cfg.dilations)):
             for p, passes in enumerate(map(int, cfg.passes)):
                 label = average_name(token, dilation, passes)
                 for k, seed in enumerate(seeds):
                     z = crops[column(dilation, passes, k)].to_numpy(np.float64)
                     logits = rbt.Logits(
-                        crops[th_mod.KEYS].assign(z_model=z),
+                        crops[th_mod.KEYS].assign(z_model=as_logits(z, scale, clip)),
                         None,
-                        on_test[d, p, :, k].astype(np.float64),
+                        as_logits(on_test[d, p, :, k].astype(np.float64), scale, clip),
                     )
-                    read(label, seed, on_val[d, p, :, k], logits)
+                    z_val_average = as_logits(on_val[d, p, :, k], scale, clip)
+                    read(label, seed, z_val_average, logits)
                 print(f"{label}: read", flush=True)
         del crops, on_val, on_test
 
@@ -330,6 +355,7 @@ def analyze(
         "weights": arms.weights_name(config),
         "seeds": seeds,
         "rate_on_benign_epithelium": on.rate,
+        "averaged": str(cfg.averaged),
         "without_context": {
             t: list(map(str, r)) for t, r in cfg.without_context.items()
         },

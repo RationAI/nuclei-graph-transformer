@@ -72,6 +72,27 @@
 # with more carcinoma against benign epithelium of slides with no carcinoma 0.73 to 0.87, the
 # trained models 0.94 to 0.98), so they are a reference for the spatial behavior and no
 # alternative to the models.
+#
+# Probabilities instead of logits, added on 2026-12-31 after a review read the outcome above as
+# one on the aggregation of individual predictions. The run above averages logits. A logit is
+# unbounded, so the nuclei that a model is sure of weigh much in its average; a probability is
+# bounded, and the benign nuclei that the texture model is sure of all count nearly zero.
+#
+#   uv run -m postprocessing.context_paper.neighbor_average neighbor_average.averaged=probability
+#
+# The same rules are read. An average of probabilities is read as its logit, because every
+# reading needs only the order of the scores of a model.
+# Expectation, written before any average of probabilities was computed: (d) fails with
+# probabilities. At the long reach the texture average of 8 passes needs fewer than 0.8 times
+# the nuclei of the outline average, more surely at the second threshold (its rate is fixed on
+# the slides without carcinoma, where the averages of a sure model vary little) than at the
+# stated one. (c) holds as with logits. No expectation for (a) and (b).
+# How it is read. If (d) holds with probabilities too, neither average protects texture, and
+# the protection of the trained model is learned whichever of the two is averaged. If (d)
+# fails, an average of better separated probabilities protects texture by itself: the outcome
+# above then belongs to the logit, the lower cost of the trained texture model is no evidence
+# of how it uses its neighbors, and what is left is (b), whether the trained texture model
+# needs fewer nuclei than this average as well.
 
 defaults:
   - /postprocessing/context_paper/reach_by_token # inputs, thresholds, arms, kinds
@@ -84,6 +105,7 @@ neighbor_average:
   k: 24 # the length of the lists of the arms
   dilations: ${reach_by_token.dilations}
   passes: [1, 8]
+  averaged: logit # what is averaged over a list: logit, or probability (read as its logit)
   workers: 6
 
 reach_by_token:

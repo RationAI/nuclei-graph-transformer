@@ -35,6 +35,28 @@ def test_passes_repeat_the_average() -> None:
     assert np.allclose(constant, 1)
 
 
+def test_an_average_of_probabilities_is_read_as_its_logit() -> None:
+    rng = np.random.default_rng(3)
+    xy, z = rng.random((300, 2)) * 200, rng.normal(scale=4, size=(300, 2))
+    assert np.array_equal(na.on_scale(z, na.LOGIT), z)
+    p = na.on_scale(z, na.PROBABILITY)
+    assert np.allclose(p, 1 / (1 + np.exp(-z))) and ((p > 0) & (p < 1)).all()
+    mean_z = na.averaged(xy, z, 24, 1, [1])[0]
+    assert na.as_logits(mean_z, na.LOGIT, 16.0) is mean_z
+    mean_p = na.averaged(xy, p, 24, 1, [1])[0]
+    read = na.as_logits(mean_p, na.PROBABILITY, 16.0)
+    assert np.allclose(1 / (1 + np.exp(-read)), mean_p, atol=1e-6)
+    # the order of the averages is kept, and it is not that of the averages of the logits
+    for k in range(2):
+        assert np.array_equal(np.argsort(read[:, k]), np.argsort(mean_p[:, k]))
+        assert not np.array_equal(np.argsort(read[:, k]), np.argsort(mean_z[:, k]))
+    # a sure benign nucleus pulls an average of logits down more than one of probabilities
+    pair = np.array([[4.0], [-12.0]])
+    of_probabilities = na.on_scale(pair, na.PROBABILITY).mean(0)
+    assert na.on_scale(pair, na.LOGIT).mean() == -4.0
+    assert -0.1 < na.as_logits(of_probabilities, na.PROBABILITY, 16.0)[0] < 0
+
+
 def test_slide_averages_keep_the_slides_apart() -> None:
     rng = np.random.default_rng(2)
     xy, z = rng.random((90, 2)) * 50, rng.normal(size=(90, 2))
