@@ -218,6 +218,20 @@
 # the gap between the two grows, for both tokens. If the rate on the slides with carcinoma does
 # not rise at a matched recall, the higher rate at the validation thresholds came from the
 # thresholds and the long reach has no cost in false positives beside its gain.
+# Outcome: run 735c52f2 (2026-12-31, code f5061909), three seeds, the recall taken over all
+# carcinoma nuclei of the untouched test slides. All three rows hold for both tokens and in
+# every seed. At recall 0.9 the benign epithelium of slides with carcinoma is called at 0.1938
+# (dilation 1) and 0.2535 (dilation 85) with outlines, +0.0597 [0.0486, 0.0708], and at 0.1226
+# and 0.1422 with texture, +0.0197 [0.0124, 0.0274]. That of slides without carcinoma is called
+# at 0.1438 and 0.1146 with outlines, -0.0292 [-0.0423, -0.0149], and at 0.0733 and 0.0405 with
+# texture, -0.0327 [-0.0448, -0.0213]. The gap between the two kinds of slides grows by 0.0890
+# [0.0702, 0.1057] and by 0.0524 [0.0391, 0.0675]. No rule: with texture the long reach raises
+# the rate on the slides with carcinoma by 0.0401 [0.0283, 0.0507] less and the gap by 0.0366
+# [0.0168, 0.0543] less, and on the slides without carcinoma both tokens gain alike (-0.0035
+# [-0.0187, 0.0118]). At recall 0.8 the signs are the same: +0.0420 and +0.0132, -0.0119 and
+# -0.0145, the gap +0.0539 and +0.0277. So the false positives that the long reach adds on the
+# slides with carcinoma do not come from the validation thresholds. The same run holds the
+# exchange test, the untouched slides and the pieces in same-slide tissue with three seeds.
 
 defaults:
   - /postprocessing/context_paper/coupling_table # the validation slides and the rate
