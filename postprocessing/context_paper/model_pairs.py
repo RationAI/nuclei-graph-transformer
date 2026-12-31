@@ -28,6 +28,7 @@ import hydra
 import numpy as np
 import pandas as pd
 from mlflow.tracking import MlflowClient
+from numpy.typing import NDArray
 from omegaconf import DictConfig
 from rationai.mlkit import autolog, with_cli_args
 from rationai.mlkit.lightning.loggers import MLFlowLogger
@@ -162,6 +163,45 @@ def pairs_of(
         for where, read in of_model.items()
     ]
     return pd.concat(tables, ignore_index=True)
+
+
+class ModelsRead:
+    """Models read one by one from their logits, whatever made the logits.
+
+    `add` reads a model of one seed as `reach_by_token` reads a training run: its two
+    thresholds from its logits on the validation slides, then every reading at each of them.
+    """
+
+    def __init__(self, config: DictConfig, on: rbt.Inputs, seeds: list[int]) -> None:
+        self.config, self.on = config, on
+        self.tables: list[dict] = []
+        self.recalls: list[pd.DataFrame] = []
+        self.of_seed: dict[int, dict[str, dict[str, rbt.Readings]]] = {
+            seed: {} for seed in seeds
+        }
+
+    def add(self, label: str, seed: int, z_val: NDArray, logits: rbt.Logits) -> None:
+        row = rbt.model_row(self.config, self.on, z_val, seed)
+        self.tables.append(row | {"model": label})
+        threshold = {where: row[where] for where in (rbt.STATED, rbt.NEGATIVE)}
+        read = rbt.read_logits(self.config, self.on, logits, threshold)
+        for where, (recall, readings) in read.items():
+            if recall is not None:
+                named = {"model": label, "seed": seed, "same_rate_on": where}
+                self.recalls.append(recall.assign(**named))
+            assert label not in self.of_seed[seed].setdefault(where, {}), label
+            self.of_seed[seed][where][label] = readings
+
+    def mean(self) -> dict[str, dict[str, rbt.Readings]]:
+        """Per threshold and model the mean of the seeds' readings."""
+        return rbt.mean_of_seeds(self.of_seed)  # type: ignore[arg-type,return-value]
+
+    def write(self, out: Path) -> None:
+        """models.csv (thresholds and validation separation) and recall_by_size.csv."""
+        named = {w: f"threshold, {w}" for w in (rbt.STATED, rbt.NEGATIVE)}
+        models = pd.DataFrame(self.tables).rename(columns=named)
+        models.to_csv(out / "models.csv", index=False)
+        pd.concat(self.recalls).to_csv(out / "recall_by_size.csv", index=False)
 
 
 def analyze(config: DictConfig, models: Models, out: Path) -> None:
