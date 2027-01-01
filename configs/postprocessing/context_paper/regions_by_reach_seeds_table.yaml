@@ -50,6 +50,27 @@
 # random placement than outlines at dilation 85 (0.363 against 0.329), the opposite of the
 # threshold on benign epithelium (0.240 against 0.306). A difference to the random placement
 # grows with what a model finds at the rate; regions_by_reach_sizes reads what follows.
+# Added on 2027-01-01 at 17:11 UTC, after a review of the same day (read at 16:58 UTC). The
+# random placement sets a group of regions beside the called share of the slide's whole
+# class, the group's own nuclei among them, so one classifier reads differently by how much
+# of a slide's carcinoma lies in the group. The module now also reads the group beside the
+# slide's other carcinoma (the difference, the ratio, and the share found of that other
+# carcinoma beside them). Nothing was read with this reference when this was stated. Known:
+# the readings above, and that in one slide the reading beside the other carcinoma is the
+# reading beside the random placement divided by the part of the slide's carcinoma that lies
+# outside the group.
+# (R1) Beside the slide's other carcinoma the carcinoma in benign far surroundings lies more
+#      than 0.10 lower at the longer reach with either token, at the own call and at the rate
+#      from the table (rule r1), and lower than at the shorter reach with its interval, as a
+#      difference (rule r2) and as a ratio (rule r3).
+# (R2) Read by hand: every model lies lower beside its other carcinoma than beside the random
+#      placement, a guess 0.02 to 0.08 lower, and the longer reach lies lower than the shorter
+#      by 0.05 to 0.10, as beside the random placement.
+# What follows, stated with it. If (R1) holds, the loss of isolated carcinoma at the longer
+# reach does not come from how much of a slide's carcinoma is isolated. If the difference of
+# the reaches is lost with this reference, the reading beside the random placement owed it
+# to the slides in which little of the carcinoma is isolated, and it is reported with that
+# limit.
 
 defaults:
   - /postprocessing/context_paper/regions_by_reach_seeds_binary
@@ -76,6 +97,30 @@ regions:
       at: [benign nuclei of the test slides]
     - rule: t3 of the carcinoma that a random placement finds in benign far surroundings, a smaller part is found at the longer reach
       quantity: carcinoma found over random placement
+      regions: far share below 0.1
+      contrast: pair
+      scale: difference
+      among: reach
+      inside: [-.inf, 0]
+      at: [probability of one half, benign nuclei of the test slides]
+    - rule: r1 carcinoma in benign far surroundings is found by 0.10 less than the slide's other carcinoma (longer reach)
+      quantity: carcinoma found beside the slide's other carcinoma
+      regions: far share below 0.1
+      contrast: ""
+      scale: ""
+      among: longer
+      inside: [-.inf, -0.10]
+      at: [probability of one half, benign nuclei of the test slides]
+    - rule: r2 carcinoma in benign far surroundings lies lower beside the slide's other carcinoma at the longer reach
+      quantity: carcinoma found beside the slide's other carcinoma
+      regions: far share below 0.1
+      contrast: pair
+      scale: difference
+      among: reach
+      inside: [-.inf, 0]
+      at: [probability of one half, benign nuclei of the test slides]
+    - rule: r3 of what the slide's other carcinoma gives, a smaller part is found at the longer reach
+      quantity: carcinoma found over the slide's other carcinoma
       regions: far share below 0.1
       contrast: pair
       scale: difference

@@ -139,6 +139,10 @@ def test_groups_by_the_share_of_the_far_surroundings() -> None:
     table = rr.group_table(config, on).set_index("regions")
     assert table.loc[rr.ALL, "number of regions"] == 25
     assert table.loc["far share below 0.1", "carcinoma nuclei"] == 20
+    # the 10 carcinoma nuclei of the mixed square are the slide's other carcinoma
+    with_others = "carcinoma nuclei with other carcinoma in the slide"
+    assert table.loc["far share below 0.1", with_others] == 20
+    assert table.loc["far share below 0.1", "slides with them"] == 1
 
 
 def test_the_random_placement_is_the_mean_and_variance_of_all_placements() -> None:
@@ -571,14 +575,16 @@ def test_the_reaches_in_between_with_binary_classes_add_the_measure_from_a_table
     at_own = beside[beside["same_rate_on"] == rr.HALF]
     assert list(at_own["of"].map(kinds)) == ["step"] * 4 + ["apart"]
     assert at_own["of"].iloc[-1] == "dilation 40 against dilation 1"
-    # the trends: over the five reaches (difference and ratio) and over the three new ones
+    # the trends: over the five reaches (difference and ratio, beside the random placement
+    # and beside the slide's other carcinoma) and over the three new ones
     five, three = (str(t.label) for t in child.regions.trends)
     assert list(child.regions.trends[0].along) == list(models)
     assert list(child.regions.trends[1].along) == list(models)[1:4]
     trends = rules[rules["contrast"] == rr.TREND]
-    assert set(trends["scale"]) == {rr.DOUBLING} and len(trends) == 3 * 2
+    assert set(trends["scale"]) == {rr.DOUBLING} and len(trends) == 5 * 2
+    over_five = [rr.BESIDE_FOUND, rr.OVER_RANDOM, rr.BESIDE_REST, rr.OVER_REST]
     assert sorted(zip(trends["quantity"], trends["of"], strict=True)) == sorted(
-        2 * [(rr.BESIDE_FOUND, five), (rr.OVER_RANDOM, five), (rr.BESIDE_FOUND, three)]
+        2 * [*((q, five) for q in over_five), (rr.BESIDE_FOUND, three)]
     )
 
 
@@ -644,7 +650,10 @@ def test_the_ratio_to_the_random_placement_is_what_is_found_over_what_it_finds()
 
 @pytest.mark.parametrize(
     ("parent", "rows"),
-    [(SEEDS, {"t1": 1, "t2": 1, "t3": 2}), (NONE, {"t4": 2, "t5": 2, "t6": 2})],
+    [
+        (SEEDS, {"t1": 1, "t2": 1, "t3": 2, "r1": 2, "r2": 2, "r3": 2}),
+        (NONE, {"t4": 2, "t5": 2, "t6": 2, "r5": 2, "r6": 2}),
+    ],
 )
 def test_the_configs_at_the_rate_from_the_table_add_rules_to_their_parents(
     parent: str, rows: dict[str, int]
@@ -678,6 +687,14 @@ def test_the_configs_at_the_rate_from_the_table_add_rules_to_their_parents(
             assert (read["of"].map(kinds) == rule.among).all()
         else:
             assert set(read["of"]) == {rule.of}
+    # the rules beside the slide's other carcinoma name its two readings
+    rest = [r for r in child.regions.added_rules if r.rule.startswith("r")]
+    assert {r.quantity for r in rest} <= {rr.BESIDE_REST, rr.OVER_REST} and len(
+        rest
+    ) == 3
+    assert set(rules[rules["rule"].str.startswith("r")]["quantity"]) == {
+        r.quantity for r in rest
+    }
 
 
 def test_the_config_of_sizes_reads_the_measure_along_the_recovery_size() -> None:
@@ -706,6 +723,98 @@ def test_the_config_of_sizes_reads_the_measure_along_the_recovery_size() -> None
     assert len(added) == 6 * 2 and (added["contrast"] == rr.TREND).sum() == 3 * 2
     kinds = rr.kinds_of(child)
     assert set(added[added["contrast"] == "pair"]["of"].map(kinds)) == {"token"}
+    # the same beside the slide's other carcinoma, as a ratio: two slopes and three pairs
+    rest = rules[rules["rule"].str.startswith(("r7 ", "r8 ", "r9 "))]
+    assert set(rest["quantity"]) == {rr.OVER_REST} and len(rest) == 5 * 2
+    assert set(rest["same_rate_on"]) == {rbt.STATED, rr.TABLE}
+    assert (rest["contrast"] == rr.TREND).sum() == 2 * 2
+
+
+def test_the_slides_other_carcinoma_is_a_reference_without_the_groups_own_nuclei() -> (
+    None
+):
+    # one classifier finds half of the carcinoma of a group and 0.9 of the other carcinoma;
+    # in slide 0 a tenth of the carcinoma lies in the group, in slide 1 nine tenths
+    tissue: Tissue = {
+        (slide, column, 0): {PATTERN_3: 100, STROMA: 20}
+        for slide in range(2)
+        for column in range(10)
+    }
+    n, cls = nuclei_of(tissue)
+    on = rr.regions_of(config_of(), n, cls)
+    columns = {0: [0], 1: list(range(9))}
+    chosen = np.array(
+        [region_at(on, n, slide, c, 0) for slide, cs in columns.items() for c in cs]
+    )
+    called = np.zeros(len(cls))
+    for region in range(len(on.slide)):
+        here = np.flatnonzero((on.of == region) & (n.y == 1))
+        called[here[: 50 if region in chosen else 90]] = 1
+    beside, W, slide = rr.beside_random(n, on, called), np.eye(2), on.slide[chosen]
+    # beside the random placement the same classifier reads nine times as low in slide 0
+    at_random = rr.over_regions(beside.found[chosen], on.cancer[chosen], slide, W)
+    np.testing.assert_allclose(at_random[1:], [-0.36, -0.04])
+    # beside the slide's other carcinoma it reads alike in both
+    found, given, nuclei = rr.beside_rest(on, beside, chosen)
+    np.testing.assert_allclose(rr.over_regions(found - given, nuclei, slide, W), -0.4)
+    np.testing.assert_allclose(rr.over_regions(found, given, slide, W), 0.5 / 0.9)
+    np.testing.assert_allclose(rr.over_regions(given, nuclei, slide, W), 0.9)
+
+
+def test_carcinoma_that_a_slide_holds_in_the_group_alone_has_no_reference() -> None:
+    # slide 0 holds pattern 4 in the group alone and pattern 3 also outside it; slide 1 holds
+    # all of its carcinoma in the group
+    tissue: Tissue = {
+        (0, 0, 0): {PATTERN_3: 40, PATTERN_4: 60, STROMA: 20},
+        (0, 1, 0): {PATTERN_3: 100, STROMA: 20},
+        (1, 0, 0): {PATTERN_3: 80, STROMA: 20},
+        (1, 1, 0): {STROMA: 50},
+    }
+    n, cls = nuclei_of(tissue)
+    config = config_of("regions.classes=binary")
+    called = ((n.y == 1) & (np.arange(len(cls)) % 3 == 0)).astype(np.float64)
+    on = rr.regions_of(config, n, cls)
+    first, second = region_at(on, n, 0, 0, 0), region_at(on, n, 1, 0, 0)
+    chosen = np.array([first, second])
+    found, given, nuclei = rr.beside_rest(on, rr.beside_random(n, on, called), chosen)
+    np.testing.assert_array_equal(nuclei, [40, 0])
+    assert found[1] == given[1] == 0
+    outside = (n.slide == 0) & (cls == PATTERN_3) & (on.of != first)
+    assert given[0] == pytest.approx(40 * called[outside].mean())
+    assert found[0] == called[(on.of == first) & (cls == PATTERN_3)].sum()
+    # with binary classes the patterns are one class, and all 100 nuclei have a reference
+    on = rr.regions_of(config, n, rr.classes_of(config, n))
+    found, given, nuclei = rr.beside_rest(on, rr.beside_random(n, on, called), chosen)
+    np.testing.assert_array_equal(nuclei, [100, 0])
+    outside = (n.slide == 0) & (n.y == 1) & (on.of != first)
+    assert given[0] == pytest.approx(100 * called[outside].mean())
+    assert found[0] == called[(on.of == first) & (n.y == 1)].sum()
+
+
+def test_the_readings_beside_the_other_carcinoma_are_those_of_the_groups() -> None:
+    config = config_of()
+    read = readings_of(config, True)
+    groups = {g for q, g in read if q == rr.BESIDE_FOUND}
+    assert {g for q, g in read if q == rr.BESIDE_REST} == groups
+    seen = 0
+    for group in groups:
+        beside, over = read[rr.BESIDE_REST, group], read[rr.OVER_REST, group]
+        if not np.isfinite(over).all():
+            continue
+        rest = read[rr.RATE_REST, group]
+        np.testing.assert_allclose(over, (rest + beside) / rest)
+        seen += 1
+    assert seen >= 2
+    # a model that calls every nucleus finds what the other carcinoma gives
+    n, cls = nuclei_of(gradient_tissue())
+    on = rr.regions_of(config, n, cls)
+    W = np.array([[1.0, 1.0], [2.0, 0.0], [0.0, 2.0]])
+    everything = rr.beside_random(n, on, np.ones(len(cls)))
+    for (quantity, _), value in rr.region_readings(config, on, everything, W).items():
+        if quantity == rr.OVER_REST and np.isfinite(value).all():
+            np.testing.assert_allclose(value, 1)
+        if quantity == rr.BESIDE_REST and np.isfinite(value).all():
+            np.testing.assert_allclose(value, 0, atol=1e-12)
 
 
 @pytest.mark.parametrize(

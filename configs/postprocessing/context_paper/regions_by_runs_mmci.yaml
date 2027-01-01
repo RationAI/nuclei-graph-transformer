@@ -53,6 +53,13 @@
 # far less often than a random placement of the same calls finds it, and the model without
 # context is not pulled. Whether the model without context loses nothing there is not
 # decided with ten patients.
+# Added on 2027-01-01 at 17:11 UTC, for the reason given in regions_by_reach_seeds_table: the
+# group is also read beside the slide's other carcinoma. Nothing was read with this reference
+# on either cohort when this was stated.
+# (M6) With context carcinoma in benign far surroundings is found by more than 0.10 less than
+#      the slide's other carcinoma gives, at the own call and at the rate from the table.
+# (M7) With context a smaller part of what the other carcinoma gives is found than without.
+#      With ten patients an undecided reading with the stated sign would not surprise.
 
 defaults:
   - /postprocessing/context_paper/separation_by_distance_mmci
@@ -143,7 +150,23 @@ regions:
       of: positions only, k-NN blocks against outlines, k-NN blocks
       inside: [-.inf, 0]
       at: [probability of one half, benign nuclei of the test slides]
-  added_rules: []
+  added_rules:
+    - rule: m6 with context carcinoma in benign far surroundings is found by 0.10 less than the slide's other carcinoma
+      quantity: carcinoma found beside the slide's other carcinoma
+      regions: far share below 0.1
+      contrast: ""
+      scale: ""
+      of: outlines, k-NN blocks
+      inside: [-.inf, -0.10]
+      at: [probability of one half, benign nuclei of the test slides]
+    - rule: m7 with context a smaller part of what the slide's other carcinoma gives is found than without
+      quantity: carcinoma found over the slide's other carcinoma
+      regions: far share below 0.1
+      contrast: pair
+      scale: difference
+      of: outlines, k-NN blocks against outlines, no context
+      inside: [-.inf, 0]
+      at: [probability of one half, benign nuclei of the test slides]
 
 metadata:
   run_name: "context paper: the regions of a slide beside a random placement of the same calls (MMCI)"

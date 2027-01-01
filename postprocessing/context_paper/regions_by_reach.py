@@ -29,6 +29,14 @@ the benign nuclei that are called.
   placement finds there, one under the random placement. A model that finds little can lie
   only a little below the random placement as a difference; the ratio does not depend on how
   much a model finds.
+- The same carcinoma beside the slide's other carcinoma. The random placement sets a group of
+  regions beside the called share of the slide's whole class, the group's own nuclei among
+  them: one classifier with the same two shares in two slides reads differently by how much
+  of each slide's carcinoma lies in the group. Here the reference is the called share of the
+  class in the slide outside the group, so the reading is the share found in the group minus
+  the share found of the same slide's other carcinoma (and their ratio), with that share
+  written beside it. Carcinoma of a class that a slide holds in the group alone has no such
+  reference and is left out; `regions.csv` counts what remains.
 - The dispersion: the squared difference of a region's called nuclei from the random placement,
   summed over the regions, over its expectation under the random placement. It is one if the
   calls lie at random and grows with the size of the clusters they come in.
@@ -112,6 +120,9 @@ FALSE = "the benign nuclei called"
 BESIDE_FOUND = "carcinoma found beside random placement"
 BESIDE_FALSE = "benign nuclei called beside random placement"
 OVER_RANDOM = "carcinoma found over random placement"
+BESIDE_REST = "carcinoma found beside the slide's other carcinoma"
+OVER_REST = "carcinoma found over the slide's other carcinoma"
+RATE_REST = "share of the slide's other carcinoma found"
 RATE_FOUND = "share of the carcinoma found"
 RATE_FALSE = "share of the benign nuclei called"
 DISPERSION = "dispersion of the regional counts"
@@ -268,8 +279,11 @@ def share_groups(config: DictConfig, on: Regions) -> dict[tuple[str, str], NDArr
 def group_table(config: DictConfig, on: Regions) -> pd.DataFrame:
     """What the annotation holds in the regions that are read, and in every group of them."""
     groups = {("", ALL): np.flatnonzero(on.read)} | share_groups(config, on)
+    held = held_of(on)
     rows = []
     for (quantity, group), chosen in groups.items():
+        others = (other_carcinoma(on, chosen, held) > 0)[on.slide[chosen]]
+        with_others = (on.counts[chosen][:, on.carcinoma] * others).sum(1)
         rows.append(
             {
                 "read for": quantity,
@@ -278,6 +292,10 @@ def group_table(config: DictConfig, on: Regions) -> pd.DataFrame:
                 "slides": len(np.unique(on.slide[chosen])),
                 "nuclei": int(on.nuclei[chosen].sum()),
                 "carcinoma nuclei": int(on.cancer[chosen].sum()),
+                "carcinoma nuclei with other carcinoma in the slide": int(
+                    with_others.sum()
+                ),
+                "slides with them": len(np.unique(on.slide[chosen][with_others > 0])),
             }
             | {
                 f"carcinoma share, {name}": float(
@@ -296,7 +314,8 @@ class Beside(NamedTuple):
     `found` and `false`: the carcinoma and the benign nuclei that are called, minus what the
     random placement gives in expectation; `spread`: the variance of the region's called nuclei
     under the random placement; `cancer_called` and `benign_called`: the called nuclei
-    themselves.
+    themselves; `called`: the called nuclei of every class of the region; `held` and `hit`:
+    per slide and class its nuclei and how many of them are called.
     """
 
     found: NDArray[np.float64]
@@ -304,6 +323,43 @@ class Beside(NamedTuple):
     spread: NDArray[np.float64]
     cancer_called: NDArray[np.float64]
     benign_called: NDArray[np.float64]
+    called: NDArray[np.float64]
+    held: NDArray[np.float64]
+    hit: NDArray[np.float64]
+
+
+def held_of(on: Regions) -> NDArray[np.float64]:
+    """(slides, classes): the nuclei of every class that a slide holds, read or not."""
+    classes = len(on.carcinoma)
+    size = (int(on.slide.max()) + 1) * classes
+    held = np.bincount(on.group, minlength=size).astype(np.float64)
+    return held.reshape(-1, classes)
+
+
+def other_carcinoma(on: Regions, chosen: NDArray, held: NDArray) -> NDArray[np.float64]:
+    """(slides, carcinoma classes): the carcinoma of a slide outside these regions."""
+    inside = np.zeros((len(held), int(on.carcinoma.sum())))
+    np.add.at(inside, on.slide[chosen], on.counts[chosen][:, on.carcinoma])
+    return held[:, on.carcinoma] - inside
+
+
+def beside_rest(
+    on: Regions, beside: Beside, chosen: NDArray
+) -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]]:
+    """Per region of a group its carcinoma beside the slide's carcinoma outside the group.
+
+    Returns the carcinoma that is called, what the called share of the same class in the
+    slide outside the group gives for as many nuclei, and these nuclei. Carcinoma of a class
+    that the slide holds in the group alone enters none of the three.
+    """
+    slide, others = on.slide[chosen], other_carcinoma(on, chosen, beside.held)
+    called = beside.called[chosen][:, on.carcinoma]
+    inside = np.zeros(others.shape)
+    np.add.at(inside, slide, called)
+    rate = (beside.hit[:, on.carcinoma] - inside) / np.maximum(others, 1)
+    counts = on.counts[chosen][:, on.carcinoma] * (others > 0)[slide]
+    called = called * (others > 0)[slide]
+    return called.sum(1), (counts * rate[slide]).sum(1), counts.sum(1)
 
 
 def beside_random(n: sbd.Nuclei, on: Regions, called: NDArray) -> Beside:
@@ -314,22 +370,28 @@ def beside_random(n: sbd.Nuclei, on: Regions, called: NDArray) -> Beside:
     variance of drawing without replacement; the classes are placed apart from one another.
     """
     slides, classes = len(n.slide_ids), len(on.carcinoma)
-    held = np.bincount(on.group, minlength=slides * classes).astype(np.float64)
+    in_slide = np.bincount(on.group, minlength=slides * classes).astype(np.float64)
+    in_slide = in_slide.reshape(slides, classes)
     hit = np.bincount(on.group, called, minlength=slides * classes)
-    rate = (hit / np.maximum(held, 1)).reshape(slides, classes)[on.slide]
-    held = held.reshape(slides, classes)[on.slide]
+    hit = hit.reshape(slides, classes)
+    rate = (hit / np.maximum(in_slide, 1))[on.slide]
+    held = in_slide[on.slide]
     expected = on.counts * rate
     left = (held - on.counts) / np.maximum(held - 1, 1)
     spread = (on.counts * rate * (1 - rate) * left).sum(1)
-    cancer = n.y == 1
-    found = np.bincount(on.of[cancer], called[cancer], minlength=len(on.slide))
-    false = np.bincount(on.of[~cancer], called[~cancer], minlength=len(on.slide))
+    by_class = np.bincount(
+        on.of * classes + on.group % classes, called, minlength=on.counts.size
+    ).reshape(on.counts.shape)
+    found, false = by_class[:, on.carcinoma].sum(1), by_class[:, ~on.carcinoma].sum(1)
     return Beside(
         found=found - expected[:, on.carcinoma].sum(1),
         false=false - expected[:, ~on.carcinoma].sum(1),
         spread=spread,
         cancer_called=found,
         benign_called=false,
+        called=by_class,
+        held=in_slide,
+        hit=hit,
     )
 
 
@@ -425,6 +487,13 @@ def region_readings(
             out[OVER_RANDOM, group] = over_regions(
                 called[chosen], placed, on.slide[chosen], W
             )
+            found, given, nuclei = beside_rest(on, beside, chosen)
+            for name, above, below in (
+                (BESIDE_REST, found - given, nuclei),
+                (OVER_REST, found, given),
+                (RATE_REST, given, nuclei),
+            ):
+                out[name, group] = over_regions(above, below, on.slide[chosen], W)
     read, both = on.read, beside.found + beside.false
     out[DISPERSION, ALL] = over_regions(
         both[read] ** 2, beside.spread[read], on.slide[read], W

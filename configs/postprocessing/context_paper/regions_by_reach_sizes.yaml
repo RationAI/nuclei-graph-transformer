@@ -71,6 +71,20 @@
 # So by what was stated: the measure tells apart models with the same lists as the exchange
 # test does only as a ratio to the random placement. The difference is not comparable
 # between models that find different amounts, and the ratio is the form to report.
+# Added on 2027-01-01 at 17:11 UTC, for the reason given in regions_by_reach_seeds_table: the
+# group is also read beside the slide's other carcinoma. Nothing was read with this reference
+# when this was stated. Known: the outcome above, the ratio of the token pairs among it.
+# (R5) The part found of what the slide's other carcinoma gives falls with the recovery size
+#      among the seven models of dilation 85 (the slope below zero with its interval) at the
+#      threshold on benign epithelium and at the rate from the table (rule r7), and among the
+#      four graph networks alone (rule r8).
+# (R6) With texture a larger part is found than with outlines in the attention and in
+#      message passing (above zero with its interval), and not in GraphSAGE (fails only if
+#      its whole interval lies above zero), at both rates (rule r9). Stated knowing the same
+#      reading beside the random placement.
+# (R7) For the record, without a rule: as a difference the reading is expected to follow the
+#      recovery size at the threshold on benign epithelium and not at the rate from the
+#      table, as beside the random placement.
 
 defaults:
   - /postprocessing/context_paper/regions_by_reach
@@ -148,6 +162,46 @@ regions:
       at: [benign epithelium, benign nuclei of the test slides]
     - rule: s3 with texture it lies no less far below the random placement than with outlines (GraphSAGE, fails only above zero)
       quantity: carcinoma found beside random placement
+      regions: far share below 0.1
+      contrast: pair
+      scale: difference
+      of: GraphSAGE, texture, dilation 85 against GraphSAGE, outlines, dilation 85
+      inside: [-.inf, 0]
+      at: [benign epithelium, benign nuclei of the test slides]
+    - rule: r7 a smaller part of what the slide's other carcinoma gives is found the larger the recovery size (dilation 85)
+      quantity: carcinoma found over the slide's other carcinoma
+      regions: far share below 0.1
+      contrast: trend
+      scale: per doubling
+      of: along the recovery size, dilation 85
+      inside: [-.inf, 0]
+      at: [benign epithelium, benign nuclei of the test slides]
+    - rule: r8 a smaller part of what the slide's other carcinoma gives is found the larger the recovery size (graph networks, dilation 85)
+      quantity: carcinoma found over the slide's other carcinoma
+      regions: far share below 0.1
+      contrast: trend
+      scale: per doubling
+      of: along the recovery size, graph networks, dilation 85
+      inside: [-.inf, 0]
+      at: [benign epithelium, benign nuclei of the test slides]
+    - rule: r9 with texture a larger part of what the slide's other carcinoma gives is found than with outlines (attention)
+      quantity: carcinoma found over the slide's other carcinoma
+      regions: far share below 0.1
+      contrast: pair
+      scale: difference
+      of: attention, texture, dilation 85 against attention, outlines, dilation 85
+      inside: [0, .inf]
+      at: [benign epithelium, benign nuclei of the test slides]
+    - rule: r9 with texture a larger part of what the slide's other carcinoma gives is found than with outlines (message passing)
+      quantity: carcinoma found over the slide's other carcinoma
+      regions: far share below 0.1
+      contrast: pair
+      scale: difference
+      of: message passing, texture, dilation 85 against message passing, outlines, dilation 85
+      inside: [0, .inf]
+      at: [benign epithelium, benign nuclei of the test slides]
+    - rule: r9 with texture no larger part of what the slide's other carcinoma gives is found than with outlines (GraphSAGE, fails only above zero)
+      quantity: carcinoma found over the slide's other carcinoma
       regions: far share below 0.1
       contrast: pair
       scale: difference

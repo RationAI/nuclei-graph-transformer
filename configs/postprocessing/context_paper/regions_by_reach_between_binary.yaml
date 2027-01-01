@@ -58,6 +58,12 @@
 # What follows. If the slope over the five holds and that over the three new models is below
 # zero as a value, the measure follows the reach as a dose. If the three new models lie flat
 # or in the wrong order, the two ends remain the evidence and the measure is no dose.
+# Added on 2027-01-01 at 17:11 UTC, for the reason given in regions_by_reach_seeds_table: the
+# group is also read beside the slide's other carcinoma. The trainings are three hours into
+# a day and a half; no model exists and nothing of them was read.
+# (B10) Beside the slide's other carcinoma the carcinoma in benign far surroundings falls
+#       along the five reaches, as a difference and as a ratio (each slope below zero with
+#       its interval), at the own call and at the rate from the table.
 
 defaults:
   - /postprocessing/context_paper/regions_by_reach_between
@@ -164,6 +170,22 @@ regions:
       contrast: trend
       scale: per doubling
       of: along the three reaches in between
+      inside: [-.inf, 0]
+      at: [probability of one half, benign nuclei of the test slides]
+    - rule: carcinoma in benign far surroundings falls beside the slide's other carcinoma along the five reaches
+      quantity: carcinoma found beside the slide's other carcinoma
+      regions: far share below 0.1
+      contrast: trend
+      scale: per doubling
+      of: along the five reaches
+      inside: [-.inf, 0]
+      at: [probability of one half, benign nuclei of the test slides]
+    - rule: of what the slide's other carcinoma gives in benign far surroundings, a smaller part is found along the five reaches
+      quantity: carcinoma found over the slide's other carcinoma
+      regions: far share below 0.1
+      contrast: trend
+      scale: per doubling
+      of: along the five reaches
       inside: [-.inf, 0]
       at: [probability of one half, benign nuclei of the test slides]
 

@@ -51,6 +51,18 @@
 # The model without context finds less of this carcinoma at the equal rate (0.145 against
 # 0.258 and 0.162), so what share of the loss the tissue and its labels explain stays open,
 # as stated. An earlier reading of mine, that they explain about a tenth, is withdrawn.
+# Added on 2027-01-01 at 17:11 UTC, for the reason given in regions_by_reach_seeds_table: the
+# group is also read beside the slide's other carcinoma. Nothing was read with this reference
+# when this was stated. Known: the readings above, and the shares found by surroundings of
+# the run above, which pool the slides (own call, carcinoma in benign far surroundings and
+# where the far share is 0.6 or more: 0.394 and 0.487 without context, 0.418 and 0.889 at
+# dilation 1, 0.317 and 0.903 at dilation 85).
+# (R3) Without context at least 0.80 of what the slide's other carcinoma gives is found at
+#      the own call (rule r4, a guess; at the rate from the table a guess of 0.75 to 0.85,
+#      without a rule).
+# (R4) With context a smaller part is found than without at either reach (rule r5), and a
+#      smaller part at the longer reach than at the shorter (rule r6), at the own call and at
+#      the rate from the table.
 
 defaults:
   - /postprocessing/context_paper/regions_by_reach_none_binary
@@ -77,6 +89,30 @@ regions:
       at: [probability of one half, benign nuclei of the test slides]
     - rule: t6 a smaller part of the carcinoma of a random placement is found at the longer reach
       quantity: carcinoma found over random placement
+      regions: far share below 0.1
+      contrast: pair
+      scale: difference
+      among: reach
+      inside: [-.inf, 0]
+      at: [probability of one half, benign nuclei of the test slides]
+    - rule: r4 without context at least 0.80 of what the slide's other carcinoma gives is found in benign far surroundings (a guess)
+      quantity: carcinoma found over the slide's other carcinoma
+      regions: far share below 0.1
+      contrast: ""
+      scale: ""
+      of: silhouette, no context
+      inside: [0.80, .inf]
+      at: [probability of one half]
+    - rule: r5 with context a smaller part of what the slide's other carcinoma gives is found than without
+      quantity: carcinoma found over the slide's other carcinoma
+      regions: far share below 0.1
+      contrast: pair
+      scale: difference
+      among: context
+      inside: [-.inf, 0]
+      at: [probability of one half, benign nuclei of the test slides]
+    - rule: r6 a smaller part of what the slide's other carcinoma gives is found at the longer reach
+      quantity: carcinoma found over the slide's other carcinoma
       regions: far share below 0.1
       contrast: pair
       scale: difference
