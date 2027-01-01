@@ -678,3 +678,31 @@ def test_the_configs_at_the_rate_from_the_table_add_rules_to_their_parents(
             assert (read["of"].map(kinds) == rule.among).all()
         else:
             assert set(read["of"]) == {rule.of}
+
+
+def test_the_config_of_sizes_reads_the_measure_along_the_recovery_size() -> None:
+    child, base = config_of(name="regions_by_reach_sizes"), config_of()
+    assert child.regions.classes == rr.BINARY and child.regions.table_rate == 0.05
+    assert child.model_pairs == base.model_pairs
+    assert child.regions.rules == base.regions.rules
+    models = mp.models_named(child)
+    longer, graphs, shorter = child.regions.trends
+    assert set(longer.along) == {m for m in models if m.endswith("dilation 85")}
+    assert set(shorter.along) == {m for m in models if m.endswith("dilation 1")}
+    assert set(graphs.along) == {m for m in longer.along if "attention" not in m}
+    # a model stands at one size in both trends, and the sizes are written in rising order
+    assert all(longer.along[m] == size for m, size in graphs.along.items())
+    for trend in child.regions.trends:
+        sizes = list(trend.along.values())
+        assert sizes == sorted(sizes)
+
+    of_model = {m: readings_of(child, m.endswith("dilation 85")) for m in models}
+    wheres = [rbt.STATED, rbt.NEGATIVE, rr.HALF, rr.TABLE]
+    pairs = rr.pairs_and_trends(child, dict.fromkeys(wheres, of_model))
+    rules = rr.rules_read(child, pairs, pairs.assign(seed=0))
+    added = rules[rules["rule"].str.startswith(("s1 ", "s2 ", "s3 "))]
+    # three slopes and three pairs of tokens, at the two equal rates
+    assert set(added["same_rate_on"]) == {rbt.STATED, rr.TABLE}
+    assert len(added) == 6 * 2 and (added["contrast"] == rr.TREND).sum() == 3 * 2
+    kinds = rr.kinds_of(child)
+    assert set(added[added["contrast"] == "pair"]["of"].map(kinds)) == {"token"}

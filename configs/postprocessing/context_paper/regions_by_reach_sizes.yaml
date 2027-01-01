@@ -1,0 +1,134 @@
+# @package _global_
+
+# Context paper (postprocessing.context_paper.regions_by_reach), PANDA Radboud: the measure
+# from a table against the recovery size, among models with the same lists of neighbors. The
+# fourteen models of regions_by_reach (attention, GraphSAGE and message passing; outlines and
+# texture, and the silhouette in the attention; dilation 1 and 85; seed 0) with labels of
+# carcinoma alone (`regions.classes: binary`) and the rate from the table
+# (`regions.table_rate`). Among the models of one dilation a trend reads the measure along the
+# recovery size that the exchange test gave each of them. Stored predictions; no GPU.
+#
+#   uv run -m postprocessing.context_paper.regions_by_reach \
+#     postprocessing=context_paper/regions_by_reach_sizes
+#
+# Why. A review (2027-01-01): that the measure follows the dilation shows that it is sensitive
+# to the lists of neighbors. Whether it measures what a model learned from them shows only
+# among models with the same lists: does the measure tell apart the models that the exchange
+# test tells apart? At dilation 85 the exchange test gives recovery sizes of 209 and 218
+# nuclei with texture in the attention and in message passing, and of 294 to 367 for the five
+# others (seed 0, stated threshold, all surroundings replaced; runs 97915211, 00ff58f4,
+# be15b9eb, 4adfa2e0 and e118e719, the sources of size_by_range). Texture protects in the
+# attention and in message passing and not in GraphSAGE.
+# Stated on 2027-01-01 at 16:37 UTC, before the run. Known when stated: the measure for the
+# attention with binary classes (three seeds, run 7299d21a: 0.240 with texture and 0.306 with
+# outlines below the random placement at dilation 85 at the threshold on benign epithelium,
+# 0.320 and 0.336 at the own call) and for the silhouette at the own call (run adea7fb9). For
+# GraphSAGE and message passing the same quantity lies in the tables of run cb5da198 (classes
+# of the annotation). From that run I read the pull; as far as I know I did not read this
+# quantity for the graph networks, which I cannot prove.
+# (S1) Among the seven models of dilation 85 carcinoma in benign far surroundings lies lower
+#      beside the random placement the larger the recovery size: the slope per doubling of the
+#      recovery size lies below zero with its interval at the two equal rates (on benign
+#      epithelium, and the rate from the table). A guess from the attention alone: -0.05 to
+#      -0.15 per doubling. The ratio to the random placement likewise.
+# (S2) The same slope among the four graph networks alone: below zero with its interval.
+# (S3) The pairs at dilation 85: with texture the carcinoma lies less far below the random
+#      placement than with outlines in the attention and in message passing (the difference
+#      above zero with its interval), and not in GraphSAGE (fails only if its whole interval
+#      lies above zero).
+# (S4) No expectation at dilation 1 (recovery sizes of 62 to 83 nuclei, 0.4 doublings, the
+#      intervals of the sizes overlap) and none at the own call, where the models stand at
+#      different rates of false alarms. Both are written for the record.
+# The interval of a slope resamples the slides; the recovery sizes are taken as given, and
+# their own intervals (about a sixth of the size to either side) do not enter.
+# What follows, stated with it. If (S1) to (S3) hold, the measure from a table tells apart
+# models that differ in what they learned from the same lists, as the exchange test does, and
+# it can stand in where no exchange is possible (a model of others, a cohort without donors).
+# If the slopes are not below zero, the measure follows the lists and not the model: it stays
+# a measure of where a classifier errs and is no substitute for the exchange test.
+
+defaults:
+  - /postprocessing/context_paper/regions_by_reach
+  - _self_
+
+regions:
+  classes: binary
+  table_rate: 0.05
+  # the recovery size in nuclei of seed 0 at the stated threshold, all surroundings replaced
+  trends:
+    - label: along the recovery size, dilation 85
+      along:
+        attention, texture, dilation 85: 208.69
+        message passing, texture, dilation 85: 217.89
+        attention, silhouette, dilation 85: 294.21
+        attention, outlines, dilation 85: 324.41
+        GraphSAGE, outlines, dilation 85: 333.00
+        message passing, outlines, dilation 85: 340.37
+        GraphSAGE, texture, dilation 85: 366.97
+    - label: along the recovery size, graph networks, dilation 85
+      along:
+        message passing, texture, dilation 85: 217.89
+        GraphSAGE, outlines, dilation 85: 333.00
+        message passing, outlines, dilation 85: 340.37
+        GraphSAGE, texture, dilation 85: 366.97
+    - label: along the recovery size, dilation 1
+      along:
+        GraphSAGE, outlines, dilation 1: 61.71
+        message passing, texture, dilation 1: 68.28
+        GraphSAGE, texture, dilation 1: 73.46
+        attention, silhouette, dilation 1: 78.38
+        attention, outlines, dilation 1: 78.46
+        message passing, outlines, dilation 1: 81.40
+        attention, texture, dilation 1: 82.62
+  added_rules:
+    - rule: s1 carcinoma in benign far surroundings lies lower beside the random placement the larger the recovery size (dilation 85)
+      quantity: carcinoma found beside random placement
+      regions: far share below 0.1
+      contrast: trend
+      scale: per doubling
+      of: along the recovery size, dilation 85
+      inside: [-.inf, 0]
+      at: [benign epithelium, benign nuclei of the test slides]
+    - rule: s1 a smaller part of the carcinoma of a random placement is found the larger the recovery size (dilation 85)
+      quantity: carcinoma found over random placement
+      regions: far share below 0.1
+      contrast: trend
+      scale: per doubling
+      of: along the recovery size, dilation 85
+      inside: [-.inf, 0]
+      at: [benign epithelium, benign nuclei of the test slides]
+    - rule: s2 carcinoma in benign far surroundings lies lower beside the random placement the larger the recovery size (graph networks, dilation 85)
+      quantity: carcinoma found beside random placement
+      regions: far share below 0.1
+      contrast: trend
+      scale: per doubling
+      of: along the recovery size, graph networks, dilation 85
+      inside: [-.inf, 0]
+      at: [benign epithelium, benign nuclei of the test slides]
+    - rule: s3 with texture it lies less far below the random placement than with outlines (attention)
+      quantity: carcinoma found beside random placement
+      regions: far share below 0.1
+      contrast: pair
+      scale: difference
+      of: attention, texture, dilation 85 against attention, outlines, dilation 85
+      inside: [0, .inf]
+      at: [benign epithelium, benign nuclei of the test slides]
+    - rule: s3 with texture it lies less far below the random placement than with outlines (message passing)
+      quantity: carcinoma found beside random placement
+      regions: far share below 0.1
+      contrast: pair
+      scale: difference
+      of: message passing, texture, dilation 85 against message passing, outlines, dilation 85
+      inside: [0, .inf]
+      at: [benign epithelium, benign nuclei of the test slides]
+    - rule: s3 with texture it lies no less far below the random placement than with outlines (GraphSAGE, fails only above zero)
+      quantity: carcinoma found beside random placement
+      regions: far share below 0.1
+      contrast: pair
+      scale: difference
+      of: GraphSAGE, texture, dilation 85 against GraphSAGE, outlines, dilation 85
+      inside: [-.inf, 0]
+      at: [benign epithelium, benign nuclei of the test slides]
+
+metadata:
+  run_name: "context paper: the regions of a slide beside a random placement against the recovery size, three architectures (PANDA Radboud)"
