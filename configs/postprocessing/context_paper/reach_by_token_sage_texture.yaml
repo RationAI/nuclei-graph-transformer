@@ -55,6 +55,22 @@
 # 6.5 times in seed 1 (seed 0: 5.00). If the ratio with dilation 85 lies below 0.8 with its
 # whole interval in seed 1, the statement that this family gives no protection rests on one
 # seed of two and is withdrawn; an interval across 0.8 leaves it undecided.
+#
+# Outcome for seeds 0 and 1: run 35caf93b (2027-01-01, code 6572a878, kinds pieces, validation
+# and test; read at 20:26 UTC). What was stated at 14:26 UTC holds. Texture against outlines with
+# dilation 85, stated threshold: 0.995 [0.859, 1.184] of the nuclei in seed 1 and 1.050 [0.921,
+# 1.217] in the mean of the two seeds (second threshold 1.115 [0.928, 1.336] and 1.170 [0.982,
+# 1.367]); with dilation 1: 1.080 [0.926, 1.292] (seeds 1.190 and 0.972). The reach multiplies
+# the size of texture 5.19 times [4.39, 5.91] in seed 1 (stated 4 to 6.5) and 5.08 times [4.28,
+# 5.83] in the mean, that of outlines 5.23 times [4.59, 5.77]. Recovery sizes of the two seeds:
+# outlines 62 [54, 73] and 325 [271, 370] with dilation 1 and 85, texture 67 [55, 84] and 342
+# [292, 389]. The reach raises the size of texture by 11 nuclei more [-31, 56] (seeds 22 and 0),
+# inside +-60; at the second threshold 34 [-17, 74], undecided. Of the 47 rows 34 hold, 11 are
+# undecided and 2 fail; both that fail say that inside a slide the richer token is spared by the
+# longer reach, and it loses 0.017 [0.011, 0.023] more AUROC than outlines (seeds 0.012 and
+# 0.023). So with the mean over the neighbors the richer token gives no lower cost of the long
+# reach in two trainings of two; the rows of the pieces in tissue of their own slide stay as
+# read from seed 0.
 
 defaults:
   - /postprocessing/context_paper/reach_by_token
