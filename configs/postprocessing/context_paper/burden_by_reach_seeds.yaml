@@ -1,0 +1,40 @@
+# @package _global_
+
+# Context paper (postprocessing.context_paper.burden_by_reach), PANDA Radboud: the tumour
+# burden of a slide at either reach with the three seeds of the attention arms, outlines and
+# texture. A model is the mean of its seeds' readings, and every rule is also read per seed.
+# Rules and expectations are those of burden_by_reach, stated there before any burden was
+# computed; nothing is added here.
+#
+#   uv run -m postprocessing.context_paper.burden_by_reach \
+#     postprocessing=context_paper/burden_by_reach_seeds
+
+defaults:
+  - /postprocessing/context_paper/burden_by_reach
+  - _self_
+
+model_pairs:
+  models:
+    - label: attention, outlines, dilation 1
+      arm: radboud_rpv
+      arguments: {data.dilation: 1}
+    - label: attention, outlines, dilation 85
+      arm: radboud_rpv
+      arguments: {data.dilation: 85}
+    - label: attention, texture, dilation 1
+      arm: radboud_rpv_texture
+      arguments: {data.dilation: 1}
+    - label: attention, texture, dilation 85
+      arm: radboud_rpv_texture
+      arguments: {data.dilation: 85}
+  pairs:
+    - model: attention, outlines, dilation 85
+      reference: attention, outlines, dilation 1
+    - model: attention, texture, dilation 85
+      reference: attention, texture, dilation 1
+
+reach_by_token:
+  seeds: [0, 1, 2]
+
+metadata:
+  run_name: "context paper: tumour burden of a slide at either reach, three seeds (PANDA Radboud)"

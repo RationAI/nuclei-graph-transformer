@@ -1,0 +1,200 @@
+# @package _global_
+
+# Context paper (postprocessing.context_paper.burden_by_reach), PANDA Radboud: what the reach
+# does to the tumour burden that a classifier of nuclei gives for a slide. The burden is the
+# share of a slide's nuclei that is called carcinoma, read beside the share of the annotation
+# on the untouched test slides, for every pair of trainings that differ in their reach alone
+# (dilation 85 against dilation 1): the three aggregations with outlines and with texture, and
+# the attention with the silhouette, seed 0 of each. Stored predictions; no GPU.
+#
+#   uv run -m postprocessing.context_paper.burden_by_reach
+# With the three seeds of the attention arms: postprocessing=context_paper/burden_by_reach_seeds
+#
+# Why: a classifier that reads the surroundings of a nucleus may strengthen the spatial
+# structure that is measured on its calls afterwards (burden, cellularity, mixing). The measure
+# that the stored predictions and the labels of regions allow is the burden of a slide. How
+# carcinoma and benign nuclei mix inside a region cannot be read on labels of regions.
+#
+# Known when this was written (logged tables, three seeds of the attention arms, run 735c52f2,
+# the stated thresholds): the longer reach calls more of the benign epithelium on slides with
+# carcinoma (+0.077 with outlines, +0.065 with texture) and less on slides without (-0.017,
+# -0.035), and it finds less of isolated foci (-0.125, -0.040) and of little carcinoma (-0.055,
+# -0.012). Known from the labels alone: 978 test slides, 202 of them without carcinoma; benign
+# epithelium is a median 4.8 % of the nuclei of a slide with carcinoma and 40.7 % of one
+# without, and the slides with carcinoma hold 41.9 % of carcinoma on average. So the direction
+# of rules 1 to 3 follows from what is logged, for the attention arms; their size per slide,
+# rules 4 to 9 and all of the other aggregations are open.
+#
+# Expectations, stated on 2027-01-01 at 09:57 UTC, before the burden of any model was computed
+# (burden.rules; a rule is read on every pair, and it holds if the whole interval lies inside
+# its bounds, fails if it lies outside and is undecided otherwise):
+#   1 on slides without carcinoma the longer reach calls a smaller share (at the stated
+#     thresholds and at the model's own call; at the rate of the slides without carcinoma both
+#     reaches call the same share of these slides by construction, so it is not stated there);
+#   2 on slides with carcinoma it calls more of the benign nuclei;
+#   3 on slides with 1 to 5 % of carcinoma it finds less of the carcinoma, and 4 the same below
+#     1 % (11 slides: the interval may not decide it);
+#   5 on slides of which more than half is carcinoma it finds more of it (a guess from the score
+#     level, which rises with the share of a slide in the stored models);
+#   6 over all slides the called share follows the annotated share with a steeper slope at the
+#     longer reach, the reach pushes a slide towards what it mostly holds, and 7 the same among
+#     the slides with carcinoma alone (open: the logged rates do not tell it);
+#   8 a guess: on slides with 1 to 5 % of carcinoma the longer reach calls a smaller share (it
+#     loses carcinoma there, and I expect it to call less of the benign nuclei of such a slide);
+#   9 a guess: averaged over all slides the burden is estimated about as well at either reach
+#     (absolute error within 0.01), because what the longer reach adds and what it removes lie
+#     in different slides: it removes false calls where there is no carcinoma and adds calls
+#     where there is much. If this holds, the burden of a slide does not show what the reach
+#     costs, as the pooled score does not, and the cost is seen on small foci alone. If the
+#     error is larger by more than 0.01, the reach biases the burden itself.
+# Nothing is stated about the tokens: this reading is of the reach.
+
+defaults:
+  - /postprocessing/context_paper/model_pairs
+  - _self_
+
+kinds: [validation, test]
+
+model_pairs:
+  models:
+    - label: attention, outlines, dilation 1
+      arm: radboud_rpv
+      arguments: {data.dilation: 1}
+    - label: attention, outlines, dilation 85
+      arm: radboud_rpv
+      arguments: {data.dilation: 85}
+    - label: attention, texture, dilation 1
+      arm: radboud_rpv_texture
+      arguments: {data.dilation: 1}
+    - label: attention, texture, dilation 85
+      arm: radboud_rpv_texture
+      arguments: {data.dilation: 85}
+    - label: attention, silhouette, dilation 1
+      arm: radboud_rpv_mask
+      arguments: {data.dilation: 1}
+    - label: attention, silhouette, dilation 85
+      arm: radboud_rpv_mask
+      arguments: {data.dilation: 85}
+    - label: GraphSAGE, outlines, dilation 1
+      arm: radboud_sage
+      arguments: {data.dilation: 1}
+    - label: GraphSAGE, outlines, dilation 85
+      arm: radboud_sage
+      arguments: {data.dilation: 85}
+    - label: GraphSAGE, texture, dilation 1
+      arm: radboud_sage_texture
+      arguments: {data.dilation: 1}
+    - label: GraphSAGE, texture, dilation 85
+      arm: radboud_sage_texture
+      arguments: {data.dilation: 85}
+    - label: message passing, outlines, dilation 1
+      arm: radboud_mpnn
+      arguments: {data.dilation: 1}
+    - label: message passing, outlines, dilation 85
+      arm: radboud_mpnn
+      arguments: {data.dilation: 85}
+    - label: message passing, texture, dilation 1
+      arm: radboud_mpnn_texture
+      arguments: {data.dilation: 1}
+    - label: message passing, texture, dilation 85
+      arm: radboud_mpnn_texture
+      arguments: {data.dilation: 85}
+  # the longer reach against the shorter one, and nothing else
+  pairs:
+    - model: attention, outlines, dilation 85
+      reference: attention, outlines, dilation 1
+    - model: attention, texture, dilation 85
+      reference: attention, texture, dilation 1
+    - model: attention, silhouette, dilation 85
+      reference: attention, silhouette, dilation 1
+    - model: GraphSAGE, outlines, dilation 85
+      reference: GraphSAGE, outlines, dilation 1
+    - model: GraphSAGE, texture, dilation 85
+      reference: GraphSAGE, texture, dilation 1
+    - model: message passing, outlines, dilation 85
+      reference: message passing, outlines, dilation 1
+    - model: message passing, texture, dilation 85
+      reference: message passing, texture, dilation 1
+
+reach_by_token:
+  seeds: [0]
+
+burden:
+  # Annotated share of a slide: carcinoma nuclei / all nuclei (labels). Groups and their names
+  # as the thesis table of per-slide results and as slide_score_level; a share equal to an edge
+  # belongs to the group above it. The slides without carcinoma are a group of their own. The
+  # numbers of slides with carcinoma per group must equal those of the thesis.
+  share_edges: [0.01, 0.05, 0.20, 0.50]
+  groups: ["<1%", "1-5%", "5-20%", "20-50%", ">50%"]
+  group_slides: [11, 31, 89, 346, 299]
+  # `slides`: a group, "no carcinoma", "any carcinoma" or "all slides". `at`: the thresholds at
+  # which a rule is stated, if not at all three (the two of reach_by_token by their slides, and
+  # "probability of one half").
+  rules:
+    - rule: 1 on slides without carcinoma the longer reach calls a smaller share
+      quantity: called share
+      slides: no carcinoma
+      contrast: pair
+      scale: difference
+      inside: [-.inf, 0]
+      at: [benign epithelium, probability of one half]
+    - rule: 2 on slides with carcinoma the longer reach calls more of the benign nuclei
+      quantity: benign nuclei called
+      slides: any carcinoma
+      contrast: pair
+      scale: difference
+      inside: [0, .inf]
+    - rule: 3 on slides with 1 to 5 % of carcinoma the longer reach finds less of it
+      quantity: annotated carcinoma found
+      slides: "1-5%"
+      contrast: pair
+      scale: difference
+      inside: [-.inf, 0]
+    - rule: 4 on slides with less than 1 % of carcinoma the longer reach finds less of it
+      quantity: annotated carcinoma found
+      slides: "<1%"
+      contrast: pair
+      scale: difference
+      inside: [-.inf, 0]
+    - rule: 5 on slides of more than half carcinoma the longer reach finds more of it (a guess)
+      quantity: annotated carcinoma found
+      slides: ">50%"
+      contrast: pair
+      scale: difference
+      inside: [0, .inf]
+    - rule: 6 over all slides the called share rises more steeply with the annotated one
+      quantity: slope of the called share on the annotated share
+      slides: all slides
+      contrast: pair
+      scale: difference
+      inside: [0, .inf]
+    - rule: 7 among slides with carcinoma the called share rises more steeply with the annotated one
+      quantity: slope of the called share on the annotated share
+      slides: any carcinoma
+      contrast: pair
+      scale: difference
+      inside: [0, .inf]
+    - rule: 8 on slides with 1 to 5 % of carcinoma the longer reach calls a smaller share (a guess)
+      quantity: called share
+      slides: "1-5%"
+      contrast: pair
+      scale: difference
+      inside: [-.inf, 0]
+    - rule: 9 over all slides both reaches estimate the burden about as well (a guess)
+      quantity: absolute error of the burden
+      slides: all slides
+      contrast: pair
+      scale: difference
+      inside: [-0.01, 0.01]
+
+metadata:
+  run_name: "context paper: the tumour burden of a slide at either reach (PANDA Radboud)"
+  description: >-
+    POST HOC (stored predictions of the arms; no training). The share of a slide's nuclei that
+    is called carcinoma beside the share of the annotation on the untouched test slides, for
+    the trainings that differ in their reach alone (three aggregations with outlines and
+    texture, the attention also with the silhouette): the carcinoma missed and the benign
+    nuclei called per group of slides by their annotated share, the slope of the called on the
+    annotated share, the longer reach against the shorter one and the stated rules, at two
+    thresholds from the validation slides and at a probability of one half, with
+    slide-bootstrap intervals.
