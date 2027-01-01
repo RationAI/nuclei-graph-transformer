@@ -1,0 +1,82 @@
+# @package _global_
+
+# Context paper (postprocessing.context_paper.regions_by_reach), PANDA Radboud: the pull on five
+# rings around a region for both graph networks (GraphSAGE and message passing), outlines and
+# texture, at both reaches, seed 0. The rings, the classes, the rate from the table and every
+# rule are those of regions_by_reach_seeds_profile, unchanged; only the models differ. Stored
+# predictions of the untouched test slides; no GPU.
+#
+#   uv run -m postprocessing.context_paper.regions_by_reach \
+#     postprocessing=context_paper/regions_by_reach_graph_profile
+#
+# Stated on 2027-01-01 at 22:25 UTC, before this reading and before that of
+# regions_by_reach_sage_profile (three seeds of GraphSAGE with outlines), which runs first.
+# Known: at seed 0, with two rings, the classes of the annotation and other thresholds, the
+# pull moved outwards with the reach in all seven pairs of run cb5da198, these four among
+# them. Not read yet: the five rings, labels of carcinoma alone, the rate from the table.
+# Expected: (G1) p3 of the parent holds in each of the four pairs, at both operating points:
+# at the longer reach the adjacent regions pull less, the second and the third ring pull more
+# and the fourth no less. A guess of the fall of the adjacent pull: 0.03 to 0.10 in each.
+# (G2) p2 and p4, less sure, as in regions_by_reach_sage_profile.
+# Nothing is expected of the tokens here: in the profile of the attention the adjacent pull
+# falls alike with outlines and with texture (0.055 and 0.049).
+# What follows: as stated in regions_by_reach_sage_profile; a pair in which the adjacent
+# regions do not pull less is named with its model. One seed per model.
+
+defaults:
+  - /postprocessing/context_paper/regions_by_reach_seeds_profile
+  - _self_
+
+model_pairs:
+  models:
+    - label: GraphSAGE, outlines, dilation 1
+      arm: radboud_sage
+      arguments: {data.dilation: 1}
+      kind: shorter
+    - label: GraphSAGE, outlines, dilation 85
+      arm: radboud_sage
+      arguments: {data.dilation: 85}
+      kind: longer
+    - label: GraphSAGE, texture, dilation 1
+      arm: radboud_sage_texture
+      arguments: {data.dilation: 1}
+      kind: shorter
+    - label: GraphSAGE, texture, dilation 85
+      arm: radboud_sage_texture
+      arguments: {data.dilation: 85}
+      kind: longer
+    - label: message passing, outlines, dilation 1
+      arm: radboud_mpnn
+      arguments: {data.dilation: 1}
+      kind: shorter
+    - label: message passing, outlines, dilation 85
+      arm: radboud_mpnn
+      arguments: {data.dilation: 85}
+      kind: longer
+    - label: message passing, texture, dilation 1
+      arm: radboud_mpnn_texture
+      arguments: {data.dilation: 1}
+      kind: shorter
+    - label: message passing, texture, dilation 85
+      arm: radboud_mpnn_texture
+      arguments: {data.dilation: 85}
+      kind: longer
+  pairs:
+    - model: GraphSAGE, outlines, dilation 85
+      reference: GraphSAGE, outlines, dilation 1
+      kind: reach
+    - model: GraphSAGE, texture, dilation 85
+      reference: GraphSAGE, texture, dilation 1
+      kind: reach
+    - model: message passing, outlines, dilation 85
+      reference: message passing, outlines, dilation 1
+      kind: reach
+    - model: message passing, texture, dilation 85
+      reference: message passing, texture, dilation 1
+      kind: reach
+
+reach_by_token:
+  seeds: [0]
+
+metadata:
+  run_name: "context paper: the pull on five rings around a region at both reaches, the graph networks, seed 0 (PANDA Radboud)"

@@ -886,3 +886,38 @@ def test_the_profile_of_the_control_reads_the_12_nearest_beside_either_reach() -
     )
     second = far[far["regions"] == "far surroundings"]
     assert (second["value"] > 0).all()
+
+
+@pytest.mark.parametrize(
+    ("name", "seeds", "rows"),
+    [
+        ("regions_by_reach_sage_profile", [0, 1, 2], 9),
+        ("regions_by_reach_graph_profile", [0], 36),
+    ],
+)
+def test_the_profiles_of_the_graph_networks_keep_the_rules_of_the_attention(
+    name: str, seeds: list[int], rows: int
+) -> None:
+    child, parent = config_of(name=name), config_of(name=f"{SEEDS}_profile")
+    assert child.regions == parent.regions  # rings, classes, rate and every rule
+    assert list(child.reach_by_token.seeds) == seeds
+    arms = {m.arm for m in child.model_pairs.models}
+    assert not arms & {m.arm for m in parent.model_pairs.models}
+    assert {p.kind for p in child.model_pairs.pairs} == {"reach"}
+    assert child.metadata.run_name != parent.metadata.run_name
+
+    models = mp.models_named(child)
+    assert len(models) == 2 * len(child.model_pairs.pairs)
+    of_model = {m: readings_of(child, m.endswith("dilation 85")) for m in models}
+    wheres = [rbt.STATED, rbt.NEGATIVE, rr.HALF, rr.TABLE]
+    pairs = rr.pairs_and_trends(child, dict.fromkeys(wheres, of_model))
+    rules = rr.rules_read(child, pairs, pairs.assign(seed=0))
+    assert len(rules) == 2 * rows and set(rules["same_rate_on"]) == {rr.HALF, rr.TABLE}
+    # the model of the test follows its second ring at the longer reach, in every pair
+    named = rr.named_by_regions(rules)
+    moved = named[
+        named["rule"].str.startswith("p3") & (named["regions"] == "far surroundings")
+    ]
+    assert (
+        len(moved) == 2 * len(child.model_pairs.pairs) and (moved["value"] > 0.1).all()
+    )

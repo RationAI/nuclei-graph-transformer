@@ -1,0 +1,63 @@
+# @package _global_
+
+# Context paper (postprocessing.context_paper.regions_by_reach), PANDA Radboud: the pull on five
+# rings around a region for GraphSAGE (the mean over the neighbors) with outlines at both
+# reaches, three seeds. The rings, the classes, the rate from the table and every rule are those
+# of regions_by_reach_seeds_profile, unchanged; only the models differ. Stored predictions of
+# the untouched test slides; no GPU.
+#
+#   uv run -m postprocessing.context_paper.regions_by_reach \
+#     postprocessing=context_paper/regions_by_reach_sage_profile
+#
+# Why: the profile of the attention (run 47bb6664) shows the pull of the adjacent regions
+# falling and that of the second to fourth ring rising with the reach. A review of 2027-01-01
+# asked whether this belongs to the attention. The mean gives every neighbor the same weight,
+# so it has no weights to learn among them.
+#
+# Stated on 2027-01-01 at 22:25 UTC, before this reading. Known: at seed 0, with two rings
+# (adjacent regions, and all regions 125 to 530 um away), the classes of the annotation and
+# other thresholds, the pull moved outwards with the reach in all seven pairs of run cb5da198,
+# the two pairs of GraphSAGE among them; so the direction at seed 0 is not new. Not read yet:
+# seeds 1 and 2, the five rings, labels of carcinoma alone, the rate from the table. In the
+# exchange test the reach raises the recovery size of this model 5.10 times (run 5e849b6c),
+# that of the attention 4.06 times.
+# Expected: the rules of the parent hold for this model.
+# (S1) p3: at the longer reach the adjacent regions pull less, the second and the third ring
+#      pull more and the fourth no less, at both operating points, in the mean of the three
+#      seeds with its interval and with the same sign in every seed. A guess of the fall of
+#      the adjacent pull: 0.04 to 0.10 (the attention: 0.055 [0.047, 0.063]). A hunch, not
+#      a rule: the fall is larger than with the attention.
+# (S2) p2 and p4, less sure: at the shorter reach the third and fourth ring and the rings
+#      beyond stay within 0.03 of zero, and beyond the fourth ring the longer reach stays
+#      within 0.05.
+# What follows. If (S1) holds, the move of the pull away from the adjacent tissue is not a
+# property of the attention: it is stated for the attention and for the mean with three seeds
+# each (the message passing is read at one seed in regions_by_reach_graph_profile). If the
+# adjacent regions do not pull less at the longer reach, it is stated for the attention alone
+# and the paper says so. All three ways of aggregating normalize over the neighbors, so
+# neither outcome shows a learned preference for far tissue.
+
+defaults:
+  - /postprocessing/context_paper/regions_by_reach_seeds_profile
+  - _self_
+
+model_pairs:
+  models:
+    - label: GraphSAGE, outlines, dilation 1
+      arm: radboud_sage
+      arguments: {data.dilation: 1}
+      kind: shorter
+    - label: GraphSAGE, outlines, dilation 85
+      arm: radboud_sage
+      arguments: {data.dilation: 85}
+      kind: longer
+  pairs:
+    - model: GraphSAGE, outlines, dilation 85
+      reference: GraphSAGE, outlines, dilation 1
+      kind: reach
+
+reach_by_token:
+  seeds: [0, 1, 2]
+
+metadata:
+  run_name: "context paper: the pull on five rings around a region at both reaches, GraphSAGE, three seeds (PANDA Radboud)"
