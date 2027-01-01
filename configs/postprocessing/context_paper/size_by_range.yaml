@@ -347,6 +347,84 @@ size_by_range:
           size: "silhouette, dilation 85"
           curve: silhouette D85
           title: "silhouette, 12 of 24 up to 400 um"
+    reach_seed_1: # token by reach, seed 1, fully trained
+      rule_made_from: false
+      ranges: {run: null} # jacobian_range with jacobian_range_reach_seeds
+      sizes: # reach_by_token with seeds 0 to 2, the trainings one by one
+        run: 735c52f2b6a6422786384ef1893266f1
+        table: contrasts_by_seed.csv
+        model: "{of}"
+        where: {quantity: recovery size, replaced: all, contrast: null, seed: 1}
+        threshold_column: same_rate_on
+        thresholds:
+          stated thresholds: benign epithelium
+          no carcinoma: benign epithelium of slides without carcinoma
+        columns: [value, lo, hi]
+      curves:
+        - run: 735c52f2b6a6422786384ef1893266f1 # the run of the sizes
+          table: recall_by_size.csv
+          model: "{token} D{dilation}"
+          where: {condition: T2, surroundings_replaced: all, seed: 1}
+          threshold_column: same_rate_on
+          thresholds:
+            stated thresholds: benign epithelium
+            no carcinoma: benign epithelium of slides without carcinoma
+      models:
+        outlines_1_seed_1:
+          size: "outlines, dilation 1"
+          curve: outlines D1
+          title: "outlines, 24 nearest, seed 1"
+        outlines_85_seed_1:
+          size: "outlines, dilation 85"
+          curve: outlines D85
+          title: "outlines, 12 of 24 up to 400 um, seed 1"
+        texture_1_seed_1:
+          size: "texture, dilation 1"
+          curve: texture D1
+          title: "texture, 24 nearest, seed 1"
+        texture_85_seed_1:
+          size: "texture, dilation 85"
+          curve: texture D85
+          title: "texture, 12 of 24 up to 400 um, seed 1"
+    reach_seed_2: # token by reach, seed 2, fully trained
+      rule_made_from: false
+      ranges: {run: null} # jacobian_range with jacobian_range_reach_seeds
+      sizes: # reach_by_token with seeds 0 to 2, the trainings one by one
+        run: 735c52f2b6a6422786384ef1893266f1
+        table: contrasts_by_seed.csv
+        model: "{of}"
+        where: {quantity: recovery size, replaced: all, contrast: null, seed: 2}
+        threshold_column: same_rate_on
+        thresholds:
+          stated thresholds: benign epithelium
+          no carcinoma: benign epithelium of slides without carcinoma
+        columns: [value, lo, hi]
+      curves:
+        - run: 735c52f2b6a6422786384ef1893266f1 # the run of the sizes
+          table: recall_by_size.csv
+          model: "{token} D{dilation}"
+          where: {condition: T2, surroundings_replaced: all, seed: 2}
+          threshold_column: same_rate_on
+          thresholds:
+            stated thresholds: benign epithelium
+            no carcinoma: benign epithelium of slides without carcinoma
+      models:
+        outlines_1_seed_2:
+          size: "outlines, dilation 1"
+          curve: outlines D1
+          title: "outlines, 24 nearest, seed 2"
+        outlines_85_seed_2:
+          size: "outlines, dilation 85"
+          curve: outlines D85
+          title: "outlines, 12 of 24 up to 400 um, seed 2"
+        texture_1_seed_2:
+          size: "texture, dilation 1"
+          curve: texture D1
+          title: "texture, 24 nearest, seed 2"
+        texture_85_seed_2:
+          size: "texture, dilation 85"
+          curve: texture D85
+          title: "texture, 12 of 24 up to 400 um, seed 2"
 
 metadata:
   run_name: "context paper: recovery size against measured range (PANDA Radboud)"

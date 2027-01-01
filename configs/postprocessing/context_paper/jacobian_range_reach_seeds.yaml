@@ -1,0 +1,105 @@
+# @package _global_
+
+# Context paper (postprocessing.context_paper.jacobian_range): the ranges of the further trainings
+# of the arms that cross token and reach, seeds 1 and 2 of outlines and of texture in the
+# attention, each at both reaches (seed 0 is in jacobian_range_reach). PANDA Radboud, no training.
+#
+#   uv run -m postprocessing.context_paper.jacobian_range \
+#     postprocessing=context_paper/jacobian_range_reach_seeds
+# on a GPU of 24 GB: ct.shards_gpu=3
+#
+# Stated on 2027-01-01 at 09:28 UTC, before the range of any of these eight trainings was computed.
+# Known when stated: the ranges of seed 0 (outlines 89 and 277 um, texture 76 and 241 um, texture
+# against outlines with dilation 85 0.87 [0.85, 0.89]) and the recovery sizes of every seed
+# (reach_by_token run 735c52f2, stated threshold: outlines with dilation 85 need 324, 330 and 326
+# nuclei in seeds 0 to 2, texture with dilation 85 209, 167 and 189).
+# (i) In both seeds and with either token the training with dilation 85 looks at least 2.5 times
+#     as far as that with dilation 1 (ratio above 2.5 with its interval).
+# (j) In both seeds texture with dilation 85 looks less far than outlines with dilation 85 (ratio
+#     below 0.95 with its interval), as it needs less in both (0.51 and 0.58 of the nuclei).
+# (k) The three trainings of texture with dilation 85 look the farther the more they need: seed 1
+#     the least far, seed 0 the farthest. By chance the whole order is met one time in six, so
+#     this decides little alone.
+# (l) In size_by_range these trainings are the sources `reach_seed_1` and `reach_seed_2`. The
+#     expectation (h) of jacobian_range_reach is read on the fourteen models of seed 0, and on all
+#     twenty-two beside it; with the models of dilation 1 at the floor of the rule and those of
+#     dilation 85 above it, the same outcome is expected for both counts.
+
+defaults:
+  - /postprocessing/context_paper/jacobian_range_reach
+  - _self_
+
+jacobian:
+  models:
+    - outlines_1_seed_1
+    - outlines_85_seed_1
+    - texture_1_seed_1
+    - texture_85_seed_1
+    - outlines_1_seed_2
+    - outlines_85_seed_2
+    - texture_1_seed_2
+    - texture_85_seed_2
+  between:
+    - [outlines_85_seed_1, outlines_1_seed_1]
+    - [texture_85_seed_1, texture_1_seed_1]
+    - [texture_1_seed_1, outlines_1_seed_1]
+    - [texture_85_seed_1, outlines_85_seed_1]
+    - [outlines_85_seed_2, outlines_1_seed_2]
+    - [texture_85_seed_2, texture_1_seed_2]
+    - [texture_1_seed_2, outlines_1_seed_2]
+    - [texture_85_seed_2, outlines_85_seed_2]
+    - [texture_85_seed_2, texture_85_seed_1] # the order of the trainings of one model
+
+sweep:
+  comparisons: # seeds 1 and 2 of the arms, as in arm_predictions
+    outlines_1_seed_1:
+      title: outlines, 24 nearest nuclei, seed 1
+      from_training_runs: true
+      eval_runs: ["a37be908a8184d54959f7ca5d0bff957${jacobian.weights}"]
+      commits: ["753784c7"]
+      thresholds: [0.0]
+    outlines_85_seed_1:
+      title: outlines, dilation 85, seed 1
+      from_training_runs: true
+      eval_runs: ["2f6ce89831d44e61a64eaba366e62c89${jacobian.weights}"]
+      commits: ["753784c7"]
+      thresholds: [0.0]
+    texture_1_seed_1:
+      title: texture, 24 nearest nuclei, seed 1
+      from_training_runs: true
+      eval_runs: ["14b76bc58cb941cdaf6631af68d3c282${jacobian.weights}"]
+      commits: ["753784c7"]
+      thresholds: [0.0]
+    texture_85_seed_1:
+      title: texture, dilation 85, seed 1
+      from_training_runs: true
+      eval_runs: ["f2341f1afaff407d8a4070dd216e96a5${jacobian.weights}"]
+      commits: ["753784c7"]
+      thresholds: [0.0]
+    outlines_1_seed_2:
+      title: outlines, 24 nearest nuclei, seed 2
+      from_training_runs: true
+      eval_runs: ["c44f6c2b7be5436a9ee7add71249c55e${jacobian.weights}"]
+      commits: ["753784c7"]
+      thresholds: [0.0]
+    outlines_85_seed_2:
+      title: outlines, dilation 85, seed 2
+      from_training_runs: true
+      eval_runs: ["2bb4917b46474d539949a8642d3be4eb${jacobian.weights}"]
+      commits: ["753784c7"]
+      thresholds: [0.0]
+    texture_1_seed_2:
+      title: texture, 24 nearest nuclei, seed 2
+      from_training_runs: true
+      eval_runs: ["f33e17e1d40c44e1a70c50a0edf966e3${jacobian.weights}"]
+      commits: ["753784c7"]
+      thresholds: [0.0]
+    texture_85_seed_2:
+      title: texture, dilation 85, seed 2
+      from_training_runs: true
+      eval_runs: ["6831c073a7724cd5ba951937bedf75bf${jacobian.weights}"]
+      commits: ["753784c7"]
+      thresholds: [0.0]
+
+metadata:
+  run_name: "context paper: Jacobian range of the further seeds of the reach arms (PANDA Radboud)"
