@@ -85,7 +85,7 @@
 # (R7) For the record, without a rule: as a difference the reading is expected to follow the
 #      recovery size at the threshold on benign epithelium and not at the rate from the
 #      table, as beside the random placement.
-# OUTCOME of (R5) to (R7) (read on 2027-01-01 between 17:31 and 17:42 UTC; run 17c18c5c, code
+# OUTCOME of (R5) to (R7) (read on 2027-01-01 between 17:31 and 17:39 UTC; run 17c18c5c, code
 # 7e3e2872; every earlier reading of this config repeats exactly).
 # (R5) HOLDS. Slope of the part found per doubling of the recovery size, seven models:
 #      -0.194 [-0.233, -0.157] at the threshold on benign epithelium, -0.138 [-0.173,

@@ -71,7 +71,7 @@
 # the reaches is lost with this reference, the reading beside the random placement owed it
 # to the slides in which little of the carcinoma is isolated, and it is reported with that
 # limit.
-# OUTCOME of (R1) and (R2) (read on 2027-01-01 between 17:29 and 17:42 UTC; run 19bb0b4c, code
+# OUTCOME of (R1) and (R2) (read on 2027-01-01 between 17:29 and 17:39 UTC; run 19bb0b4c, code
 # 7e3e2872; every earlier reading of this config repeats exactly). Of the 55,866 carcinoma
 # nuclei in benign far surroundings 55,736 lie in 516 of the 523 slides that hold other
 # carcinoma of their class, so seven slides lose their reference.
@@ -87,11 +87,11 @@
 #      carcinoma than beside the random placement, by 0.008 to 0.015 and not by 0.02 to
 #      0.08: in nearly every slide the isolated carcinoma is a small part of the carcinoma.
 #      The longer reach lies lower than the shorter by 0.055 to 0.081, inside the stated
-#      0.05 to 0.10. Shares found at the own call, isolated carcinoma and the slide's other
-#      carcinoma: 0.457 and 0.726 (outlines, dilation 1), 0.347 and 0.697 (outlines,
-#      dilation 85), 0.502 and 0.779 (texture, dilation 1), 0.444 and 0.776 (texture,
-#      dilation 85). The other carcinoma is found alike at both reaches; the isolated
-#      carcinoma carries the difference.
+#      0.05 to 0.10. Shares found at the own call, isolated carcinoma that has a reference
+#      and the slide's other carcinoma: 0.457 and 0.726 (outlines, dilation 1), 0.347 and
+#      0.697 (outlines, dilation 85), 0.502 and 0.779 (texture, dilation 1), 0.444 and 0.776
+#      (texture, dilation 85). Going to the longer reach the other carcinoma loses 0.029
+#      with outlines and 0.003 with texture, the isolated carcinoma 0.110 and 0.058.
 # What follows, as stated: the loss of isolated carcinoma at the longer reach does not come
 # from how much of a slide's carcinoma is isolated. On these slides the two references agree
 # within 0.015; on a cohort where isolated carcinoma makes up much of a slide's carcinoma

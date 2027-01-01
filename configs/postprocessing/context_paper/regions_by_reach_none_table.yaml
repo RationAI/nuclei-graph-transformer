@@ -63,7 +63,7 @@
 # (R4) With context a smaller part is found than without at either reach (rule r5), and a
 #      smaller part at the longer reach than at the shorter (rule r6), at the own call and at
 #      the rate from the table.
-# OUTCOME of (R3) and (R4) (read on 2027-01-01 between 17:33 and 17:42 UTC; run 854df42a, code
+# OUTCOME of (R3) and (R4) (read on 2027-01-01 between 17:33 and 17:39 UTC; run 854df42a, code
 # 7e3e2872; every earlier reading of this config repeats exactly).
 # (R3) HOLDS at the own call: without context 0.919 [0.890, 0.949] of what the slide's other
 #      carcinoma gives is found. At the rate from the table 0.853 [0.802, 0.906], a little
@@ -73,7 +73,7 @@
 #      -0.549 [-0.612, -0.489] at the rate from the table. Dilation 85 against dilation 1:
 #      -0.143 [-0.178, -0.111] and -0.168 [-0.207, -0.129]. The parts themselves at the own
 #      call: 0.919 without context, 0.603 at dilation 1, 0.460 at dilation 85 (0.853, 0.471,
-#      0.304 at the rate from the table), each within 0.01 of the part beside the random
+#      0.304 at the rate from the table), each within 0.011 of the part beside the random
 #      placement.
 
 defaults:
