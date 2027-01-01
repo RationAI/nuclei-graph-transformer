@@ -235,6 +235,10 @@ regions:
   found_edges: [0.1, 0.3, 0.6]
   called_edges: [0.1, 0.3]
   control_seed: 0 # of the one random placement that is written beside the closed form
+  # The classes among which the calls of a slide are placed at random. annotation: stroma,
+  # benign epithelium and every Gleason pattern. binary: carcinoma and everything else, which a
+  # table of positions, labels of carcinoma and calls gives alone (regions_by_reach_*_binary).
+  classes: annotation
   # regions: the ring or the group. among: the kind of the models or pairs that a rule is read
   # on, if not on all; of: one model or pair; at: the thresholds, if not all three (the two of
   # reach_by_token by their slides, and "probability of one half"). A rule of a model or pair

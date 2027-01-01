@@ -33,6 +33,11 @@ the benign nuclei that are called.
 Under the random placement every pull and difference is zero in expectation and the dispersion
 is one; one placement is drawn and written beside the models as a check (`control.csv`).
 
+The classes of the placement (`regions.classes`). `annotation`: the classes of the annotation, as
+above. `binary`: carcinoma and everything else, which is what a table of positions, labels of
+carcinoma and calls gives without any other annotation; stroma and benign epithelium are then
+placed together, and so are the Gleason patterns.
+
 The models are named and read as in `model_pairs`: the arms' trainings by their arguments, the
 same named seeds for every model, a model the mean of its seeds' readings, and every stated pair
 as the model minus its reference over the same resamples of slides (also per seed). A model is
@@ -90,6 +95,7 @@ DISPERSION = "dispersion of the regional counts"
 ALL = "all regions"
 AWAY = "away from carcinoma"
 NO_SHARE = "far share none"
+ANNOTATION, BINARY = "annotation", "binary"  # regions.classes
 
 
 def pull_on(quantity: str) -> str:
@@ -133,6 +139,22 @@ class Regions(NamedTuple):
     def away(self) -> NDArray[np.bool_]:
         """Regions without annotated carcinoma in themselves and in the rings before the last."""
         return self.read & (self.shares[:, :-1] == 0).all(1)
+
+
+def classes_of(config: DictConfig, n: sbd.Nuclei) -> NDArray[np.int64]:
+    """Per nucleus the class among whose nuclei of the slide the calls are placed at random.
+
+    `regions.classes`: `annotation` (the stored classes of the annotation) or `binary`
+    (carcinoma against every other nucleus, from the labels alone).
+    """
+    kind = str(config.regions.get("classes", ANNOTATION))
+    if kind == BINARY:
+        return (n.y == 1).astype(np.int64)
+    assert kind == ANNOTATION, f"regions.classes: {kind}"
+    cls = np.asarray(ct_mod.load_array(config, "cls"))
+    assert len(cls) == len(n.y), "the classes are not those of the test nuclei"
+    assert np.issubdtype(cls.dtype, np.integer), cls.dtype
+    return cls.astype(np.int64)
 
 
 def rings_of(config: DictConfig) -> dict[str, tuple[int, int]]:
@@ -457,9 +479,7 @@ def analyze(config: DictConfig, models: mp.Models, out: Path) -> None:
     print(f"weights: {arms.weights_name(config)}; seeds: {seeds}", flush=True)
     on = rbt.inputs_of(config, [of[seed] for of in models.values() for seed in seeds])
     assert on.nuclei is not None, "the test slides are not read (kinds)"
-    cls = np.asarray(ct_mod.load_array(config, "cls"))
-    assert len(cls) == len(on.nuclei.y), "the classes are not those of the test nuclei"
-    regions = regions_of(config, on.nuclei, cls)
+    regions = regions_of(config, on.nuclei, classes_of(config, on.nuclei))
     ranks = random_ranks(regions, int(config.regions.control_seed))
     groups = group_table(config, regions)
     print(f"regions: {len(regions.slide)}, read: {int(regions.read.sum())}", flush=True)
@@ -506,7 +526,8 @@ def analyze(config: DictConfig, models: mp.Models, out: Path) -> None:
         "regions": len(regions.slide),
         "regions_read": int(regions.read.sum()),
         "nuclei_of_regions_read": int(regions.nuclei[regions.read].sum()),
-        "classes_of_the_annotation": len(regions.carcinoma),
+        "classes": str(config.regions.get("classes", ANNOTATION)),
+        "classes_of_the_placement": len(regions.carcinoma),
     }
     (out / "checks.json").write_text(json.dumps(checks, indent=1))
     print(f"{len(rules)} readings of {len(config.regions.rules)} rules written")

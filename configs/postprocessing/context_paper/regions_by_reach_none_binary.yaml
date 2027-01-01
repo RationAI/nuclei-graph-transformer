@@ -1,0 +1,20 @@
+# @package _global_
+
+# Context paper (postprocessing.context_paper.regions_by_reach), PANDA Radboud: the regions of a
+# slide beside a random placement of the same calls, from labels of carcinoma alone
+# (`regions.classes: binary`), for a model without context beside the two reaches. Models and
+# rules are those of regions_by_reach_none. The expectation (B3) and what follows from it are
+# stated in regions_by_reach_seeds_binary, before any reading with binary classes was made.
+#
+#   uv run -m postprocessing.context_paper.regions_by_reach \
+#     postprocessing=context_paper/regions_by_reach_none_binary
+
+defaults:
+  - /postprocessing/context_paper/regions_by_reach_none
+  - _self_
+
+regions:
+  classes: binary
+
+metadata:
+  run_name: "context paper: the regions of a slide beside a random placement, labels of carcinoma alone, without context and at either reach (PANDA Radboud)"

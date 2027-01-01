@@ -481,3 +481,51 @@ def test_the_reaches_in_between_are_read_step_by_step() -> None:
     found = rules[rules["quantity"] == rr.RATE_FOUND]
     assert set(found["same_rate_on"]) == {rbt.STATED, rbt.NEGATIVE}
     assert (found["of"].map(kinds) == "step").all()
+
+
+def test_binary_classes_place_the_calls_among_carcinoma_and_all_other_nuclei() -> None:
+    tissue = square(0, 5, {STROMA: 30, EPITHELIUM: 10})
+    tissue[0, 2, 2] = {PATTERN_3: 15, PATTERN_4: 5, STROMA: 20}
+    n, cls = nuclei_of(tissue)
+    config = config_of("regions.classes=binary")
+    binary = rr.classes_of(config, n)
+    assert set(binary.tolist()) == {0, 1} and np.array_equal(binary == 1, n.y == 1)
+    on_classes = rr.regions_of(config, n, cls)
+    on_binary = rr.regions_of(config, n, binary)
+    # the regions and their shares are the same either way
+    assert np.array_equal(on_classes.of, on_binary.of)
+    np.testing.assert_allclose(on_classes.shares, on_binary.shares)
+    assert on_classes.counts.shape[1] == 4 and on_binary.counts.shape[1] == 2
+    # a model that calls every nucleus of benign epithelium and nothing else
+    called = (cls == EPITHELIUM).astype(np.float64)
+    by_class = rr.beside_random(n, on_classes, called)
+    by_label = rr.beside_random(n, on_binary, called)
+    # placed among the epithelium alone, every region holds what it is expected to hold
+    np.testing.assert_allclose(by_class.false, 0)
+    # placed among all benign nuclei, a region holds fewer calls the less epithelium it has
+    rate = called[n.y == 0].mean()
+    middle = region_at(on_binary, n, 0, 2, 2)
+    assert by_label.false[middle] == pytest.approx(0 - 20 * rate)
+    corner = region_at(on_binary, n, 0, 0, 0)
+    assert by_label.false[corner] == pytest.approx(10 - 40 * rate)
+    np.testing.assert_allclose(by_label.found, 0)  # no carcinoma is called
+    assert str(config_of().regions.classes) == rr.ANNOTATION
+    with pytest.raises(AssertionError, match="classes: other"):
+        rr.classes_of(config_of("regions.classes=other"), n)
+
+
+@pytest.mark.parametrize("parent", [SEEDS, NONE])
+def test_the_binary_configs_differ_from_their_parents_in_the_classes_alone(
+    parent: str,
+) -> None:
+    child, base = config_of(name=f"{parent}_binary"), config_of(name=parent)
+    assert child.regions.classes == rr.BINARY
+    assert base.regions.classes == rr.ANNOTATION
+    ours, theirs = (OmegaConf.to_container(c.regions) for c in (child, base))
+    assert isinstance(ours, dict) and isinstance(theirs, dict)
+    assert {k: v for k, v in ours.items() if k != "classes"} == {
+        k: v for k, v in theirs.items() if k != "classes"
+    }
+    assert child.model_pairs == base.model_pairs
+    assert child.reach_by_token.seeds == base.reach_by_token.seeds
+    assert child.metadata.run_name != base.metadata.run_name

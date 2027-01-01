@@ -1,0 +1,50 @@
+# @package _global_
+
+# Context paper (postprocessing.context_paper.regions_by_reach), PANDA Radboud: the regions of a
+# slide beside a random placement of the same calls, from labels of carcinoma alone. The calls
+# of a slide are placed at random among its carcinoma nuclei and among all its other nuclei
+# (`regions.classes: binary`), in place of the classes of the annotation (stroma, benign
+# epithelium, every Gleason pattern). This is what a table of positions, labels of carcinoma
+# and calls gives, so what a cohort without labels of benign epithelium or a model of others
+# can be read with. Models, seeds and rules are those of regions_by_reach_seeds (three seeds of
+# the attention, outlines and texture, at both reaches).
+#
+#   uv run -m postprocessing.context_paper.regions_by_reach \
+#     postprocessing=context_paper/regions_by_reach_seeds_binary
+#
+# A review proposed (2027-01-01) to make the measure from a table the method of the paper. The
+# question here: does this reading keep its outcome when the placement knows carcinoma alone?
+# Stated on 2027-01-01 at 15:39 UTC, before any reading with binary classes was made. Known when
+# stated: the outcomes with the classes of the annotation (regions_by_reach, runs cb5da198,
+# 2a9825e0 and 88713d5c). All at the models' own call, with three seeds unless said.
+# (B1) The far surroundings move the called share more at the longer reach with either token
+#      (rule 2), as with the classes; with outlines by 0.06 to 0.10 (0.080 [0.069, 0.092] with
+#      the classes).
+# (B2) Carcinoma whose far surroundings hold less than 0.1 of carcinoma lies at least 0.10 below
+#      the random placement at the longer reach and at least 0.05 below the shorter reach (rule
+#      5, as with the classes: -0.306 and -0.071). A guess of the size: the first further below
+#      than with the classes, by up to 0.05, because the Gleason patterns are found at different
+#      rates and carcinoma in benign surroundings is more often pattern 3; the difference of
+#      the reaches between -0.10 and -0.05.
+# (B3) In regions_by_reach_none_binary (one seed): without context the far surroundings hardly
+#      move the called share (rule 9, within 0.03) and carcinoma in benign far surroundings lies
+#      less than 0.10 below the random placement (rule 11b); a guess: 0.03 to 0.08 below, further
+#      than with the classes (0.030), for the reason of (B2).
+# (B4) Nothing is stated for the benign nuclei (rule 6 and the benign part of rule 4): stroma
+#      and benign epithelium are placed at one rate, so a region with much epithelium is
+#      expected to hold fewer calls than it does, whatever the model. These readings may change
+#      sign, and they are the reason why the classes of the annotation were used.
+# What follows, stated with it. If (B1) to (B3) hold, the measure can be taken from labels of
+# carcinoma alone, the classes of the annotation are a refinement, and the second cohort can
+# be read in the same way. If (B3) fails, the binary placement carries the composition of the
+# tissue, and the measure needs the classes or a model without context beside it.
+
+defaults:
+  - /postprocessing/context_paper/regions_by_reach_seeds
+  - _self_
+
+regions:
+  classes: binary
+
+metadata:
+  run_name: "context paper: the regions of a slide beside a random placement, labels of carcinoma alone, three seeds (PANDA Radboud)"
