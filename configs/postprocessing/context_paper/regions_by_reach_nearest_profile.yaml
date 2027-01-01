@@ -1,0 +1,155 @@
+# @package _global_
+
+# Context paper (postprocessing.context_paper.regions_by_reach), PANDA Radboud: the pull as a
+# profile over distance for the control of the reach. Dilation 85 gives a nucleus 12 far
+# neighbors and takes 12 near ones from it, so a smaller pull of the adjacent regions at
+# dilation 85 may come from the lost near neighbors alone. The control is the model with the
+# 12 nearest nuclei only (arm nearest_12 of model_pairs_nearest_12), read beside the 24
+# nearest (dilation 1) and the 12 nearest with 12 far ones (dilation 85); outlines, seed 0,
+# labels of carcinoma alone, the own call and the rate from the table, five rings. Stored
+# predictions; no GPU.
+#
+#   uv run -m postprocessing.context_paper.regions_by_reach \
+#     postprocessing=context_paper/regions_by_reach_nearest_profile
+#
+# Why. A review (2027-01-01, read at 19:34 UTC) asks whether the far neighbors lower the use
+# of the near tissue that a model still has, or whether the adjacent regions pull less only
+# because 12 near neighbors are gone. The 12 nearest alone and the 12 nearest with 12 far
+# share their near neighbors, so their difference is what the far ones do.
+# Stated on 2027-01-01 at 19:37 UTC, before the run; the model with the 12 nearest was never
+# read by this module. Known when stated (seed 0, outlines, own call; run 47bb6664): the
+# adjacent regions pull 0.076 [0.062, 0.091] with the 24 nearest and 0.024 [0.010, 0.039]
+# with the 12 nearest and 12 far (0.065 and 0.022 at the rate from the table); the second,
+# third and fourth ring pull 0.021, 0.049 and 0.015 more with the 12 far. In the exchange
+# test half of a piece is found from 52 nuclei with the 12 nearest, 78 with the 24 nearest
+# and 324 with the 12 nearest and 12 far (run 80457a8f).
+# (N1) With the 12 nearest the adjacent regions pull (above zero with the interval), and the
+#      third and the fourth ring do not (within 0.03 of zero).
+# (N2) With the 12 nearest the adjacent regions pull less than with the 24 nearest (below
+#      zero with the interval; a guess of 0.005 to 0.035 less): a model that finds half of a
+#      piece from two thirds of the nuclei looks less far, and the centers of the adjacent
+#      regions lie 125 um and more away.
+# (N3) The 12 far neighbors beside the 12 nearest lower the pull of the adjacent regions
+#      (below zero with the interval) and raise the pull of the second and of the third ring
+#      (above zero with the interval); the fourth ring pulls no less (fails only below zero).
+# (N4) Read by hand: of the fall of the adjacent pull from the 24 nearest to the 12 nearest
+#      with 12 far, more than half comes with the far neighbors, so the 12 nearest lie above
+#      the middle of the two (0.050 at the own call, 0.044 at the rate from the table).
+# What follows, stated with it. If (N3) holds, the far neighbors lower the use of the near
+# tissue in a model that keeps the same near neighbors, and the lost near neighbors do not
+# explain the trade; with (N4) they explain less than half of it. If the 12 nearest pull as
+# little from the adjacent regions as the 12 nearest with 12 far, the smaller adjacent pull
+# at dilation 85 is the loss of 12 near neighbors, and only the gain of the far rings is the
+# work of the far ones. Softmax attention shares its weights among 24 neighbors, so far
+# neighbors take weight from near ones unless a model learns to leave them aside: a fall
+# with the far neighbors shows that it does not leave them aside, and does not show how.
+
+defaults:
+  - /postprocessing/context_paper/regions_by_reach
+  - _self_
+
+model_pairs:
+  models:
+    - label: attention, outlines, 24 nearest
+      arm: radboud_rpv
+      arguments: {data.dilation: 1}
+      kind: shorter
+    - label: attention, outlines, 12 nearest
+      arm: nearest_12
+      arguments: {data.k: 12, data.dilation: 1}
+      kind: nearest
+    - label: attention, outlines, 12 nearest and 12 far
+      arm: radboud_rpv
+      arguments: {data.dilation: 85}
+      kind: longer
+  pairs:
+    - model: attention, outlines, 12 nearest
+      reference: attention, outlines, 24 nearest
+      kind: fewer
+    - model: attention, outlines, 12 nearest and 12 far
+      reference: attention, outlines, 12 nearest
+      kind: far
+    - model: attention, outlines, 12 nearest and 12 far
+      reference: attention, outlines, 24 nearest
+      kind: reach
+
+reach_by_token:
+  seeds: [0]
+
+regions:
+  classes: binary
+  table_rate: 0.05
+  # Five rings in place of two, as in the other profiles (a mapping is merged with the
+  # parent's, which names the first two).
+  rings:
+    third ring: [3, 3]
+    fourth ring: [4, 4]
+    beyond: [5, 6]
+  rules:
+    - rule: n1 with the 12 nearest the adjacent regions pull
+      quantity: pull on the called share
+      regions: adjacent regions
+      contrast: ""
+      scale: ""
+      among: nearest
+      inside: [0, .inf]
+      at: [probability of one half, benign nuclei of the test slides]
+    - rule: n1 with the 12 nearest the ring does not pull (third ring)
+      quantity: pull on the called share
+      regions: third ring
+      contrast: ""
+      scale: ""
+      among: nearest
+      inside: [-0.03, 0.03]
+      at: [probability of one half, benign nuclei of the test slides]
+    - rule: n1 with the 12 nearest the ring does not pull (fourth ring)
+      quantity: pull on the called share
+      regions: fourth ring
+      contrast: ""
+      scale: ""
+      among: nearest
+      inside: [-0.03, 0.03]
+      at: [probability of one half, benign nuclei of the test slides]
+    - rule: n2 the adjacent regions pull less with the 12 nearest than with the 24 nearest
+      quantity: pull on the called share
+      regions: adjacent regions
+      contrast: pair
+      scale: difference
+      among: fewer
+      inside: [-.inf, 0]
+      at: [probability of one half, benign nuclei of the test slides]
+    - rule: n3 the 12 far neighbors lower the pull of the adjacent regions
+      quantity: pull on the called share
+      regions: adjacent regions
+      contrast: pair
+      scale: difference
+      among: far
+      inside: [-.inf, 0]
+      at: [probability of one half, benign nuclei of the test slides]
+    - rule: n3 the 12 far neighbors raise the pull of the ring (far surroundings)
+      quantity: pull on the called share
+      regions: far surroundings
+      contrast: pair
+      scale: difference
+      among: far
+      inside: [0, .inf]
+      at: [probability of one half, benign nuclei of the test slides]
+    - rule: n3 the 12 far neighbors raise the pull of the ring (third ring)
+      quantity: pull on the called share
+      regions: third ring
+      contrast: pair
+      scale: difference
+      among: far
+      inside: [0, .inf]
+      at: [probability of one half, benign nuclei of the test slides]
+    - rule: n3 the fourth ring pulls no less with the 12 far neighbors (fails only below zero)
+      quantity: pull on the called share
+      regions: fourth ring
+      contrast: pair
+      scale: difference
+      among: far
+      inside: [0, .inf]
+      at: [probability of one half, benign nuclei of the test slides]
+
+metadata:
+  run_name: "context paper: the pull on five rings around a region, the 12 nearest nuclei beside either reach (PANDA Radboud)"

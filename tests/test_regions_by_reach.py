@@ -842,3 +842,47 @@ def test_the_profile_configs_read_the_pull_on_five_rings(name: str, rows: int) -
     pairs = rr.pairs_and_trends(child, dict.fromkeys(wheres, of_model))
     rules = rr.rules_read(child, pairs, pairs.assign(seed=0))
     assert len(rules) == 2 * rows and set(rules["same_rate_on"]) == {rr.HALF, rr.TABLE}
+
+
+def test_the_profile_of_the_control_reads_the_12_nearest_beside_either_reach() -> None:
+    child = config_of(name="regions_by_reach_nearest_profile")
+    control = config_of(name="model_pairs_nearest_12")
+
+    def trained(config: DictConfig) -> list[tuple[str, dict]]:
+        return [(str(m.arm), dict(m.arguments)) for m in config.model_pairs.models]
+
+    assert trained(child) == trained(control)  # the three trainings of the control
+    rings = rr.rings_of(child)
+    assert list(rings.values()) == [(1, 1), (2, 2), (3, 3), (4, 4), (5, 6)]
+    assert child.regions.classes == rr.BINARY and child.regions.table_rate == 0.05
+    stated = rr.rules_of(child)
+    assert {r.quantity for r in stated} == {rr.pull_on(rr.SHARE)}
+    assert {r.regions for r in stated} <= set(rings)
+    assert all(list(r.at) == [rr.HALF, rr.TABLE] for r in stated)
+    kinds = rr.kinds_of(child)
+    assert (
+        {r.among for r in stated} == {"nearest", "fewer", "far"} <= set(kinds.values())
+    )
+
+    # the model with far neighbors follows its far surroundings, the two others do not
+    models = mp.models_named(child)
+    of_model = {m: readings_of(child, m.endswith("12 far")) for m in models}
+    wheres = [rbt.STATED, rbt.NEGATIVE, rr.HALF, rr.TABLE]
+    pairs = rr.pairs_and_trends(child, dict.fromkeys(wheres, of_model))
+    rules = rr.rules_read(child, pairs, pairs.assign(seed=0))
+    assert len(rules) == 2 * len(stated)
+    assert set(rules["same_rate_on"]) == {rr.HALF, rr.TABLE}
+    fewer = rules[rules["rule"].str.startswith("n2 ")]
+    assert len(fewer) == 2 and (fewer["value"] == 0).all()  # the same model here
+    assert (
+        fewer["of"]
+        .str.endswith("12 nearest against attention, outlines, 24 nearest")
+        .all()
+    )
+    far = rr.named_by_regions(rules[rules["rule"].str.startswith("n3 ")])
+    assert len(far) == 8
+    assert (
+        far["of"].str.endswith("12 far against attention, outlines, 12 nearest").all()
+    )
+    second = far[far["regions"] == "far surroundings"]
+    assert (second["value"] > 0).all()
