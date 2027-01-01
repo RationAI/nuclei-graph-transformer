@@ -43,7 +43,7 @@
 # work of the far ones. Softmax attention shares its weights among 24 neighbors, so far
 # neighbors take weight from near ones unless a model learns to leave them aside: a fall
 # with the far neighbors shows that it does not leave them aside, and does not show how.
-# OUTCOME (read on 2027-01-01 at 19:45 UTC; run 2d8c7800, code 85699097; of the 16 readings
+# OUTCOME (read on 2027-01-01 at 19:44 UTC; run 2d8c7800, code 85699097; of the 16 readings
 # 12 hold, 2 are undecided, 2 fail). The rings from the adjacent regions outward, at the own
 # call unless said. Pulls: 24 nearest 0.076, 0.046, 0.012, 0.017, 0.029; 12 nearest 0.114,
 # 0.008, -0.001, 0.021, 0.025; 12 nearest and 12 far 0.024, 0.067, 0.060, 0.032, 0.045.
