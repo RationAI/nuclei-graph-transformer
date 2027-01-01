@@ -1,0 +1,127 @@
+# @package _global_
+
+# Context paper (postprocessing.context_paper.regions_by_reach), PANDA Radboud: the regions of
+# a slide beside a random placement of the same calls, for a model without context beside the
+# two reaches. The silhouette is the token for which the arms hold all three: every nucleus by
+# itself (radboud_self_mask), its 24 nearest nuclei, and 12 of them exchanged for nuclei far
+# away (radboud_rpv_mask with dilation 1 and 85); seed 0 of each. Stored predictions; no GPU.
+#
+#   uv run -m postprocessing.context_paper.regions_by_reach \
+#     postprocessing=context_paper/regions_by_reach_none
+#
+# Why: in the first reading (regions_by_reach, seed 0) the shorter reach itself lies far from
+# the random placement. With the silhouette at its own call, the regions beside a region move
+# its called share by 0.114 per unit of their carcinoma share and the far surroundings by
+# 0.062, carcinoma in benign far surroundings is found 0.239 less than the slide's own rates
+# give, and the dispersion is 18.1. A model that reads one nucleus at a time can place its
+# errors by the tissue and by the annotation of regions alone: the nuclei of a small focus may
+# look less like carcinoma, and a region of the annotation holds nuclei that are not what the
+# region is named. What such a model shows is not the work of context; what a reach shows
+# beyond it is.
+#
+# Limit: a model without context finds less, and calls that say little lie nearer to a random
+# placement for that reason alone. So the share of the carcinoma that is found is read beside
+# the difference from the random placement, at the thresholds with an equal rate on benign
+# epithelium.
+#
+# Added on 2027-01-01 after the first reading was seen, so nothing here is blind to that
+# reading. The model without context was not read in any form before. Expectations, stated at
+# 12:41 UTC before its run (regions.rules):
+#   9 (a guess) without context the far surroundings hardly move the called share (within
+#     0.03, the size that I wrongly expected of the shorter reach);
+#   10 the regions beside a region move its called share more at the shorter reach, which
+#     reads them, than without context;
+#   11a carcinoma in benign far surroundings lies further below the random placement with
+#     context than without, at either reach;
+#   11b (a guess) without context it lies less than 0.10 below the random placement;
+#   12 (a guess) the calls come in larger clusters with context than without;
+#   13 (a guess) at an equal rate on benign epithelium, carcinoma in benign far surroundings
+#     is still found more with context than without, at either reach.
+# If 9, 10 and 11a hold, the pull is the work of context at either reach: the shorter reach
+# follows the regions beside a region and the longer reach those far around it. If the model
+# without context shows what the shorter reach shows (10 or 11a fails), the first reading is
+# of the tissue and of the annotation, and only the differences between the reaches remain.
+# If 13 fails at the longer reach, the longer reach finds less of the carcinoma that lies
+# alone than a model that reads no context at all.
+
+defaults:
+  - /postprocessing/context_paper/regions_by_reach
+  - _self_
+
+model_pairs:
+  models:
+    - label: silhouette, no context
+      arm: radboud_self_mask
+      arguments: {data.dilation: 1} # unused without context
+      kind: none
+    - label: attention, silhouette, dilation 1
+      arm: radboud_rpv_mask
+      arguments: {data.dilation: 1}
+      kind: shorter
+    - label: attention, silhouette, dilation 85
+      arm: radboud_rpv_mask
+      arguments: {data.dilation: 85}
+      kind: longer
+  # either reach against the model without context, and the longer reach against the shorter
+  pairs:
+    - model: attention, silhouette, dilation 1
+      reference: silhouette, no context
+      kind: context
+    - model: attention, silhouette, dilation 85
+      reference: silhouette, no context
+      kind: context
+    - model: attention, silhouette, dilation 85
+      reference: attention, silhouette, dilation 1
+      kind: reach
+
+reach_by_token:
+  seeds: [0]
+
+regions:
+  rules:
+    - rule: 9 without context the far surroundings hardly move the called share (a guess)
+      quantity: pull on the called share
+      regions: far surroundings
+      contrast: ""
+      scale: ""
+      of: silhouette, no context
+      inside: [-0.03, 0.03]
+    - rule: 10 the regions beside a region move its called share more at the shorter reach than without context
+      quantity: pull on the called share
+      regions: adjacent regions
+      contrast: pair
+      scale: difference
+      of: attention, silhouette, dilation 1 against silhouette, no context
+      inside: [0, .inf]
+    - rule: 11a carcinoma in benign far surroundings lies further below the random placement with context
+      quantity: carcinoma found beside random placement
+      regions: far share below 0.1
+      contrast: pair
+      scale: difference
+      among: context
+      inside: [-.inf, 0]
+    - rule: 11b without context it lies less than 0.10 below the random placement (a guess)
+      quantity: carcinoma found beside random placement
+      regions: far share below 0.1
+      contrast: ""
+      scale: ""
+      of: silhouette, no context
+      inside: [-0.10, .inf]
+    - rule: 12 the calls come in larger clusters with context than without (a guess)
+      quantity: dispersion of the regional counts
+      regions: all regions
+      contrast: pair
+      scale: difference
+      among: context
+      inside: [0, .inf]
+    - rule: 13 carcinoma in benign far surroundings is found more with context at an equal rate on benign epithelium (a guess)
+      quantity: share of the carcinoma found
+      regions: far share below 0.1
+      contrast: pair
+      scale: difference
+      among: context
+      inside: [0, .inf]
+      at: [benign epithelium]
+
+metadata:
+  run_name: "context paper: the regions of a slide beside a random placement, without context and at either reach (PANDA Radboud)"

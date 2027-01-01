@@ -22,7 +22,10 @@ the benign nuclei that are called.
   other rings.
 - The same difference for the carcinoma nuclei by the share of the last ring, and for the benign
   nuclei of the regions away from carcinoma (none in the region and in the rings before the
-  last) by that share.
+  last) by that share. Beside it the share of these nuclei that is called, which is not set
+  against the slide's own rates: models that differ in how much they find (one without context
+  beside one with it) are set beside each other at the thresholds with an equal rate on benign
+  epithelium.
 - The dispersion: the squared difference of a region's called nuclei from the random placement,
   summed over the regions, over its expectation under the random placement. It is one if the
   calls lie at random and grows with the size of the clusters they come in.
@@ -42,6 +45,8 @@ Stored predictions (`arm_predictions`); no GPU. Only tables of groups of regions
     python -m postprocessing.context_paper.regions_by_reach
     python -m postprocessing.context_paper.regions_by_reach \
         postprocessing=context_paper/regions_by_reach_seeds
+    python -m postprocessing.context_paper.regions_by_reach \
+        postprocessing=context_paper/regions_by_reach_none
 """
 
 import json
@@ -79,6 +84,8 @@ FOUND = "the carcinoma found"
 FALSE = "the benign nuclei called"
 BESIDE_FOUND = "carcinoma found beside random placement"
 BESIDE_FALSE = "benign nuclei called beside random placement"
+RATE_FOUND = "share of the carcinoma found"
+RATE_FALSE = "share of the benign nuclei called"
 DISPERSION = "dispersion of the regional counts"
 ALL = "all regions"
 AWAY = "away from carcinoma"
@@ -243,12 +250,15 @@ class Beside(NamedTuple):
 
     `found` and `false`: the carcinoma and the benign nuclei that are called, minus what the
     random placement gives in expectation; `spread`: the variance of the region's called nuclei
-    under the random placement.
+    under the random placement; `cancer_called` and `benign_called`: the called nuclei
+    themselves.
     """
 
     found: NDArray[np.float64]
     false: NDArray[np.float64]
     spread: NDArray[np.float64]
+    cancer_called: NDArray[np.float64]
+    benign_called: NDArray[np.float64]
 
 
 def beside_random(n: sbd.Nuclei, on: Regions, called: NDArray) -> Beside:
@@ -273,6 +283,8 @@ def beside_random(n: sbd.Nuclei, on: Regions, called: NDArray) -> Beside:
         found=found - expected[:, on.carcinoma].sum(1),
         false=false - expected[:, ~on.carcinoma].sum(1),
         spread=spread,
+        cancer_called=found,
+        benign_called=false,
     )
 
 
@@ -338,7 +350,8 @@ def region_readings(
     """Every quantity of the module for one model at one threshold.
 
     The second name of a reading is the region or ring (a pull), the group of regions (a
-    difference from the random placement) or `ALL` (the dispersion).
+    difference from the random placement, and the share that is called) or `ALL` (the
+    dispersion).
     """
     out: rbt.Readings = {}
     benign = on.nuclei - on.cancer
@@ -352,12 +365,16 @@ def region_readings(
         slopes = pulls(on.shares[use], difference[use], weight[use], on.slide[use], W)
         for i, name in enumerate(on.names):
             out[pull_on(quantity), name] = slopes[:, i]
-    of = {BESIDE_FOUND: (beside.found, on.cancer), BESIDE_FALSE: (beside.false, benign)}
+    of = {
+        BESIDE_FOUND: (beside.found, RATE_FOUND, beside.cancer_called, on.cancer),
+        BESIDE_FALSE: (beside.false, RATE_FALSE, beside.benign_called, benign),
+    }
     for (quantity, group), chosen in share_groups(config, on).items():
-        difference, weight = of[quantity]
-        out[quantity, group] = over_regions(
-            difference[chosen], weight[chosen], on.slide[chosen], W
-        )
+        difference, rate, called, weight = of[quantity]
+        for name, above in ((quantity, difference), (rate, called)):
+            out[name, group] = over_regions(
+                above[chosen], weight[chosen], on.slide[chosen], W
+            )
     read, both = on.read, beside.found + beside.false
     out[DISPERSION, ALL] = over_regions(
         both[read] ** 2, beside.spread[read], on.slide[read], W

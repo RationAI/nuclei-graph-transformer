@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 from hydra import compose, initialize_config_dir
 from numpy.typing import NDArray
-from omegaconf import DictConfig
+from omegaconf import DictConfig, OmegaConf
 
 import postprocessing.context_paper.model_pairs as mp
 import postprocessing.context_paper.reach_by_token as rbt
@@ -16,6 +16,7 @@ from postprocessing.common import REPO
 
 
 SEEDS = "regions_by_reach_seeds"
+NONE = "regions_by_reach_none"
 STROMA, EPITHELIUM, PATTERN_3, PATTERN_4 = 1, 2, 3, 4
 Tissue = dict[
     tuple[int, int, int], dict[int, int]
@@ -251,6 +252,10 @@ def test_a_model_that_follows_its_far_surroundings_is_pulled_and_its_placement_i
     assert less < 0 < read[rr.BESIDE_FOUND, "far share 0.3 to 0.6"][0]
     assert read[rr.BESIDE_FALSE, f"{rr.AWAY}, {rr.NO_SHARE}"][0] < 0
     assert read[rr.DISPERSION, rr.ALL][0] > 1
+    # the share that is found itself: it rises with the carcinoma far around
+    fewer = read[rr.RATE_FOUND, "far share 0.1 to 0.3"][0]
+    assert 0.3 < fewer < read[rr.RATE_FOUND, "far share 0.3 to 0.6"][0] < 0.9
+    assert read[rr.RATE_FALSE, f"{rr.AWAY}, {rr.NO_SHARE}"][0] == 0
     # the same calls at random places: no pull, and the dispersion of drawing at random
     pulled, spread = [], []
     for seed in range(30):
@@ -276,6 +281,30 @@ def test_calls_in_whole_regions_have_the_dispersion_of_their_size() -> None:
     assert np.isnan(
         read[rr.pull_on(rr.SHARE), "far surroundings"]
     ).all()  # no carcinoma
+
+
+def test_the_called_share_of_a_group_is_that_of_its_nuclei() -> None:
+    n, cls = nuclei_of(gradient_tissue())
+    config = config_of()
+    on = rr.regions_of(config, n, cls)
+    rows = n.xy[:, 1] // 125
+    # every carcinoma nucleus of the upper three rows, every fifth benign nucleus
+    called = np.where(n.y == 1, rows < 3, np.arange(len(cls)) % 5 == 0).astype(float)
+    W = np.array([[1.0, 1.0], [2.0, 0.0]])
+    read = rr.region_readings(config, on, rr.beside_random(n, on, called), W)
+    groups = rr.share_groups(config, on)
+    for (quantity, group), chosen in groups.items():
+        found = quantity == rr.BESIDE_FOUND
+        rate = read[rr.RATE_FOUND if found else rr.RATE_FALSE, group]
+        assert rate.shape == (3,)
+        if not len(chosen):
+            assert np.isnan(rate).all()
+            continue
+        inside = np.isin(on.of, chosen) & ((n.y == 1) == found)
+        assert rate[0] == pytest.approx(called[inside].mean())
+        assert rate[1] == pytest.approx(rate[0])  # both slides alike
+        assert rate[2] == pytest.approx(called[inside & (n.slide == 0)].mean())
+    assert sum(len(c) > 0 for c in groups.values()) >= 4
 
 
 def readings_of(config: DictConfig, pulled: bool) -> rbt.Readings:
@@ -354,3 +383,60 @@ def test_configs_name_known_models_quantities_and_regions(name: str) -> None:
     assert list(dict.fromkeys(numbers)) == [str(i + 1) for i in range(8)]
     seeds = [0, 1, 2] if name == SEEDS else [0]
     assert list(config.reach_by_token.seeds) == seeds
+
+
+def test_the_config_without_context_sets_either_reach_beside_it() -> None:
+    config = config_of(name=NONE)
+    assert list(config.kinds) == ["validation", "test"]
+    assert list(config.reach_by_token.seeds) == [0]
+    models, kinds = mp.models_named(config), rr.kinds_of(config)
+    assert [kinds[label] for label in models] == ["none", "shorter", "longer"]
+    without, shorter, longer = models
+    arm = models[without][0]
+    training = REPO / "configs/experiment/modeling/training/nuclei_level/context_paper"
+    assert OmegaConf.load(training / f"{arm}.yaml").data.context == "none"
+    # the same token at either reach, and nothing else than the reach between them
+    assert models[shorter][0] == models[longer][0] != arm
+    assert f"{models[shorter][0]}" in (training / f"{arm}.yaml").read_text()
+    assert models[shorter][1] == {"data.dilation": 1}
+    assert models[longer][1] == {"data.dilation": 85}
+    pairs = mp.pairs_named(config)
+    assert pairs == [(shorter, without), (longer, without), (longer, shorter)]
+    named = [kinds[mp.pair_name(*pair)] for pair in pairs]
+    assert named == ["context", "context", "reach"]
+    cfg = config.regions
+    known = {(rr.pull_on(rr.SHARE), ring) for ring in rr.rings_of(config)}
+    below = rr.share_labels(list(cfg.found_edges))[0]
+    known |= {(rr.BESIDE_FOUND, below), (rr.RATE_FOUND, below), (rr.DISPERSION, rr.ALL)}
+    for rule in cfg.rules:
+        assert (rule.quantity, rule.regions) in known, rule.rule
+        assert (rule.contrast, rule.scale) in {("", ""), (mp.PAIR, "difference")}
+        assert (rule.get("among") is None) != (rule.get("of") is None), rule.rule
+        assert rule.get("among") in {None, "context"}, rule.rule
+        assert rule.get("of") is None or rule.of in kinds, rule.rule
+        assert set(rule.get("at", [])) <= {rbt.STATED}
+    numbers = [str(rule.rule).split()[0].rstrip("ab") for rule in cfg.rules]
+    assert list(dict.fromkeys(numbers)) == ["9", "10", "11", "12", "13"]
+
+
+def test_the_rules_without_context_are_read_on_their_model_and_pairs() -> None:
+    config = config_of(name=NONE)
+    models = mp.models_named(config)
+    of_model = {m: readings_of(config, m.endswith("dilation 85")) for m in models}
+    wheres = [rbt.STATED, rbt.NEGATIVE, rr.HALF]
+    pairs = mp.pairs_of(config, dict.fromkeys(wheres, of_model))
+    rules = rr.rules_read(config, pairs, pairs.assign(seed=0))
+    kinds = rr.kinds_of(config)
+    # one model, one pair, two pairs, one model, two pairs at three thresholds; two pairs at one
+    assert len(rules) == 3 * (1 + 1 + 2 + 1 + 2) + 2
+    alone = rules[rules["rule"].str.startswith(("9 ", "11b"))]
+    assert set(alone["of"]) == {next(iter(models))}
+    beside = rules[rules["rule"].str.startswith(("11a", "12 ", "13 "))]
+    assert (beside["of"].map(kinds) == "context").all()
+    last = rules[rules["rule"].str.startswith("13 ")]
+    assert set(last["same_rate_on"]) == {rbt.STATED} and len(last) == 2
+    # the regions beside a region: the shorter reach against the model without context alone
+    tenth = rules[rules["rule"].str.startswith("10 ")]
+    without, shorter, _ = models
+    assert set(tenth["of"]) == {mp.pair_name(shorter, without)}
+    assert (tenth["replaced"] == "adjacent regions").all()
