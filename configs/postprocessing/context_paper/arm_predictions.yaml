@@ -129,6 +129,8 @@ arms:
       - a55139ee9db8445594c386ed654eb610 # dilation 1, seed 0
       - 2120d17c9649494b9dbf1f0edfe46df9 # dilation 85, seed 1 (started on 2026-12-29)
       - 86b3e50fd92b4518b4d855dcc55d7160 # dilation 1, seed 1 (started on 2026-12-29)
+      - 6ada65d26b31422b892b7948bcd68dfc # dilation 85, seed 2 (started on 2026-12-31)
+      - ab1f532a690340a083cf057116ef5f18 # dilation 1, seed 2 (started on 2026-12-31)
   # GraphSAGE with texture tokens, started on 2026-12-29.
   radboud_sage_texture:
     prediction_config: nuclei_level/context_paper/radboud_sage_texture
@@ -138,6 +140,8 @@ arms:
     runs:
       - 1f1d41e3aed74908aefbdd0d75cefedd # dilation 85, seed 0
       - 2203c8b66b4341828f15fed60f8d2791 # dilation 1, seed 0
+      - 6be146f2b2de4ec99a21892b250bd2d5 # dilation 85, seed 1 (started on 2026-12-31)
+      - 67acd81e221d4ed7a9b1e1017ccdd116 # dilation 1, seed 1 (started on 2026-12-31)
   radboud_mpnn:
     prediction_config: nuclei_level/context_paper/radboud_mpnn
     role: reach_test_predictions
@@ -146,6 +150,8 @@ arms:
     runs:
       - c0ae05a50d354528a794a6dd0b549a61 # dilation 85, seed 0
       - 071d368ccf87425d94c55eb807dd035a # dilation 1, seed 0
+      - 35a22a35d4d847eba2db9a7c6d65639d # dilation 85, seed 1 (started on 2026-12-30)
+      - b3ae1776fe37484b97fffc82ccd908dc # dilation 1, seed 1 (started on 2026-12-31)
   # Message passing with texture tokens, started on 2026-12-29.
   radboud_mpnn_texture:
     prediction_config: nuclei_level/context_paper/radboud_mpnn_texture
