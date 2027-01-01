@@ -25,7 +25,10 @@ the benign nuclei that are called.
   last) by that share. Beside it the share of these nuclei that is called, which is not set
   against the slide's own rates: models that differ in how much they find (one without context
   beside one with it) are set beside each other at the thresholds with an equal rate on benign
-  epithelium.
+  epithelium. For the carcinoma also the ratio: the carcinoma found over what the random
+  placement finds there, one under the random placement. A model that finds little can lie
+  only a little below the random placement as a difference; the ratio does not depend on how
+  much a model finds.
 - The dispersion: the squared difference of a region's called nuclei from the random placement,
   summed over the regions, over its expectation under the random placement. It is one if the
   calls lie at random and grows with the size of the clusters they come in.
@@ -44,6 +47,17 @@ as the model minus its reference over the same resamples of slides (also per see
 read at the two thresholds of `reach_by_token` from its validation slides and at its own call, a
 probability above one half. The expectations stated beforehand are read as rules
 (`regions.rules`).
+
+An operating point from the table alone (`regions.table_rate`). The two thresholds of
+`reach_by_token` need labels of benign epithelium. With a rate stated here every model is also
+read at the threshold at which it calls that share of the benign nuclei of the test slides,
+all of them pooled: an equal rate of false alarms that needs the labels of carcinoma only. The
+threshold is set once on the slides that are read and kept in every resample.
+
+A trend (`regions.trends`): the slope of the readings of the stated models along the base-two
+logarithm of a position that the config gives each of them (the distance of a nucleus to its
+listed neighbors), by least squares. It is what a doubling of the position adds, and it is
+taken in every resample of slides as the difference of a pair is.
 
 Stored predictions (`arm_predictions`); no GPU. Only tables of groups of regions are written.
 
@@ -71,6 +85,7 @@ from rationai.mlkit.lightning.loggers import MLFlowLogger
 
 import postprocessing.context_paper.arm_predictions as arms
 import postprocessing.context_paper.burden_by_reach as bb
+import postprocessing.context_paper.local_prior_posthoc as lp
 import postprocessing.context_paper.model_pairs as mp
 import postprocessing.context_paper.piece_size_sweep as ps
 import postprocessing.context_paper.reach_by_token as rbt
@@ -81,6 +96,13 @@ from postprocessing.privacy import check_private
 
 
 HALF = bb.HALF  # the model's own call, in place of a rate's slides
+TABLE = (
+    "benign nuclei of the test slides"  # an equal rate from labels of carcinoma alone
+)
+TREND, DOUBLING = (
+    "trend",
+    "per doubling",
+)  # beside a model and a pair: a slope over models
 OWN = "own region"  # beside the rings: the region itself
 SHARE = (
     "the called share"  # the three quantities that are read beside the random placement
@@ -89,6 +111,7 @@ FOUND = "the carcinoma found"
 FALSE = "the benign nuclei called"
 BESIDE_FOUND = "carcinoma found beside random placement"
 BESIDE_FALSE = "benign nuclei called beside random placement"
+OVER_RANDOM = "carcinoma found over random placement"
 RATE_FOUND = "share of the carcinoma found"
 RATE_FALSE = "share of the benign nuclei called"
 DISPERSION = "dispersion of the regional counts"
@@ -397,11 +420,21 @@ def region_readings(
             out[name, group] = over_regions(
                 above[chosen], weight[chosen], on.slide[chosen], W
             )
+        if quantity == BESIDE_FOUND:
+            placed = (called - difference)[chosen]
+            out[OVER_RANDOM, group] = over_regions(
+                called[chosen], placed, on.slide[chosen], W
+            )
     read, both = on.read, beside.found + beside.false
     out[DISPERSION, ALL] = over_regions(
         both[read] ** 2, beside.spread[read], on.slide[read], W
     )
     return out
+
+
+def table_threshold(n: sbd.Nuclei, z: NDArray, rate: float) -> float:
+    """The logit at which the share `rate` of the benign nuclei of the slides is called."""
+    return float(lp.threshold_at_fpr(z[n.y == 0], rate))
 
 
 def read_model(
@@ -411,10 +444,18 @@ def read_model(
     ranks: NDArray,
     run: arms.TrainingRun,
     threshold: dict[str, float],
-) -> tuple[dict[str, rbt.Readings], dict[str, rbt.Readings]]:
-    """Per threshold (a logit) the readings of one training run, and of its calls placed at random."""
+) -> tuple[dict[str, rbt.Readings], dict[str, rbt.Readings], dict[str, float]]:
+    """Per threshold (a logit) the readings of one training run, and of its calls placed at random.
+
+    With `regions.table_rate` also at the threshold of `TABLE`; the thresholds that were read
+    are returned.
+    """
     assert on.nuclei is not None
     z = rbt.untouched_logits(config, on.nuclei, run)
+    rate = config.regions.get("table_rate")
+    if rate is not None:
+        at_rate = table_threshold(on.nuclei, z, float(rate))
+        threshold = threshold | {TABLE: at_rate}
     model: dict[str, rbt.Readings] = {}
     control: dict[str, rbt.Readings] = {}
     for where, t in threshold.items():
@@ -425,16 +466,53 @@ def read_model(
         ):
             beside = beside_random(on.nuclei, regions, calls)
             into[where] = region_readings(config, regions, beside, on.weights)
-    return model, control
+    return model, control, threshold
+
+
+def trend_table(config: DictConfig, of_model: dict[str, rbt.Readings]) -> pd.DataFrame:
+    """Every reading's slope over the models of a stated trend, as the rows of a pair.
+
+    The slope of least squares is a sum of the models' readings with fixed weights, so it is
+    taken on the value and on every resample of slides alike.
+    """
+    level, rows = float(config.rf.ci_level), []
+    for trend in config.regions.get("trends") or []:
+        x = np.log2([float(position) for position in trend.along.values()])
+        weights = (x - x.mean()) / ((x - x.mean()) ** 2).sum()
+        for quantity, replaced in next(iter(of_model.values())):
+            along = zip(weights, trend.along, strict=True)
+            v = sum(w * of_model[str(m)][quantity, replaced] for w, m in along)
+            row = {"quantity": quantity, "replaced": replaced, "contrast": TREND}
+            row |= {"of": str(trend.label), "scale": DOUBLING}
+            rows.append(row | rbt.interval_row(np.asarray(v), level) | {"bound": ""})
+    return pd.DataFrame(rows)
+
+
+def pairs_and_trends(
+    config: DictConfig, of_model: dict[str, dict[str, rbt.Readings]]
+) -> pd.DataFrame:
+    """`model_pairs.pairs_of`, and at every threshold the stated trends."""
+    tables = [mp.pairs_of(config, of_model)]
+    for where, read in of_model.items():
+        trends = trend_table(config, read)
+        if len(trends):
+            tables.append(trends.assign(same_rate_on=where))
+    return pd.concat(tables, ignore_index=True)
 
 
 def kinds_of(config: DictConfig) -> dict[str, str | None]:
     """The kind that the config gives a model or a pair, by the name of its rows."""
     cfg = config.model_pairs
     kinds = {str(m.label): m.get("kind") for m in cfg.models}
+    kinds |= {str(t.label): t.get("kind") for t in config.regions.get("trends") or []}
     return kinds | {
         mp.pair_name(str(p.model), str(p.reference)): p.get("kind") for p in cfg.pairs
     }
+
+
+def rules_of(config: DictConfig) -> list[DictConfig]:
+    """The rules of the config, and those that a config adds to the rules of its parent."""
+    return [*config.regions.rules, *(config.regions.get("added_rules") or [])]
 
 
 def rules_read(
@@ -442,12 +520,12 @@ def rules_read(
 ) -> pd.DataFrame:
     """The stated expectations with what was read, as `reach_by_token.rule_table` reads them.
 
-    A rule names its ring or group (`regions`). It is read on every model or pair of its
+    A rule names its ring or group (`regions`). It is read on every model, pair or trend of its
     contrast, on those of one kind (`among`) or on one (`of`), and at every threshold unless it
     names some (`at`). A rule of a model or pair that is not read here is left out.
     """
     kinds, tables = kinds_of(config), []
-    for rule in config.regions.rules:
+    for rule in rules_of(config):
         named = OmegaConf.to_container(rule, resolve=True)
         assert isinstance(named, dict)
         at = [str(a) for a in named.pop("at", [])]
@@ -489,25 +567,32 @@ def analyze(config: DictConfig, models: mp.Models, out: Path) -> None:
     at_random: dict[int, dict[str, dict[str, rbt.Readings]]] = {s: {} for s in seeds}
     for label, runs in models.items():
         model = rbt.models_of_cell(config, on, [runs[seed] for seed in seeds])
-        tables.append(model.assign(model=label))
+        at_rate = []
         for seed, threshold in zip(
             seeds, model[wheres].to_dict("records"), strict=True
         ):
             at = threshold | {HALF: 0.0}
-            read = read_model(config, on, regions, ranks, runs[seed], at)
+            *read, used = read_model(config, on, regions, ranks, runs[seed], at)
+            at_rate.append(used.get(TABLE, np.nan))
             for into, readings in zip((of_seed, at_random), read, strict=True):
                 for where, values in readings.items():
                     into[seed].setdefault(where, {})[label] = values
+        if config.regions.get("table_rate") is not None:
+            model = model.assign(**{TABLE: at_rate})
+        tables.append(model.assign(model=label))
         print(f"{label}: read", flush=True)
 
-    pairs = mp.pairs_of(config, rbt.mean_of_seeds(of_seed))  # type: ignore[arg-type]
+    pairs = pairs_and_trends(config, rbt.mean_of_seeds(of_seed))  # type: ignore[arg-type]
     by_seed = pd.concat(
-        [mp.pairs_of(config, read).assign(seed=seed) for seed, read in of_seed.items()],
+        [
+            pairs_and_trends(config, read).assign(seed=seed)
+            for seed, read in of_seed.items()
+        ],
         ignore_index=True,
     )
     control = mp.pairs_of(config, rbt.mean_of_seeds(at_random), pairs=[])  # type: ignore[arg-type]
     rules = rules_read(config, pairs, by_seed)
-    named_thresholds = {where: f"threshold, {where}" for where in wheres}
+    named_thresholds = {where: f"threshold, {where}" for where in (*wheres, TABLE)}
     table = pd.concat(tables).rename(columns=named_thresholds)
     table.to_csv(out / "models.csv", index=False)
     groups.to_csv(out / "regions.csv", index=False)
@@ -528,9 +613,10 @@ def analyze(config: DictConfig, models: mp.Models, out: Path) -> None:
         "nuclei_of_regions_read": int(regions.nuclei[regions.read].sum()),
         "classes": str(config.regions.get("classes", ANNOTATION)),
         "classes_of_the_placement": len(regions.carcinoma),
+        "table_rate": config.regions.get("table_rate"),
     }
     (out / "checks.json").write_text(json.dumps(checks, indent=1))
-    print(f"{len(rules)} readings of {len(config.regions.rules)} rules written")
+    print(f"{len(rules)} readings of {len(rules_of(config))} rules written")
 
 
 @with_cli_args(["+postprocessing=context_paper/regions_by_reach"])

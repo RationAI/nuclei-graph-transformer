@@ -1,0 +1,73 @@
+# @package _global_
+
+# Context paper (postprocessing.context_paper.regions_by_reach), PANDA Radboud: the model
+# without context beside either reach, at an operating point that the table gives itself. The
+# models, pairs and rules of regions_by_reach_none_binary (silhouette, seed 0, the calls placed
+# at random among carcinoma and among all other nuclei); every model is also read at the
+# threshold at which it calls 5 % of the benign nuclei of the test slides
+# (`regions.table_rate`). Stored predictions; no GPU.
+#
+#   uv run -m postprocessing.context_paper.regions_by_reach \
+#     postprocessing=context_paper/regions_by_reach_none_table
+#
+# Why. Two points of a review (2027-01-01). The measure should hold at a common rate of false
+# alarms that needs no labels of benign glands. And the model without context finds less
+# carcinoma than the models with context, so it can lie only a little below the random
+# placement as a difference: that it lies near it does not show how much of the measure is
+# the tissue and its labels. The ratio to the random placement does not depend on how much
+# a model finds, so the three models are set beside each other on it.
+# Stated on 2027-01-01 at 16:29 UTC, before anything was read at this threshold. Known when
+# stated (run adea7fb9, binary classes, own call): carcinoma whose far surroundings hold less
+# than 0.1 of carcinoma lies 0.034 (no context), 0.267 (dilation 1) and 0.356 (dilation 85)
+# below the random placement, and the ratio computed by hand from the same table is 0.92,
+# 0.61 and 0.47. So at the own call the first rule below is known to hold; at the rate from
+# the table nothing is known.
+# (T4) Without context at least 0.85 of the carcinoma of a random placement is found there, at
+#      the own call and at the rate from the table (rule t4, a guess at the rate from the
+#      table).
+# (T5) With context a smaller part is found than without, at either reach, at the own call
+#      and at the rate from the table (rule t5), and a smaller part at the longer reach than
+#      at the shorter (rule t6).
+# (T6) The rules of the parent read at the rate from the table as at the threshold on benign
+#      epithelium: none turns from holds to fails or back.
+# What follows, stated with it. If (T4) and (T5) hold, the loss of isolated carcinoma is not
+# a loss that every classifier of this tissue shows in proportion to what it finds; what
+# share of it the tissue and its labels explain stays open, because a model without context
+# that finds as much as the models with context does not exist here. If the ratio of the
+# model without context falls toward that of the models with context at the rate from the
+# table, the difference at the own call came from the operating point.
+
+defaults:
+  - /postprocessing/context_paper/regions_by_reach_none_binary
+  - _self_
+
+regions:
+  table_rate: 0.05
+  added_rules:
+    - rule: t4 without context at least 0.85 of the carcinoma of a random placement is found in benign far surroundings
+      quantity: carcinoma found over random placement
+      regions: far share below 0.1
+      contrast: ""
+      scale: ""
+      of: silhouette, no context
+      inside: [0.85, .inf]
+      at: [probability of one half, benign nuclei of the test slides]
+    - rule: t5 with context a smaller part of the carcinoma of a random placement is found than without
+      quantity: carcinoma found over random placement
+      regions: far share below 0.1
+      contrast: pair
+      scale: difference
+      among: context
+      inside: [-.inf, 0]
+      at: [probability of one half, benign nuclei of the test slides]
+    - rule: t6 a smaller part of the carcinoma of a random placement is found at the longer reach
+      quantity: carcinoma found over random placement
+      regions: far share below 0.1
+      contrast: pair
+      scale: difference
+      among: reach
+      inside: [-.inf, 0]
+      at: [probability of one half, benign nuclei of the test slides]
+
+metadata:
+  run_name: "context paper: the regions of a slide beside a random placement, labels of carcinoma alone and a rate from the table, without context and at either reach (PANDA Radboud)"

@@ -239,6 +239,16 @@ regions:
   # benign epithelium and every Gleason pattern. binary: carcinoma and everything else, which a
   # table of positions, labels of carcinoma and calls gives alone (regions_by_reach_*_binary).
   classes: annotation
+  # An operating point from the table alone: with a rate, every model is also read at the
+  # threshold at which it calls this share of the benign nuclei of the test slides (pooled),
+  # which needs labels of carcinoma only (regions_by_reach_*_table). Without: not read.
+  table_rate: null
+  # Trends: the slope of the readings of models along the base-two logarithm of a stated
+  # position, e.g. {label: ..., kind: ..., along: {model label: distance in um, ...}}; read
+  # by rules with `contrast: trend` and `scale: per doubling`.
+  trends: []
+  # Rules that a config adds to those of its parent (a list of its own replaces the parent's).
+  added_rules: []
   # regions: the ring or the group. among: the kind of the models or pairs that a rule is read
   # on, if not on all; of: one model or pair; at: the thresholds, if not all three (the two of
   # reach_by_token by their slides, and "probability of one half"). A rule of a model or pair

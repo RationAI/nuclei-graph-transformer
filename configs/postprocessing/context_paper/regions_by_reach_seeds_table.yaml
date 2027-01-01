@@ -1,0 +1,69 @@
+# @package _global_
+
+# Context paper (postprocessing.context_paper.regions_by_reach), PANDA Radboud: the measure
+# from a table at an operating point that the table gives itself. The models, pairs and rules
+# of regions_by_reach_seeds_binary (both reaches, outlines and texture, three seeds, the calls
+# placed at random among carcinoma and among all other nuclei); every model is also read at
+# the threshold at which it calls 5 % of the benign nuclei of the test slides
+# (`regions.table_rate`). Stored predictions; no GPU.
+#
+#   uv run -m postprocessing.context_paper.regions_by_reach \
+#     postprocessing=context_paper/regions_by_reach_seeds_table
+#
+# Why. A review asked (2027-01-01) that the measure hold at a common rate of false alarms that
+# needs no labels of benign glands: the two thresholds of reach_by_token are set on benign
+# epithelium. The rate of 0.05 was chosen from what was known: at their own call the models
+# call 0.04 to 0.07 of the benign nuclei away from carcinoma.
+# Stated on 2027-01-01 at 16:29 UTC, before anything was read at this threshold and before the
+# ratio to the random placement was read for these models. Known when stated (run 7299d21a,
+# binary classes, three seeds): carcinoma whose far surroundings hold less than 0.1 of
+# carcinoma lies 0.261 (dilation 1) and 0.336 (dilation 85) below the random placement at the
+# own call with outlines, 0.268 and 0.320 with texture; at the threshold on benign epithelium
+# 0.237 and 0.306 with outlines, 0.199 and 0.240 with texture.
+# (T1) At the rate from the table the longer reach lies more than 0.10 below the random
+#      placement with either token (rule t1), and lower than the shorter reach with its
+#      interval (rule t2). A guess of that difference with outlines: 0.05 to 0.10.
+# (T2) The ratio reads the same. Of the carcinoma that a random placement finds there, a
+#      smaller part is found at the longer reach, at the own call and at the rate from the
+#      table (rule t3).
+# (T3) The rules of the parent read at the rate from the table as at the threshold on benign
+#      epithelium: none turns from holds to fails or back.
+# What follows, stated with it. If (T1) and (T2) hold, the measure needs labels of carcinoma
+# only, for the random placement and for the operating point alike. If the difference of the
+# reaches is lost at the rate from the table, the measure holds at the own call only, and a
+# comparison of models at an equal rate still needs labels of benign epithelium.
+
+defaults:
+  - /postprocessing/context_paper/regions_by_reach_seeds_binary
+  - _self_
+
+regions:
+  table_rate: 0.05
+  added_rules:
+    - rule: t1 carcinoma in benign far surroundings is found by 0.10 less than at random at the rate from the table (longer reach)
+      quantity: carcinoma found beside random placement
+      regions: far share below 0.1
+      contrast: ""
+      scale: ""
+      among: longer
+      inside: [-.inf, -0.10]
+      at: [benign nuclei of the test slides]
+    - rule: t2 carcinoma in benign far surroundings lies lower beside the random placement at the longer reach, at the rate from the table
+      quantity: carcinoma found beside random placement
+      regions: far share below 0.1
+      contrast: pair
+      scale: difference
+      among: reach
+      inside: [-.inf, 0]
+      at: [benign nuclei of the test slides]
+    - rule: t3 of the carcinoma that a random placement finds in benign far surroundings, a smaller part is found at the longer reach
+      quantity: carcinoma found over random placement
+      regions: far share below 0.1
+      contrast: pair
+      scale: difference
+      among: reach
+      inside: [-.inf, 0]
+      at: [probability of one half, benign nuclei of the test slides]
+
+metadata:
+  run_name: "context paper: the regions of a slide beside a random placement, labels of carcinoma alone and a rate from the table, three seeds (PANDA Radboud)"

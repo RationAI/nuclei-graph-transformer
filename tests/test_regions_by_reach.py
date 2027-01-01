@@ -549,19 +549,132 @@ def test_the_reaches_in_between_with_binary_classes_add_the_measure_from_a_table
         (rr.BESIDE_FOUND, low, "step"),
         (rr.BESIDE_FOUND, low, "apart"),
     ]
-    assert all(list(r.at) == [rr.HALF] for r in added)
+    # at the own call and at the rate that the table gives itself
+    own = [rr.HALF, rr.TABLE]
+    assert all(list(r.at) == own for r in added)
+    assert child.regions.table_rate == 0.05 and base.regions.table_rate is None
 
     # from dilation 20 on a model follows its far surroundings, the others do not
     models = mp.models_named(child)
     pulled = {"dilation 20", "dilation 40", "dilation 85"}
     of_model = {m: readings_of(child, m in pulled) for m in models}
-    wheres = [rbt.STATED, rbt.NEGATIVE, rr.HALF]
-    pairs = mp.pairs_of(child, dict.fromkeys(wheres, of_model))
+    wheres = [rbt.STATED, rbt.NEGATIVE, rr.HALF, rr.TABLE]
+    pairs = rr.pairs_and_trends(child, dict.fromkeys(wheres, of_model))
     rules = rr.rules_read(child, pairs, pairs.assign(seed=0))
-    beside = rules[rules["quantity"] == rr.BESIDE_FOUND]
-    assert len(beside) == 4 + 1 and set(beside["same_rate_on"]) == {rr.HALF}
+    beside = rules[
+        (rules["quantity"] == rr.BESIDE_FOUND) & (rules["contrast"] == "pair")
+    ]
+    assert len(beside) == 2 * (4 + 1) and set(beside["same_rate_on"]) == set(own)
     # read on the four steps and on dilation 40 against dilation 1 (the tissue of this test
     # holds no carcinoma in benign far surroundings, so the values are not read here)
     kinds = rr.kinds_of(child)
-    assert list(beside["of"].map(kinds)) == ["step"] * 4 + ["apart"]
-    assert beside["of"].iloc[-1] == "dilation 40 against dilation 1"
+    at_own = beside[beside["same_rate_on"] == rr.HALF]
+    assert list(at_own["of"].map(kinds)) == ["step"] * 4 + ["apart"]
+    assert at_own["of"].iloc[-1] == "dilation 40 against dilation 1"
+    # the trends: over the five reaches (difference and ratio) and over the three new ones
+    five, three = (str(t.label) for t in child.regions.trends)
+    assert list(child.regions.trends[0].along) == list(models)
+    assert list(child.regions.trends[1].along) == list(models)[1:4]
+    trends = rules[rules["contrast"] == rr.TREND]
+    assert set(trends["scale"]) == {rr.DOUBLING} and len(trends) == 3 * 2
+    assert sorted(zip(trends["quantity"], trends["of"], strict=True)) == sorted(
+        2 * [(rr.BESIDE_FOUND, five), (rr.OVER_RANDOM, five), (rr.BESIDE_FOUND, three)]
+    )
+
+
+def test_a_trend_is_the_slope_along_the_logarithm_of_the_position() -> None:
+    config = config_of(name="regions_by_reach_between_binary")
+    five, three = config.regions.trends
+    key, other = ("a quantity", "a group"), ("another", "a group")
+    slope = np.array([-0.02, -0.03, 0.01])  # the value and two resamples
+    of_model = {}
+    for model, position in five.along.items():
+        # on the line in the first reading; the second steps up once, at dilation 20
+        step = np.full(3, float(position >= 115))
+        of_model[str(model)] = {key: 0.5 + slope * np.log2(position), other: step}
+    table = rr.trend_table(config, of_model).set_index(["of", "quantity"])
+    assert set(table["contrast"]) == {rr.TREND} and len(table) == 2 * 2
+    row = table.loc[str(five.label), key[0]]
+    assert row["value"] == pytest.approx(slope[0])
+    assert row["lo"] <= -0.01 and row["hi"] >= -0.03 and row["resolved"] == 1
+    assert table.loc[str(three.label), key[0]]["value"] == pytest.approx(slope[0])
+    # a step is no line, yet it has a slope: the mean rise per doubling by least squares
+    x = np.log2([float(v) for v in five.along.values()])
+    rise = np.polyfit(x, [0, 0, 1, 1, 1], 1)[0]
+    assert table.loc[str(five.label), other[0]]["value"] == pytest.approx(rise)
+    # without trends nothing is added to the pairs
+    plain = config_of(name="regions_by_reach_between")
+    assert not len(rr.trend_table(plain, of_model))
+    pairs = rr.pairs_and_trends(plain, {rr.HALF: of_model})
+    assert rr.TREND not in set(pairs["contrast"])
+
+
+def test_the_rate_from_the_table_is_set_on_the_benign_nuclei_alone() -> None:
+    n, _ = nuclei_of(square(0, 6, {STROMA: 40, PATTERN_3: 10}))
+    rng = np.random.default_rng(0)
+    z = rng.normal(size=len(n.y)) + 3 * n.y
+    t = rr.table_threshold(n, z, 0.05)
+    assert (z[n.y == 0] >= t).mean() == pytest.approx(0.05, abs=1 / (n.y == 0).sum())
+    # what the carcinoma nuclei score does not move it
+    assert rr.table_threshold(n, np.where(n.y == 1, 9.0, z), 0.05) == t
+
+
+def test_the_ratio_to_the_random_placement_is_what_is_found_over_what_it_finds() -> (
+    None
+):
+    config = config_of()
+    read = readings_of(config, True)
+    seen = 0
+    for (quantity, group), ratio in read.items():
+        if quantity != rr.OVER_RANDOM or not np.isfinite(ratio).all():
+            continue
+        found, beside = read[rr.RATE_FOUND, group], read[rr.BESIDE_FOUND, group]
+        np.testing.assert_allclose(ratio, found / (found - beside))
+        seen += 1
+    assert seen >= 2
+    # a model that calls every nucleus finds what its random placement finds
+    n, cls = nuclei_of(gradient_tissue())
+    on = rr.regions_of(config, n, cls)
+    W = np.array([[1.0, 1.0], [2.0, 0.0], [0.0, 2.0]])
+    everything = rr.beside_random(n, on, np.ones(len(cls)))
+    for (quantity, _), ratio in rr.region_readings(config, on, everything, W).items():
+        if quantity == rr.OVER_RANDOM and np.isfinite(ratio).all():
+            np.testing.assert_allclose(ratio, 1)
+
+
+@pytest.mark.parametrize(
+    ("parent", "rows"),
+    [(SEEDS, {"t1": 1, "t2": 1, "t3": 2}), (NONE, {"t4": 2, "t5": 2, "t6": 2})],
+)
+def test_the_configs_at_the_rate_from_the_table_add_rules_to_their_parents(
+    parent: str, rows: dict[str, int]
+) -> None:
+    child, base = config_of(name=f"{parent}_table"), config_of(name=f"{parent}_binary")
+    assert child.regions.table_rate == 0.05 and base.regions.table_rate is None
+    assert child.regions.rules == base.regions.rules and not base.regions.added_rules
+    ours, theirs = (OmegaConf.to_container(c.regions) for c in (child, base))
+    assert isinstance(ours, dict) and isinstance(theirs, dict)
+    changed = {"table_rate", "added_rules"}
+    assert {k for k in ours if ours[k] != theirs[k]} == changed
+    assert child.model_pairs == base.model_pairs
+    assert child.metadata.run_name != base.metadata.run_name
+
+    models = mp.models_named(child)
+    of_model = {m: readings_of(child, m.endswith("dilation 85")) for m in models}
+    wheres = [rbt.STATED, rbt.NEGATIVE, rr.HALF, rr.TABLE]
+    pairs = rr.pairs_and_trends(child, dict.fromkeys(wheres, of_model))
+    rules = rr.rules_read(child, pairs, pairs.assign(seed=0))
+    # the parent's rules are read as before, and at the rate from the table where they
+    # name no threshold
+    before = rr.rules_read(base, pairs, pairs.assign(seed=0))
+    assert len(rules) > len(before)
+    kinds = rr.kinds_of(child)
+    for name, thresholds in rows.items():
+        read = rules[rules["rule"].str.startswith(f"{name} ")]
+        assert read["same_rate_on"].nunique() == thresholds and len(read)
+        assert rr.TABLE in set(read["same_rate_on"])
+        rule = next(r for r in child.regions.added_rules if r.rule.startswith(name))
+        if rule.get("among") is not None:
+            assert (read["of"].map(kinds) == rule.among).all()
+        else:
+            assert set(read["of"]) == {rule.of}

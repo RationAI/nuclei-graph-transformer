@@ -40,6 +40,24 @@
 # reach in a dose, and the exchange test validates it on five models. If the steps are not
 # resolved (all undecided), one seed per reach is too little and the two ends remain the
 # evidence. If a step goes upward with its interval, the measure does not order the reaches.
+#
+# Added on 2027-01-01 at 16:29 UTC, after a review of the same day; the trainings are two hours
+# into a day and a half, no model exists and nothing of them was read. Two remarks of the
+# review. The steps of (B6) show that the five reaches are compatible with an order; they do
+# not show a trend. And the measure should hold at a common rate of false alarms that needs
+# no labels of benign glands (`regions.table_rate`, as in regions_by_reach_seeds_table).
+# (B8) The two rules of (B6) hold at the rate from the table as at the own call.
+# (B9) A trend: along the base-two logarithm of the distance of the listed neighbors (39, 77,
+#      115, 174 and 299 um) carcinoma in benign far surroundings falls beside the random
+#      placement, the slope below zero with its interval, at the own call and at the rate
+#      from the table; the ratio to the random placement falls likewise. The two ends are
+#      known (0.265 and 0.333 below at the own call), so a slope near -0.023 per doubling is
+#      what they give alone, and the three new models can only break it. The same slope among
+#      dilation 9, 20 and 40 alone knows nothing beforehand: I expect it below zero as a
+#      value and do not expect its interval to exclude zero with one seed (1.2 doublings).
+# What follows. If the slope over the five holds and that over the three new models is below
+# zero as a value, the measure follows the reach as a dose. If the three new models lie flat
+# or in the wrong order, the two ends remain the evidence and the measure is no dose.
 
 defaults:
   - /postprocessing/context_paper/regions_by_reach_between
@@ -47,6 +65,22 @@ defaults:
 
 regions:
   classes: binary
+  table_rate: 0.05
+  # the root mean square distance of a nucleus to its listed neighbors in um
+  # (size_by_range, `distance_um`)
+  trends:
+    - label: along the five reaches
+      along:
+        dilation 1: 39
+        dilation 9: 77
+        dilation 20: 115
+        dilation 40: 174
+        dilation 85: 299
+    - label: along the three reaches in between
+      along:
+        dilation 9: 77
+        dilation 20: 115
+        dilation 40: 174
   # the rules of regions_by_reach_between, word for word (a list replaces the list of the
   # parent; tests/test_regions_by_reach.py holds the two lists against each other), and then
   # the two rules of (B6)
@@ -98,7 +132,7 @@ regions:
       scale: difference
       among: step
       inside: [-.inf, 0]
-      at: [probability of one half]
+      at: [probability of one half, benign nuclei of the test slides]
     - rule: carcinoma in benign far surroundings lies lower beside the random placement at dilation 40 than at dilation 1
       quantity: carcinoma found beside random placement
       regions: far share below 0.1
@@ -106,7 +140,32 @@ regions:
       scale: difference
       among: apart
       inside: [-.inf, 0]
-      at: [probability of one half]
+      at: [probability of one half, benign nuclei of the test slides]
+  added_rules:
+    - rule: carcinoma in benign far surroundings falls beside the random placement along the five reaches
+      quantity: carcinoma found beside random placement
+      regions: far share below 0.1
+      contrast: trend
+      scale: per doubling
+      of: along the five reaches
+      inside: [-.inf, 0]
+      at: [probability of one half, benign nuclei of the test slides]
+    - rule: of the carcinoma that a random placement finds in benign far surroundings, a smaller part is found along the five reaches
+      quantity: carcinoma found over random placement
+      regions: far share below 0.1
+      contrast: trend
+      scale: per doubling
+      of: along the five reaches
+      inside: [-.inf, 0]
+      at: [probability of one half, benign nuclei of the test slides]
+    - rule: carcinoma in benign far surroundings falls beside the random placement along the three reaches in between (its interval is not expected to exclude zero)
+      quantity: carcinoma found beside random placement
+      regions: far share below 0.1
+      contrast: trend
+      scale: per doubling
+      of: along the three reaches in between
+      inside: [-.inf, 0]
+      at: [probability of one half, benign nuclei of the test slides]
 
 metadata:
   run_name: "context paper: the regions of a slide at the reaches in between, labels of carcinoma alone (PANDA Radboud)"
