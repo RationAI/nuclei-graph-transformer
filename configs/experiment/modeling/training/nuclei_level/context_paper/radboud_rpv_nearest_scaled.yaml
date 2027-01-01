@@ -1,0 +1,49 @@
+# @package _global_
+# Context paper, a control of the reach (PANDA Radboud): the 12 nearest nuclei alone, with their
+# offsets divided as in the arm of dilation 85 (`offset_scales.85`, 7.3) in place of 1.0.
+# Why: the arm of dilation 85 differs from the 12 nearest alone (`radboud_rpv data.k=12
+# data.dilation=1`) in two things, the 12 far neighbors and the scale of the offsets of all
+# neighbors, the 12 nearest included (note (b) of radboud_rpv.yaml; a review of 2027-01-01 named
+# it again). This training has the second without the first. Outlines; everything else as
+# `radboud_rpv`.
+#   uv run -m nuclei_graph \
+#     experiment/modeling/training=nuclei_level/context_paper/radboud_rpv_nearest_scaled seed=0
+#
+# Expected, stated on 2027-01-01 at 22:14 UTC, before the training was queued. Known (seed 0,
+# outlines): the adjacent regions pull 0.114 with the 12 nearest and 0.024 with the 12 nearest
+# and 12 far (own call, regions_by_reach_nearest_profile run 2d8c7800); the recovery size is 52
+# [45, 60] and 324 [260, 375] nuclei (model_pairs_nearest_12 run 80457a8f). The first layer of
+# the MLP of the offsets can undo a constant factor, so I expect the scale alone to change
+# little:
+# (O1) the adjacent regions pull more than the middle of the two known values, with the
+#      interval of the pull (above 0.069 at the own call; the middle of the two values at the
+#      rate from the table likewise), and
+# (O2) the recovery size stays below 100 nuclei with its interval, less than a third of that
+#      of dilation 85.
+# If both hold, the fall of the adjacent pull and the larger size at dilation 85 come with the
+# far neighbors and not with the scale of the offsets. If the pull lies below the middle with
+# its interval, or the size above 160 nuclei (half of dilation 85), the scale of the offsets
+# carries part of what was read as the effect of the far neighbors: the sentence that the near
+# dependence falls although the near neighbors stay then names it, and a common transformation
+# of the distances at every dilation becomes the design to train. Anything between is
+# undecided. One seed.
+
+defaults:
+  - /experiment/modeling/training/nuclei_level/context_paper/radboud_rpv
+  - _self_
+
+data:
+  k: 12
+  dilation: 1
+
+model:
+  net:
+    config:
+      offset_scale: ${oc.select:offset_scales.85}
+
+logger:
+  tags:
+    intervention: radboud_rpv_nearest_scaled
+
+metadata:
+  run_name: "context paper, Radboud: outlines + RPV, 12 neighbors, dilation 1, offsets scaled as at dilation 85"

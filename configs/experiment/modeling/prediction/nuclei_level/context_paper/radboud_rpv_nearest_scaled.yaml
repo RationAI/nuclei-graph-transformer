@@ -1,0 +1,23 @@
+# @package _global_
+# Context paper: test predictions of a `radboud_rpv_nearest_scaled` training run (the 12 nearest
+# nuclei with the offsets divided as at dilation 85); the command of `radboud_rpv` with this name.
+
+defaults:
+  - /experiment/modeling/prediction/nuclei_level/context_paper/radboud_rpv
+  - _self_
+
+data:
+  k: 12
+  dilation: 1
+
+model:
+  net:
+    config:
+      offset_scale: ${oc.select:offset_scales.85}
+
+logger:
+  tags:
+    intervention: radboud_rpv_nearest_scaled
+
+metadata:
+  run_name: "context paper, Radboud: test predictions, outlines + RPV, 12 nearest, offsets scaled as at dilation 85"
