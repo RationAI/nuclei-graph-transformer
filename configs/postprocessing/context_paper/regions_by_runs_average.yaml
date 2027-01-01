@@ -47,6 +47,40 @@
 # well a model separates the classes.
 # The probability is averaged. The logit is read in a second run under the same expectations
 # (neighbor_average.averaged=logit).
+#
+# Outcome, read on 2027-01-01 at 22:58 UTC: runs 023b5984 (probability) and a944733f (logit),
+# code 3b73b83d, three seeds. All 20 readings of the rules hold in both runs; two of the four
+# expectations are not met. The values are those of the probability; the quotients of the
+# logit stand in brackets, and its other readings agree in sign and in what they decide. A
+# random placement of the same calls pulls 0.004 at most. The attention read here agrees with
+# run 47bb6664 in every value.
+# (V1) holds. Averaged once, the adjacent regions pull more at the longer reach: -0.003 and
+#      0.059 with outlines (+0.062 [0.054, 0.069]), -0.079 and 0.027 with texture (+0.106
+#      [0.098, 0.115]); at the rate from the table +0.050 [0.044, 0.056] and +0.078 [0.070,
+#      0.086].
+# (V2) is not met with outlines and lies at its bound with texture. Averaged eight times, the
+#      adjacent regions pull 0.232 and 0.091 with outlines, a quotient of 0.39 (logit 0.35),
+#      and 0.282 and 0.158 with texture, 0.56 (0.51); at the rate from the table 0.169 and
+#      0.082, 0.49 (0.48), and 0.158 and 0.081, 0.51 (0.49). The difference is -0.141 [-0.161,
+#      -0.120] with outlines and -0.124 [-0.144, -0.102] with texture. The attention: 0.24 and
+#      -0.01 at the own call, 0.28 and 0.12 at the rate from the table.
+# (V3) holds: the second ring rises by 0.168 and 0.211 (once) and by 0.268 and 0.446 (eight
+#      times), the third by 0.106 and 0.196 (eight times), every interval above zero.
+# (V4) is not met in either token, at either operating point: in the average of eight passes
+#      over the lists of the longer reach the adjacent regions pull less than the third ring
+#      (0.091 against 0.118 with outlines, 0.158 against 0.204 with texture), and the second
+#      ring pulls most (0.154 and 0.261), as in the trained models.
+# Why the expectation was wrong. It took the pull of a ring for the share of the averaged
+# scores that comes from it. The pulls are coefficients of rings whose shares go together,
+# and they do not behave as such shares: the average of eight passes over the 24 nearest has
+# a second ring at -0.114, and the region itself pulls -0.086 at the longer reach.
+# So, by what was stated: with one pass a plain average keeps and raises its adjacent pull,
+# and with eight passes, as many as the models have layers, it loses half or more of it and
+# its profile takes the shape of the trained models. The move of the pull away from the
+# adjacent tissue therefore needs no learning: the lists give it once they are read
+# repeatedly. The trained attention loses a larger part of its adjacent pull than the average
+# (to 0.24 and to nothing, against 0.39 and 0.56); this is a comparison of two values and no
+# rule, and the averages are weak classifiers.
 
 defaults:
   - /postprocessing/context_paper/separation_by_distance
