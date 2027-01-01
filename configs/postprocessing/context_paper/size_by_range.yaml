@@ -21,9 +21,9 @@
 # factor of `margin`, and the rule as carried over to new models if `carried_over.share` of them
 # are predicted and their ranges and sizes rank alike (Spearman above `carried_over.spearman`).
 # A source with `run: null` is not logged yet and is left out; its curves need the same run as
-# its sizes. The models of jacobian_range_reach have their sizes and curves (the reach arms and
-# GraphSAGE with outlines since 2026-12-28, texture in GraphSAGE, the message passing and the
-# silhouette since 2026-12-31) and wait for the logged run of their ranges.
+# its sizes. Since 2027-01-01 every source reads the ranges of a corrected run (code c43f8fd0):
+# the stored models those of run 18af2c57, the fourteen models of jacobian_range_reach those of
+# run c76e77e1, the further seeds those of run 457562a1.
 #
 # The share, added on 2026-12-28 after a look in scratch at the logged curves of the stored
 # models (sweep run 204f4935), so for them it describes and does not test. Seen there, at the
@@ -124,7 +124,7 @@ size_by_range:
   sources:
     stored: # the models trained before the context paper
       rule_made_from: true
-      ranges: {run: 8de7a51adcba468ca91fb9f3b2c33289} # jacobian_range
+      ranges: {run: 18af2c5711684c28b18156e9ab4e47a6} # jacobian_range
       sizes: # natural_foci
         run: 5f9df3cea8434585b9a296dd918aad67
         table: recovery_size_at_same_rate.csv
@@ -186,7 +186,7 @@ size_by_range:
           one_curve: [stated thresholds]
     reach: # token by reach, seed 0, fully trained
       rule_made_from: false
-      ranges: {run: null} # jacobian_range with jacobian_range_reach
+      ranges: {run: c76e77e118074167806de2ca007e9379} # jacobian_range with jacobian_range_reach
       sizes: # reach_by_token; the rows without a contrast are the models themselves
         run: 97915211fcf0472db90df7ce31d06af8
         table: contrasts.csv
@@ -225,7 +225,7 @@ size_by_range:
           title: "texture, 12 of 24 up to 400 um"
     sage: # GraphSAGE with outlines at both reaches, seed 0, fully trained
       rule_made_from: false
-      ranges: {run: null} # jacobian_range with jacobian_range_reach
+      ranges: {run: c76e77e118074167806de2ca007e9379} # jacobian_range with jacobian_range_reach
       sizes: # reach_by_token with reach_by_token_sage
         run: 00ff58f4c48c437f8c9a591d96ebb3c0
         table: contrasts.csv
@@ -256,7 +256,7 @@ size_by_range:
           title: "GraphSAGE, outlines, 12 of 24 up to 400 um"
     sage_texture: # GraphSAGE with texture at both reaches, seed 0, fully trained
       rule_made_from: false
-      ranges: {run: null} # jacobian_range with jacobian_range_reach
+      ranges: {run: c76e77e118074167806de2ca007e9379} # jacobian_range with jacobian_range_reach
       sizes: # reach_by_token with reach_by_token_sage_texture
         run: be15b9eb921843d28b12fa9ba60cfef3
         table: contrasts.csv
@@ -287,7 +287,7 @@ size_by_range:
           title: "GraphSAGE, texture, 12 of 24 up to 400 um"
     mpnn: # message passing with either token at both reaches, seed 0, fully trained
       rule_made_from: false
-      ranges: {run: null} # jacobian_range with jacobian_range_reach
+      ranges: {run: c76e77e118074167806de2ca007e9379} # jacobian_range with jacobian_range_reach
       sizes: # reach_by_token with reach_by_token_mpnn_texture
         run: 4adfa2e0d8174b1f8cadab5eb850bb36
         table: contrasts.csv
@@ -326,7 +326,7 @@ size_by_range:
           title: "message passing, texture, 12 of 24 up to 400 um"
     silhouette: # the silhouette in the attention at both reaches, seed 0, fully trained
       rule_made_from: false
-      ranges: {run: null} # jacobian_range with jacobian_range_reach
+      ranges: {run: c76e77e118074167806de2ca007e9379} # jacobian_range with jacobian_range_reach
       sizes: # reach_by_token with reach_by_token_mask_outlines
         run: e118e719e0a14fbfa87b31025fbd7219
         table: contrasts.csv
@@ -357,7 +357,7 @@ size_by_range:
           title: "silhouette, 12 of 24 up to 400 um"
     reach_seed_1: # token by reach, seed 1, fully trained
       rule_made_from: false
-      ranges: {run: null} # jacobian_range with jacobian_range_reach_seeds
+      ranges: {run: 457562a1ac274d7daa7e0011e5933b6c} # jacobian_range with jacobian_range_reach_seeds
       sizes: # reach_by_token with seeds 0 to 2, the trainings one by one
         run: 735c52f2b6a6422786384ef1893266f1
         table: contrasts_by_seed.csv
@@ -396,7 +396,7 @@ size_by_range:
           title: "texture, 12 of 24 up to 400 um, seed 1"
     reach_seed_2: # token by reach, seed 2, fully trained
       rule_made_from: false
-      ranges: {run: null} # jacobian_range with jacobian_range_reach_seeds
+      ranges: {run: 457562a1ac274d7daa7e0011e5933b6c} # jacobian_range with jacobian_range_reach_seeds
       sizes: # reach_by_token with seeds 0 to 2, the trainings one by one
         run: 735c52f2b6a6422786384ef1893266f1
         table: contrasts_by_seed.csv

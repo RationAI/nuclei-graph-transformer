@@ -159,8 +159,13 @@ def test_a_family_with_one_token_is_read_from_its_own_table():
 
 
 def test_a_source_without_runs_is_left_out():
-    config = config_of()
-    assert list(sr.logged(config)) == ["stored"]
+    every = list(config_of().size_by_range.sources)
+    without = [
+        "size_by_range.sources.reach.ranges.run=null",
+        "size_by_range.sources.sage.sizes.run=null",
+    ]
+    left = [name for name in every if name not in ("reach", "sage")]
+    assert list(sr.logged(config_of(*without))) == left
     named = [
         "size_by_range.sources.reach.ranges.run=aa",
         "size_by_range.sources.reach.sizes.run=bb",
@@ -168,14 +173,8 @@ def test_a_source_without_runs_is_left_out():
     unnamed = "size_by_range.sources.reach.curves.0.run=null"
     with pytest.raises(AssertionError, match="name the run of the curves"):
         sr.logged(config_of(*named, unnamed))
-    both = config_of(*named, "size_by_range.sources.reach.curves.0.run=bb")
-    assert list(sr.logged(both)) == ["stored", "reach"]
-    family = [
-        "size_by_range.sources.sage.ranges.run=aa",
-        "size_by_range.sources.sage.sizes.run=cc",
-        "size_by_range.sources.sage.curves.0.run=cc",
-    ]
-    assert list(sr.logged(config_of(*family))) == ["stored", "sage"]
+    both = config_of(*named, "size_by_range.sources.reach.curves.0.run=bb", without[1])
+    assert list(sr.logged(both)) == [name for name in every if name != "sage"]
 
 
 def test_models_are_set_against_the_rule():
