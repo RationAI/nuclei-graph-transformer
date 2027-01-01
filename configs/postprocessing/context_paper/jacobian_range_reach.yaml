@@ -3,14 +3,15 @@
 # Context paper (postprocessing.context_paper.jacobian_range): how far do the models look that
 # differ in their reach alone? The four models of the arms that cross token and reach (outlines
 # and texture, each with the 24 nearest nuclei or with 12 of them moved up to about 400 um away),
-# and GraphSAGE with outlines on the same two lists of neighbours (the mean over the neighbours in
-# place of the attention). PANDA Radboud, no training.
+# GraphSAGE (the mean over the neighbours in place of the attention) and the message passing with
+# either token on the same two lists of neighbours, and the silhouette in the attention. PANDA
+# Radboud, no training.
 #
 #   uv run -m postprocessing.context_paper.jacobian_range \
 #     postprocessing=context_paper/jacobian_range_reach
 # at the weights of epoch 200: 'jacobian.weights="@epoch=199"'
-# on the CPU: inference.device=cpu ct.shards_gpu=2 ct.threads_per_shard=4 (about half an hour per
-# model)
+# on the CPU: inference.device=cpu ct.shards_gpu=2 ct.threads_per_shard=4 (one to two hours per
+# model); on a GPU of 24 GB: ct.shards_gpu=3
 #
 # The reading rule (c) of radboud_rpv, stated on 2026-12-25: only if the range of dilation 85 lies
 # above that of dilation 1 with its interval are the recovery sizes of reach_by_token read as the
@@ -123,6 +124,35 @@
 # of 2026-12-27 holds for outlines as well: they look 3.1 [2.9, 3.5] times as far with dilation 85
 # as with dilation 1. The message passing pair and the further seeds are still to come; nothing is
 # concluded before them.
+#
+# Texture in GraphSAGE, the message passing with either token and the silhouette in the attention,
+# each at both reaches (seed 0, kept weights). Stated on 2027-01-01 at 09:13 UTC, before the range
+# of any of these eight models was computed. Known when stated: their recovery sizes
+# (reach_by_token runs be15b9eb, 4adfa2e0 and e118e719) and the ranges of the six models above.
+# (e) Reach: each of the four pairs looks at least 2.5 times as far with dilation 85 as with
+#     dilation 1 (ratio above 2.5 with its interval; 3.1 and 3.2 in the attention, 4.2 in
+#     GraphSAGE), and each of the four models with dilation 1 looks less than 120 um far.
+# (f) Aggregation: with outlines and dilation 85 the message passing looks as far as the
+#     attention, ratio within 0.9 to 1.1 with its interval (GraphSAGE against the attention:
+#     0.98). The three need alike (340, 324 and 333 nuclei at the stated threshold).
+# (g) Token, the third hypothesis in its general form: where the richer token lowers the recovery
+#     size at the longer reach it shortens the range, and where it does not, it does not. With
+#     dilation 85 texture needs 0.64 [0.55, 0.78] of the nuclei of outlines in the attention, 0.64
+#     [0.57, 0.74] in the message passing and 1.10 [0.96, 1.27] in GraphSAGE; the silhouette needs
+#     0.91 [0.80, 1.07] of them in the attention. Expected for the range of the other token
+#     against that of outlines with dilation 85: below 0.95 with its interval in the message
+#     passing (attention: 0.87 [0.85, 0.89]); not wholly below 0.95 in GraphSAGE; within 0.9 to
+#     1.1 with its interval for the silhouette.
+#     The other reading of the message passing, named beforehand: the range is a sensitivity in
+#     untouched tissue, and there texture gave the message passing no protection (same_surroundings
+#     run cc72a514: interaction -0.006 [-0.021, 0.008], attention +0.034). If its ratio is not
+#     below 0.95, the range follows what a model does in untouched tissue, and the smaller piece
+#     that texture needs in the exchange test is not to be read from the range.
+# (h) The rule of 2026-12-28 in size_by_range has given less than the three models with dilation
+#     85 need (1.2 to 1.7 times). Expected: it does so for the four new models with dilation 85 as
+#     well, so that over the fourteen models new to it the rule carries over at the stated
+#     thresholds (three in four predicted, ranks above 0.8) and not at the rate of the slides
+#     without carcinoma.
 
 defaults:
   - /postprocessing/context_paper/jacobian_range
@@ -131,7 +161,21 @@ defaults:
 jacobian:
   weights: "" # of the training runs below: "" the kept checkpoint, "@epoch=199" those of epoch 200
   conditions: [none] # pieces in their own surroundings
-  models: [outlines_1, outlines_85, texture_1, texture_85, sage_1, sage_85]
+  models:
+    - outlines_1
+    - outlines_85
+    - texture_1
+    - texture_85
+    - sage_1
+    - sage_85
+    - sage_texture_1
+    - sage_texture_85
+    - mpnn_1
+    - mpnn_85
+    - mpnn_texture_1
+    - mpnn_texture_85
+    - mask_1
+    - mask_85
   between:
     - [outlines_85, outlines_1]
     - [texture_85, texture_1]
@@ -140,6 +184,19 @@ jacobian:
     - [sage_85, sage_1]
     - [sage_1, outlines_1] # the mean over the neighbours against the attention, same lists
     - [sage_85, outlines_85]
+    - [sage_texture_85, sage_texture_1]
+    - [mpnn_85, mpnn_1]
+    - [mpnn_texture_85, mpnn_texture_1]
+    - [mask_85, mask_1]
+    - [mpnn_1, outlines_1] # the message passing against the attention, same lists
+    - [mpnn_85, outlines_85]
+    - [sage_texture_1, sage_1] # the token inside each aggregation
+    - [sage_texture_85, sage_85]
+    - [mpnn_texture_1, mpnn_1]
+    - [mpnn_texture_85, mpnn_85]
+    - [mask_1, outlines_1] # the silhouette against outlines and against texture
+    - [mask_85, outlines_85]
+    - [mask_85, texture_85]
 
 sweep:
   comparisons: # seed 0 of the arms, as in arm_predictions
@@ -178,6 +235,54 @@ sweep:
       from_training_runs: true
       eval_runs: ["f62589a3f2ba4470a7e99ae56fa50fc1${jacobian.weights}"]
       commits: ["a24e459b"]
+      thresholds: [0.0]
+    sage_texture_1:
+      title: GraphSAGE, texture, 24 nearest nuclei
+      from_training_runs: true
+      eval_runs: ["2203c8b66b4341828f15fed60f8d2791${jacobian.weights}"]
+      commits: ["753784c7"]
+      thresholds: [0.0]
+    sage_texture_85:
+      title: GraphSAGE, texture, dilation 85
+      from_training_runs: true
+      eval_runs: ["1f1d41e3aed74908aefbdd0d75cefedd${jacobian.weights}"]
+      commits: ["753784c7"]
+      thresholds: [0.0]
+    mpnn_1:
+      title: message passing, outlines, 24 nearest nuclei
+      from_training_runs: true
+      eval_runs: ["071d368ccf87425d94c55eb807dd035a${jacobian.weights}"]
+      commits: ["753784c7"]
+      thresholds: [0.0]
+    mpnn_85:
+      title: message passing, outlines, dilation 85
+      from_training_runs: true
+      eval_runs: ["c0ae05a50d354528a794a6dd0b549a61${jacobian.weights}"]
+      commits: ["753784c7"]
+      thresholds: [0.0]
+    mpnn_texture_1:
+      title: message passing, texture, 24 nearest nuclei
+      from_training_runs: true
+      eval_runs: ["f07e951adbd846edad087b152afdf1b0${jacobian.weights}"]
+      commits: ["753784c7"]
+      thresholds: [0.0]
+    mpnn_texture_85:
+      title: message passing, texture, dilation 85
+      from_training_runs: true
+      eval_runs: ["ed50425450bc491c8a827b1b6f50a3fa${jacobian.weights}"]
+      commits: ["753784c7"]
+      thresholds: [0.0]
+    mask_1:
+      title: silhouette, 24 nearest nuclei
+      from_training_runs: true
+      eval_runs: ["80b41e906b764a648d27dfcf90c937ac${jacobian.weights}"]
+      commits: ["11956ba6"]
+      thresholds: [0.0]
+    mask_85:
+      title: silhouette, dilation 85
+      from_training_runs: true
+      eval_runs: ["1a80f7de6160410ca61dae9e972d958f${jacobian.weights}"]
+      commits: ["11956ba6"]
       thresholds: [0.0]
 
 metadata:

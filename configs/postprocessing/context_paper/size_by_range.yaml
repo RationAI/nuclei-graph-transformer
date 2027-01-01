@@ -13,8 +13,9 @@
 # factor of `margin`, and the rule as carried over to new models if `carried_over.share` of them
 # are predicted and their ranges and sizes rank alike (Spearman above `carried_over.spearman`).
 # A source with `run: null` is not logged yet and is left out; its curves need the same run as
-# its sizes. The reach arms and GraphSAGE have their sizes and curves (2026-12-28) and wait for a
-# logged run of their ranges.
+# its sizes. The models of jacobian_range_reach have their sizes and curves (the reach arms and
+# GraphSAGE with outlines since 2026-12-28, texture in GraphSAGE, the message passing and the
+# silhouette since 2026-12-31) and wait for the logged run of their ranges.
 #
 # The share, added on 2026-12-28 after a look in scratch at the logged curves of the stored
 # models (sweep run 204f4935), so for them it describes and does not test. Seen there, at the
@@ -71,6 +72,17 @@
 # tables equal those of run 193ce167. Every curve passes through one half at its recovery size
 # at both rates. From this run on the sizes and the curves of the stored models come from one
 # run of natural_foci; `one_curve` names the thresholds for the two models without positions.
+#
+# The other aggregations and the silhouette (sources `sage_texture`, `mpnn`, `silhouette`), stated
+# on 2027-01-01 at 09:14 UTC, before the range of any of their eight models was computed; their
+# sizes and curves were logged before, and the dated statement (h) on the rule is in
+# jacobian_range_reach.yaml. The three models with dilation 85 read so far lie below the mean
+# curve of the stored models (outlines and texture in the attention by up to 0.10 and 0.07,
+# GraphSAGE with outlines by up to 0.14). Expected: none of the four new models with dilation 85
+# lies above that curve by more than 0.02, and the two that need more nuclei than outlines in the
+# attention (the message passing with outlines, GraphSAGE with texture) lie more than
+# `share.margin` below it. If so, the share of what a model looks at gives the recall of the
+# models on blocks, and the models whose neighbours are spread need more than their range says.
 
 defaults:
   - /postprocessing/context_paper/piece_size_sweep # the pieces, for their dimension
@@ -234,6 +246,107 @@ size_by_range:
           size: "outlines, dilation 85"
           curve: outlines D85
           title: "GraphSAGE, outlines, 12 of 24 up to 400 um"
+    sage_texture: # GraphSAGE with texture at both reaches, seed 0, fully trained
+      rule_made_from: false
+      ranges: {run: null} # jacobian_range with jacobian_range_reach
+      sizes: # reach_by_token with reach_by_token_sage_texture
+        run: be15b9eb921843d28b12fa9ba60cfef3
+        table: contrasts.csv
+        model: "{of}"
+        where: {quantity: recovery size, replaced: all, contrast: null}
+        threshold_column: same_rate_on
+        thresholds:
+          stated thresholds: benign epithelium
+          no carcinoma: benign epithelium of slides without carcinoma
+        columns: [value, lo, hi]
+      curves:
+        - run: be15b9eb921843d28b12fa9ba60cfef3 # the run of the sizes
+          table: recall_by_size.csv
+          model: "{token} D{dilation}"
+          where: {condition: T2, surroundings_replaced: all}
+          threshold_column: same_rate_on
+          thresholds:
+            stated thresholds: benign epithelium
+            no carcinoma: benign epithelium of slides without carcinoma
+      models:
+        sage_texture_1:
+          size: "texture, dilation 1"
+          curve: texture D1
+          title: "GraphSAGE, texture, 24 nearest"
+        sage_texture_85:
+          size: "texture, dilation 85"
+          curve: texture D85
+          title: "GraphSAGE, texture, 12 of 24 up to 400 um"
+    mpnn: # message passing with either token at both reaches, seed 0, fully trained
+      rule_made_from: false
+      ranges: {run: null} # jacobian_range with jacobian_range_reach
+      sizes: # reach_by_token with reach_by_token_mpnn_texture
+        run: 4adfa2e0d8174b1f8cadab5eb850bb36
+        table: contrasts.csv
+        model: "{of}"
+        where: {quantity: recovery size, replaced: all, contrast: null}
+        threshold_column: same_rate_on
+        thresholds:
+          stated thresholds: benign epithelium
+          no carcinoma: benign epithelium of slides without carcinoma
+        columns: [value, lo, hi]
+      curves:
+        - run: 4adfa2e0d8174b1f8cadab5eb850bb36 # the run of the sizes
+          table: recall_by_size.csv
+          model: "{token} D{dilation}"
+          where: {condition: T2, surroundings_replaced: all}
+          threshold_column: same_rate_on
+          thresholds:
+            stated thresholds: benign epithelium
+            no carcinoma: benign epithelium of slides without carcinoma
+      models:
+        mpnn_1:
+          size: "outlines, dilation 1"
+          curve: outlines D1
+          title: "message passing, outlines, 24 nearest"
+        mpnn_85:
+          size: "outlines, dilation 85"
+          curve: outlines D85
+          title: "message passing, outlines, 12 of 24 up to 400 um"
+        mpnn_texture_1:
+          size: "texture, dilation 1"
+          curve: texture D1
+          title: "message passing, texture, 24 nearest"
+        mpnn_texture_85:
+          size: "texture, dilation 85"
+          curve: texture D85
+          title: "message passing, texture, 12 of 24 up to 400 um"
+    silhouette: # the silhouette in the attention at both reaches, seed 0, fully trained
+      rule_made_from: false
+      ranges: {run: null} # jacobian_range with jacobian_range_reach
+      sizes: # reach_by_token with reach_by_token_mask_outlines
+        run: e118e719e0a14fbfa87b31025fbd7219
+        table: contrasts.csv
+        model: "{of}"
+        where: {quantity: recovery size, replaced: all, contrast: null}
+        threshold_column: same_rate_on
+        thresholds:
+          stated thresholds: benign epithelium
+          no carcinoma: benign epithelium of slides without carcinoma
+        columns: [value, lo, hi]
+      curves:
+        - run: e118e719e0a14fbfa87b31025fbd7219 # the run of the sizes
+          table: recall_by_size.csv
+          model: "{token} D{dilation}"
+          where: {condition: T2, surroundings_replaced: all}
+          threshold_column: same_rate_on
+          thresholds:
+            stated thresholds: benign epithelium
+            no carcinoma: benign epithelium of slides without carcinoma
+      models:
+        mask_1:
+          size: "silhouette, dilation 1"
+          curve: silhouette D1
+          title: "silhouette, 24 nearest"
+        mask_85:
+          size: "silhouette, dilation 85"
+          curve: silhouette D85
+          title: "silhouette, 12 of 24 up to 400 um"
 
 metadata:
   run_name: "context paper: recovery size against measured range (PANDA Radboud)"
