@@ -1,0 +1,139 @@
+# @package _global_
+
+# Context paper (postprocessing.context_paper.regions_by_runs), MMCI: the regions of a slide
+# beside a random placement of the same calls, from the positions of the nuclei, their labels
+# of carcinoma and the stored predictions alone. The thesis models on the 87 test slides of 10
+# patients: outlines without context (one seed), outlines with k-NN blocks (the proposed
+# model, three seeds) and positions only with k-NN blocks (three seeds). Every model is read
+# at its own call and at the threshold at which it calls 5 % of the benign nuclei of the test
+# slides. The intervals resample patients. Stored predictions; no GPU; sensitive cluster.
+#
+#   uv run -m postprocessing.context_paper.regions_by_runs \
+#     postprocessing=context_paper/regions_by_runs_mmci
+#
+# Why. On PANDA the measure holds with labels of carcinoma alone and at a rate that the table
+# gives itself (regions_by_reach_seeds_table, regions_by_reach_none_table). MMCI is a second
+# cohort from another hospital, with annotations made in another way and without labels of
+# benign epithelium, so only this form of the measure can be read on it.
+# Stated on 2027-01-01 at 16:48 UTC, before the run; nothing of this measure was read on MMCI.
+# Known when stated: on MMCI the proposed model misses small carcinoma foci (the list of
+# 2026-12-30) and finds a small share of the carcinoma of the patients with little carcinoma
+# (the recall per patient of the thesis, `thesis.patients`); the separation by distance of
+# these models (separation_by_distance_mmci). These models were trained for the thesis and
+# differ in more than their context (no pair of them is a controlled change of the reach).
+# (M1) With context (outlines, k-NN blocks) carcinoma whose far surroundings hold less than
+#      0.1 of carcinoma is found by more than 0.10 less than a random placement of the same
+#      calls finds there, at the own call and at the rate from the table.
+# (M2) Without context at least 0.85 of what the random placement finds is found (a guess
+#      taken over from PANDA, where the model without context finds 0.92 at its own call).
+# (M3) With context the carcinoma lies further below the random placement than without, as a
+#      difference and as a ratio, each with its interval. Ten patients are resampled, so the
+#      intervals are wide; an undecided reading with the stated sign would not surprise.
+# (M4) With context the far surroundings move the called share of a region (above zero with
+#      its interval); without context they hardly do (within 0.03 of zero, a guess).
+# (M5) With positions alone (no nucleus is described, every call comes from the surroundings)
+#      no larger part of the carcinoma of a random placement is found than with outlines.
+# What follows, stated with it. If (M1) to (M4) hold, the measure shows on a second cohort
+# what it shows on PANDA, from labels of carcinoma alone. If the model without context lies
+# as far below its random placement as the model with context, the tissue or its labels
+# explain the loss on MMCI and the measure tells the models apart on PANDA only. The reach
+# itself is read on MMCI when the trainings with dilation 1 and 85 have ended.
+
+defaults:
+  - /postprocessing/context_paper/separation_by_distance_mmci
+  - _self_
+
+# read by model_pairs and reach_by_token, whose tables and rules this module writes
+rf:
+  ci_level: ${ci_level}
+kinds: []
+
+model_pairs:
+  models: # `of`: the name of the model among `separation.models`, which holds its runs
+    - {label: "outlines, no context", of: outline_self, kind: none}
+    - {label: "outlines, k-NN blocks", of: outline_blocks, kind: context}
+    - {label: "positions only, k-NN blocks", of: positions_blocks, kind: positions}
+  pairs:
+    - {model: "outlines, k-NN blocks", reference: "outlines, no context", kind: context}
+    - {model: "positions only, k-NN blocks", reference: "outlines, k-NN blocks", kind: token}
+
+# The regions, rings and groups of regions_by_reach (tests/test_regions_by_runs.py holds the
+# two against each other), with the classes and the rate of a table.
+regions:
+  side_um: 125
+  rings:
+    adjacent regions: [1, 1]
+    far surroundings: [2, 2]
+  min_nuclei: 20
+  found_edges: [0.1, 0.3, 0.6]
+  called_edges: [0.1, 0.3]
+  control_seed: 0
+  classes: binary
+  table_rate: 0.05
+  trends: []
+  rules:
+    - rule: m1 with context carcinoma in benign far surroundings is found by 0.10 less than at random
+      quantity: carcinoma found beside random placement
+      regions: far share below 0.1
+      contrast: ""
+      scale: ""
+      of: outlines, k-NN blocks
+      inside: [-.inf, -0.10]
+      at: [probability of one half, benign nuclei of the test slides]
+    - rule: m2 without context at least 0.85 of the carcinoma of a random placement is found there (a guess)
+      quantity: carcinoma found over random placement
+      regions: far share below 0.1
+      contrast: ""
+      scale: ""
+      of: outlines, no context
+      inside: [0.85, .inf]
+      at: [probability of one half, benign nuclei of the test slides]
+    - rule: m3 with context it lies further below the random placement than without
+      quantity: carcinoma found beside random placement
+      regions: far share below 0.1
+      contrast: pair
+      scale: difference
+      of: outlines, k-NN blocks against outlines, no context
+      inside: [-.inf, 0]
+      at: [probability of one half, benign nuclei of the test slides]
+    - rule: m3 with context a smaller part of the carcinoma of a random placement is found than without
+      quantity: carcinoma found over random placement
+      regions: far share below 0.1
+      contrast: pair
+      scale: difference
+      of: outlines, k-NN blocks against outlines, no context
+      inside: [-.inf, 0]
+      at: [probability of one half, benign nuclei of the test slides]
+    - rule: m4 with context the far surroundings move the called share of a region
+      quantity: pull on the called share
+      regions: far surroundings
+      contrast: ""
+      scale: ""
+      of: outlines, k-NN blocks
+      inside: [0, .inf]
+      at: [probability of one half, benign nuclei of the test slides]
+    - rule: m4 without context the far surroundings hardly move it (a guess)
+      quantity: pull on the called share
+      regions: far surroundings
+      contrast: ""
+      scale: ""
+      of: outlines, no context
+      inside: [-0.03, 0.03]
+      at: [probability of one half, benign nuclei of the test slides]
+    - rule: m5 with positions alone no larger part of the carcinoma of a random placement is found than with outlines (fails only above zero)
+      quantity: carcinoma found over random placement
+      regions: far share below 0.1
+      contrast: pair
+      scale: difference
+      of: positions only, k-NN blocks against outlines, k-NN blocks
+      inside: [-.inf, 0]
+      at: [probability of one half, benign nuclei of the test slides]
+  added_rules: []
+
+metadata:
+  run_name: "context paper: the regions of a slide beside a random placement of the same calls (MMCI)"
+  description: >-
+    POST HOC (stored test predictions; no training). Every test slide is cut into regions of
+    125 um. The carcinoma that a model finds in a region is set beside what a random placement
+    of the same calls among the carcinoma nuclei of the slide finds there, by the carcinoma
+    share of the surroundings, with patient-bootstrap intervals. Labels of carcinoma alone.

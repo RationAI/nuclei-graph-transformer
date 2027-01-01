@@ -437,25 +437,23 @@ def table_threshold(n: sbd.Nuclei, z: NDArray, rate: float) -> float:
     return float(lp.threshold_at_fpr(z[n.y == 0], rate))
 
 
-def read_model(
+def read_scores(
     config: DictConfig,
-    on: rbt.Inputs,
+    n: sbd.Nuclei,
+    W: NDArray,
     regions: Regions,
     ranks: NDArray,
-    run: arms.TrainingRun,
+    z: NDArray,
     threshold: dict[str, float],
 ) -> tuple[dict[str, rbt.Readings], dict[str, rbt.Readings], dict[str, float]]:
-    """Per threshold (a logit) the readings of one training run, and of its calls placed at random.
+    """Per threshold the readings of one model from its scores, and of its calls placed at random.
 
-    With `regions.table_rate` also at the threshold of `TABLE`; the thresholds that were read
-    are returned.
+    `z`: a score per nucleus, `threshold` on its scale. With `regions.table_rate` also at the
+    threshold of `TABLE`; the thresholds that were read are returned.
     """
-    assert on.nuclei is not None
-    z = rbt.untouched_logits(config, on.nuclei, run)
     rate = config.regions.get("table_rate")
     if rate is not None:
-        at_rate = table_threshold(on.nuclei, z, float(rate))
-        threshold = threshold | {TABLE: at_rate}
+        threshold = threshold | {TABLE: table_threshold(n, z, float(rate))}
     model: dict[str, rbt.Readings] = {}
     control: dict[str, rbt.Readings] = {}
     for where, t in threshold.items():
@@ -464,9 +462,23 @@ def read_model(
             (model, called),
             (control, placed_at_random(regions, ranks, called)),
         ):
-            beside = beside_random(on.nuclei, regions, calls)
-            into[where] = region_readings(config, regions, beside, on.weights)
+            beside = beside_random(n, regions, calls)
+            into[where] = region_readings(config, regions, beside, W)
     return model, control, threshold
+
+
+def read_model(
+    config: DictConfig,
+    on: rbt.Inputs,
+    regions: Regions,
+    ranks: NDArray,
+    run: arms.TrainingRun,
+    threshold: dict[str, float],
+) -> tuple[dict[str, rbt.Readings], dict[str, rbt.Readings], dict[str, float]]:
+    """`read_scores` for one training run: its logits on the test slides, thresholds as logits."""
+    assert on.nuclei is not None
+    z = rbt.untouched_logits(config, on.nuclei, run)
+    return read_scores(config, on.nuclei, on.weights, regions, ranks, z, threshold)
 
 
 def trend_table(config: DictConfig, of_model: dict[str, rbt.Readings]) -> pd.DataFrame:
@@ -489,10 +501,12 @@ def trend_table(config: DictConfig, of_model: dict[str, rbt.Readings]) -> pd.Dat
 
 
 def pairs_and_trends(
-    config: DictConfig, of_model: dict[str, dict[str, rbt.Readings]]
+    config: DictConfig,
+    of_model: dict[str, dict[str, rbt.Readings]],
+    pairs: list[tuple[str, str]] | None = None,
 ) -> pd.DataFrame:
     """`model_pairs.pairs_of`, and at every threshold the stated trends."""
-    tables = [mp.pairs_of(config, of_model)]
+    tables = [mp.pairs_of(config, of_model, pairs)]
     for where, read in of_model.items():
         trends = trend_table(config, read)
         if len(trends):
@@ -516,7 +530,7 @@ def rules_of(config: DictConfig) -> list[DictConfig]:
 
 
 def rules_read(
-    config: DictConfig, pairs: pd.DataFrame, by_seed: pd.DataFrame
+    config: DictConfig, pairs: pd.DataFrame, by_seed: pd.DataFrame | None = None
 ) -> pd.DataFrame:
     """The stated expectations with what was read, as `reach_by_token.rule_table` reads them.
 
@@ -534,7 +548,7 @@ def rules_read(
         if named.get("of") is not None and named["of"] not in kinds:
             continue
         read = []
-        for table in (pairs, by_seed):
+        for table in (pairs, by_seed) if by_seed is not None else (pairs,):
             kept = table[table["same_rate_on"].isin(at)] if at else table
             if among is not None:
                 assert among in kinds.values(), f"no model or pair of kind {among}"
