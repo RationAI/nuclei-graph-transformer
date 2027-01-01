@@ -40,6 +40,18 @@
 # the 85 rows 55 hold, 25 are undecided and 5 fail. The plain mean does not repeat this (run
 # be15b9eb, reach_by_token_sage_texture). One seed; seed 1 of radboud_mpnn_texture is not
 # trained yet.
+#
+# What is expected of seed 1 of radboud_mpnn_texture and of seeds 0 and 1 together, stated on
+# 2027-01-01 at 22:06 UTC, before seed 1 was queued (both reaches; seed 1 of radboud_mpnn with
+# dilation 1 is trained, with dilation 85 it trains). Called with `reach_by_token.seeds=[0,1]`
+# and 'kinds=[pieces,validation,test]'. Known: seed 0 above, and that the plain mean gives
+# texture no lower cost in two seeds (run 35caf93b: 1.05 [0.92, 1.22] with dilation 85).
+# Expected at the stated threshold: with dilation 85 texture needs less than 0.8 of the nuclei
+# of outlines in the mean of the two seeds, with its whole interval, and less than 0.8 as a
+# value in seed 1; the reach raises the size of texture less than that of outlines in the mean
+# (its interval below zero; seed 0: 109 fewer). If the ratio with dilation 85 lies at or above
+# 0.8 with its whole interval in seed 1, the lower cost with texture in this family rests on
+# one seed of two and is withdrawn; an interval across 0.8 leaves it undecided.
 
 defaults:
   - /postprocessing/context_paper/reach_by_token
