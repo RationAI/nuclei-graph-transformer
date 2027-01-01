@@ -159,7 +159,9 @@ def test_a_family_with_one_token_is_read_from_its_own_table():
 
 
 def test_a_source_without_runs_is_left_out():
-    every = list(config_of().size_by_range.sources)
+    sources = config_of().size_by_range.sources
+    every = [name for name, s in sources.items() if s.ranges.run is not None]
+    assert set(sources) - set(every) <= {"between"}  # named once its models are read
     without = [
         "size_by_range.sources.reach.ranges.run=null",
         "size_by_range.sources.sage.sizes.run=null",
@@ -250,8 +252,11 @@ def test_models_are_set_against_the_rule():
 def test_range_and_size_among_models_that_share_their_lists():
     config = config_of()
     sources = config.size_by_range.sources.values()
-    every = [m for source in sources for m in source.models.values()]
-    assert all(m.get("lists") for m in every)  # every model names its lists
+    # every model names its lists, or its sizes were stated and it names its distance
+    for source in sources:
+        names = "distance_um" if source.get("stated", False) else "lists"
+        other = "lists" if names == "distance_um" else "distance_um"
+        assert all(m.get(names) and not m.get(other) for m in source.models.values())
     assert {
         str(m.lists) for m in config.size_by_range.sources.stored.models.values()
     } == {
@@ -529,3 +534,130 @@ def test_a_new_model_is_set_against_the_mean_curve():
     # below the floor of the rule a model is not expected on the curve
     assert pd.isna(beside.loc["short", "on_the_curve"])
     assert beside.loc["short", "lowest_minus_mean"] == pytest.approx(-0.35)
+
+
+def pair_sizes(values: dict[str, tuple[float, float]]) -> pd.DataFrame:
+    """The table `pairs` that model_pairs writes, read back from its file.
+
+    `values`: per model its recovery sizes at the two thresholds; with rows of another
+    replacement, of a pair and of the model's own call, which are not read.
+    """
+    rows = []
+    for i, where in enumerate((rbt.STATED, rbt.NEGATIVE, "probability of one half")):
+        row = {"quantity": rbt.SIZE, "replaced": "all", "same_rate_on": where}
+        for model, pair in values.items():
+            size = pair[min(i, 1)]
+            own = {**row, "contrast": "", "of": model, "scale": ""}
+            rows.append({**own, "value": size, "lo": size - 9, "hi": size + 9})
+            near = {**own, "replaced": "450 um"}
+            rows.append({**near, "value": size / 2, "lo": 1.0, "hi": size})
+        first, second = list(values)[:2]
+        pair_row = {**row, "contrast": "pair", "of": f"{second} against {first}"}
+        rows.append({**pair_row, "scale": "ratio", "value": 1.6, "lo": 1.2, "hi": 2.0})
+    return pd.read_csv(io.StringIO(pd.DataFrame(rows).to_csv(index=False)))
+
+
+def test_stated_sizes_are_those_of_the_statement():
+    config = config_of()
+    between = config.size_by_range.sources.between
+    titles = [str(m.title) for m in between.models.values()]
+    # the ranges that were guessed, and sizes that are found
+    ranges = range_table(
+        {"outlines_9": 120.0, "outlines_20": 155.0, "outlines_40": 200.0}
+    )
+    found = {"dilation 9": (100.0, 110.0), "dilation 20": (160.0, 150.0)}
+    found |= {"dilation 40": (330.0, 200.0)}
+    logged = {"between": sr.Logged(ranges, pair_sizes(found), [])}
+    rows = sr.model_rows(config, logged)
+    assert set(rows["models"]) == {sr.STATED} and rows["lists"].isna().all()
+    assert rows.set_index(["threshold", "model"]).loc[
+        ("no carcinoma", titles[2]), "size"
+    ] == pytest.approx(200.0)
+    stated = sr.stated_sizes(config, rows)
+    assert len(stated) == 2 * 3 * 3  # thresholds, models, predictors
+    keys = ["threshold", "predictor", "model"]
+    given = stated.set_index(keys)["size_given"].sort_index()
+    # the statement of 2027-01-01 at 14:45 UTC in the training config radboud_rpv
+    statement = {
+        ("stated thresholds", sr.RULE): [95, 95, 120],
+        ("stated thresholds", "a power of the range"): [114, 157, 216],
+        ("stated thresholds", "a power of the distance"): [126, 167, 222],
+        ("no carcinoma", sr.RULE): [109, 122, 140],
+        ("no carcinoma", "a power of the range"): [118, 154, 201],
+        ("no carcinoma", "a power of the distance"): [129, 162, 206],
+    }
+    for key, sizes in statement.items():
+        assert given.loc[key].reindex(titles).round().tolist() == sizes, key
+    one = stated.drop_duplicates(["threshold", "model"]).set_index(
+        ["threshold", "model"]
+    )
+    line = one.loc["stated thresholds"].reindex(titles)
+    assert line["range_by_line_um"].round().tolist() == [130, 163, 205]
+    assert line["range_over_line"].tolist() == pytest.approx(
+        [120 / 130.0, 155 / 162.6, 200 / 204.9], abs=2e-3
+    )
+    assert line["range_on_the_line"].all()  # the guesses lie within 16 % of the line
+    # the powers pass through the two models they were made from
+    through = config.size_by_range.stated.through
+    for of in ("range", "distance"):
+        for sizes in through.sizes.values():
+            back = sr.power_through(through[of], sizes, np.array(through[of], float))
+            assert back.tolist() == pytest.approx([float(s) for s in sizes])
+    # against the sizes found
+    by = stated.set_index(keys).sort_index()
+    rule_40 = by.loc[("stated thresholds", sr.RULE, titles[2])]
+    assert rule_40["log_error"] == pytest.approx(np.log(330 / 120))
+    assert rule_40["factor"] == pytest.approx(330 / 120)
+    assert not rule_40["within_margin"] and not rule_40["inside_interval"]
+    power_20 = by.loc[("stated thresholds", "a power of the range", titles[1])]
+    assert power_20["factor"] == pytest.approx(160 / 157.02, abs=1e-3)
+    assert (
+        power_20["within_margin"] and power_20["inside_interval"]
+    )  # 157 in 151 to 169
+    summary = sr.stated_summary(stated).set_index(["threshold", "predictor"])
+    rule = summary.loc[("stated thresholds", sr.RULE)]
+    assert rule["n"] == 3 and rule["within_margin"] == 1  # 100 / 95; not 160 / 95
+    assert rule["largest_factor"] == pytest.approx(330 / 120)
+    errors = np.log([100 / 95, 160 / 95, 330 / 120])
+    assert rule["mean_log_error"] == pytest.approx(errors.mean())
+    assert rule["mean_factor"] == pytest.approx(np.exp(errors.mean()))
+    assert summary.loc["stated thresholds", "closest"].sum() == 3
+    assert summary.loc[("stated thresholds", sr.RULE), "closest"] == 1  # dilation 9
+    # a model whose range leaves the line by more than 16 %
+    ranges = range_table(
+        {"outlines_9": 152.0, "outlines_20": 155.0, "outlines_40": 171.0}
+    )
+    logged = {"between": sr.Logged(ranges, pair_sizes(found), [])}
+    off = sr.stated_sizes(config, sr.model_rows(config, logged))
+    off = off.drop_duplicates("model").set_index("model").reindex(titles)
+    assert off["range_on_the_line"].tolist() == [False, True, False]
+
+
+def test_stated_sizes_leave_the_counts_of_the_new_models_alone():
+    config = config_of()
+    ranges = range_table({"outlines_1": 89.0, "outlines_85": 277.0})
+    ranges = pd.concat([ranges, range_table({"texture_1": 76.0, "texture_85": 241.0})])
+    sizes = reach_sizes({"outlines, dilation 85": (324.0, 282.0)})
+    reach = {"reach": sr.Logged(ranges, sizes, [])}
+    between_ranges = range_table(
+        {"outlines_9": 120.0, "outlines_20": 155.0, "outlines_40": 200.0}
+    )
+    found = {"dilation 9": (100.0, 110.0), "dilation 20": (160.0, 150.0)}
+    found |= {"dilation 40": (330.0, 200.0)}
+    both = reach | {"between": sr.Logged(between_ranges, pair_sizes(found), [])}
+    alone, together = sr.model_rows(config, reach), sr.model_rows(config, both)
+    assert (together["models"] == sr.STATED).sum() == 2 * 3
+    for table in (sr.lists_alone, lambda rows: sr.held_out(config, rows)):
+        pd.testing.assert_frame_equal(table(alone), table(together))
+    pd.testing.assert_frame_equal(
+        sr.within_lists(config, alone), sr.within_lists(config, together)
+    )
+    new = sr.rule_summary(config, together)
+    kept = new[new["models"] != sr.STATED].reset_index(drop=True)
+    before = sr.rule_summary(config, alone).reindex(columns=kept.columns)
+    pd.testing.assert_frame_equal(kept, before, check_dtype=False)
+    assert new.loc[new["models"] == sr.STATED, "n"].tolist() == [3, 3]
+    # without a model of this kind the tables are empty and have their columns
+    none = sr.stated_sizes(config, alone)
+    assert none.empty and "size_given" in none.columns
+    assert sr.stated_summary(none).empty

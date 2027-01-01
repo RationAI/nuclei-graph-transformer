@@ -1,0 +1,70 @@
+# @package _global_
+
+# Context paper (postprocessing.context_paper.jacobian_range): the ranges of the reaches in
+# between. Outlines in the attention with dilation 9, 20 and 40 (radboud_rpv, seed 0), beside the
+# two trained before with dilation 1 and 85, which are computed again in the same run, so that
+# every dilation is set against the one before it on the same crops. PANDA Radboud, no training.
+#
+#   uv run -m postprocessing.context_paper.jacobian_range \
+#     postprocessing=context_paper/jacobian_range_between
+# on a GPU of 24 GB: ct.shards_gpu=3
+#
+# The expectations are (3) and (7) of the training config radboud_rpv, stated there on
+# 2027-01-01 at 13:33 and 14:45 UTC. This file gives (3) the form that the module reads and adds
+# nothing; it was written on 2027-01-01 at 15:15 UTC, when the three trainings were in their
+# first epochs of 300 (started at 14:30, 14:45 and 14:47 UTC). Of their runs only the settings
+# and the time per epoch had been read.
+# (3) The ranges stand in the order of the five dilations, each above the one before with its
+#     interval: every ratio of `between` above one with its interval. The guess of the three
+#     new ranges: 120, 155 and 200 um.
+# (7) Every new range lies within 16 % of the line through the two trained models, 130, 163 and
+#     205 um for the neighbor distances of 77, 115 and 174 um. Read in size_by_range
+#     (`stated_sizes`), which sets the ranges of this run against that line.
+# A check that is no expectation: the ranges of dilation 1 and 85 are those of run c76e77e1
+# (88.94 and 277.19 um) if the crops and the weights are the same.
+
+defaults:
+  - /postprocessing/context_paper/jacobian_range_reach
+  - _self_
+
+jacobian:
+  models:
+    - outlines_1
+    - outlines_9
+    - outlines_20
+    - outlines_40
+    - outlines_85
+  between: # every dilation against the one before it, and the two ends
+    - [outlines_9, outlines_1]
+    - [outlines_20, outlines_9]
+    - [outlines_40, outlines_20]
+    - [outlines_85, outlines_40]
+    - [outlines_85, outlines_1]
+
+sweep:
+  comparisons: # the three trainings of 2027-01-01, as in arm_predictions (arms.radboud_rpv)
+    outlines_9:
+      title: outlines, dilation 9
+      from_training_runs: true
+      eval_runs: ["e0e1118e355c4d08a40678307b27a439${jacobian.weights}"]
+      commits: ["51d6a3ce"]
+      thresholds: [0.0]
+    outlines_20:
+      title: outlines, dilation 20
+      from_training_runs: true
+      eval_runs: ["e3af83367d334cffbca94b8281f4e697${jacobian.weights}"]
+      commits: ["51d6a3ce"]
+      thresholds: [0.0]
+    outlines_40:
+      title: outlines, dilation 40
+      from_training_runs: true
+      eval_runs: ["79025514056f4bd1a6fe1aa8889bfdcc${jacobian.weights}"]
+      commits: ["51d6a3ce"]
+      thresholds: [0.0]
+
+metadata:
+  run_name: "context paper: Jacobian range of the reaches in between (PANDA Radboud)"
+  description: >-
+    How far outlines in the attention look with dilation 1, 9, 20, 40 and 85 (seed 0): the
+    Jacobian range of each model on the tumour pieces in their own surroundings, and every
+    dilation against the one before it.

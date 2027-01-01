@@ -32,6 +32,12 @@ the new models of the other families (`family` of a source; its seeds and tokens
 together), by the rule as it was written, by the lists alone and by a power of the measured
 range.
 
+Stated sizes. For the models of a source with `stated`, the recovery sizes were written down
+before the models were read (`size_by_range.stated`): the rule as written, a power of the
+measured range and a power of the root mean square distance of the neighbors, which is known
+without a training. Each is set against the size that was found. These models are no part of the
+counts over the models new to the rule.
+
     python -m postprocessing.context_paper.size_by_range
 """
 
@@ -58,6 +64,7 @@ from postprocessing.stats import spearman
 
 MADE_FROM = "the rule was made from them"
 NEW = "new to the rule"
+STATED = "sizes stated before they were read"
 ALL = "all models"
 ALL_LISTS = "all lists"
 RULE = "the rule as written"
@@ -212,6 +219,10 @@ def model_rows(config: DictConfig, tables: dict[str, Logged]) -> pd.DataFrame:
     rows = []
     for name, (range_table, size_table, _) in tables.items():
         source = c.sources[name]
+        kind = MADE_FROM if source.rule_made_from else NEW
+        if source.get("stated", False):
+            assert not source.rule_made_from, f"{name}: stated and made from"
+            kind = STATED
         rng, siz = ranges(config, range_table), sizes(source.sizes, size_table)
         for model, m in source.models.items():
             assert model in rng.index, f"{name}: no range of {model}"
@@ -227,10 +238,11 @@ def model_rows(config: DictConfig, tables: dict[str, Logged]) -> pd.DataFrame:
                     {
                         "threshold": str(threshold),
                         "source": name,
-                        "models": MADE_FROM if source.rule_made_from else NEW,
+                        "models": kind,
                         "model": str(m.title),
                         "curve": m.get("curve"),
                         "lists": m.get("lists"),
+                        "distance_um": m.get("distance_um"),
                         "family": source.get("family"),
                         "one_curve": shares_the_curve(m, str(threshold)),
                         **rng.loc[model].to_dict(),
@@ -381,6 +393,95 @@ def held_out_summary(held: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(out, columns=columns)
 
 
+def power_through(
+    x: list[float], y: list[float], at: NDArray[np.float64] | pd.Series
+) -> NDArray[np.float64]:
+    """The power of x that passes through two points (x, y), at the values `at`."""
+    (x0, x1), (y0, y1) = (float(v) for v in x), (float(v) for v in y)
+    exponent = np.log(y1 / y0) / np.log(x1 / x0)
+    return y0 * (np.asarray(at, float) / x0) ** exponent
+
+
+def stated_sizes(config: DictConfig, rows: pd.DataFrame) -> pd.DataFrame:
+    """The models whose sizes were stated before they were read, against every stated size.
+
+    Per model, threshold and predictor the size that was given: by the rule as written, and by
+    every power of `stated.predictors`, which passes through the two models of
+    `stated.through` and is a power of the measured range of the model or of the root mean
+    square distance of its neighbors (`distance_um`). `log_error`: the absolute logarithm of
+    given over found; `factor` its exponential. `inside_interval` (no stated criterion): the
+    size given lies inside the interval of the size found. `range_by_line_um`: the range that
+    the distance gives on the line through the same two models; a measured range within
+    `stated.line_within` of it leaves the two powers untold apart (`range_on_the_line`).
+    """
+    c = config.size_by_range
+    keep = ["threshold", "model", "distance_um", "range_um", "range_lo", "range_hi"]
+    line_columns = ["range_by_line_um", "range_over_line", "range_on_the_line"]
+    found = ["size", "size_lo", "size_hi"]
+    columns = [*keep, *line_columns, *found, "predictor", "size_given", "log_error"]
+    columns += ["factor", "within_margin", "inside_interval"]
+    models = rows[rows["models"] == STATED]
+    if models.empty:
+        return pd.DataFrame(columns=columns)
+    through, distance = c.stated.through, models["distance_um"].astype(float)
+    assert distance.notna().all(), "a model with stated sizes needs its distance_um"
+    assert set(through.sizes) == set(c.rule), "the thresholds of the rule"
+    by_line = power_through(through.distance, through.range, distance)
+    base = models[[*keep, *found]].assign(range_by_line_um=by_line)
+    base["range_over_line"] = base["range_um"] / by_line
+    base["range_on_the_line"] = (base["range_over_line"] - 1).abs() <= float(
+        c.stated.line_within
+    )
+    out = [base.assign(predictor=RULE, size_given=models["size_by_rule"])]
+    of_model = {"range": models["range_um"].astype(float), "distance": distance}
+    for name, of in c.stated.predictors.items():
+        size = pd.Series(np.nan, index=models.index)
+        for threshold, sizes_through in through.sizes.items():
+            here = models["threshold"] == str(threshold)
+            x = of_model[str(of)][here]
+            size[here] = power_through(through[str(of)], sizes_through, x)
+        out.append(base.assign(predictor=str(name), size_given=size))
+    table = pd.concat(out, ignore_index=True)
+    ratio = (table["size_given"] / table["size"]).astype(float)
+    table["log_error"] = np.abs(np.log(ratio))
+    table["factor"] = np.exp(table["log_error"])
+    table["within_margin"] = table["factor"] <= float(c.margin)
+    table["inside_interval"] = table["size_given"].between(
+        table["size_lo"], table["size_hi"]
+    )
+    return table[columns]
+
+
+def stated_summary(stated: pd.DataFrame) -> pd.DataFrame:
+    """Per threshold and predictor: how close the stated sizes of `stated_sizes` come.
+
+    `n`: the models with a size found; `mean_log_error` over them, with `mean_factor` its
+    exponential; `closest`: the models for which this predictor comes closest of all.
+    """
+    columns = ["threshold", "predictor", "n", "within_margin", "inside_interval"]
+    columns += ["mean_log_error", "mean_factor", "largest_factor", "closest"]
+    if stated.empty:
+        return pd.DataFrame(columns=columns)
+    wide = stated.pivot(index=["threshold", "model"], columns="predictor")["log_error"]
+    best = wide.dropna(how="all").idxmin(axis=1)
+    out = []
+    for (threshold, predictor), g in stated.groupby(
+        ["threshold", "predictor"], sort=False
+    ):
+        e = g["log_error"].dropna()
+        row = {"threshold": threshold, "predictor": predictor, "n": len(e)}
+        row |= {"within_margin": int(g["within_margin"].sum())}
+        row |= {"inside_interval": int(g["inside_interval"].sum())}
+        if len(e):
+            row |= {"mean_log_error": float(e.mean())}
+            row |= {"mean_factor": float(np.exp(e.mean()))}
+            row |= {"largest_factor": float(np.exp(e.max()))}
+        at_threshold = best[best.index.get_level_values("threshold") == threshold]
+        row["closest"] = int((at_threshold == predictor).sum())
+        out.append(row)
+    return pd.DataFrame(out, columns=columns)
+
+
 def at(x: NDArray, recall: NDArray, grid: list[float]) -> NDArray:
     """Recall at the values of `grid`, between the points on a logarithmic axis; NaN outside."""
     return np.interp(np.log(grid), np.log(x), recall, left=np.nan, right=np.nan)
@@ -508,6 +609,8 @@ def stage_analyze(config: DictConfig, out: Path) -> set[str]:
     named_tables |= {"lists_alone": lists_alone(rows)}
     held = held_out(config, rows)
     named_tables |= {"held_out": held, "held_out_summary": held_out_summary(held)}
+    stated = stated_sizes(config, rows)
+    named_tables |= {"stated_sizes": stated, "stated_summary": stated_summary(stated)}
     named_tables |= {"piece_dimension": dimension, "recall_by_share": by_share}
     named_tables |= {"share_spread": spread, "against_the_curve": beside}
     pd.set_option("display.width", 250)

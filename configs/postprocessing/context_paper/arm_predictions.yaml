@@ -95,7 +95,7 @@ arms:
       - 046350870ebb44b988326b2b9a65cb87
   # The models with explicit neighbor lists (experiment/modeling/training=nuclei_level/
   # context_paper/<arm>), 300 epochs (positions 600) with the weights of epoch 200 logged,
-  # started on 2026-12-24. An arm holds its runs of both dilations; the dilation of a run is
+  # started on 2026-12-24. An arm holds its runs of every dilation; the dilation of a run is
   # read from its stored config.
   radboud_rpv:
     prediction_config: nuclei_level/context_paper/radboud_rpv
@@ -109,6 +109,9 @@ arms:
       - a37be908a8184d54959f7ca5d0bff957 # dilation 1, seed 1
       - c44f6c2b7be5436a9ee7add71249c55e # dilation 1, seed 2
       - 2bb4917b46474d539949a8642d3be4eb # dilation 85, seed 2 (started on 2026-12-29)
+      - e0e1118e355c4d08a40678307b27a439 # dilation 9, seed 0 (started on 2027-01-01)
+      - e3af83367d334cffbca94b8281f4e697 # dilation 20, seed 0 (started on 2027-01-01)
+      - 79025514056f4bd1a6fe1aa8889bfdcc # dilation 40, seed 0 (started on 2027-01-01)
   # The control of the reach: `radboud_rpv` trained with data.k=12 data.dilation=1, the 12
   # nearest nuclei alone (the near half of the lists of dilation 85). An arm of its own, because
   # the number of neighbors names its model beside the dilation.

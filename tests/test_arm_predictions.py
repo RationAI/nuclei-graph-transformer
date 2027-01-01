@@ -364,8 +364,12 @@ def test_arms_of_the_config() -> None:
     runs = [run for settings in arms.values() for run in settings["runs"]]
     assert all(re.fullmatch(r"[0-9a-f]{32}", run) for run in runs)
     assert len(set(runs)) == len(runs)
-    for settings in arms.values():  # three seeds, of each dilation where there are two
+    for (
+        arm,
+        settings,
+    ) in arms.items():  # three seeds, of each dilation where there are two
         most = 6 if "data.dilation" in settings["arguments"] else 3
+        most += 3 if arm == "radboud_rpv" else 0  # and seed 0 of dilation 9, 20 and 40
         assert 1 <= len(settings["runs"]) <= most
 
 

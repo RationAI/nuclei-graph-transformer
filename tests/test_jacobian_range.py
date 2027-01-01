@@ -155,8 +155,17 @@ ARM_OF = {
 }
 
 
-@pytest.mark.parametrize("name", ["jacobian_range_reach", "jacobian_range_reach_seeds"])
-def test_the_reach_models_are_runs_of_their_arms(name: str) -> None:
+@pytest.mark.parametrize(
+    ("name", "dilations"),
+    [
+        ("jacobian_range_reach", {"1", "85"}),
+        ("jacobian_range_reach_seeds", {"1", "85"}),
+        ("jacobian_range_between", {"1", "9", "20", "40", "85"}),
+    ],
+)
+def test_the_reach_models_are_runs_of_their_arms(
+    name: str, dilations: set[str]
+) -> None:
     with initialize_config_dir(str(REPO / "configs"), version_base=None):
         config, arms = (
             compose("postprocessing", overrides=[f"+postprocessing=context_paper/{n}"])
@@ -166,9 +175,13 @@ def test_the_reach_models_are_runs_of_their_arms(name: str) -> None:
     for model in config.jacobian.models:
         token, dilation = model.partition("_seed_")[0].rsplit("_", 1)
         arm = arms.arms[ARM_OF[token]]
-        assert dilation in ("1", "85"), model
+        assert dilation in dilations, model
         assert runs[model]["training"].all()
         assert set(runs[model]["eval_run"]) <= set(arm.runs)
     assert {m for pair in config.jacobian.between for m in pair} == set(
         config.jacobian.models
     )
+    of_models = {
+        m.partition("_seed_")[0].rsplit("_", 1)[1] for m in config.jacobian.models
+    }
+    assert of_models == dilations

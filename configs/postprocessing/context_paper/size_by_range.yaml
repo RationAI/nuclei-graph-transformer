@@ -151,6 +151,22 @@
 # attention). Tables `held_out` and `held_out_summary`.
 # Both readings are logged in run 19c7313c (code 201377ae); its tables give the numbers above,
 # except the one value per arm, which was computed on the pod from the same table.
+#
+# The reaches in between (source `between`, added on 2027-01-01 at 15:18 UTC, when the three
+# trainings were in their first epochs of 300 and only their settings and the time per epoch
+# had been read). Outlines in the attention with dilation 9, 20 and 40, seed 0. Their sizes
+# were stated in the training config radboud_rpv on 2027-01-01 at 14:45 UTC (see the correction
+# there on when that was): a, the rule as written; b, a power of the measured range; c, a power
+# of the root mean square distance of the neighbors (77, 115 and 174 um), which needs no
+# trained model. `stated` below gives b and c the form that the module reads and adds nothing;
+# a test holds the numbers of the statement against it. Read by the absolute logarithm of
+# given over found and by the factor of 1.5, at both thresholds (tables `stated_sizes` and
+# `stated_summary`). The three models are no part of the counts over the models new to the
+# rule (19 of 22 and the comparisons above stay as logged), and they name no lists, as each
+# would be alone with its own. The source is left out until its runs are named:
+#   uv run -m postprocessing.context_paper.size_by_range \
+#     size_by_range.sources.between.ranges.run=<jacobian_range_between> \
+#     size_by_range.sources.between.sizes.run=<model_pairs_between>
 
 defaults:
   - /postprocessing/context_paper/piece_size_sweep # the pieces, for their dimension
@@ -176,12 +192,32 @@ size_by_range:
   # the rank agreement of range and size among the models that share their lists of neighbors
   # (`lists` of a model) is given for the lists with at least this many models
   within_lists: {models: 5}
+  # The sizes stated for the models of a source with `stated: true` before they were read
+  # (training config radboud_rpv, 2027-01-01 at 14:45 UTC). A predictor is the power of x that
+  # passes through the two models of `through`, with x the measured range of a model (`range`)
+  # or the root mean square distance of its neighbors (`distance`, the `distance_um` of a
+  # model). `through`: outlines with dilation 1 and 85, seed 0, as the statement names them;
+  # its exponents (1.249 and 0.697, 1.036 and 0.578) are those of these two points. The rule
+  # above is read beside them as written. The range that the distance gives on the line through
+  # the same two models (exponent 0.558): within `line_within` of it the two powers are not
+  # told apart.
+  stated:
+    through:
+      range: [88.94, 277.19] # um, measured (jacobian_range run c76e77e1)
+      distance: [39, 299] # um, of the lists of neighbors
+      sizes: # nuclei, per threshold
+        stated thresholds: [78.46, 324.41]
+        no carcinoma: [86.72, 281.71]
+    line_within: 0.16
+    predictors: {a power of the range: range, a power of the distance: distance}
   # Per source. `family`: how its models gather their neighbors (a model new to the rule is
   # predicted from the new models of the other families). `sizes` and each of `curves`
   # describe a logged table: `where` the rows that are
   # read (null: the rows without a value), `model` the name of the model as a format of the
   # columns, `thresholds` the name of each threshold in `threshold_column` (or `threshold`: the
   # one threshold of all rows).
+  # `stated: true`: the sizes of its models were stated before they were read (`stated` above);
+  # each of its models names the root mean square distance of its neighbors (`distance_um`).
   # `models`: name in the ranges: its names in the sizes (`size`) and the curves (`curve`), its
   # title here, its `lists` (the neighbors it may look at), and `one_curve` for the models
   # expected to share a curve (true, or the
@@ -538,6 +574,46 @@ size_by_range:
           curve: texture D85
           title: "texture, 12 of 24 up to 400 um, seed 2"
           lists: 12 of 24 up to 400 um
+    between: # outlines in the attention with dilation 9, 20 and 40, seed 0
+      rule_made_from: false
+      stated: true
+      family: attention
+      ranges: {run: null} # jacobian_range with jacobian_range_between
+      sizes: # model_pairs with model_pairs_between; the rows without a contrast
+        run: null
+        table: pairs.csv
+        model: "{of}"
+        where: {quantity: recovery size, replaced: all, contrast: null}
+        threshold_column: same_rate_on
+        thresholds:
+          stated thresholds: benign epithelium
+          no carcinoma: benign epithelium of slides without carcinoma
+        columns: [value, lo, hi]
+      curves:
+        - run: ${size_by_range.sources.between.sizes.run} # the run of the sizes
+          table: recall_by_size.csv
+          model: "{model}"
+          where: {condition: T2, surroundings_replaced: all, seed: 0}
+          threshold_column: same_rate_on
+          thresholds:
+            stated thresholds: benign epithelium
+            no carcinoma: benign epithelium of slides without carcinoma
+      models: # the farthest neighbor lies 116, 178 and 267 um away (median)
+        outlines_9:
+          size: dilation 9
+          curve: dilation 9
+          title: "outlines, 12 of 24 up to 116 um"
+          distance_um: 77
+        outlines_20:
+          size: dilation 20
+          curve: dilation 20
+          title: "outlines, 12 of 24 up to 178 um"
+          distance_um: 115
+        outlines_40:
+          size: dilation 40
+          curve: dilation 40
+          title: "outlines, 12 of 24 up to 267 um"
+          distance_um: 174
 
 metadata:
   run_name: "context paper: recovery size against measured range (PANDA Radboud)"
@@ -550,4 +626,5 @@ metadata:
     at equal piece nuclei per squared range beside the recall at equal piece size; the rank
     agreement of range and size among models that share their lists of neighbors, and every
     new model predicted from the other families by the rule, by the lists alone and by a
-    power of the measured range.
+    power of the measured range; and for the models whose sizes were stated before they were
+    read, every stated size against the size found.
