@@ -38,6 +38,33 @@
 # carcinoma alone, the classes of the annotation are a refinement, and the second cohort can
 # be read in the same way. If (B3) fails, the binary placement carries the composition of the
 # tissue, and the measure needs the classes or a model without context beside it.
+#
+# OUTCOME (read on 2027-01-01 at 15:55 UTC; runs 7299d21a, three seeds, and adea7fb9, without
+# context; both at code 53f252cb). At the models' own call.
+# (B1) HOLDS. Longer minus shorter reach, pull of the far surroundings on the called share:
+#      0.087 [0.076, 0.100] with outlines and 0.079 [0.071, 0.088] with texture (with the
+#      classes 0.080 and 0.073). The absolute pulls rise by 0.025 to 0.035 at either reach, so
+#      rule 3 (the shorter reach hardly moves the share) fails with both tokens, as it failed
+#      or stayed undecided with the classes.
+# (B2) HOLDS, with the guessed sizes. Carcinoma in benign far surroundings lies 0.336 [0.307,
+#      0.365] below the random placement at the longer reach (0.030 further than with the
+#      classes) and 0.075 [0.055, 0.095] below the shorter reach (0.071 with the classes); in
+#      every seed (0.067, 0.082, 0.077).
+# (B3) HOLDS, with the guessed size. Without context the far surroundings move the called
+#      share by -0.013 [-0.023, -0.002], and carcinoma in benign far surroundings lies 0.034
+#      [0.022, 0.046] below the random placement (0.030 with the classes); the two reaches of
+#      the same token lie 0.267 and 0.356 below (0.239 and 0.325 with the classes). All seven
+#      rules of regions_by_reach_none read as with the classes.
+# (B4) As expected, the benign side changes. Without context the benign nuclei away from
+#      carcinoma are called 0.012 [0.010, 0.014] above the random placement where no carcinoma
+#      lies far around and 0.026 [0.012, 0.041] above where the far share is 0.3 or more (with
+#      the classes -0.001 and -0.000): the binary placement spreads the calls over the stroma.
+#      Rule 6a turns from fails to undecided for both tokens, rule 6b from undecided to holds
+#      for texture.
+# Of the 65 readings of the three seeds 54 read as with the classes, and the 11 that differ
+# are rule 3 (one), rules 6a and 6b (nine) and the guess 8b (one). So by what was stated: the
+# carcinoma side of the measure can be taken from positions, labels of carcinoma and calls
+# alone. The benign side cannot, it needs the classes or a model without context beside it.
 
 defaults:
   - /postprocessing/context_paper/regions_by_reach_seeds
