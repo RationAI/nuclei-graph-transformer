@@ -43,6 +43,27 @@
 # random placement (regions_by_reach). If (C2) fails with a loss near that exceeds the loss far
 # away by more than 0.05, the curve is worth a summary distance, and that distance is then
 # read on the five reaches.
+#
+# OUTCOME (read on 2027-01-01 at 15:59 UTC; run 4b9ce4c2 at code a1dcb9c8, three seeds per model).
+# Longer reach minus shorter, against benign epithelium of the same slide.
+# (C1) HOLDS in three of four readings, the fourth is UNDECIDED. Outlines: -0.020 [-0.029,
+#      -0.011] near and -0.029 [-0.033, -0.025] distant. Texture: -0.005 [-0.007, -0.003]
+#      distant, and -0.007 [-0.015, 0.001] near, whose interval holds zero.
+# (C2) HOLDS. Distant minus near of that difference: -0.009 [-0.019, -0.000] with outlines and
+#      0.002 [-0.006, 0.010] with texture. The longer reach loses no more near than far; with
+#      outlines it loses slightly more far away.
+# (C3) HOLDS. Against all benign nuclei distant minus near is 0.011 and 0.015 (outlines,
+#      dilation 1 and 85) and 0.001 and 0.004 (texture).
+# Not stated beforehand, read from the same table. Scaled to its own value beyond 1,600 um
+# (separation minus one half), the curve at 50 to 100 um stands at 0.40, 0.45 and 0.42 for
+# outlines without context, with dilation 1 and with dilation 85, and at 0.39, 0.52 and 0.51
+# for texture. Nine tenths of the own value far away are reached at 200 to 450 um by both
+# models without context and at 450 to 800 um by all four models with context. The summary
+# distance of the review would so call the model that looks nowhere the finest, and give the
+# two reaches (ranges of 89 and 277 um) the same distance.
+# So by what was stated: the curve by distance gives no spatial resolution of a model. The
+# reach shows on it as a level, not as a distance. The measure from a table is the reading of
+# regions beside a random placement (regions_by_reach).
 
 defaults:
   - /postprocessing/context_paper/separation_by_distance
