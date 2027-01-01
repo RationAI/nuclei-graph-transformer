@@ -529,3 +529,39 @@ def test_the_binary_configs_differ_from_their_parents_in_the_classes_alone(
     assert child.model_pairs == base.model_pairs
     assert child.reach_by_token.seeds == base.reach_by_token.seeds
     assert child.metadata.run_name != base.metadata.run_name
+
+
+def test_the_reaches_in_between_with_binary_classes_add_the_measure_from_a_table() -> (
+    None
+):
+    child = config_of(name="regions_by_reach_between_binary")
+    base = config_of(name="regions_by_reach_between")
+    assert child.regions.classes == rr.BINARY
+    assert child.model_pairs == base.model_pairs
+    assert child.reach_by_token.seeds == base.reach_by_token.seeds
+    assert child.metadata.run_name != base.metadata.run_name
+    # the rules of the parent word for word, then the two on the random placement
+    n = len(base.regions.rules)
+    assert list(child.regions.rules[:n]) == list(base.regions.rules)
+    added = child.regions.rules[n:]
+    low = rr.share_labels(list(child.regions.found_edges))[0]
+    assert [(r.quantity, r.regions, r.among) for r in added] == [
+        (rr.BESIDE_FOUND, low, "step"),
+        (rr.BESIDE_FOUND, low, "apart"),
+    ]
+    assert all(list(r.at) == [rr.HALF] for r in added)
+
+    # from dilation 20 on a model follows its far surroundings, the others do not
+    models = mp.models_named(child)
+    pulled = {"dilation 20", "dilation 40", "dilation 85"}
+    of_model = {m: readings_of(child, m in pulled) for m in models}
+    wheres = [rbt.STATED, rbt.NEGATIVE, rr.HALF]
+    pairs = mp.pairs_of(child, dict.fromkeys(wheres, of_model))
+    rules = rr.rules_read(child, pairs, pairs.assign(seed=0))
+    beside = rules[rules["quantity"] == rr.BESIDE_FOUND]
+    assert len(beside) == 4 + 1 and set(beside["same_rate_on"]) == {rr.HALF}
+    # read on the four steps and on dilation 40 against dilation 1 (the tissue of this test
+    # holds no carcinoma in benign far surroundings, so the values are not read here)
+    kinds = rr.kinds_of(child)
+    assert list(beside["of"].map(kinds)) == ["step"] * 4 + ["apart"]
+    assert beside["of"].iloc[-1] == "dilation 40 against dilation 1"

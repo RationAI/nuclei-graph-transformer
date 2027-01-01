@@ -1,0 +1,56 @@
+# @package _global_
+
+# Context paper (postprocessing.context_paper.separation_by_distance), PANDA Radboud: the
+# separation of carcinoma from benign nuclei by the distance of the two nuclei at the reaches
+# in between. Outlines in the attention with dilation 1, 9, 20, 40 and 85 (radboud_rpv, seed
+# 0), beside outlines without context. Stored test predictions; no GPU. The test predictions
+# of dilation 9, 20 and 40 are named on the command line when they exist:
+#
+#   uv run -m postprocessing.context_paper.separation_by_distance \
+#     postprocessing=context_paper/separation_by_distance_between \
+#     "separation.models.rpv_outline_9.eval_runs=[<run>]" \
+#     "separation.models.rpv_outline_20.eval_runs=[<run>]" \
+#     "separation.models.rpv_outline_40.eval_runs=[<run>]"
+#
+# What is expected is (C4) of separation_by_distance_reach, stated there on 2027-01-01 at
+# 15:44 UTC, while the three trainings were in their first epochs and nothing of them was
+# read: in the distant and in the near window the separation against benign epithelium
+# stands in the reverse order of the five dilations, no step upward with its interval, and
+# distant minus near of no step leaves 0.03 with its interval. This file gives it the models
+# and the steps and adds nothing; it was written on 2027-01-01 at 16:06 UTC, after the two
+# reaches were read (run 4b9ce4c2: the longer reach loses no more near than far).
+
+defaults:
+  - /postprocessing/context_paper/separation_by_distance
+  - _self_
+
+separation:
+  only:
+    - outline_self
+    - rpv_outline_1_seed0
+    - rpv_outline_9
+    - rpv_outline_20
+    - rpv_outline_40
+    - rpv_outline_85_seed0
+  models:
+    rpv_outline_9:
+      label: outlines, dilation 9, seed 0
+      eval_runs: ???
+    rpv_outline_20:
+      label: outlines, dilation 20, seed 0
+      eval_runs: ???
+    rpv_outline_40:
+      label: outlines, dilation 40, seed 0
+      eval_runs: ???
+  # model minus reference: every dilation against the one before it, and dilation 40 against
+  # dilation 1
+  comparisons:
+    - {kind: reach, model: rpv_outline_9, reference: rpv_outline_1_seed0}
+    - {kind: reach, model: rpv_outline_20, reference: rpv_outline_9}
+    - {kind: reach, model: rpv_outline_40, reference: rpv_outline_20}
+    - {kind: reach, model: rpv_outline_85_seed0, reference: rpv_outline_40}
+    - {kind: reach, model: rpv_outline_40, reference: rpv_outline_1_seed0}
+  interactions: []
+
+metadata:
+  run_name: "context paper: separation by distance at the reaches in between (PANDA Radboud)"

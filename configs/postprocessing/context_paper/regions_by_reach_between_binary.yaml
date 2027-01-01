@@ -1,0 +1,112 @@
+# @package _global_
+
+# Context paper (postprocessing.context_paper.regions_by_reach), PANDA Radboud: the reading
+# inside a slide at the reaches in between, from labels of carcinoma alone. Outlines in the
+# attention with dilation 1, 9, 20, 40 and 85 (radboud_rpv, seed 0); the calls of a slide are
+# placed at random among its carcinoma nuclei and among all its other nuclei
+# (`regions.classes: binary`). Models, pairs and the first rules are those of
+# regions_by_reach_between; two rules on the measure from a table are added. Stored
+# predictions; no GPU.
+#
+#   uv run -m postprocessing.context_paper.regions_by_reach \
+#     postprocessing=context_paper/regions_by_reach_between_binary
+# after the test predictions of dilation 9, 20 and 40 exist (`arm_predictions`).
+#
+# Why. A review proposed (2027-01-01) a measure from a table of positions, labels and calls as
+# the method, with the exchange test as its validation. For the two reaches that measure holds
+# with labels of carcinoma alone (regions_by_reach_seeds_binary, outcome of 15:55 UTC). The
+# question here: does it order five reaches as the exchange test does?
+# Stated on 2027-01-01 at 16:06 UTC. The three trainings run since 14:30, 14:45 and 14:47 UTC
+# and are in their first epochs of 300; no model exists and nothing of them was read. Known
+# when stated, from seed 0 of dilation 1 and 85 with binary classes (run 7299d21a): carcinoma
+# whose far surroundings hold less than 0.1 of carcinoma is found 0.265 and 0.333 below the
+# random placement at the own call, and the far surroundings pull the called share by 0.087
+# more at dilation 85 (three seeds).
+# (B5) The rules of regions_by_reach_between read with binary classes as with the classes of
+#      the annotation: none turns from holds to fails or back (a turn to or from undecided
+#      may occur).
+# (B6) The measure from a table orders the reaches. At the own call, carcinoma in benign far
+#      surroundings is found no more beside the random placement at the larger dilation (a
+#      step fails only if its whole interval lies above zero), and dilation 40 lies below
+#      dilation 1 with its interval. A guess of the sizes, along the logarithm of the distance
+#      of the listed neighbors: 0.29, 0.30 and 0.31 below the random placement at dilation 9,
+#      20 and 40, each within 0.02. If the recovery size has a floor up to dilation 20 (the
+#      rule of size_by_range), dilation 9 and 20 stay within 0.01 of dilation 1 instead.
+# (B7) Read by hand from this run and the exchange test of the five reaches
+#      (model_pairs_between): the five models stand in the same order by the measure of (B6)
+#      and by their recovery size at the stated threshold, except where two neighbors differ
+#      by less than their interval in either reading.
+# What follows, stated with it. If (B6) and (B7) hold, the measure from a table follows the
+# reach in a dose, and the exchange test validates it on five models. If the steps are not
+# resolved (all undecided), one seed per reach is too little and the two ends remain the
+# evidence. If a step goes upward with its interval, the measure does not order the reaches.
+
+defaults:
+  - /postprocessing/context_paper/regions_by_reach_between
+  - _self_
+
+regions:
+  classes: binary
+  # the rules of regions_by_reach_between, word for word (a list replaces the list of the
+  # parent; tests/test_regions_by_reach.py holds the two lists against each other), and then
+  # the two rules of (B6)
+  rules:
+    - rule: the far surroundings pull no less at the larger dilation (fails only below zero)
+      quantity: pull on the called share
+      regions: far surroundings
+      contrast: pair
+      scale: difference
+      among: step
+      inside: [0, .inf]
+      at: [probability of one half]
+    - rule: the far surroundings pull more at dilation 40 than at dilation 1
+      quantity: pull on the called share
+      regions: far surroundings
+      contrast: pair
+      scale: difference
+      among: apart
+      inside: [0, .inf]
+      at: [probability of one half]
+    - rule: the regions beside a region pull no more at the larger dilation (fails only above zero)
+      quantity: pull on the called share
+      regions: adjacent regions
+      contrast: pair
+      scale: difference
+      among: step
+      inside: [-.inf, 0]
+      at: [probability of one half]
+    - rule: the regions beside a region pull less at dilation 40 than at dilation 1
+      quantity: pull on the called share
+      regions: adjacent regions
+      contrast: pair
+      scale: difference
+      among: apart
+      inside: [-.inf, 0]
+      at: [probability of one half]
+    - rule: carcinoma in benign far surroundings is found no more at the larger dilation (fails only above zero)
+      quantity: share of the carcinoma found
+      regions: far share below 0.1
+      contrast: pair
+      scale: difference
+      among: step
+      inside: [-.inf, 0]
+      at: [benign epithelium, benign epithelium of slides without carcinoma]
+    - rule: carcinoma in benign far surroundings lies no higher beside the random placement at the larger dilation (fails only above zero)
+      quantity: carcinoma found beside random placement
+      regions: far share below 0.1
+      contrast: pair
+      scale: difference
+      among: step
+      inside: [-.inf, 0]
+      at: [probability of one half]
+    - rule: carcinoma in benign far surroundings lies lower beside the random placement at dilation 40 than at dilation 1
+      quantity: carcinoma found beside random placement
+      regions: far share below 0.1
+      contrast: pair
+      scale: difference
+      among: apart
+      inside: [-.inf, 0]
+      at: [probability of one half]
+
+metadata:
+  run_name: "context paper: the regions of a slide at the reaches in between, labels of carcinoma alone (PANDA Radboud)"

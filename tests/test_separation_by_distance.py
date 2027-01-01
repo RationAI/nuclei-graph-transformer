@@ -217,3 +217,46 @@ def test_only_the_named_models_are_read_with_the_comparisons_among_them() -> Non
     unknown = OmegaConf.merge(config, {"separation": {"only": ["no_model"]}})
     with pytest.raises(AssertionError, match="names no model"):
         sbd.models_read(unknown)
+
+
+def test_the_reaches_in_between_are_read_step_by_step() -> None:
+    name = "+postprocessing=context_paper/separation_by_distance_between"
+    with initialize_config_dir(str(REPO / "configs"), version_base=None):
+        missing = compose("postprocessing", overrides=[name])
+        given = compose(
+            "postprocessing",
+            overrides=[
+                name,
+                *[
+                    f"separation.models.rpv_outline_{d}.eval_runs=[run{d}]"
+                    for d in (9, 20, 40)
+                ],
+            ],
+        )
+    between = ["rpv_outline_9", "rpv_outline_20", "rpv_outline_40"]
+    # the runs of the three models are named on the command line
+    for model in between:
+        assert OmegaConf.is_missing(missing.separation.models[model], "eval_runs")
+    read = sbd.models_read(given).separation
+    assert list(read.models) == [
+        "outline_self",
+        "rpv_outline_1_seed0",
+        *between,
+        "rpv_outline_85_seed0",
+    ]
+    assert [list(read.models[m].eval_runs) for m in between] == [
+        ["run9"],
+        ["run20"],
+        ["run40"],
+    ]
+    assert all(len(read.models[m].eval_runs) == 1 for m in list(read.models)[1:])
+    steps = [(c.model, c.reference) for c in read.comparisons]
+    assert steps == [
+        ("rpv_outline_9", "rpv_outline_1_seed0"),
+        ("rpv_outline_20", "rpv_outline_9"),
+        ("rpv_outline_40", "rpv_outline_20"),
+        ("rpv_outline_85_seed0", "rpv_outline_40"),
+        ("rpv_outline_40", "rpv_outline_1_seed0"),
+    ]
+    assert {c.kind for c in read.comparisons} == {"reach"}
+    assert list(read.interactions) == []
