@@ -5,6 +5,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import pytest
 import torch
 from hydra import compose, initialize_config_dir
 from omegaconf import OmegaConf
@@ -15,7 +16,7 @@ from postprocessing.common import REPO
 
 
 sys.path.insert(0, str(Path(jr.__file__).parents[1] / "workers"))
-from jacobian_range_at_commit import influences
+from jacobian_range_at_commit import distances, influences
 
 
 class Net(torch.nn.Module):
@@ -50,6 +51,37 @@ def test_influence_is_the_norm_at_the_token_embedding() -> None:
     torch.testing.assert_close(tokens, w[[1, 4]] * 2.0)  # norm of (w, w, w, w)
     torch.testing.assert_close(positions, 3 * torch.eye(6)[[1, 4]])
     assert model.net.prepare_features(torch.ones(1)).item() == 2  # restored
+
+
+def far_points(offset: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Nuclei of a crop that lies `offset` um from the origin of its slide, and their distances."""
+    xy = np.random.default_rng(0).uniform(0, 1200, (3000, 2)) + offset
+    targets = np.arange(5)
+    exact = np.linalg.norm(xy[targets][:, None] - xy[None], axis=-1)
+    return xy, targets, exact
+
+
+def test_distances_are_exact_far_from_the_origin_of_a_slide() -> None:
+    xy, targets, exact = far_points(50_000.0)
+    d = distances(xy, targets, "cpu")
+    assert d.dtype == torch.float64 and d.shape == (5, 3000)
+    assert np.abs(d.numpy() - exact).max() < 1e-6
+    # what the function replaces: the product form in single precision is micrometres off
+    single = torch.as_tensor(xy, dtype=torch.float32)
+    product = torch.cdist(single[targets], single).double().numpy()
+    assert np.abs(product - exact).max() > 5
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="needs a GPU")
+def test_distances_do_not_depend_on_the_precision_of_matrix_products() -> None:
+    xy, targets, exact = far_points(20_000.0)
+    before = torch.get_float32_matmul_precision()
+    torch.set_float32_matmul_precision("high")  # as the workers set it
+    try:
+        d = distances(xy, targets, "cuda").cpu().numpy()
+    finally:
+        torch.set_float32_matmul_precision(before)
+    assert np.abs(d - exact).max() < 1e-6
 
 
 def test_tables_average_seeds_and_pieces() -> None:
@@ -112,17 +144,29 @@ def test_changes_between_surroundings_and_models() -> None:
     assert row["lo"] <= row["hi"]
 
 
-def test_the_reach_models_are_runs_of_their_arms() -> None:
+ARM_OF = {
+    "outlines": "radboud_rpv",
+    "texture": "radboud_rpv_texture",
+    "mask": "radboud_rpv_mask",
+    "sage": "radboud_sage",
+    "sage_texture": "radboud_sage_texture",
+    "mpnn": "radboud_mpnn",
+    "mpnn_texture": "radboud_mpnn_texture",
+}
+
+
+@pytest.mark.parametrize("name", ["jacobian_range_reach", "jacobian_range_reach_seeds"])
+def test_the_reach_models_are_runs_of_their_arms(name: str) -> None:
     with initialize_config_dir(str(REPO / "configs"), version_base=None):
         config, arms = (
             compose("postprocessing", overrides=[f"+postprocessing=context_paper/{n}"])
-            for n in ("jacobian_range_reach", "arm_predictions")
+            for n in (name, "arm_predictions")
         )
     runs = ps.comparison_runs(config)
-    arm_of = {"outlines": "radboud_rpv", "texture": "radboud_rpv_texture"}
-    arm_of |= {"sage": "radboud_sage"}
     for model in config.jacobian.models:
-        arm = arms.arms[arm_of[model.split("_")[0]]]
+        token, dilation = model.partition("_seed_")[0].rsplit("_", 1)
+        arm = arms.arms[ARM_OF[token]]
+        assert dilation in ("1", "85"), model
         assert runs[model]["training"].all()
         assert set(runs[model]["eval_run"]) <= set(arm.runs)
     assert {m for pair in config.jacobian.between for m in pair} == set(

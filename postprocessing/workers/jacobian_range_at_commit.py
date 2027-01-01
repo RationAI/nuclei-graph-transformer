@@ -51,6 +51,20 @@ def influences(model, inputs: dict, targets) -> tuple:
     return tuple(torch.stack([r[i] for r in rows]) for i in range(2))
 
 
+def distances(xy, targets, device):
+    """(targets, n) distances in um from the listed nuclei to every nucleus of the crop.
+
+    In double precision and from the differences of the coordinates. The product form that
+    `torch.cdist` takes for many points loses the near distances of nuclei that lie far from the
+    origin of their slide in single precision, and with the reduced precision of matrix products
+    that the workers set on a GPU it loses them altogether.
+    """
+    import torch
+
+    here = torch.as_tensor(xy, dtype=torch.float64, device=device)
+    return torch.cdist(here[targets], here, compute_mode="donot_use_mm_for_euclid_dist")
+
+
 def run(job: dict, slides, shard: int) -> None:
     import numpy as np
     import pandas as pd
@@ -64,7 +78,9 @@ def run(job: dict, slides, shard: int) -> None:
     assert runner.orientation_only == runner.bbox, "a model with own patches"
     patches = Patches(runner, slides, a) if runner.bbox else None
     own = efd_columns(a["feat"].shape[1], int(runner.ds.efd_order))
-    edges = torch.tensor(job["distance_bins_um"], device=runner.device)
+    edges = torch.tensor(
+        job["distance_bins_um"], dtype=torch.float64, device=runner.device
+    )
     build = Path(job["build_dir"])
     for j in range(int(job["build_shards"])):
         if j % job["n_shards"] != shard:
@@ -78,7 +94,8 @@ def run(job: dict, slides, shard: int) -> None:
             sl = slice(int(c.start), int(c.start) + int(c.length))
             gid, src, role = mem["gid"][sl], mem["src"][sl], mem["role"][sl]
             offset = np.array([c.offset_x, c.offset_y])
-            xy = (np.asarray(a["xy"][gid]) + src[:, None] * offset).astype(np.float32)
+            exact = np.asarray(a["xy"][gid], np.float64) + src[:, None] * offset
+            xy = exact.astype(np.float32)
             s = {"centroids": xy, "features": np.asarray(a["feat"][gid])[:, own]}
             if patches is not None:
                 s["features"] = s["features"][:, -2:]
@@ -86,8 +103,7 @@ def run(job: dict, slides, shard: int) -> None:
             batch, order = runner.batch(s, np.arange(len(gid)))
             inputs = runner.inputs(batch)
             targets = np.flatnonzero(role[order] == 1)
-            here = torch.as_tensor(xy[order], device=runner.device)
-            d = torch.cdist(here[targets], here)
+            d = distances(exact[order], targets, runner.device)
             d[torch.arange(len(targets)), targets] = 0
             others = torch.ones_like(d, dtype=torch.bool)
             others[torch.arange(len(targets)), targets] = False
