@@ -48,6 +48,48 @@
 #     costs, as the pooled score does not, and the cost is seen on small foci alone. If the
 #     error is larger by more than 0.01, the reach biases the burden itself.
 # Nothing is stated about the tokens: this reading is of the reach.
+#
+# Outcome: runs 846c37d0 (seed 0 of the seven pairs) and 52c7ac0f (three seeds of the attention
+# arms, a model the mean of its seeds), 2027-01-01, code 3c9dfab9, kept weights, 978 test slides
+# (202 without carcinoma). Counts are over the seven pairs of seed 0, at the stated thresholds,
+# at the models' own call and at the rate of the slides without carcinoma, in this order.
+#   1 Not decided. The longer reach calls a smaller share in 7 and in 5 of the seven pairs, with
+#     its interval in 4 and in 4 (-0.024 to -0.001; -0.020 to +0.004).
+#   2 Holds in 5, 6 and 7 pairs (up to +0.052, +0.028 and +0.138 of the benign nuclei). It fails
+#     for GraphSAGE with texture at the first two (-0.0220, -0.0055); the longer reach of that
+#     pair is the one with the lower score on its validation slides.
+#   3 Holds in 7, 7 and 4 pairs and is undecided in the other three. On slides with 1 to 5 % of
+#     carcinoma the longer reach finds 0.04 to 0.26 less of it at the stated thresholds and 0.12
+#     to 0.24 less at the own call. Three seeds of the attention, shorter reach first: with
+#     outlines 0.510 and 0.364 at the stated thresholds (-0.146 [-0.231, -0.066]), 0.435 and
+#     0.259 at the own call (-0.177 [-0.254, -0.099]); with texture 0.587 and 0.545 (-0.043
+#     [-0.081, -0.010]), 0.482 and 0.369 (-0.113 [-0.194, -0.043]). Every seed lies below zero.
+#   4 Undecided, as foreseen for 11 slides: it holds in 1, 2 and 0 pairs, and the value lies
+#     below zero in 20 of the 21 readings.
+#   5 The guess holds in 5, 5 and 7 pairs (+0.008 to +0.056 at the stated thresholds) and fails
+#     for GraphSAGE with texture at the first two. Over three seeds it fails for the attention
+#     with outlines at the own call (-0.0065 [-0.0102, -0.0023]; one seed -0.027).
+#   6 Holds in 6, 6 and 7 pairs; the other one is GraphSAGE with texture, undecided.
+#   7 Holds in all seven pairs at all three thresholds (+0.021 to +0.119, +0.016 to +0.099,
+#     +0.028 to +0.147), and for both tokens of the attention over three seeds, in every seed.
+#     Among the slides with carcinoma the slope at the stated thresholds is 0.976 with the
+#     shorter and 1.020 with the longer reach with outlines, 0.998 and 1.030 with texture.
+#   8 The guess is not decided: a smaller share in all seven pairs at the stated thresholds and
+#     at the own call, with its interval in 4 and in 5; undecided in all seven at the third.
+#   9 The guess holds at the models' own call only. There the absolute error differs by less
+#     than 0.006 in all seven pairs; over three seeds it is 0.0510 with the shorter and 0.0529
+#     with the longer reach with outlines (+0.0020 [0.0000, 0.0040]), 0.0416 and 0.0401 with
+#     texture (-0.0015 [-0.0031, 0.0001]). At the stated thresholds the longer reach has the
+#     larger error: +0.0144 [0.0122, 0.0167] with outlines over three seeds (fails), +0.0114
+#     [0.0096, 0.0133] with texture (undecided); of the seven pairs 3 fail, 3 are undecided and 1
+#     holds. At the rate of the slides without carcinoma it fails in all seven (+0.016 to
+#     +0.054). A threshold set by a rate on benign tissue lies lower for the longer reach, and
+#     both reaches call too much at it already (error +0.041 and +0.058 with outlines).
+# What the burden hides (three seeds of the attention with outlines, own call): on slides with 1
+# to 5 % of carcinoma the longer reach has the smaller error of the burden (+0.033 against
+# +0.044) although it finds 0.259 in place of 0.435 of the carcinoma. Both reaches call too much
+# on these slides, so whatever is called less, carcinoma or benign, lowers the error. The burden
+# of a slide does not show what the reach costs, and where both call too much it rewards it.
 
 defaults:
   - /postprocessing/context_paper/model_pairs
