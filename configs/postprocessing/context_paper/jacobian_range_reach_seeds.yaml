@@ -39,8 +39,11 @@
 #     and 2.78 [2.55, 3.12] for texture (seeds 1 and 2).
 # (j) holds in both seeds: 0.820 [0.798, 0.841] and 0.829 [0.805, 0.856].
 # (k) is not met: texture with dilation 85 looks 241, 234 and 227 um far in seeds 0 to 2 and
-#     needs 209, 167 and 189 nuclei. Seed 0 looks the farthest and needs the most, as expected;
+#     needs 209, 167 and 188 nuclei. Seed 0 looks the farthest and needs the most, as expected;
 #     seeds 1 and 2 are in the other order. The three intervals overlap.
+#     The statement above names 330 and 189 nuclei. Both were rounded from a rounded print:
+#     the table of run 735c52f2 gives 329.49 and 188.47, so 329 and 188. No order of the
+#     seeds and no outcome depends on it.
 # (l) holds: on the fourteen models of seed 0 and on all twenty-two the rule carries over at the
 #     stated thresholds (11 of 14 and 19 of 22 predicted, ranks 0.90 and 0.91) and not at the
 #     rate of the slides without carcinoma (9 of 14 and 15 of 22).
