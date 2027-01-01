@@ -110,7 +110,7 @@ def test_arms_differ_only_in_the_reach() -> None:
         "data.eval_num_workers",
         "model.net.config.attention_variant",
         "model.net.config.offset_scale",
-        *(f"offset_scales.{d}" for d in (1, 9, 85)),
+        *(f"offset_scales.{d}" for d in (1, 9, 20, 40, 85)),
         "foci_table",
         "trainer.callbacks",
     }
@@ -211,6 +211,29 @@ def test_prediction_repeats_the_training(arm: str) -> None:
     assert {k: pred.get(k) for k in repeated} == {k: train[k] for k in repeated}
     assert train["data.dilation"] == 85
     assert train["model.net.config.offset_scale"] in (7.3, 8.0)
+
+
+@pytest.mark.parametrize(
+    ("dilation", "scale"), [(1, 1.0), (9, 1.95), (20, 2.9), (40, 4.4)]
+)
+def test_every_reach_of_the_arm_has_its_scale_at_training_and_prediction(
+    dilation: int, scale: float
+) -> None:
+    train = flat(
+        composed(f"{TRAIN}/radboud_rpv", f"data.dilation={dilation}", "seed=0")
+    )
+    pred = flat(
+        composed(
+            "~experiment/modeling/training",
+            "+experiment/modeling/prediction=nuclei_level/context_paper/radboud_rpv",
+            f"data.dilation={dilation}",
+            "checkpoint=x",
+            "mlflow_parent_run_id=y",
+            "~trainer.callbacks.nuclei_masks",
+        )
+    )
+    key = "model.net.config.offset_scale"
+    assert train[key] == pred[key] == scale
 
 
 MESSAGES = ["radboud_rpv", "radboud_sage", "radboud_mpnn", "radboud_mpnn_apart"]

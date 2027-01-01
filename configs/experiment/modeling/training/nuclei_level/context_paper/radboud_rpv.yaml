@@ -16,8 +16,10 @@
 #   data.dilation   farthest neighbor (rank, median distance on the test slides)
 #   1               24th nucleus, 47 um; the RPV model of the thesis (exp 37)
 #   9               120th nucleus, about 135 um
+#   20              252nd nucleus, about 195 um
+#   40              492nd nucleus, about 275 um
 #   85              1,032nd nucleus, about 400 um
-# (the last two distances are scaled from the measured 370 um of the 900th nucleus). A crop with
+# (the last four distances are scaled from the measured 370 um of the 900th nucleus). A crop with
 # fewer than 1,032 nuclei takes the largest dilation that fits, so the number of neighbors stays.
 #   uv run -m nuclei_graph experiment/modeling/training=nuclei_level/context_paper/radboud_rpv \
 #     data.dilation=85 seed=0
@@ -107,6 +109,34 @@
 # 0.42 of the recall of pieces of 20 nuclei (GraphSAGE), which no near neighbor can do. The same
 # control for GraphSAGE (radboud_sage with data.k=12 data.dilation=1) only if this one leaves the
 # question open.
+#
+# The reaches in between (data.dilation=9, 20 and 40; outlines, seed 0), added on 2027-01-01.
+# Every model read so far has a Jacobian range of 65 to 89 um or of 227 to 286 um and none in
+# between (size_by_range run 4ddaf98a): two levels are known, and not how the recovery size
+# follows the range between them. `offset_scales` for 20 and 40 as for 9 and 85: on 200
+# training-like crops of 100 training slides (grown from a random nucleus) the root mean square
+# distance of the neighbors is 39, 77, 115, 174 and 299 um at dilations 1, 9, 20, 40 and 85.
+# That gives 1.95 for dilation 9 as before, 2.9 and 4.4, and 7.6 for dilation 85, where 7.3
+# stays as trained. The farthest neighbor lies 116, 178 and 267 um away there (median; 47 and
+# 434 um at dilations 1 and 85).
+#   uv run -m nuclei_graph experiment/modeling/training=nuclei_level/context_paper/radboud_rpv \
+#     data.dilation=20 seed=0
+# Expectations, stated on 2027-01-01 at 13:33 UTC before any of the three was trained. Known when
+# stated: outlines in the attention look 89 um [85, 93] far with dilation 1 and 277 um [251, 314]
+# with dilation 85, and half of a piece is found from 78 [66, 92] and 324 [260, 375] nuclei.
+# (3) Range: the Jacobian ranges stand in the order of the five dilations, each above the one
+#     before with its interval. A guess of the three new ones: 120, 155 and 200 um.
+# (4) Size: no recovery size lies below that of the dilation before it with its interval, and
+#     dilation 40 needs more than dilation 1 with its interval.
+# (5) Form, the reason for these trainings. Two readings of the models so far give different
+#     sizes here. The rule of 2026-12-28 (size_by_range: a floor up to a range of 178 um, the
+#     square of the range above it) gives every model that looks less than 178 um far what
+#     dilation 1 needs, 63 to 98 nuclei (78 within a factor of 1.25). A size that grows with the
+#     range all the way, 78 (r / 89)^1.25 nuclei for a range of r um (the line through the two
+#     models in logarithms), gives 114, 157 and 216 nuclei at 120, 155 and 200 um. A guess: the
+#     second, so dilation 20 needs more than 98 nuclei with its interval. If dilations 9 and 20
+#     need what dilation 1 needs, the floor is real, and context within about 180 um costs
+#     nothing in the size of the piece that is found.
 
 defaults:
   - /experiment/modeling/training/nuclei_level/small_foci/_base
@@ -131,7 +161,7 @@ data:
   num_workers: 20 # the far neighbors take 0.1 ms per nucleus, half of the loading time of a crop
   eval_num_workers: 8
 
-offset_scales: {"1": 1.0, "9": 1.95, "85": 7.3} # by dilation; another dilation needs its own
+offset_scales: {"1": 1.0, "9": 1.95, "20": 2.9, "40": 4.4, "85": 7.3} # by dilation; another needs its own
 
 model:
   net:

@@ -17,7 +17,7 @@ data:
   dataset:
     efd_order: 16
 
-offset_scales: {"1": 1.0, "9": 1.95, "85": 7.3} # as the training
+offset_scales: {"1": 1.0, "9": 1.95, "20": 2.9, "40": 4.4, "85": 7.3} # as the training
 
 model:
   net:
