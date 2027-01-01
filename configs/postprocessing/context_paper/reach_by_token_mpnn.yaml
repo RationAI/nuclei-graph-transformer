@@ -65,6 +65,16 @@
 # recovery size of seed 1 rises 3.3 to 5.5 times with the reach at the stated threshold (seed 0:
 # 4.18) and 2.8 to 4.6 times at the rate of the slides without carcinoma (3.60). A row that
 # fails in seed 1 is reported as failing in one seed of two.
+#
+# What is expected of three seeds, stated on 2027-01-01 at 22:46 UTC. Seed 2 trains at both
+# reaches (training runs 7aea22d1 and c426cf22, found running on 2027-01-01; they end on 2 and
+# on 4 January), seed 1 with dilation 85 still trains, and no analysis has read seed 1 or
+# seed 2. Called with `reach_by_token.seeds=[0,1,2]`. Known: seed 0 above. Expected: all ten
+# rows of `rules` hold in the mean of the three seeds with its interval and with the same sign
+# in every seed; the recovery size rises 3.3 to 5.5 times with the reach at the stated
+# threshold, in the mean and in each seed. A row that fails in one seed is reported as failing
+# in one seed of three. The cost of the reach is then read on three seeds in each of the three
+# ways of aggregating (attention: run e994af8b; GraphSAGE: run 5e849b6c).
 
 defaults:
   - /postprocessing/context_paper/reach_by_token
