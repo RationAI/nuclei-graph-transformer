@@ -1,4 +1,3 @@
-
 r"""The regions of a slide beside a random placement, for models named by their evaluation runs.
 
 `regions_by_reach` reads the trainings of the arms on PANDA, each at thresholds from its
@@ -16,6 +15,10 @@ an evaluation run, whoever trained it.
   is the mean of the readings of its evaluation runs; a pair is the model minus its reference
   over the same resamples, which are those of the cohort (patients for MMCI). Models may hold
   different numbers of runs, so nothing is written per seed.
+- A model may be an average instead (`average`: a `dilation` and a number of `passes`): the
+  scores of the runs named under `of`, averaged over the list of neighbors that a model of
+  that reach reads, as `neighbor_average` takes it. It needs no training, only the positions
+  of the table, and shows what the lists alone do to the scores of a model.
 - The regions, rings, groups, quantities, trends and rules are those of `regions_by_reach`.
 
 Stored predictions; no GPU. Only tables of groups of regions are written.
@@ -30,14 +33,18 @@ from pathlib import Path
 import hydra
 import numpy as np
 import pandas as pd
-from omegaconf import DictConfig
+from numpy.typing import NDArray
+from omegaconf import DictConfig, OmegaConf
 from rationai.mlkit import autolog, with_cli_args
 from rationai.mlkit.lightning.loggers import MLFlowLogger
+from scipy.special import expit
 
 import postprocessing.context_paper.model_pairs as mp
+import postprocessing.context_paper.neighbor_average as na
 import postprocessing.context_paper.reach_by_token as rbt
 import postprocessing.context_paper.regions_by_reach as rr
 import postprocessing.context_paper.separation_by_distance as sbd
+import postprocessing.foci.foci_radboud as fr
 from postprocessing.common import results_folder
 from postprocessing.privacy import check_private
 
@@ -64,6 +71,50 @@ def pairs_of(config: DictConfig) -> list[tuple[str, str]]:
     unknown = {m for pair in pairs for m in pair} - set(named)
     assert not unknown, f"pairs of models that are not read: {sorted(unknown)}"
     return pairs
+
+
+def average_scores(
+    config: DictConfig, n: sbd.Nuclei
+) -> dict[str, list[NDArray[np.float32]]]:
+    """Label of every model that is an average: per run its score of every nucleus.
+
+    The scores of the runs named under `of`, averaged over the list of neighbors of every
+    nucleus (`average.dilation`), once or repeatedly (`average.passes`), as `neighbor_average`
+    takes it: the probability or the logit (`neighbor_average.averaged`) over lists of
+    `neighbor_average.k` nuclei among the evaluated nuclei of the slide, the nucleus itself
+    among them. The lists are taken once for all these models. An average of logits is
+    returned as its probability, so the own call stays a probability of one half.
+    """
+    listed = [m for m in config.model_pairs.models if m.get("average") is not None]
+    found: dict[str, list[NDArray[np.float32]]] = {}
+    if not listed:
+        return found
+    cfg, clip = config.neighbor_average, float(config.logit_clip)
+    scale = str(cfg.averaged)
+    runs = {
+        of: [str(run) for run in config.separation.models[of].eval_runs]
+        for of in dict.fromkeys(str(m.of) for m in listed)
+    }
+    over = {
+        "k": int(cfg.k),
+        "workers": int(cfg.workers),
+        "dilations": sorted({int(m.average.dilation) for m in listed}),
+        "passes": sorted({int(m.average.passes) for m in listed}),
+    }
+    p = [sbd.probabilities(config, n, run) for of in runs for run in runs[of]]
+    v = na.on_scale(fr.to_logit(np.stack(p, 1), clip), scale)
+    taken = na.slide_averages(
+        OmegaConf.create(over), n.xy, v, n.slide, len(n.slide_ids)
+    )
+    first = dict(zip(runs, np.cumsum([0, *map(len, runs.values())]), strict=False))
+    for m in listed:
+        d = over["dilations"].index(int(m.average.dilation))
+        q = over["passes"].index(int(m.average.passes))
+        lo = int(first[str(m.of)])
+        a = taken[d, q, :, lo : lo + len(runs[str(m.of)])]
+        found[str(m.label)] = list((a if scale == na.PROBABILITY else expit(a)).T)
+    print(f"averaged over the lists: {len(found)} models, the {scale}", flush=True)
+    return found
 
 
 def mean_of_runs(read: list[dict[str, rbt.Readings]]) -> dict[str, rbt.Readings]:
@@ -93,10 +144,14 @@ def analyze(config: DictConfig, n: sbd.Nuclei, out: Path) -> None:
     of_model: dict[str, dict[str, rbt.Readings]] = {}
     at_random: dict[str, dict[str, rbt.Readings]] = {}
     rows = []
+    averaged = average_scores(config, n)
     for label, runs in models_of(config).items():
         read = []
-        for i, run in enumerate(runs):
-            p = sbd.probabilities(config, n, run).astype(np.float64)
+        scores = averaged.pop(label, None) or (
+            sbd.probabilities(config, n, run) for run in runs
+        )
+        for i, score in enumerate(scores):
+            p = score.astype(np.float64)
             at = {rr.HALF: OWN_CALL}
             *both, used = rr.read_scores(config, n, n.weights, regions, ranks, p, at)
             read.append(both)
@@ -130,6 +185,9 @@ def analyze(config: DictConfig, n: sbd.Nuclei, out: Path) -> None:
         "classes_of_the_placement": len(regions.carcinoma),
         "table_rate": config.regions.get("table_rate"),
     }
+    if any(m.get("average") is not None for m in config.model_pairs.models):
+        cfg = config.neighbor_average
+        checks |= {"averaged": str(cfg.averaged), "list_length": int(cfg.k)}
     (out / "checks.json").write_text(json.dumps(checks, indent=1))
     print(f"{len(rules)} readings of {len(rr.rules_of(config))} rules written")
 

@@ -1,0 +1,200 @@
+# @package _global_
+
+# Context paper (postprocessing.context_paper.regions_by_runs), PANDA Radboud: the pull on five
+# rings around a region for the averaging baseline. The scores of the models without context
+# (outlines and texture, three seeds each) are averaged over the lists of neighbors of either
+# reach, once and eight times (as often as the models have layers), and read as
+# regions_by_reach_seeds_profile reads the trained models: labels of carcinoma alone, the own
+# call and the rate from the table, the same five rings. The trained attention is read beside
+# them. No training and no GPU; stored predictions.
+#
+#   uv run -m postprocessing.context_paper.regions_by_runs \
+#     postprocessing=context_paper/regions_by_runs_average
+#
+# Why. In the trained models the adjacent regions pull less at the longer reach and the second
+# to fourth ring pull more (attention, run 47bb6664; GraphSAGE, run 4904a169). A review of
+# 2027-01-01 asked for the same profile of the averaging baseline. A plain average over the
+# same lists learns nothing: what it shows, the lists alone give.
+#
+# Stated on 2027-01-01 at 22:40 UTC, before the reading; no region was read for an average
+# before. Known: in the exchange test the longer reach raises the recovery size of the
+# averages of eight passes about ten times, more than that of the trained models, and the
+# averages are weak classifiers (runs 59c64bf3, 3168de01). Expected, from where the members
+# of a list lie (the 24 nearest within about 30 um; at the longer reach 12 of them and 12 that
+# lie about 60 to 400 um away), if the pull of a ring follows the share of the averaged scores
+# that comes from it:
+# (V1) One pass: among the averages the adjacent regions do not pull less at the longer reach
+#      (difference at or above zero), since half of a list then lies mostly in the adjacent
+#      regions. This is the opposite of the trained models.
+# (V2) Eight passes: the adjacent pull changes by less than half in either direction (the
+#      quotient of the two logged values between 0.5 and 2; read from the values, the table
+#      holds no interval of a quotient). In the attention it falls to a quarter with outlines
+#      (0.018 of 0.072) and to nothing with texture (-0.001 of 0.049).
+# (V3) The second ring pulls more at the longer reach for both numbers of passes, the third
+#      ring for eight passes, as in the trained models.
+# (V4) Less sure, read from the values: in the average of eight passes over the lists of the
+#      longer reach the adjacent regions pull more than the third ring. In the attention they
+#      pull less (0.018 against 0.058 with outlines).
+# Check, known: the attention read here agrees with run 47bb6664, which another module read
+# at the same two operating points; its rule is that of p3 there.
+# What follows. If (V1) and (V2) hold, a plain average over the same lists keeps its adjacent
+# pull, so the lists alone do not give the fall of the trained models: these give up near
+# context that a plain average keeps. If the averages lose their adjacent pull as the trained
+# models do ((V1) fails and the quotient of (V2) lies below 0.5), the lists alone give the
+# move and the paper says that it needs no learning. Either way the averages are weak
+# classifiers and a reference for the spatial behavior alone. An average against a trained
+# model in one ring is written and not read as a rule: how large a pull is may depend on how
+# well a model separates the classes.
+# The probability is averaged. The logit is read in a second run under the same expectations
+# (neighbor_average.averaged=logit).
+
+defaults:
+  - /postprocessing/context_paper/separation_by_distance
+  - _self_
+
+kinds: []
+
+neighbor_average: # as in the averaging baseline (neighbor_average.yaml)
+  k: 24 # the length of the lists of the arms
+  averaged: probability # or logit
+  workers: 6
+
+model_pairs:
+  models: # `of`: the name of the model among `separation.models`, which holds its runs
+    - {label: "outlines without context", of: outline_self, kind: none}
+    - label: outlines averaged 1x, dilation 1
+      of: outline_self
+      average: {dilation: 1, passes: 1}
+      kind: average
+    - label: outlines averaged 1x, dilation 85
+      of: outline_self
+      average: {dilation: 85, passes: 1}
+      kind: average
+    - label: outlines averaged 8x, dilation 1
+      of: outline_self
+      average: {dilation: 1, passes: 8}
+      kind: average
+    - label: outlines averaged 8x, dilation 85
+      of: outline_self
+      average: {dilation: 85, passes: 8}
+      kind: average
+    - {label: "attention, outlines, dilation 1", of: rpv_outline_1, kind: trained}
+    - {label: "attention, outlines, dilation 85", of: rpv_outline_85, kind: trained}
+    - {label: "texture without context", of: texture_self, kind: none}
+    - label: texture averaged 1x, dilation 1
+      of: texture_self
+      average: {dilation: 1, passes: 1}
+      kind: average
+    - label: texture averaged 1x, dilation 85
+      of: texture_self
+      average: {dilation: 85, passes: 1}
+      kind: average
+    - label: texture averaged 8x, dilation 1
+      of: texture_self
+      average: {dilation: 1, passes: 8}
+      kind: average
+    - label: texture averaged 8x, dilation 85
+      of: texture_self
+      average: {dilation: 85, passes: 8}
+      kind: average
+    - {label: "attention, texture, dilation 1", of: rpv_texture_1, kind: trained}
+    - {label: "attention, texture, dilation 85", of: rpv_texture_85, kind: trained}
+  pairs:
+    - model: outlines averaged 1x, dilation 85
+      reference: outlines averaged 1x, dilation 1
+      kind: average of one pass
+    - model: texture averaged 1x, dilation 85
+      reference: texture averaged 1x, dilation 1
+      kind: average of one pass
+    - model: outlines averaged 8x, dilation 85
+      reference: outlines averaged 8x, dilation 1
+      kind: average of eight passes
+    - model: texture averaged 8x, dilation 85
+      reference: texture averaged 8x, dilation 1
+      kind: average of eight passes
+    - model: attention, outlines, dilation 85
+      reference: attention, outlines, dilation 1
+      kind: trained reach
+    - model: attention, texture, dilation 85
+      reference: attention, texture, dilation 1
+      kind: trained reach
+    # written and not read as rules: the trained model against the average over its lists
+    - model: attention, outlines, dilation 1
+      reference: outlines averaged 8x, dilation 1
+      kind: trained against average
+    - model: attention, outlines, dilation 85
+      reference: outlines averaged 8x, dilation 85
+      kind: trained against average
+    - model: attention, texture, dilation 1
+      reference: texture averaged 8x, dilation 1
+      kind: trained against average
+    - model: attention, texture, dilation 85
+      reference: texture averaged 8x, dilation 85
+      kind: trained against average
+
+regions: # those of regions_by_reach_seeds_profile
+  side_um: 125
+  rings:
+    adjacent regions: [1, 1]
+    far surroundings: [2, 2]
+    third ring: [3, 3]
+    fourth ring: [4, 4]
+    beyond: [5, 6]
+  min_nuclei: 20
+  found_edges: [0.1, 0.3, 0.6]
+  called_edges: [0.1, 0.3]
+  control_seed: 0
+  classes: binary
+  table_rate: 0.05
+  trends: []
+  added_rules: []
+  rules:
+    - rule: v1 averaged once the adjacent regions do not pull less at the longer reach
+      quantity: pull on the called share
+      regions: adjacent regions
+      contrast: pair
+      scale: difference
+      among: average of one pass
+      inside: [0, .inf]
+      at: [probability of one half, benign nuclei of the test slides]
+    - rule: v3 averaged once the second ring pulls more at the longer reach
+      quantity: pull on the called share
+      regions: far surroundings
+      contrast: pair
+      scale: difference
+      among: average of one pass
+      inside: [0, .inf]
+      at: [probability of one half, benign nuclei of the test slides]
+    - rule: v3 averaged eight times the second ring pulls more at the longer reach
+      quantity: pull on the called share
+      regions: far surroundings
+      contrast: pair
+      scale: difference
+      among: average of eight passes
+      inside: [0, .inf]
+      at: [probability of one half, benign nuclei of the test slides]
+    - rule: v3 averaged eight times the third ring pulls more at the longer reach
+      quantity: pull on the called share
+      regions: third ring
+      contrast: pair
+      scale: difference
+      among: average of eight passes
+      inside: [0, .inf]
+      at: [probability of one half, benign nuclei of the test slides]
+    - rule: known, in the trained models the adjacent regions pull less at the longer reach
+      quantity: pull on the called share
+      regions: adjacent regions
+      contrast: pair
+      scale: difference
+      among: trained reach
+      inside: [-.inf, 0]
+      at: [probability of one half, benign nuclei of the test slides]
+
+metadata:
+  run_name: "context paper: the pull on five rings around a region for averages over the lists of neighbors (PANDA Radboud)"
+  description: >-
+    POST HOC (stored test predictions; no training). The scores of the models without context
+    are averaged over the lists of neighbors of either reach and read beside the trained
+    attention: every test slide is cut into regions of 125 um, and what a model calls in a
+    region is set beside a random placement of the same calls, by the carcinoma share of five
+    rings around the region, with slide-bootstrap intervals. Labels of carcinoma alone.
