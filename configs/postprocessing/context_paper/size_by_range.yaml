@@ -91,6 +91,35 @@
 # attention (the message passing with outlines, GraphSAGE with texture) lie more than
 # `share.margin` below it. If so, the share of what a model looks at gives the recall of the
 # models on blocks, and the models whose neighbours are spread need more than their range says.
+#
+# Outcome with the corrected ranges (run 4ddaf98a, code f9fd3c64, 2027-01-01 at 13:20 UTC; ranges
+# of the runs 18af2c57, c76e77e1 and 457562a1). The rule is the one stated on 2026-12-28. Tables
+# of these readings with the faulty ranges had been seen before the fault was found.
+# The rule. The nine stored models it was made from stay within its margin with their corrected
+# ranges (0.91 to 1.14 of the rule at the stated thresholds, 0.88 to 1.22 at the rate of the
+# slides without carcinoma). Of the 22 models new to it 19 are predicted at the stated
+# thresholds (ranks 0.91): carried over. At the rate of the slides without carcinoma 15 of 22
+# (ranks 0.90): not carried over. On the 14 models of seed 0: 11 and 9. So (h) and (l) hold.
+# What the count does not show (post hoc). All 11 models with dilation 85 lie above the rule
+# (1.01 to 1.77 times, median 1.41; 1.15 to 2.06 at the other rate) and all 11 with dilation 1
+# below its floor (0.65 to 0.89). The new models have ranges of 65 to 89 um or of 227 to 286 um
+# and none in between, so the margin of 1.5 tests two levels and not the form of the rule
+# between them. Among the models with dilation 85 the sizes follow the ranges (ranks 0.65 on
+# 11 models, 0.61 on the 7 of seed 0), more steeply than the square (slope 3.0 in logarithms,
+# 2.7 at seed 0); the seeds of an arm are not independent.
+# The recovery size as a length (post hoc). The piece found by half is 1.02 to 1.39 times as
+# wide as the range for the models with dilation 85 (240 to 366 um), 0.97 to 1.17 times for the
+# eight stored block and dense models, and 1.77 to 2.33 times for the models with dilation 1
+# (137 to 164 um).
+# The share (expectation of 2026-12-28), at the stated thresholds. The attention with outlines
+# or texture and dilation 85 lies within 0.1 of the mean curve of the stored models in all
+# three seeds (0.03 to 0.10 below at the most). The other five models with dilation 85 lie
+# below it by more than 0.1 (GraphSAGE 0.13 and 0.18, the message passing 0.14 and 0.13, the
+# silhouette 0.12): for them the expectation fails.
+# The expectation of 2027-01-01 at 09:14 UTC. Its second part holds (the message passing with
+# outlines 0.14 below the curve, GraphSAGE with texture 0.18). Its first part fails for two of
+# the four models: the message passing with texture rises 0.057 above the curve and the
+# silhouette 0.021.
 
 defaults:
   - /postprocessing/context_paper/piece_size_sweep # the pieces, for their dimension

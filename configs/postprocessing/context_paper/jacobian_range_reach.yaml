@@ -167,6 +167,33 @@
 #     well, so that over the fourteen models new to it the rule carries over at the stated
 #     thresholds (three in four predicted, ranks above 0.8) and not at the rate of the slides
 #     without carcinoma.
+#
+# Outcome of (e) to (h) (corrected run c76e77e1, code c43f8fd0, ended on 2027-01-01 at 13:09 UTC;
+# sizes and curves in size_by_range run 4ddaf98a, code f9fd3c64). The first run of these
+# expectations (6f3d65e8) had the faulty distances and was read before the fault was found.
+# Ranges (influence of tokens, um): outlines 89 [85, 93] and 277 [251, 314], texture 76 [72, 80]
+# and 241 [218, 272], GraphSAGE with outlines 65 [63, 68] and 272 [247, 307], with texture 65
+# [62, 68] and 263 [239, 296], the message passing with outlines 78 [75, 82] and 270 [245, 304],
+# with texture 73 [69, 76] and 227 [202, 260], the silhouette 82 [77, 86] and 262 [237, 295].
+# The six ranges computed on the CPU before are met.
+# (e) holds: with dilation 85 the four new pairs look 4.04 [3.69, 4.51] (GraphSAGE, texture),
+#     3.45 [3.17, 3.84] (message passing, outlines), 3.13 [2.84, 3.53] (message passing, texture)
+#     and 3.21 [2.95, 3.57] (silhouette) times as far, and their models with dilation 1 look 65
+#     to 82 um far.
+# (f) holds: the message passing against the attention with outlines and dilation 85 0.973
+#     [0.958, 0.990].
+# (g) holds in its three parts. Texture against outlines with dilation 85: 0.840 [0.811, 0.870]
+#     in the message passing, below 0.95; 0.966 [0.947, 0.986] in GraphSAGE, not wholly below
+#     0.95 (a shorter range by 3 % all the same, its interval below 1). The silhouette against
+#     outlines 0.945 [0.925, 0.965], within 0.9 to 1.1. The other reading of the message passing
+#     is not needed: its range follows the exchange test.
+# (h) holds. The rule gives less than each of the four new models with dilation 85 needs (1.41
+#     to 1.77 times at the stated thresholds, 1.43 to 2.06 at the rate of the slides without
+#     carcinoma). Of the fourteen models 11 are predicted at the stated thresholds (ranks 0.90):
+#     carried over. At the rate of the slides without carcinoma 9 of 14 (ranks 0.90): not carried
+#     over. Not predicted at the stated thresholds: GraphSAGE with outlines and dilation 1 (0.65
+#     of the floor), GraphSAGE with texture and dilation 85 (1.77), the message passing with
+#     outlines and dilation 85 (1.56). What the count does not show is in size_by_range.
 
 defaults:
   - /postprocessing/context_paper/jacobian_range

@@ -66,6 +66,28 @@
 #     of another slide and 0.77 [0.74, 0.80] in benign tissue. So replacing tissue costs texture
 #     about 6 %, and benign tissue a further 14 % [9, 18].
 #     The run's per_piece.csv names the slide `piece`; later runs hold the piece and the slide.
+#
+# Corrected run (exp 37 run 18af2c57, code c43f8fd0, read on 2027-01-01; a first start of it, run
+# 36a00be7, was stopped and is marked as killed). Mean of the seeds, 274 pieces:
+# (1) holds: 89 um [86, 93] with exact 24 neighbours, 621 um [567, 687] dense, where the nuclei
+#     lie 613 um away on average; between them texture 230, proposed 244, order 16 245, order 1
+#     247, rotary positions only 264, positions only 293 and no positions 343 um.
+# (2) holds: texture against the proposed model 0.942 [0.917, 0.966], against order 16 0.936
+#     [0.916, 0.957]. Not covered, as before: positions only look farther than outlines (ratio
+#     1.202 [1.155, 1.251]); for the smallest piece in benign tissue texture looks 365 um far
+#     against 457 (proposed) and 462 um (order 16), ratios 0.798 [0.778, 0.818] and 0.790
+#     [0.765, 0.815].
+# (3) The first half holds: the tumour of another slide changes the relative range of no model
+#     by more than 10 % (0.951 to 1.055; proposed 1.032, order 16 1.040, texture 0.956, exact 24
+#     neighbours 1.055). The second half fails: texture against outlines 0.854 [0.835, 0.872]
+#     (order 16) and 0.862 [0.844, 0.881] (proposed), below 0.9, against 0.929 [0.910, 0.948] in
+#     its own tumour and 0.786 [0.768, 0.805] in benign tissue.
+# (4) holds: from its own tumour to benign tissue the relative range of texture changes by 0.970
+#     [0.914, 1.032] and that of outlines (order 16) by 1.146 [1.078, 1.221], ratio 0.847 [0.819,
+#     0.875]; against the tumour of another slide 0.921 [0.895, 0.949].
+# Every reading of 2026-12-24 stands with the corrected distances. The range of the model on its
+# exact 24 neighbours fell by 11.6 % (101 to 89 um); that of the others changed by -3.0 to
+# +0.6 %. The post hoc reading at an equal extent was not repeated.
 
 defaults:
   - /postprocessing/context_paper/piece_size_sweep
