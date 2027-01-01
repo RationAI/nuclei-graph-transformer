@@ -1,0 +1,308 @@
+# @package _global_
+
+# Context paper (postprocessing.context_paper.regions_by_reach), PANDA Radboud: whether the
+# place of a classifier's errors inside a slide changes what is measured on its calls. Every
+# untouched test slide is cut into regions of 125 um. The share of a region's nuclei that is
+# called carcinoma is set beside the share that the same calls would give if they were placed
+# at random among the nuclei of the same class of the annotation in the same slide (stroma,
+# benign epithelium, Gleason pattern 3, 4, 5). That control keeps, for every slide and class,
+# how many nuclei are called, so every usual score of the slide stays as it is; what it removes
+# is where the calls lie. What is read is how the difference from it moves with the annotated
+# carcinoma share of the far surroundings of the region (the regions two steps away, 125 to
+# 530 um from its nuclei), at an equal share of the region itself and of the regions beside it.
+# For the trainings that differ in their reach alone (dilation 85 against dilation 1): the
+# three aggregations with outlines and with texture and the attention with the silhouette,
+# seed 0 of each. Stored predictions; no GPU.
+#
+#   uv run -m postprocessing.context_paper.regions_by_reach
+# With the three seeds of the attention arms: postprocessing=context_paper/regions_by_reach_seeds
+#
+# Why: spatial measures of tissue are taken from predicted classes of nuclei (the share of
+# carcinoma in a region, what surrounds what). A classifier that reads the surroundings of a
+# nucleus predicts its class partly from the very arrangement that is measured afterwards. The
+# exchange test shows this under control: the same nuclei are called differently in other
+# surroundings. Here it is read in untouched tissue. Two controls. The random placement of the
+# same calls, under which every reading here is zero in expectation (the dispersion one). And
+# the shorter reach, which does not see the far surroundings (its measured range is 76 to 89 um
+# in the attention arms, that of the longer reach 241 to 277 um): what it shows there comes
+# from the tissue and from the annotation of regions, which both reaches share.
+#
+# Limits known beforehand: the annotation is of glands and regions, not of single nuclei, and
+# carcinoma that it misses lies more often near carcinoma that it holds. A model that calls such
+# nuclei is counted as pulled by its surroundings. Both reaches are read on the same nuclei and
+# labels, so this enters both alike; the difference between the reaches is the reading.
+#
+# Known when this was written. From the labels alone (no prediction was read): 14,730,504 nuclei
+# on 978 test slides, 776 of them with carcinoma; on these, 234,641 regions of 125 um hold 20
+# nuclei or more in themselves, beside them and in their far surroundings, 90.7 % of the nuclei
+# of these slides. Inside a slide the carcinoma shares of a region, of the regions beside it and
+# of its far surroundings are correlated (0.84 and 0.87 between neighbours in this order, 0.70
+# between the first and the last); at an equal share of the first two the far share still varies
+# with a standard deviation of 0.108. Regions without annotated carcinoma in themselves and
+# beside them: 42,848 with none in their far surroundings, 7,134 with a share below 0.1 there,
+# 2,970 with 0.1 to 0.3 and 538 with 0.3 or more (18,433 nuclei on 304 slides). Carcinoma nuclei
+# by the share of their far surroundings: 55,866 below 0.1 (3,501 regions on 523 slides),
+# 261,335 at 0.1 to 0.3, 1,517,351 at 0.3 to 0.6 and 3,654,496 at 0.6 or more. From the logged
+# readings of the same models, all of them between slides and none beside a slide's own rates:
+# at the longer reach slides with 1 to 5 % of carcinoma lose 12 to 24 points of their recall in
+# all seven pairs (burden_by_reach, own call), isolated foci lose 0.125 with outlines and 0.040
+# with texture (three seeds of the attention, stated thresholds), and the benign epithelium of
+# slides with carcinoma is called more often. So the direction of 1, 2, 4 and 6 is expected
+# from what is logged; their size inside a slide and 3, 5, 7 and 8 are open.
+#
+# Expectations, stated on 2027-01-01 at 11:51 UTC, before a prediction was read for this reading
+# (regions.rules; a rule holds if the whole interval lies inside its bounds, fails if it lies
+# outside and is undecided otherwise):
+#   1 at the longer reach the called share of a region moves with the carcinoma share of its far
+#     surroundings (above zero in every model of the longer reach);
+#   2 and more so than at the shorter reach (the difference above zero in every pair);
+#   3 a guess: at the shorter reach the far surroundings move it by less than 0.03 per unit of
+#     their share, in either direction;
+#   4 both parts of the called share show it: where the far surroundings hold more carcinoma,
+#     more of the carcinoma is found and more of the benign nuclei are called, each more so at
+#     the longer reach than at the shorter one;
+#   5 the size that decides what this reading is worth, in the attention with outlines at the
+#     model's own call: carcinoma whose far surroundings hold less than 0.1 of carcinoma is found
+#     by at least 0.10 less than the random placement gives at the longer reach, and by at least
+#     0.05 less than at the shorter reach;
+#   6 benign regions away from carcinoma whose far surroundings hold 0.3 of carcinoma or more:
+#     their nuclei are called more often than the random placement gives at the longer reach, and
+#     more than at the shorter reach (the size is open: few benign nuclei are called at all);
+#   7 at the longer reach the far surroundings move the called share less with texture than with
+#     outlines in the attention and in message passing, as in the exchange test (nothing is
+#     stated for GraphSAGE, where texture did not protect);
+#   8 the errors come in clusters in every model (the dispersion of the regional counts is above
+#     one, which is certain), and a guess: more so at the longer reach.
+# What follows from it, stated with the expectations. If 1 and 2 hold at the models' own call (2
+# in at least six of the seven pairs) and 5 holds, the place of the errors changes what is
+# measured inside a slide by more than the scores of the slide tell, and the paper can be led by
+# that. If 1 and 2 hold and 5 does not, the pull exists and is small: one section. If 2 does not
+# hold, this reading adds nothing to the exchange test and to the burden of a slide.
+
+defaults:
+  - /postprocessing/context_paper/model_pairs
+  - _self_
+
+kinds: [validation, test]
+
+model_pairs:
+  # kind: what a rule can name a group of models or of pairs by (regions.rules, among)
+  models:
+    - label: attention, outlines, dilation 1
+      arm: radboud_rpv
+      arguments: {data.dilation: 1}
+      kind: shorter
+    - label: attention, outlines, dilation 85
+      arm: radboud_rpv
+      arguments: {data.dilation: 85}
+      kind: longer
+    - label: attention, texture, dilation 1
+      arm: radboud_rpv_texture
+      arguments: {data.dilation: 1}
+      kind: shorter
+    - label: attention, texture, dilation 85
+      arm: radboud_rpv_texture
+      arguments: {data.dilation: 85}
+      kind: longer
+    - label: attention, silhouette, dilation 1
+      arm: radboud_rpv_mask
+      arguments: {data.dilation: 1}
+      kind: shorter
+    - label: attention, silhouette, dilation 85
+      arm: radboud_rpv_mask
+      arguments: {data.dilation: 85}
+      kind: longer
+    - label: GraphSAGE, outlines, dilation 1
+      arm: radboud_sage
+      arguments: {data.dilation: 1}
+      kind: shorter
+    - label: GraphSAGE, outlines, dilation 85
+      arm: radboud_sage
+      arguments: {data.dilation: 85}
+      kind: longer
+    - label: GraphSAGE, texture, dilation 1
+      arm: radboud_sage_texture
+      arguments: {data.dilation: 1}
+      kind: shorter
+    - label: GraphSAGE, texture, dilation 85
+      arm: radboud_sage_texture
+      arguments: {data.dilation: 85}
+      kind: longer
+    - label: message passing, outlines, dilation 1
+      arm: radboud_mpnn
+      arguments: {data.dilation: 1}
+      kind: shorter
+    - label: message passing, outlines, dilation 85
+      arm: radboud_mpnn
+      arguments: {data.dilation: 85}
+      kind: longer
+    - label: message passing, texture, dilation 1
+      arm: radboud_mpnn_texture
+      arguments: {data.dilation: 1}
+      kind: shorter
+    - label: message passing, texture, dilation 85
+      arm: radboud_mpnn_texture
+      arguments: {data.dilation: 85}
+      kind: longer
+  # the longer reach against the shorter one, and texture against outlines at the longer reach
+  pairs:
+    - model: attention, outlines, dilation 85
+      reference: attention, outlines, dilation 1
+      kind: reach
+    - model: attention, texture, dilation 85
+      reference: attention, texture, dilation 1
+      kind: reach
+    - model: attention, silhouette, dilation 85
+      reference: attention, silhouette, dilation 1
+      kind: reach
+    - model: GraphSAGE, outlines, dilation 85
+      reference: GraphSAGE, outlines, dilation 1
+      kind: reach
+    - model: GraphSAGE, texture, dilation 85
+      reference: GraphSAGE, texture, dilation 1
+      kind: reach
+    - model: message passing, outlines, dilation 85
+      reference: message passing, outlines, dilation 1
+      kind: reach
+    - model: message passing, texture, dilation 85
+      reference: message passing, texture, dilation 1
+      kind: reach
+    - model: attention, texture, dilation 85
+      reference: attention, outlines, dilation 85
+      kind: token
+    - model: GraphSAGE, texture, dilation 85
+      reference: GraphSAGE, outlines, dilation 85
+      kind: token
+    - model: message passing, texture, dilation 85
+      reference: message passing, outlines, dilation 85
+      kind: token
+
+reach_by_token:
+  seeds: [0]
+
+regions:
+  side_um: 125 # a region: a square of this side on the slide's own grid
+  # The surroundings of a region by their distance in regions (from, to), nearest first: the
+  # regions beside it and those two steps away. The called share is read on the carcinoma
+  # shares of the region and of every ring at once; the groups by share are those of the last.
+  rings:
+    adjacent regions: [1, 1]
+    far surroundings: [2, 2]
+  min_nuclei: 20 # of a region and of every ring around it, for the region to be read
+  # Groups by the carcinoma share of the last ring; a share equal to an edge belongs above it.
+  # The carcinoma nuclei of all regions that are read, and the benign nuclei of the regions
+  # without annotated carcinoma in themselves and in the rings before the last ("away from
+  # carcinoma"), those with none in the last ring as a group of their own.
+  found_edges: [0.1, 0.3, 0.6]
+  called_edges: [0.1, 0.3]
+  control_seed: 0 # of the one random placement that is written beside the closed form
+  # regions: the ring or the group. among: the kind of the models or pairs that a rule is read
+  # on, if not on all; of: one model or pair; at: the thresholds, if not all three (the two of
+  # reach_by_token by their slides, and "probability of one half"). A rule of a model or pair
+  # that a config does not read is left out there.
+  rules:
+    - rule: 1 at the longer reach the far surroundings move the called share of a region
+      quantity: pull on the called share
+      regions: far surroundings
+      contrast: ""
+      scale: ""
+      among: longer
+      inside: [0, .inf]
+    - rule: 2 the far surroundings move the called share more at the longer reach
+      quantity: pull on the called share
+      regions: far surroundings
+      contrast: pair
+      scale: difference
+      among: reach
+      inside: [0, .inf]
+    - rule: 3 at the shorter reach the far surroundings hardly move the called share (a guess)
+      quantity: pull on the called share
+      regions: far surroundings
+      contrast: ""
+      scale: ""
+      among: shorter
+      inside: [-0.03, 0.03]
+    - rule: 4a the far surroundings move the carcinoma found more at the longer reach
+      quantity: pull on the carcinoma found
+      regions: far surroundings
+      contrast: pair
+      scale: difference
+      among: reach
+      inside: [0, .inf]
+    - rule: 4b the far surroundings move the benign nuclei called more at the longer reach
+      quantity: pull on the benign nuclei called
+      regions: far surroundings
+      contrast: pair
+      scale: difference
+      among: reach
+      inside: [0, .inf]
+    - rule: 5a carcinoma in benign far surroundings is found by 0.10 less than at random (longer reach)
+      quantity: carcinoma found beside random placement
+      regions: far share below 0.1
+      contrast: ""
+      scale: ""
+      of: attention, outlines, dilation 85
+      inside: [-.inf, -0.10]
+      at: [probability of one half]
+    - rule: 5b carcinoma in benign far surroundings is found by 0.05 less at the longer reach
+      quantity: carcinoma found beside random placement
+      regions: far share below 0.1
+      contrast: pair
+      scale: difference
+      of: attention, outlines, dilation 85 against attention, outlines, dilation 1
+      inside: [-.inf, -0.05]
+      at: [probability of one half]
+    - rule: 6a benign regions with carcinoma far around them are called more than at random (longer reach)
+      quantity: benign nuclei called beside random placement
+      regions: away from carcinoma, far share 0.3 or more
+      contrast: ""
+      scale: ""
+      among: longer
+      inside: [0, .inf]
+    - rule: 6b benign regions with carcinoma far around them are called more at the longer reach
+      quantity: benign nuclei called beside random placement
+      regions: away from carcinoma, far share 0.3 or more
+      contrast: pair
+      scale: difference
+      among: reach
+      inside: [0, .inf]
+    - rule: 7 the far surroundings move the called share less with texture (attention)
+      quantity: pull on the called share
+      regions: far surroundings
+      contrast: pair
+      scale: difference
+      of: attention, texture, dilation 85 against attention, outlines, dilation 85
+      inside: [-.inf, 0]
+    - rule: 7 the far surroundings move the called share less with texture (message passing)
+      quantity: pull on the called share
+      regions: far surroundings
+      contrast: pair
+      scale: difference
+      of: message passing, texture, dilation 85 against message passing, outlines, dilation 85
+      inside: [-.inf, 0]
+    - rule: 8a the errors come in clusters
+      quantity: dispersion of the regional counts
+      regions: all regions
+      contrast: ""
+      scale: ""
+      inside: [1, .inf]
+    - rule: 8b the errors come in clusters more at the longer reach (a guess)
+      quantity: dispersion of the regional counts
+      regions: all regions
+      contrast: pair
+      scale: difference
+      among: reach
+      inside: [0, .inf]
+
+metadata:
+  run_name: "context paper: the regions of a slide beside a random placement of the same calls (PANDA Radboud)"
+  description: >-
+    POST HOC (stored predictions of the arms; no training). Every untouched test slide is cut
+    into regions of 125 um. The called share of a region is set beside the share that the same
+    calls give when they are placed at random among the nuclei of the same class of the
+    annotation in the same slide, and the difference is read on the annotated carcinoma share
+    of the region, of the regions beside it and of its far surroundings, for the trainings that
+    differ in their reach alone (three aggregations with outlines and texture, the attention
+    also with the silhouette): the longer reach against the shorter one, texture against
+    outlines and the stated rules, at two thresholds from the validation slides and at a
+    probability of one half, with slide-bootstrap intervals.
