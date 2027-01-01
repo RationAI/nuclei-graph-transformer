@@ -57,6 +57,11 @@
 # recall at 160 nuclei falls from "450 um replaced" to "everything replaced" by the same number
 # of points for texture and outlines, the interval of the difference within 10 points of zero. On
 # the stored PANDA models it is -1 [-7, 5] (piece_size_sweep, exploratory).
+#
+# The control of the reach with this token: `data.k=12 data.dilation=1` trains the 12 nearest
+# alone (as `radboud_rpv` does for outlines); the run name follows `data.k`. What is expected
+# of it was stated before it was queued, in
+# configs/postprocessing/context_paper/regions_by_reach_nearest_profile.yaml, (X1) to (X3).
 
 defaults:
   - /experiment/modeling/training/nuclei_level/context_paper/radboud_rpv
@@ -74,4 +79,4 @@ logger:
     role: token_by_reach
 
 metadata:
-  run_name: "context paper, Radboud: texture + RPV, 24 neighbors, dilation ${data.dilation}"
+  run_name: "context paper, Radboud: texture + RPV, ${data.k} neighbors, dilation ${data.dilation}"

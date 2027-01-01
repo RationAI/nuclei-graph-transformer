@@ -69,6 +69,41 @@
 # seed, outlines, softmax attention (its weights are shared among the neighbors, so this is
 # what a normalized aggregation does unless it learns otherwise), and the pulls are
 # associations on untouched tissue whose rings hold similar shares of carcinoma.
+#
+# What is expected of further trainings of the control, stated on 2027-01-01 at 22:02 UTC,
+# before any of them was queued. Seeds 1 and 2 of the 12 nearest with outlines
+# (`radboud_rpv data.k=12 data.dilation=1`), and the 12 nearest with texture, seed 0
+# (`radboud_rpv_texture data.k=12 data.dilation=1`; texture with the 24 nearest and with the
+# 12 nearest and 12 far exists in three seeds). Known: the outcome above (seed 0, outlines),
+# and for texture over three seeds the adjacent regions pull 0.049 with the 24 nearest and
+# -0.001 with the 12 nearest and 12 far (own call, run 47bb6664). Outlines are read with this
+# config and `reach_by_token.seeds=[0,1,2]`, texture with the same rings and rules in a
+# config of its own, written when its training exists; the exchange test is read as in
+# `model_pairs_nearest_12`.
+# (K1) Outlines, three seeds: the 12 far neighbors beside the same 12 nearest lower the pull
+#      of the adjacent regions and raise that of the second and of the third ring, in the mean
+#      with its interval and with the same sign in every seed, at both operating points. A
+#      guess of the fall: 0.06 to 0.11.
+# (K2) Outlines, three seeds: the 12 nearest pull no less from the adjacent regions than the
+#      24 nearest. Seed 0 gave 0.037 more and overturned what I had stated in (N2); this is
+#      stated from that result, with a guess of 0.01 to 0.06 more.
+# (K3) Outlines, exchange test: the recovery size of the 12 nearest is not above that of the
+#      24 nearest (ratio below 1.25 with its interval), and the 12 nearest and 12 far need at
+#      least twice the nuclei of the 12 nearest, in the mean and in every seed (seed 0: 52, 78
+#      and 324 nuclei, run 80457a8f).
+# (X1) Texture, seed 0: the 12 far neighbors beside the same 12 nearest lower the pull of the
+#      adjacent regions (a guess of 0.04 to 0.09) and raise that of the second and of the
+#      third ring, each with its interval.
+# (X2) Texture: the 12 nearest pull no less from the adjacent regions than the 24 nearest. A
+#      guess from (N2) alone; an interval across zero leaves it undecided.
+# (X3) Texture, exchange test: the recovery size of the 12 nearest is not above 1.25 times
+#      that of the 24 nearest (80 nuclei over three seeds, run e994af8b), and the 12 nearest
+#      and 12 far (188 nuclei) need at least 1.5 times the nuclei of the 12 nearest.
+# What follows. If (K1) holds, the sentence that the far neighbors lower the use of near
+# tissue the model still has rests on three trainings, and with (X1) on both tokens. If (K1)
+# fails in the mean, or its sign turns in a seed, the sentence goes back to one seed and
+# leaves the central claim. If (X1) fails while (K1) holds, it is stated for outlines only.
+# The limit of the normalized aggregation stays in every case.
 
 defaults:
   - /postprocessing/context_paper/regions_by_reach
