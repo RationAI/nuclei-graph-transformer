@@ -228,6 +228,8 @@ def test_models_are_set_against_the_rule():
     assert not by.loc["outlines, 12 of 24 up to 400 um", "predicted"]
     assert by.loc["texture, 12 of 24 up to 400 um", "predicted"]
     assert by.loc["texture, 24 nearest", "range_um"] == 70.0
+    assert by.loc["texture, 24 nearest", "lists"] == "24 nearest"
+    assert by.loc["outlines, 12 of 24 up to 400 um", "lists"] == "12 of 24 up to 400 um"
 
     summary = sr.rule_summary(config, rows).set_index(["threshold", "models"])
     one = summary.loc[("stated thresholds", sr.NEW)]
@@ -243,6 +245,120 @@ def test_models_are_set_against_the_rule():
     # fewer new models than asked for decide nothing
     few = OmegaConf.merge(config, {"size_by_range": {"carried_over": {"models": 5}}})
     assert "carried_over" not in sr.rule_summary(few, rows)
+
+
+def test_range_and_size_among_models_that_share_their_lists():
+    config = config_of()
+    sources = config.size_by_range.sources.values()
+    every = [m for source in sources for m in source.models.values()]
+    assert all(m.get("lists") for m in every)  # every model names its lists
+    assert {
+        str(m.lists) for m in config.size_by_range.sources.stored.models.values()
+    } == {
+        "24 nearest",
+        "blocks",
+        "all nuclei",
+    }
+
+    def frame(
+        lists: str | None, models: str, ranges: list, sizes: list
+    ) -> pd.DataFrame:
+        columns = {"threshold": "stated thresholds", "lists": lists, "models": models}
+        return pd.DataFrame({**columns, "range_um": ranges, "size": sizes})
+
+    near = frame("24 nearest", sr.NEW, [60, 70, 80, 90, 100], [50, 60, 70, 80, 90])
+    far = frame("spread", sr.NEW, [200, 210, 220, 230, 240], [290, 280, 270, 260, 250])
+    few = frame("blocks", sr.MADE_FROM, [250, 300], [200, 300])
+    unnamed = frame(None, sr.NEW, [500], [900])
+    rows = pd.concat([near, far, few, unnamed], ignore_index=True)
+
+    inside = sr.within_lists(config, rows).set_index(["lists", "models"])
+    # the sizes rise with the ranges in one group and fall in the other; two models are too few
+    assert inside.loc[("24 nearest", sr.NEW), "spearman_range_size"] == pytest.approx(1)
+    assert inside.loc[("spread", sr.ALL), "spearman_range_size"] == pytest.approx(-1)
+    assert set(inside.index.get_level_values("lists")) == {"24 nearest", "spread"}
+    one = inside.loc[("24 nearest", sr.ALL)]
+    assert (one["n"], one["smallest_range_um"], one["largest_size"]) == (5, 60, 90)
+
+    alone = sr.lists_alone(rows).set_index("models")
+    new = alone.loc[sr.NEW]
+    assert (new["n"], new["lists"]) == (10, 2)  # the model without lists is left out
+    # two lists whose sizes do not overlap: the lists alone rank the sizes as two levels can,
+    # and the measured range ranks them worse here, because it is wrong inside one group
+    assert new["spearman_lists_size"] == pytest.approx(np.sqrt(62.5 / 82.5))
+    assert new["spearman_range_size"] == pytest.approx(25 / 33)
+    assert (alone.loc[sr.ALL, "n"], alone.loc[sr.ALL, "lists"]) == (12, 3)
+    only = sr.lists_alone(near).set_index("models")
+    assert np.isnan(only.loc[sr.NEW, "spearman_lists_size"])  # one kind of lists
+
+
+def test_new_models_are_predicted_from_the_other_families():
+    config = config_of()
+    sources = config.size_by_range.sources
+    assert all(
+        s.get("family") for s in sources.values()
+    )  # every source names its family
+    new = {str(s.family) for s in sources.values() if not s.rule_made_from}
+    assert new == {"attention", "GraphSAGE", "message passing"}
+
+    # three families at two lists; the size is twice the range, and the rule gives double
+    ranges = {"a": (60.0, 200.0), "b": (80.0, 250.0), "c": (100.0, 300.0)}
+    records = []
+    for family, (near, far) in ranges.items():
+        for lists, r in (("near", near), ("far", far)):
+            row = {"threshold": "stated thresholds", "models": sr.NEW, "family": family}
+            row |= {"lists": lists, "model": f"{family} {lists}", "range_um": r}
+            records.append(row | {"size": 2 * r, "size_by_rule": 4 * r})
+    rows = pd.DataFrame(records)
+    made = rows.iloc[[0]].assign(models=sr.MADE_FROM, model="made", size=1.0)
+    unnamed = rows.iloc[[1]].assign(family=None, model="unnamed", size=1.0)
+    held = sr.held_out(config, pd.concat([rows, made, unnamed], ignore_index=True))
+    assert (
+        len(held) == 6 * 3
+    )  # the model the rule was made from and the unnamed one are out
+    by = held.set_index(["model", "predictor"])
+    # the other families lie on the same power of the range: it predicts every model
+    assert by.xs(sr.RANGE, level="predictor")["factor"].to_numpy() == pytest.approx(1)
+    assert by.xs(sr.RULE, level="predictor")["factor"].to_numpy() == pytest.approx(2)
+    assert not by.xs(sr.RULE, level="predictor")["within_margin"].any()
+    # the lists alone: the geometric mean of the other two families at the same lists
+    assert by.loc[("a near", sr.LISTS), "size_given"] == pytest.approx(
+        np.sqrt(160 * 200)
+    )
+    assert by.loc[("a near", sr.LISTS), "factor"] == pytest.approx(
+        np.sqrt(160 * 200) / 120
+    )
+    assert by.loc[("c far", sr.LISTS), "factor"] == pytest.approx(
+        600 / np.sqrt(400 * 500)
+    )
+    assert by.loc[("a near", sr.LISTS), "within_margin"]  # a factor of 1.49
+
+    summary = sr.held_out_summary(held).set_index(["lists", "predictor"])
+    every = summary.loc[sr.ALL_LISTS]
+    assert (every.loc[sr.RANGE, "n"], every.loc[sr.RANGE, "within_margin"]) == (6, 6)
+    assert every.loc[sr.RANGE, "closer_than_lists"] == 6
+    assert every.loc[sr.RULE, "within_margin"] == 0
+    assert every.loc[sr.RULE, "closer_than_lists"] == 0
+    assert every.loc[sr.RULE, "mean_factor"] == pytest.approx(2)
+    assert pd.isna(every.loc[sr.LISTS, "closer_than_lists"])
+    factors = [np.sqrt(160 * 200) / 120, 160 / np.sqrt(120 * 200)]
+    factors += [200 / np.sqrt(120 * 160)]
+    near = summary.loc["near"]
+    assert near.loc[sr.LISTS, "n"] == 3
+    assert near.loc[sr.LISTS, "largest_factor"] == pytest.approx(max(factors))
+    assert near.loc[sr.LISTS, "median_factor"] == pytest.approx(np.median(factors))
+    assert near.loc[sr.LISTS, "mean_factor"] == pytest.approx(
+        np.exp(np.mean(np.log(factors)))
+    )
+
+    # one family alone: the others give nothing, only the rule is left
+    alone = sr.held_out(config, rows[rows["family"] == "a"])
+    assert alone[alone["predictor"] != sr.RULE]["factor"].isna().all()
+    left = sr.held_out_summary(alone).set_index(["lists", "predictor"])
+    assert left.loc[(sr.ALL_LISTS, sr.RANGE), "n"] == 0
+    assert left.loc[(sr.ALL_LISTS, sr.RULE), "n"] == 2
+    nothing = sr.held_out(config, rows.iloc[:0])
+    assert nothing.empty and sr.held_out_summary(nothing).empty
 
 
 def test_greatest_dimension_and_its_interpolation():

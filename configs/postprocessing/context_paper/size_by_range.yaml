@@ -120,6 +120,35 @@
 # outlines 0.14 below the curve, GraphSAGE with texture 0.18). Its first part fails for two of
 # the four models: the message passing with texture rises 0.057 above the curve and the
 # silhouette 0.021.
+#
+# The lists against the measurement (post hoc, written on 2027-01-01 at 14:32 UTC; nothing was
+# stated beforehand). The lists of neighbors say what a model may look at; the range is measured
+# on the trained model. Seen on the pod in the table of run 4ddaf98a before this was written. Over
+# the 22 new models the sizes rank with the lists alone (every model given the mean range of the
+# models that share its lists) at 0.87 and with the measured range at 0.91 (0.87 and 0.90 at the
+# rate of the slides without carcinoma): between the two reaches the measurement tells little
+# more than the lists. Among models that share their lists the range still orders the sizes:
+# 0.96 for the seven stored models on blocks (ranges 230 to 343 um, sizes 162 to 322 nuclei),
+# 0.63 for the eleven new models with dilation 1 and 0.65 for the eleven with dilation 85 (0.96,
+# 0.43 and 0.74 at the other rate). The rule was made from the stored models, and the seeds of
+# an arm are not independent (one value per arm: 0.71 and 0.61 on seven arms each). Tables
+# `within_lists` and `lists_alone`.
+#
+# On held-out families (post hoc, written on 2027-01-01 at 14:47 UTC; nothing was stated
+# beforehand, and it was seen on the pod in the table of run 4ddaf98a before this was written).
+# A review set the rule against a baseline that measures nothing. Every new model is predicted
+# from the new models of the other two families (attention, GraphSAGE, message passing; the
+# seeds and tokens of a family are held out together). The rule as written predicts 19 of the
+# 22 within a factor of 1.5 (median factor 1.29); the lists alone, the geometric mean of the
+# models that share its lists, 20 (1.15); a power of the measured range, a line in logarithms,
+# 21 (1.08). The range comes closer than the lists alone for 16 of the 22 models, 10 of the 11
+# with dilation 85. At the rate of the slides without carcinoma: 15, 21 and 22 of the 22 (1.22,
+# 1.14 and 1.11), closer for 14. So the criterion of 2026-12-28 was easy to meet, since the two
+# reaches alone meet it, and the rule lies below every model of dilation 85 and above every
+# model of dilation 1. It does worse than the lists alone, which see new models of the other
+# families as the rule did not. The measured range adds to the lists, chiefly at dilation 85,
+# by a small margin and on models that are not independent (fourteen of the 22 are the
+# attention). Tables `held_out` and `held_out_summary`.
 
 defaults:
   - /postprocessing/context_paper/piece_size_sweep # the pieces, for their dimension
@@ -142,17 +171,24 @@ size_by_range:
   # a curve and a recovery size belong to one threshold if the recall of the curve at the size
   # lies within this of one half; otherwise the run stops
   half_within: 0.02
-  # Per source. `sizes` and each of `curves` describe a logged table: `where` the rows that are
+  # the rank agreement of range and size among the models that share their lists of neighbors
+  # (`lists` of a model) is given for the lists with at least this many models
+  within_lists: {models: 5}
+  # Per source. `family`: how its models gather their neighbors (a model new to the rule is
+  # predicted from the new models of the other families). `sizes` and each of `curves`
+  # describe a logged table: `where` the rows that are
   # read (null: the rows without a value), `model` the name of the model as a format of the
   # columns, `thresholds` the name of each threshold in `threshold_column` (or `threshold`: the
   # one threshold of all rows).
   # `models`: name in the ranges: its names in the sizes (`size`) and the curves (`curve`), its
-  # title here, and `one_curve` for the models expected to share a curve (true, or the
+  # title here, its `lists` (the neighbors it may look at), and `one_curve` for the models
+  # expected to share a curve (true, or the
   # thresholds at which they are: the two models without positions at the stated ones only, as
   # the expectation of 02:48 UTC says).
   sources:
     stored: # the models trained before the context paper
       rule_made_from: true
+      family: attention
       ranges: {run: 18af2c5711684c28b18156e9ab4e47a6} # jacobian_range
       sizes: # natural_foci
         run: 5f9df3cea8434585b9a296dd918aad67
@@ -176,45 +212,55 @@ size_by_range:
           size: outline_exact24
           curve: outline_exact24
           title: "outlines, exact 24 neighbours"
+          lists: 24 nearest
         texture_knn:
           size: texture_blocks
           curve: texture_blocks
           title: "texture, blocks"
+          lists: blocks
           one_curve: true
         proposed:
           size: outline_blocks
           curve: outline_blocks
           title: "outlines, blocks"
+          lists: blocks
           one_curve: true
         order_16:
           size: order_16
           curve: order_16
           title: "outlines of order 16, blocks"
+          lists: blocks
         order_1:
           size: order_1
           curve: order_1
           title: "outlines of order 1, blocks"
+          lists: blocks
         rope_knn:
           size: outline_blocks_rope
           curve: outline_blocks_rope
           title: "outlines, blocks, rotary positions only"
+          lists: blocks
           one_curve: true
         position_knn:
           size: positions_blocks
           curve: positions_blocks
           title: "positions only, blocks"
+          lists: blocks
         nopos_knn:
           size: outline_blocks_nopos
           curve: outline_blocks_nopos
           title: "outlines, blocks, no positions"
+          lists: blocks
           one_curve: [stated thresholds]
         dense_nopos:
           size: outline_dense_nopos
           curve: outline_dense_nopos
           title: "outlines, all nuclei, no positions"
+          lists: all nuclei
           one_curve: [stated thresholds]
     reach: # token by reach, seed 0, fully trained
       rule_made_from: false
+      family: attention
       ranges: {run: c76e77e118074167806de2ca007e9379} # jacobian_range with jacobian_range_reach
       sizes: # reach_by_token; the rows without a contrast are the models themselves
         run: 97915211fcf0472db90df7ce31d06af8
@@ -240,20 +286,25 @@ size_by_range:
           size: "outlines, dilation 1"
           curve: outlines D1
           title: "outlines, 24 nearest"
+          lists: 24 nearest
         outlines_85:
           size: "outlines, dilation 85"
           curve: outlines D85
           title: "outlines, 12 of 24 up to 400 um"
+          lists: 12 of 24 up to 400 um
         texture_1:
           size: "texture, dilation 1"
           curve: texture D1
           title: "texture, 24 nearest"
+          lists: 24 nearest
         texture_85:
           size: "texture, dilation 85"
           curve: texture D85
           title: "texture, 12 of 24 up to 400 um"
+          lists: 12 of 24 up to 400 um
     sage: # GraphSAGE with outlines at both reaches, seed 0, fully trained
       rule_made_from: false
+      family: GraphSAGE
       ranges: {run: c76e77e118074167806de2ca007e9379} # jacobian_range with jacobian_range_reach
       sizes: # reach_by_token with reach_by_token_sage
         run: 00ff58f4c48c437f8c9a591d96ebb3c0
@@ -279,12 +330,15 @@ size_by_range:
           size: "outlines, dilation 1"
           curve: outlines D1
           title: "GraphSAGE, outlines, 24 nearest"
+          lists: 24 nearest
         sage_85:
           size: "outlines, dilation 85"
           curve: outlines D85
           title: "GraphSAGE, outlines, 12 of 24 up to 400 um"
+          lists: 12 of 24 up to 400 um
     sage_texture: # GraphSAGE with texture at both reaches, seed 0, fully trained
       rule_made_from: false
+      family: GraphSAGE
       ranges: {run: c76e77e118074167806de2ca007e9379} # jacobian_range with jacobian_range_reach
       sizes: # reach_by_token with reach_by_token_sage_texture
         run: be15b9eb921843d28b12fa9ba60cfef3
@@ -310,12 +364,15 @@ size_by_range:
           size: "texture, dilation 1"
           curve: texture D1
           title: "GraphSAGE, texture, 24 nearest"
+          lists: 24 nearest
         sage_texture_85:
           size: "texture, dilation 85"
           curve: texture D85
           title: "GraphSAGE, texture, 12 of 24 up to 400 um"
+          lists: 12 of 24 up to 400 um
     mpnn: # message passing with either token at both reaches, seed 0, fully trained
       rule_made_from: false
+      family: message passing
       ranges: {run: c76e77e118074167806de2ca007e9379} # jacobian_range with jacobian_range_reach
       sizes: # reach_by_token with reach_by_token_mpnn_texture
         run: 4adfa2e0d8174b1f8cadab5eb850bb36
@@ -341,20 +398,25 @@ size_by_range:
           size: "outlines, dilation 1"
           curve: outlines D1
           title: "message passing, outlines, 24 nearest"
+          lists: 24 nearest
         mpnn_85:
           size: "outlines, dilation 85"
           curve: outlines D85
           title: "message passing, outlines, 12 of 24 up to 400 um"
+          lists: 12 of 24 up to 400 um
         mpnn_texture_1:
           size: "texture, dilation 1"
           curve: texture D1
           title: "message passing, texture, 24 nearest"
+          lists: 24 nearest
         mpnn_texture_85:
           size: "texture, dilation 85"
           curve: texture D85
           title: "message passing, texture, 12 of 24 up to 400 um"
+          lists: 12 of 24 up to 400 um
     silhouette: # the silhouette in the attention at both reaches, seed 0, fully trained
       rule_made_from: false
+      family: attention
       ranges: {run: c76e77e118074167806de2ca007e9379} # jacobian_range with jacobian_range_reach
       sizes: # reach_by_token with reach_by_token_mask_outlines
         run: e118e719e0a14fbfa87b31025fbd7219
@@ -380,12 +442,15 @@ size_by_range:
           size: "silhouette, dilation 1"
           curve: silhouette D1
           title: "silhouette, 24 nearest"
+          lists: 24 nearest
         mask_85:
           size: "silhouette, dilation 85"
           curve: silhouette D85
           title: "silhouette, 12 of 24 up to 400 um"
+          lists: 12 of 24 up to 400 um
     reach_seed_1: # token by reach, seed 1, fully trained
       rule_made_from: false
+      family: attention
       ranges: {run: 457562a1ac274d7daa7e0011e5933b6c} # jacobian_range with jacobian_range_reach_seeds
       sizes: # reach_by_token with seeds 0 to 2, the trainings one by one
         run: 735c52f2b6a6422786384ef1893266f1
@@ -411,20 +476,25 @@ size_by_range:
           size: "outlines, dilation 1"
           curve: outlines D1
           title: "outlines, 24 nearest, seed 1"
+          lists: 24 nearest
         outlines_85_seed_1:
           size: "outlines, dilation 85"
           curve: outlines D85
           title: "outlines, 12 of 24 up to 400 um, seed 1"
+          lists: 12 of 24 up to 400 um
         texture_1_seed_1:
           size: "texture, dilation 1"
           curve: texture D1
           title: "texture, 24 nearest, seed 1"
+          lists: 24 nearest
         texture_85_seed_1:
           size: "texture, dilation 85"
           curve: texture D85
           title: "texture, 12 of 24 up to 400 um, seed 1"
+          lists: 12 of 24 up to 400 um
     reach_seed_2: # token by reach, seed 2, fully trained
       rule_made_from: false
+      family: attention
       ranges: {run: 457562a1ac274d7daa7e0011e5933b6c} # jacobian_range with jacobian_range_reach_seeds
       sizes: # reach_by_token with seeds 0 to 2, the trainings one by one
         run: 735c52f2b6a6422786384ef1893266f1
@@ -450,18 +520,22 @@ size_by_range:
           size: "outlines, dilation 1"
           curve: outlines D1
           title: "outlines, 24 nearest, seed 2"
+          lists: 24 nearest
         outlines_85_seed_2:
           size: "outlines, dilation 85"
           curve: outlines D85
           title: "outlines, 12 of 24 up to 400 um, seed 2"
+          lists: 12 of 24 up to 400 um
         texture_1_seed_2:
           size: "texture, dilation 1"
           curve: texture D1
           title: "texture, 24 nearest, seed 2"
+          lists: 24 nearest
         texture_85_seed_2:
           size: "texture, dilation 85"
           curve: texture D85
           title: "texture, 12 of 24 up to 400 um, seed 2"
+          lists: 12 of 24 up to 400 um
 
 metadata:
   run_name: "context paper: recovery size against measured range (PANDA Radboud)"
@@ -471,4 +545,7 @@ metadata:
     around the piece replaced by benign tissue, beside its Jacobian range and the size that the
     rule stated beforehand gives for that range; how many models the rule predicts within its
     margin; the recovery sizes as lengths (greatest dimension of the sweep's pieces); the recall
-    at equal piece nuclei per squared range beside the recall at equal piece size.
+    at equal piece nuclei per squared range beside the recall at equal piece size; the rank
+    agreement of range and size among models that share their lists of neighbors, and every
+    new model predicted from the other families by the rule, by the lists alone and by a
+    power of the measured range.

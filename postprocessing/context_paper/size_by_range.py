@@ -23,6 +23,15 @@ thresholds at which a model is); every other model is set against the mean of th
 one above the floor of the rule counts as on the curve within a margin. A curve has to pass
 through one half at the recovery size of its model, or the two were read at different thresholds.
 
+The lists. The lists of neighbors say what a model may look at (`lists` of a model); the range is
+measured on the trained model. What the measurement tells beyond the lists is read in two ways:
+the rank agreement of range and size among the models that share their lists, and the rank
+agreement of the sizes with the lists alone, for which every model gets the mean range of the
+models that share its lists. And as predictions: every model new to the rule is predicted from
+the new models of the other families (`family` of a source; its seeds and tokens are held out
+together), by the rule as it was written, by the lists alone and by a power of the measured
+range.
+
     python -m postprocessing.context_paper.size_by_range
 """
 
@@ -49,6 +58,11 @@ from postprocessing.stats import spearman
 
 MADE_FROM = "the rule was made from them"
 NEW = "new to the rule"
+ALL = "all models"
+ALL_LISTS = "all lists"
+RULE = "the rule as written"
+LISTS = "the lists alone"
+RANGE = "a power of the range"
 SHARE = "piece nuclei per (100 um)^2 of squared range"
 SIZE = "piece nuclei"
 
@@ -216,6 +230,8 @@ def model_rows(config: DictConfig, tables: dict[str, Logged]) -> pd.DataFrame:
                         "models": MADE_FROM if source.rule_made_from else NEW,
                         "model": str(m.title),
                         "curve": m.get("curve"),
+                        "lists": m.get("lists"),
+                        "family": source.get("family"),
                         "one_curve": shares_the_curve(m, str(threshold)),
                         **rng.loc[model].to_dict(),
                         **found.to_dict(),
@@ -245,6 +261,124 @@ def rule_summary(config: DictConfig, rows: pd.DataFrame) -> pd.DataFrame:
             )
         out.append(row)
     return pd.DataFrame(out)
+
+
+def within_lists(config: DictConfig, rows: pd.DataFrame) -> pd.DataFrame:
+    """Per threshold and lists of neighbors: do range and size rank alike among their models?
+
+    Among models that share their lists, the agreement of range and size is what the measured
+    range tells beyond the lists. Given for all models of the lists and for those new to the
+    rule; fewer than `within_lists.models` are left out, and so is a model without `lists`.
+    """
+    least = int(config.size_by_range.within_lists.models)
+    columns = ["threshold", "lists", "models", "n", "spearman_range_size"]
+    columns += [
+        "smallest_range_um",
+        "largest_range_um",
+        "smallest_size",
+        "largest_size",
+    ]
+    out = []
+    for (threshold, lists), g in rows.groupby(["threshold", "lists"], sort=False):
+        for which, part in ((ALL, g), (NEW, g[g["models"] == NEW])):
+            if len(part) < least:
+                continue
+            r, s = part["range_um"].to_numpy(), part["size"].to_numpy()
+            row = {"threshold": threshold, "lists": lists, "models": which}
+            row |= {"n": len(part), "spearman_range_size": spearman(r, s)}
+            row |= {"smallest_range_um": float(r.min())}
+            row |= {"largest_range_um": float(r.max())}
+            row |= {"smallest_size": float(s.min()), "largest_size": float(s.max())}
+            out.append(row)
+    return pd.DataFrame(out, columns=columns)
+
+
+def lists_alone(rows: pd.DataFrame) -> pd.DataFrame:
+    """Per threshold: how the sizes rank with the measured range and with the lists alone.
+
+    The lists alone: every model gets the mean range of the models that share its lists. With
+    one kind of lists there is nothing to rank (NaN).
+    """
+    columns = ["threshold", "models", "n", "lists"]
+    columns += ["spearman_range_size", "spearman_lists_size"]
+    out = []
+    named = rows[rows["lists"].notna()]
+    for threshold, g in named.groupby("threshold", sort=False):
+        for which, part in ((ALL, g), (NEW, g[g["models"] == NEW])):
+            kinds = int(part["lists"].nunique())
+            r, s = part["range_um"].to_numpy(), part["size"].to_numpy()
+            of_lists = part.groupby("lists")["range_um"].transform("mean").to_numpy()
+            row = {"threshold": threshold, "models": which, "n": len(part)}
+            row |= {"lists": kinds, "spearman_range_size": spearman(r, s)}
+            row |= {
+                "spearman_lists_size": spearman(of_lists, s) if kinds > 1 else np.nan
+            }
+            out.append(row)
+    return pd.DataFrame(out, columns=columns)
+
+
+def held_out(config: DictConfig, rows: pd.DataFrame) -> pd.DataFrame:
+    """Every model new to the rule, predicted from the new models of the other families.
+
+    Three predictions of its recovery size: the rule as it was written (nothing is fitted), the
+    lists alone (the geometric mean of the sizes of the other families' models that share its
+    lists) and a power of the measured range (a line in logarithms through the other families'
+    models). The seeds and tokens of a family are held out together. `factor`: found over given
+    or given over found, whichever is above one; NaN where the other families give nothing.
+    """
+    margin = float(config.size_by_range.margin)
+    named = rows[rows["family"].notna() & rows["lists"].notna()]
+    new = named[named["models"] == NEW]
+    keep = ["threshold", "family", "lists", "model", "range_um", "size"]
+    columns = [*keep, "predictor", "size_given", "factor", "within_margin"]
+    out = []
+    for (threshold, family), held in new.groupby(["threshold", "family"], sort=False):
+        rest = new[(new["threshold"] == threshold) & (new["family"] != family)]
+        log_size = np.log(rest["size"])
+        of_lists = np.exp(log_size.groupby(rest["lists"]).mean())
+        by_range = pd.Series(np.nan, index=held.index)
+        if rest["range_um"].nunique() > 1:
+            slope, intercept = np.polyfit(np.log(rest["range_um"]), log_size, 1)
+            by_range = np.exp(intercept + slope * np.log(held["range_um"]))
+        given = {RULE: held["size_by_rule"], LISTS: held["lists"].map(of_lists)}
+        for predictor, size in (given | {RANGE: by_range}).items():
+            out.append(held[keep].assign(predictor=predictor, size_given=size))
+    if not out:
+        return pd.DataFrame(columns=columns)
+    table = pd.concat(out, ignore_index=True)
+    ratio = (table["size_given"] / table["size"]).astype(float)
+    table["factor"] = np.exp(np.abs(np.log(ratio)))
+    table["within_margin"] = table["factor"] <= margin
+    return table[columns]
+
+
+def held_out_summary(held: pd.DataFrame) -> pd.DataFrame:
+    """Per threshold, lists and predictor: how close the predictions of `held_out` come.
+
+    `n`: the models with a prediction; `mean_factor`: the geometric mean of their factors;
+    `closer_than_lists`: the models for which the prediction comes closer than the lists alone.
+    """
+    columns = ["threshold", "lists", "predictor", "n", "within_margin"]
+    columns += ["mean_factor", "median_factor", "largest_factor", "closer_than_lists"]
+    if held.empty:
+        return pd.DataFrame(columns=columns)
+    out = []
+    for lists, part in ((ALL_LISTS, held), *held.groupby("lists", sort=False)):
+        keys = ["threshold", "predictor"]
+        wide = part.pivot(index=["threshold", "model"], columns="predictor")["factor"]
+        for (threshold, predictor), g in part.groupby(keys, sort=False):
+            f = g["factor"].dropna()
+            row = {"threshold": threshold, "lists": lists, "predictor": predictor}
+            row |= {"n": len(f), "within_margin": int(g["within_margin"].sum())}
+            if len(f):
+                row |= {"mean_factor": float(np.exp(np.log(f).mean()))}
+                row |= {"median_factor": float(f.median())}
+                row |= {"largest_factor": float(f.max())}
+            if predictor != LISTS and LISTS in wide:
+                w = wide.loc[threshold]
+                row["closer_than_lists"] = int((w[predictor] < w[LISTS]).sum())
+            out.append(row)
+    return pd.DataFrame(out, columns=columns)
 
 
 def at(x: NDArray, recall: NDArray, grid: list[float]) -> NDArray:
@@ -370,6 +504,10 @@ def stage_analyze(config: DictConfig, out: Path) -> set[str]:
     spread = share_spread(by_share)
     beside = against_the_curve(config, by_share, spread)
     named_tables = {"sizes_by_range": rows, "rule_summary": summary}
+    named_tables |= {"within_lists": within_lists(config, rows)}
+    named_tables |= {"lists_alone": lists_alone(rows)}
+    held = held_out(config, rows)
+    named_tables |= {"held_out": held, "held_out_summary": held_out_summary(held)}
     named_tables |= {"piece_dimension": dimension, "recall_by_share": by_share}
     named_tables |= {"share_spread": spread, "against_the_curve": beside}
     pd.set_option("display.width", 250)
