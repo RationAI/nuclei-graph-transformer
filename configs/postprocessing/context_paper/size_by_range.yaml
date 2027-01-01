@@ -149,6 +149,8 @@
 # families as the rule did not. The measured range adds to the lists, chiefly at dilation 85,
 # by a small margin and on models that are not independent (fourteen of the 22 are the
 # attention). Tables `held_out` and `held_out_summary`.
+# Both readings are logged in run 19c7313c (code 201377ae); its tables give the numbers above,
+# except the one value per arm, which was computed on the pod from the same table.
 
 defaults:
   - /postprocessing/context_paper/piece_size_sweep # the pieces, for their dimension
