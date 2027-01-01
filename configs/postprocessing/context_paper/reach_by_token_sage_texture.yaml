@@ -42,6 +42,19 @@
 # does not belong to every aggregation; with the message passing it is there (run 4adfa2e0,
 # reach_by_token_mpnn_texture), so it belongs to the models whose layer can tell the neighbors
 # apart, not to the attention alone. One seed; seed 1 of radboud_sage_texture trains.
+#
+# What is expected of seed 1 and of seeds 0 and 1 together, stated on 2027-01-01 at 14:26 UTC.
+# Seed 1 of radboud_sage_texture with dilation 85 still trains (training run 6be146f2); its model
+# with dilation 1 has pieces, validation and test slides predicted since 13:54 UTC, and no
+# analysis has read them. Called with `reach_by_token.seeds=[0,1]` and
+# 'kinds=[pieces,validation,test]'. Known: seed 0 above, where texture needs 1.10 [0.96, 1.27] of
+# the nuclei of outlines with dilation 85. Expected at the stated threshold: texture needs no
+# less than 0.8 of the nuclei of outlines with dilation 85 in seed 1 and in the mean of the two
+# seeds (the row of 2026-12-24 holds again), so that the mean over the neighbors gives the
+# richer token no lower cost of the long reach; the reach multiplies the size of texture 4 to
+# 6.5 times in seed 1 (seed 0: 5.00). If the ratio with dilation 85 lies below 0.8 with its
+# whole interval in seed 1, the statement that this family gives no protection rests on one
+# seed of two and is withdrawn; an interval across 0.8 leaves it undecided.
 
 defaults:
   - /postprocessing/context_paper/reach_by_token

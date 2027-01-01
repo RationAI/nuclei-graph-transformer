@@ -56,6 +56,15 @@
 # dilation 1 at both rates: holds. (3) The share of the influence from beyond 200 um is not
 # measured yet (jacobian_range). The three ways of aggregating raise the size 4.13 (attention,
 # seed 0), 5.40 (GraphSAGE) and 4.18 times (here).
+#
+# What is expected of seed 1 and of seeds 0 and 1 together, stated on 2027-01-01 at 14:26 UTC.
+# Seed 1 with dilation 85 still trains (training run 35a22a35); its model with dilation 1 has
+# pieces, validation and test slides predicted since 14:14 UTC, and no analysis has read them.
+# Called with `reach_by_token.seeds=[0,1]` and 'kinds=[pieces,validation,test]'. Known: seed 0
+# above. Expected: all ten rows of `rules` hold in seed 1 and in the mean of the two seeds; the
+# recovery size of seed 1 rises 3.3 to 5.5 times with the reach at the stated threshold (seed 0:
+# 4.18) and 2.8 to 4.6 times at the rate of the slides without carcinoma (3.60). A row that
+# fails in seed 1 is reported as failing in one seed of two.
 
 defaults:
   - /postprocessing/context_paper/reach_by_token

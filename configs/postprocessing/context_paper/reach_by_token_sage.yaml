@@ -84,6 +84,19 @@
 # finds 0.091 [0.049, 0.135] less of little carcinoma on untouched slides, lowers the
 # separation inside a slide by 0.020 [0.013, 0.027] and against other slides with carcinoma by
 # 0.028 [0.021, 0.035], and raises it against slides without carcinoma by 0.038 [0.031, 0.046].
+#
+# What is expected of seed 2 and of the three seeds together, stated on 2027-01-01 at 14:26 UTC.
+# Seed 2 with dilation 85 still trains (training run 6ada65d2); its model with dilation 1 has
+# pieces, validation and test slides predicted since 13:31 UTC, and no analysis has read them.
+# Called with `reach_by_token.seeds=[0,1,2]` and 'kinds=[pieces,validation,test]': seed 2 has no
+# pieces in tissue of their own slide, so the rows of those kinds stay as read from seeds 0 and 1.
+# Expected: every row of the three kinds that holds in seeds 0 and 1 holds in seed 2 and in the
+# mean of the three seeds, and the row that is undecided there (little carcinoma on untouched
+# slides at the rate of the slides without carcinoma) stays undecided or holds. The recovery
+# size of seed 2 rises 4 to 6.5 times with the reach at the stated threshold (known: 5.40 and
+# 5.07) and 2.8 to 4.6 times at the rate of the slides without carcinoma (3.96 and 3.38). A row
+# that held twice and fails in seed 2 is reported as failing in one seed of three, and the
+# statement about this family is cut down to what the three seeds share.
 
 defaults:
   - /postprocessing/context_paper/reach_by_token
