@@ -97,6 +97,24 @@
 # 5.07) and 2.8 to 4.6 times at the rate of the slides without carcinoma (3.96 and 3.38). A row
 # that held twice and fails in seed 2 is reported as failing in one seed of three, and the
 # statement about this family is cut down to what the three seeds share.
+# Outcome for the three seeds: run 5e849b6c (2027-01-01, code 6572a878), read at 18:57 UTC, called
+# with `reach_by_token.seeds=[0,1,2]` and `kinds=[pieces,validation,test]`, the kept checkpoints
+# of the six models (seed 2 with dilation 85: training run 6ada65d2, ended near 17:40 UTC). What
+# was stated at 14:26 UTC holds. Of the 10 rows 9 hold and the same one is undecided, little
+# carcinoma on untouched slides at the rate of the slides without carcinoma (+0.027 [-0.015,
+# 0.067]; seed 2 alone +0.021 [-0.021, 0.062]). Every row that holds does so in seed 2 alone and
+# in each of the three seeds. The recovery size of seed 2 rises 4.83 [4.11, 5.59] times with the
+# reach at the stated threshold (stated: 4 to 6.5) and 3.27 [2.77, 3.86] times at the rate of the
+# slides without carcinoma (stated: 2.8 to 4.6). Mean of the three seeds: half of a piece is
+# found from 63 [54, 75] nuclei with dilation 1 and from 320 [268, 367] with dilation 85, 5.10
+# [4.47, 5.67] times (seeds 5.40, 5.07, 4.83); at the rate of the slides without carcinoma from
+# 73 [62, 87] and 256 [214, 312], 3.52 [3.08, 4.07] times (3.96, 3.38, 3.27). The longer reach
+# loses 0.370 [0.336, 0.403] more recall to a benign donor, finds 0.100 [0.059, 0.141] less of
+# little carcinoma on untouched slides, lowers the separation inside a slide by 0.021 [0.015,
+# 0.028] and against other slides with carcinoma by 0.029 [0.022, 0.036], and raises it against
+# slides without carcinoma by 0.037 [0.030, 0.044]. So with GraphSAGE and outlines the effect
+# of the reach is the same in three trainings; the rows of the pieces in tissue of their own
+# slide stay as read from seeds 0 and 1.
 
 defaults:
   - /postprocessing/context_paper/reach_by_token
