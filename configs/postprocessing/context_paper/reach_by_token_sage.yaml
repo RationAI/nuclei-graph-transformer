@@ -99,7 +99,7 @@
 # statement about this family is cut down to what the three seeds share.
 # Outcome for the three seeds: run 5e849b6c (2027-01-01, code 6572a878), read at 18:57 UTC, called
 # with `reach_by_token.seeds=[0,1,2]` and `kinds=[pieces,validation,test]`, the kept checkpoints
-# of the six models (seed 2 with dilation 85: training run 6ada65d2, ended near 17:40 UTC). What
+# of the six models (seed 2 with dilation 85: training run 6ada65d2, ended before 17:40 UTC). What
 # was stated at 14:26 UTC holds. Of the 10 rows 9 hold and the same one is undecided, little
 # carcinoma on untouched slides at the rate of the slides without carcinoma (+0.027 [-0.015,
 # 0.067]; seed 2 alone +0.021 [-0.021, 0.062]). Every row that holds does so in seed 2 alone and
