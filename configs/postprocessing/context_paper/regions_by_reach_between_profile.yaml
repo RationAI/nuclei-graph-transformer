@@ -1,0 +1,86 @@
+# @package _global_
+
+# Context paper (postprocessing.context_paper.regions_by_reach), PANDA Radboud: the pull as a
+# profile over distance at the five reaches. The models and pairs of
+# regions_by_reach_between_binary (outlines in the attention with dilation 1, 9, 20, 40 and
+# 85, seed 0, labels of carcinoma alone, the rate from the table), on five rings around a
+# region in place of two; a trend reads every ring's pull along the five reaches. Stored
+# predictions; no GPU.
+#
+#   uv run -m postprocessing.context_paper.regions_by_reach \
+#     postprocessing=context_paper/regions_by_reach_between_profile
+# after the test predictions of dilation 9, 20 and 40 exist (`arm_predictions`).
+#
+# Why. A review (2027-01-01) proposed to read the pull on more rings than two, as a profile
+# over distance: if the profile moves outward with the reach, a table of calls gives the
+# distance over which a model's calls follow the tissue, which the curve by distance
+# (separation_by_distance_reach) did not give. The risk, named by the review: neighboring
+# rings hold nearly the same share of carcinoma, so their coefficients may be unstable.
+# The groups by the share of the last ring are those of the ring `beyond` here and are not
+# read by any rule; the rules of the parent are replaced by rules on the pull alone.
+# Stated on 2027-01-01 at 16:42 UTC. The three trainings are two hours into a day and a half;
+# no model exists and nothing of them was read. The profile of the two ends
+# (regions_by_reach_seeds_profile, regions_by_reach_none_profile) was not read either when
+# this was stated; if it shows that the rings cannot be told apart, this run is not read.
+# Known when stated, from the two rings (binary classes): the second ring pulls 0.087 more at
+# dilation 85 than at dilation 1 with outlines and 0.079 more with texture (three seeds, run
+# 7299d21a), the first ring pulls less; without context the second ring pulls -0.013 (run
+# adea7fb9). Nothing was read on more than two rings.
+# (P6) Along the base-two logarithm of the distance of the listed neighbors the adjacent
+#      regions pull less (the slope below zero with its interval), the second and the third
+#      ring pull more (above zero with its interval), and the fourth ring pulls no less.
+# (P7) Read by hand: from one dilation to the next the ring that pulls most stays or moves
+#      outward, and never inward.
+# What follows, stated with it. If (P6) and (P7) hold, the profile moves outward with the
+# reach in a dose, and a table of calls orders five models by how far they look. If the
+# slopes are not resolved, the two ends remain the evidence for the profile.
+
+defaults:
+  - /postprocessing/context_paper/regions_by_reach_between_binary
+  - _self_
+
+regions:
+  # Five rings in place of two, in steps of regions of 125 um (the centers of a ring's regions
+  # lie between its steps times 125 um and 1.41 times that away). A mapping is merged with the
+  # parent's, which names the first two.
+  rings:
+    third ring: [3, 3]
+    fourth ring: [4, 4]
+    beyond: [5, 6]
+  rules:
+    - rule: p6 the adjacent regions pull less along the five reaches
+      quantity: pull on the called share
+      regions: adjacent regions
+      contrast: trend
+      scale: per doubling
+      of: along the five reaches
+      inside: [-.inf, 0]
+      at: [probability of one half, benign nuclei of the test slides]
+    - rule: p6 the ring pulls more along the five reaches (far surroundings)
+      quantity: pull on the called share
+      regions: far surroundings
+      contrast: trend
+      scale: per doubling
+      of: along the five reaches
+      inside: [0, .inf]
+      at: [probability of one half, benign nuclei of the test slides]
+    - rule: p6 the ring pulls more along the five reaches (third ring)
+      quantity: pull on the called share
+      regions: third ring
+      contrast: trend
+      scale: per doubling
+      of: along the five reaches
+      inside: [0, .inf]
+      at: [probability of one half, benign nuclei of the test slides]
+    - rule: p6 the fourth ring pulls no less along the five reaches (fails only below zero)
+      quantity: pull on the called share
+      regions: fourth ring
+      contrast: trend
+      scale: per doubling
+      of: along the five reaches
+      inside: [0, .inf]
+      at: [probability of one half, benign nuclei of the test slides]
+  added_rules: []
+
+metadata:
+  run_name: "context paper: the pull on five rings around a region at the reaches in between (PANDA Radboud)"

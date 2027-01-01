@@ -706,3 +706,30 @@ def test_the_config_of_sizes_reads_the_measure_along_the_recovery_size() -> None
     assert len(added) == 6 * 2 and (added["contrast"] == rr.TREND).sum() == 3 * 2
     kinds = rr.kinds_of(child)
     assert set(added[added["contrast"] == "pair"]["of"].map(kinds)) == {"token"}
+
+
+@pytest.mark.parametrize(
+    ("name", "rows"), [(NONE, 14), (SEEDS, 18), ("regions_by_reach_between", 4)]
+)
+def test_the_profile_configs_read_the_pull_on_five_rings(name: str, rows: int) -> None:
+    child, base = config_of(name=f"{name}_profile"), config_of(name=f"{name}_binary")
+    rings = rr.rings_of(child)
+    assert list(rings)[:2] == list(rr.rings_of(base)) and len(rings) == 5
+    steps = list(rings.values())
+    assert steps == [(1, 1), (2, 2), (3, 3), (4, 4), (5, 6)]
+    assert child.model_pairs == base.model_pairs
+    assert child.regions.classes == rr.BINARY and child.regions.table_rate == 0.05
+    assert child.metadata.run_name != base.metadata.run_name
+    # rules on the pull alone: the groups by share are those of the last ring here
+    stated = rr.rules_of(child)
+    assert {r.quantity for r in stated} == {rr.pull_on(rr.SHARE)}
+    assert {r.regions for r in stated} <= set(rings)
+    assert all(list(r.at) == [rr.HALF, rr.TABLE] for r in stated)
+
+    models = mp.models_named(child)
+    of_model = {m: readings_of(child, m.endswith("dilation 85")) for m in models}
+    assert {ring for _, ring in next(iter(of_model.values()))} >= set(rings)
+    wheres = [rbt.STATED, rbt.NEGATIVE, rr.HALF, rr.TABLE]
+    pairs = rr.pairs_and_trends(child, dict.fromkeys(wheres, of_model))
+    rules = rr.rules_read(child, pairs, pairs.assign(seed=0))
+    assert len(rules) == 2 * rows and set(rules["same_rate_on"]) == {rr.HALF, rr.TABLE}
