@@ -1,0 +1,356 @@
+"""The regions of a slide beside a random placement of the same calls, on small known cases."""
+
+from itertools import combinations
+
+import numpy as np
+import pytest
+from hydra import compose, initialize_config_dir
+from numpy.typing import NDArray
+from omegaconf import DictConfig
+
+import postprocessing.context_paper.model_pairs as mp
+import postprocessing.context_paper.reach_by_token as rbt
+import postprocessing.context_paper.regions_by_reach as rr
+import postprocessing.context_paper.separation_by_distance as sbd
+from postprocessing.common import REPO
+
+
+SEEDS = "regions_by_reach_seeds"
+STROMA, EPITHELIUM, PATTERN_3, PATTERN_4 = 1, 2, 3, 4
+Tissue = dict[
+    tuple[int, int, int], dict[int, int]
+]  # (slide, column, row): class: nuclei
+
+
+def config_of(*overrides: str, name: str = "regions_by_reach") -> DictConfig:
+    name = f"+postprocessing=context_paper/{name}"
+    with initialize_config_dir(str(REPO / "configs"), version_base=None):
+        return compose("postprocessing", overrides=[name, *overrides])
+
+
+def nuclei_of(tissue: Tissue, side: float = 125.0) -> tuple[sbd.Nuclei, NDArray]:
+    """The nuclei of these squares of the grid, every one in the middle of its square."""
+    rows = [
+        (slide, (column + 0.5) * side, (row + 0.5) * side, cls)
+        for (slide, column, row), held in sorted(tissue.items())
+        for cls, count in held.items()
+        for _ in range(count)
+    ]
+    slide, x, y, cls = (np.array(column) for column in zip(*rows, strict=True))
+    label = (cls >= PATTERN_3).astype(np.int8)
+    n = sbd.Nuclei(
+        slide_ids=[str(s) for s in range(int(slide.max()) + 1)],
+        slide=slide.astype(np.int64),
+        key=np.arange(len(label), dtype=np.uint64),
+        kept=np.ones(len(label), bool),
+        xy=np.stack([x, y], 1).astype(np.float64),
+        y=label,
+        negatives={
+            "benign epithelium": cls == EPITHELIUM,
+            "all benign nuclei": label == 0,
+        },
+        weights=np.ones((1, int(slide.max()) + 1)),
+        private=[],
+    )
+    return n, cls
+
+
+def square(slide: int, size: int, held: dict[int, int]) -> Tissue:
+    return {(slide, c, r): dict(held) for c in range(size) for r in range(size)}
+
+
+def region_at(on: rr.Regions, n: sbd.Nuclei, slide: int, column: int, row: int) -> int:
+    """The region of the nuclei in this square."""
+    x, y = (column + 0.5) * 125.0, (row + 0.5) * 125.0
+    there = (n.slide == slide) & (n.xy[:, 0] == x) & (n.xy[:, 1] == y)
+    (region,) = np.unique(on.of[there])
+    return int(region)
+
+
+def test_a_region_and_its_rings_hold_the_shares_of_the_annotation() -> None:
+    tissue = square(0, 5, {STROMA: 20})
+    tissue[0, 2, 2] = {PATTERN_3: 15, PATTERN_4: 5}  # the middle square is carcinoma
+    tissue |= square(1, 5, {PATTERN_4: 20})  # another slide, at the same places
+    n, cls = nuclei_of(tissue)
+    on = rr.regions_of(config_of(), n, cls)
+    assert on.names == [rr.OWN, "adjacent regions", "far surroundings"]
+    assert len(on.slide) == 50 and on.read.all()
+    assert on.carcinoma.tolist() == [False, True, True]
+    middle = region_at(on, n, 0, 2, 2)
+    assert on.shares[middle].tolist() == [1.0, 0.0, 0.0]
+    assert on.nuclei[middle] == 20 and on.cancer[middle] == 20
+    beside = region_at(on, n, 0, 1, 2)
+    assert on.shares[beside].tolist() == [0.0, 20 / 160, 0.0]
+    corner = region_at(on, n, 0, 0, 0)  # three squares beside it, five two steps away
+    assert on.shares[corner].tolist() == [0.0, 0.0, 20 / 100]
+    assert on.slide[corner] == 0 and on.slide[region_at(on, n, 1, 0, 0)] == 1
+    assert (on.shares[on.slide == 1] == 1).all()  # the slides do not see each other
+    assert on.away[corner] and not on.away[beside] and not on.away[middle]
+
+
+def test_a_region_is_read_if_it_and_its_rings_hold_enough_nuclei() -> None:
+    tissue = square(0, 5, {STROMA: 20})
+    tissue[0, 0, 0] = {STROMA: 19}
+    tissue[0, 9, 9] = {STROMA: 50}  # alone: nothing beside it
+    n, cls = nuclei_of(tissue)
+    on = rr.regions_of(config_of(), n, cls)
+    assert not on.read[region_at(on, n, 0, 0, 0)]
+    assert not on.read[region_at(on, n, 0, 9, 9)]
+    assert on.read.sum() == 24
+    mixed = square(0, 5, {STROMA: 20}) | {(0, 2, 2): {PATTERN_3: 20}}
+    n, cls = nuclei_of(mixed)
+    with pytest.raises(AssertionError, match="both labels"):
+        rr.regions_of(config_of(), n, np.zeros_like(cls))
+
+
+def test_groups_by_the_share_of_the_far_surroundings() -> None:
+    assert rr.share_labels([0.1, 0.3]) == [
+        "far share below 0.1",
+        "far share 0.1 to 0.3",
+        "far share 0.3 or more",
+    ]
+    tissue = square(0, 5, {STROMA: 20})
+    tissue[0, 2, 2] = {PATTERN_3: 20}
+    tissue[0, 0, 2] = {STROMA: 10, PATTERN_3: 10}
+    n, cls = nuclei_of(tissue)
+    config = config_of()
+    on = rr.regions_of(config, n, cls)
+    groups = rr.share_groups(config, on)
+    found = {g: len(c) for (q, g), c in groups.items() if q == rr.BESIDE_FOUND}
+    # the middle has 10 of 320 two steps away, the mixed square 20 of 180
+    assert found == {
+        "far share below 0.1": 1,
+        "far share 0.1 to 0.3": 1,
+        "far share 0.3 to 0.6": 0,
+        "far share 0.6 or more": 0,
+    }
+    called = {g: c for (q, g), c in groups.items() if q == rr.BESIDE_FALSE}
+    assert list(called) == [
+        f"{rr.AWAY}, {rr.NO_SHARE}",
+        f"{rr.AWAY}, far share below 0.1",
+        f"{rr.AWAY}, far share 0.1 to 0.3",
+        f"{rr.AWAY}, far share 0.3 or more",
+    ]
+    away = np.concatenate(list(called.values()))
+    assert len(away) == len(set(away)) == int(on.away.sum())
+    corner = region_at(on, n, 0, 4, 4)  # 20 of 100 two steps away
+    assert corner in called[f"{rr.AWAY}, far share 0.1 to 0.3"]
+    table = rr.group_table(config, on).set_index("regions")
+    assert table.loc[rr.ALL, "number of regions"] == 25
+    assert table.loc["far share below 0.1", "carcinoma nuclei"] == 20
+
+
+def test_the_random_placement_is_the_mean_and_variance_of_all_placements() -> None:
+    # five stroma nuclei in two regions (3 and 2), two of them called; four carcinoma nuclei
+    tissue = {
+        (0, 0, 0): {STROMA: 3, PATTERN_3: 1},
+        (0, 1, 0): {STROMA: 2, PATTERN_3: 3},
+    }
+    n, cls = nuclei_of(tissue)
+    on = rr.regions_of(config_of("regions.min_nuclei=1"), n, cls)
+    first = region_at(on, n, 0, 0, 0)
+    stroma, cancer = np.flatnonzero(cls == STROMA), np.flatnonzero(cls == PATTERN_3)
+    seen = []
+    for pair in combinations(stroma, 2):
+        for one in cancer:
+            called = np.zeros(len(cls))
+            called[[*pair, one]] = 1
+            beside = rr.beside_random(n, on, called)
+            in_first = called[on.of == first]
+            assert beside.false[first] == pytest.approx(in_first[:3].sum() - 3 * 2 / 5)
+            assert beside.found[first] == pytest.approx(in_first[3:].sum() - 1 / 4)
+            assert beside.false.sum() == pytest.approx(0)
+            assert beside.found.sum() == pytest.approx(0)
+            seen.append(
+                (beside.false[first], beside.found[first], beside.spread[first])
+            )
+    false, found, spread = np.array(seen).T
+    assert false.mean() == pytest.approx(0) and found.mean() == pytest.approx(0)
+    # drawing without replacement: 3 * 0.4 * 0.6 * (5 - 3) / (5 - 1), and 1 * 0.25 * 0.75
+    assert np.var(false) == pytest.approx(0.36)
+    assert np.var(found) == pytest.approx(0.1875)
+    assert spread == pytest.approx(np.var(false + found))
+
+
+def test_a_random_placement_keeps_the_calls_of_every_slide_and_class() -> None:
+    tissue = square(0, 4, {STROMA: 30, EPITHELIUM: 10, PATTERN_3: 20})
+    tissue |= square(1, 4, {STROMA: 40, PATTERN_4: 5})
+    n, cls = nuclei_of(tissue)
+    on = rr.regions_of(config_of(), n, cls)
+    rng = np.random.default_rng(0)
+    called = (rng.random(len(cls)) < np.where(n.y == 1, 0.7, 0.1)).astype(np.float64)
+    ranks = rr.random_ranks(on, seed=1)
+    placed = rr.placed_at_random(on, ranks, called)
+    assert set(np.unique(placed)) == {0.0, 1.0}
+    assert np.array_equal(np.bincount(on.group, placed), np.bincount(on.group, called))
+    assert not np.array_equal(placed, called)
+    for group in np.unique(on.group):  # every place of a class of a slide is taken once
+        own = np.sort(ranks[on.group == group])
+        assert np.array_equal(own, np.arange(len(own)))
+    assert np.array_equal(ranks, rr.random_ranks(on, seed=1))
+    assert not np.array_equal(ranks, rr.random_ranks(on, seed=2))
+
+
+def test_the_pull_is_read_inside_slides() -> None:
+    rng = np.random.default_rng(0)
+    slide = np.repeat(np.arange(6), 50)
+    x = rng.random((300, 2))
+    x[:, 1] = 0.6 * x[:, 0] + 0.4 * x[:, 1]  # the shares go together, as in tissue
+    weight = rng.integers(20, 60, 300).astype(np.float64)
+    level = np.array([0.3, -0.2, 0.0, 0.1, -0.4, 0.2])[slide]  # a slide's own level
+    difference = weight * (0.25 * x[:, 0] - 0.1 * x[:, 1] + level)
+    W = rng.multinomial(6, np.full(6, 1 / 6), size=20).astype(np.float64)
+    read = rr.pulls(x, difference, weight, slide, W)
+    assert read.shape == (21, 2)
+    assert np.allclose(read[np.isfinite(read[:, 0])], [0.25, -0.1])
+    assert np.isfinite(read[0]).all()
+    # a share that is the same in every region of a slide tells nothing
+    flat = np.stack([x[:, 0], np.ones(300)], 1)
+    assert np.isnan(rr.pulls(flat, difference, weight, slide, W)).all()
+
+
+def gradient_tissue() -> Tissue:
+    """Two slides of stroma and epithelium, with carcinoma in the right third of each."""
+    tissue: Tissue = {}
+    for slide in range(2):
+        for c in range(12):
+            for r in range(6):
+                held = {STROMA: 25, EPITHELIUM: 15}
+                if c >= 8:  # with more stroma from row to row
+                    held = {STROMA: 15 + 2 * r, PATTERN_3: 25 - 2 * r}
+                tissue[slide, c, r] = held
+    return tissue
+
+
+def test_a_model_that_follows_its_far_surroundings_is_pulled_and_its_placement_is_not() -> (
+    None
+):
+    n, cls = nuclei_of(gradient_tissue())
+    config = config_of()
+    on = rr.regions_of(config, n, cls)
+    far = on.shares[on.of, 2]
+    rng = np.random.default_rng(0)
+    # epithelium is called by the carcinoma two steps away, carcinoma is missed without it
+    chance = np.where(cls == EPITHELIUM, 0.8 * far, 0.0)
+    chance = np.where(n.y == 1, 0.3 + 0.6 * far, chance)
+    called = (rng.random(len(cls)) < chance).astype(np.float64)
+    W = np.ones((3, 2))
+    read = rr.region_readings(config, on, rr.beside_random(n, on, called), W)
+    assert set(read) >= {
+        (rr.pull_on(q), name)
+        for q in (rr.SHARE, rr.FOUND, rr.FALSE)
+        for name in on.names
+    }
+    for quantity in (rr.SHARE, rr.FOUND, rr.FALSE):
+        assert read[rr.pull_on(quantity), "far surroundings"][0] > 0.1
+    assert all(x.shape == (4,) for x in read.values())
+    assert np.isnan(
+        read[rr.BESIDE_FOUND, "far share below 0.1"]
+    ).all()  # no such region
+    less = read[rr.BESIDE_FOUND, "far share 0.1 to 0.3"][0]
+    assert less < 0 < read[rr.BESIDE_FOUND, "far share 0.3 to 0.6"][0]
+    assert read[rr.BESIDE_FALSE, f"{rr.AWAY}, {rr.NO_SHARE}"][0] < 0
+    assert read[rr.DISPERSION, rr.ALL][0] > 1
+    # the same calls at random places: no pull, and the dispersion of drawing at random
+    pulled, spread = [], []
+    for seed in range(30):
+        placed = rr.placed_at_random(on, rr.random_ranks(on, seed), called)
+        at_random = rr.region_readings(config, on, rr.beside_random(n, on, placed), W)
+        pulled.append(at_random[rr.pull_on(rr.SHARE), "far surroundings"][0])
+        spread.append(at_random[rr.DISPERSION, rr.ALL][0])
+    assert abs(np.mean(pulled)) < 3 * np.std(pulled) / np.sqrt(len(pulled))
+    assert np.std(pulled) < read[rr.pull_on(rr.SHARE), "far surroundings"][0] / 2
+    assert np.mean(spread) == pytest.approx(1, abs=0.05)
+
+
+def test_calls_in_whole_regions_have_the_dispersion_of_their_size() -> None:
+    n, cls = nuclei_of(square(0, 10, {STROMA: 40}))
+    config = config_of()
+    on = rr.regions_of(config, n, cls)
+    called = (on.of % 2 == 0).astype(np.float64)  # every other region as a whole
+    read = rr.region_readings(
+        config, on, rr.beside_random(n, on, called), np.ones((1, 1))
+    )
+    # a region of 40 nuclei: 40 * (N - 1) / (N - 40) with N = 4000 nuclei of the class
+    assert read[rr.DISPERSION, rr.ALL][0] == pytest.approx(40 * 3999 / 3960)
+    assert np.isnan(
+        read[rr.pull_on(rr.SHARE), "far surroundings"]
+    ).all()  # no carcinoma
+
+
+def readings_of(config: DictConfig, pulled: bool) -> rbt.Readings:
+    """A model that follows its far surroundings, or one whose calls lie at random."""
+    n, cls = nuclei_of(gradient_tissue())
+    on = rr.regions_of(config, n, cls)
+    far = on.shares[on.of, 2]
+    rng = np.random.default_rng(0)
+    chance = np.where(n.y == 1, 0.3 + 0.6 * far, 0.5 * far) if pulled else 0.4
+    called = (rng.random(len(cls)) < chance).astype(np.float64)
+    W = np.array([[1.0, 1.0], [2.0, 0.0], [0.0, 2.0]])
+    return rr.region_readings(config, on, rr.beside_random(n, on, called), W)
+
+
+@pytest.mark.parametrize(("name", "rows"), [("regions_by_reach", 218), (SEEDS, 65)])
+def test_rules_are_read_on_the_models_and_pairs_they_name(name: str, rows: int) -> None:
+    config = config_of(name=name)
+    models = mp.models_named(config)
+    # every model of the longer reach follows its far surroundings, the others do not
+    of_model = {m: readings_of(config, m.endswith("dilation 85")) for m in models}
+    wheres = [rbt.STATED, rbt.NEGATIVE, rr.HALF]
+    pairs = mp.pairs_of(config, dict.fromkeys(wheres, of_model))
+    rules = rr.rules_read(config, pairs, pairs.assign(seed=0))
+    assert len(rules) == rows
+    kinds = rr.kinds_of(config)
+    first = rules[rules["rule"].str.startswith("1 ")]
+    assert (first["of"].map(kinds) == "longer").all() and (first["value"] > 0.1).all()
+    assert len(first) == 3 * sum(kind == "longer" for kind in kinds.values())
+    second = rules[rules["rule"].str.startswith("2 ")]
+    assert (second["of"].map(kinds) == "reach").all() and (second["value"] > 0.1).all()
+    sized = rules[rules["rule"].str.startswith("5")]
+    assert len(sized) == 2 and set(sized["same_rate_on"]) == {rr.HALF}
+    assert sized["of"].str.startswith("attention, outlines, dilation 85").all()
+    by_token = rules[rules["rule"].str.startswith("7 ")]
+    assert (by_token["of"].map(kinds) == "token").all()
+    assert (by_token["value"] == 0).all()  # both tokens are the same model here
+    assert (by_token["read"] == "undecided").all()
+    assert len(by_token) == (3 if name == SEEDS else 6)
+    clusters = rules[rules["rule"].str.startswith("8a")]
+    assert len(clusters) == 3 * len(models)
+    named = rr.named_by_regions(rules)
+    assert "regions" in named and "replaced" not in named and "bound" not in named
+
+
+@pytest.mark.parametrize("name", ["regions_by_reach", SEEDS])
+def test_configs_name_known_models_quantities_and_regions(name: str) -> None:
+    config = config_of(name=name)
+    assert list(config.kinds) == ["validation", "test"]
+    kinds = rr.kinds_of(config)
+    for model, reference in mp.pairs_named(config):
+        kind = kinds[mp.pair_name(model, reference)]
+        same = model.removesuffix("dilation 85")
+        assert model != same
+        if kind == "reach":
+            assert reference == f"{same}dilation 1"
+        else:
+            assert kind == "token" and "texture" in model
+            assert reference == model.replace("texture", "outlines")
+    for label in mp.models_named(config):
+        longer = label.endswith("dilation 85")
+        assert kinds[label] == ("longer" if longer else "shorter")
+    rings = rr.rings_of(config)
+    assert list(rings) == ["adjacent regions", "far surroundings"]
+    cfg = config.regions
+    known = {(rr.pull_on(q), r) for q in (rr.SHARE, rr.FOUND, rr.FALSE) for r in rings}
+    known |= {(rr.BESIDE_FOUND, g) for g in rr.share_labels(list(cfg.found_edges))}
+    away = [rr.NO_SHARE, *rr.share_labels(list(cfg.called_edges))]
+    known |= {(rr.BESIDE_FALSE, f"{rr.AWAY}, {g}") for g in away}
+    known |= {(rr.DISPERSION, rr.ALL)}
+    for rule in cfg.rules:
+        assert (rule.quantity, rule.regions) in known, rule.rule
+        assert (rule.contrast, rule.scale) in {("", ""), (mp.PAIR, "difference")}
+        assert rule.get("among") in {None, *kinds.values()}, rule.rule
+        assert set(rule.get("at", [])) <= {rbt.STATED, rbt.NEGATIVE, rr.HALF}
+    numbers = [str(rule.rule).split()[0].rstrip("ab") for rule in cfg.rules]
+    assert list(dict.fromkeys(numbers)) == [str(i + 1) for i in range(8)]
+    seeds = [0, 1, 2] if name == SEEDS else [0]
+    assert list(config.reach_by_token.seeds) == seeds
