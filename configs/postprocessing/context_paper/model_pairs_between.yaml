@@ -1,0 +1,116 @@
+# @package _global_
+
+# Context paper (postprocessing.context_paper.model_pairs), PANDA Radboud: the reaches in
+# between. Outlines in the attention with dilation 1, 9, 20, 40 and 85 (radboud_rpv, seed 0), on
+# the tumour pieces of the exchange test and on the untouched slides. Stored predictions; no
+# GPU.
+#
+#   uv run -m postprocessing.context_paper.model_pairs \
+#     postprocessing=context_paper/model_pairs_between
+# after the runs of dilation 9, 20 and 40 are listed in `arm_predictions` (arms.radboud_rpv)
+# and `arm_predictions only=[radboud_rpv]` has made their predictions.
+#
+# The rules are the expectations (4) to (6) of the training config radboud_rpv, stated there on
+# 2027-01-01 at 13:33 and 14:45 UTC before any of the three was trained. This file gives them
+# the form that the module reads and adds nothing; it was written on 2027-01-01 at 14:59 UTC,
+# before any of the three trainings had a run.
+# (4) No recovery size lies below that of the dilation before it: a step fails only if the
+#     whole interval of its ratio lies below one, and is met otherwise. Dilation 40 needs more
+#     than dilation 1 with its interval.
+# (5) The guess: the size grows below a range of 178 um as well, so dilation 20 needs more than
+#     the 98 nuclei that are 1.25 times the 78 of dilation 1. It is read as the ratio to
+#     dilation 1 above 1.25 with its interval, the scale on which (6) puts the floor.
+# (6) A floor is shown only by a small difference: the size at dilation 9 or 20 over that of
+#     dilation 1 inside 0.8 to 1.25 with its whole interval. Of the guess and the floor at
+#     dilation 20 at most one holds; if neither does, the form stays open.
+# Stated for the stated thresholds; the module reads every rule at the rate of the slides
+# without carcinoma as well. The three predictions of the sizes themselves (the floor of the
+# rule, a power of the measured range, a power of the neighbor distance) are set against the
+# sizes in `size_by_range`.
+
+defaults:
+  - /postprocessing/context_paper/model_pairs
+  - _self_
+
+model_pairs:
+  models:
+    - {label: dilation 1, arm: radboud_rpv, arguments: {data.dilation: 1}}
+    - {label: dilation 9, arm: radboud_rpv, arguments: {data.dilation: 9}}
+    - {label: dilation 20, arm: radboud_rpv, arguments: {data.dilation: 20}}
+    - {label: dilation 40, arm: radboud_rpv, arguments: {data.dilation: 40}}
+    - {label: dilation 85, arm: radboud_rpv, arguments: {data.dilation: 85}}
+  pairs:
+    - {model: dilation 9, reference: dilation 1}
+    - {model: dilation 20, reference: dilation 9}
+    - {model: dilation 40, reference: dilation 20}
+    - {model: dilation 85, reference: dilation 40}
+    - {model: dilation 20, reference: dilation 1}
+    - {model: dilation 40, reference: dilation 1}
+    - {model: dilation 85, reference: dilation 1}
+
+reach_by_token:
+  rules:
+    - rule: dilation 9 needs no smaller piece than dilation 1 (4, fails only below one)
+      quantity: recovery size
+      replaced: all
+      contrast: pair
+      of: dilation 9 against dilation 1
+      scale: ratio
+      inside: [1, .inf]
+    - rule: dilation 20 needs no smaller piece than dilation 9 (4, fails only below one)
+      quantity: recovery size
+      replaced: all
+      contrast: pair
+      of: dilation 20 against dilation 9
+      scale: ratio
+      inside: [1, .inf]
+    - rule: dilation 40 needs no smaller piece than dilation 20 (4, fails only below one)
+      quantity: recovery size
+      replaced: all
+      contrast: pair
+      of: dilation 40 against dilation 20
+      scale: ratio
+      inside: [1, .inf]
+    - rule: dilation 85 needs no smaller piece than dilation 40 (4, fails only below one)
+      quantity: recovery size
+      replaced: all
+      contrast: pair
+      of: dilation 85 against dilation 40
+      scale: ratio
+      inside: [1, .inf]
+    - rule: dilation 40 needs a larger piece than dilation 1 (4)
+      quantity: recovery size
+      replaced: all
+      contrast: pair
+      of: dilation 40 against dilation 1
+      scale: ratio
+      inside: [1, .inf]
+    - rule: the size grows below a range of 178 um, dilation 20 (5, the guess)
+      quantity: recovery size
+      replaced: all
+      contrast: pair
+      of: dilation 20 against dilation 1
+      scale: ratio
+      inside: [1.25, .inf]
+    - rule: the floor, dilation 20 needs what dilation 1 needs (6)
+      quantity: recovery size
+      replaced: all
+      contrast: pair
+      of: dilation 20 against dilation 1
+      scale: ratio
+      inside: [0.8, 1.25]
+    - rule: the floor, dilation 9 needs what dilation 1 needs (6)
+      quantity: recovery size
+      replaced: all
+      contrast: pair
+      of: dilation 9 against dilation 1
+      scale: ratio
+      inside: [0.8, 1.25]
+
+metadata:
+  run_name: "context paper: the reaches in between in the exchange test (PANDA Radboud)"
+  description: >-
+    POST HOC (stored predictions of the arm; no training). Outlines in the attention with
+    dilation 1, 9, 20, 40 and 85 on the tumour pieces of the exchange test and on the untouched
+    test slides: recall by size, recovery sizes, the stated pairs of models and the stated
+    rules, at two thresholds from the validation slides, with slide-bootstrap intervals.

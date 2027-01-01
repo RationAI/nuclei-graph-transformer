@@ -167,3 +167,52 @@ def test_rules_of_the_12_nearest(control: int, read: list[str]) -> None:
     assert stated["value"].tolist() == pytest.approx([control / 80, 320 / control])
     assert stated["read"].tolist() == read
     assert stated["over_seeds"].tolist() == read
+
+
+@pytest.mark.parametrize(
+    ("sizes", "steps", "grows", "floor_20", "floor_9"),
+    [
+        # the size grows with the reach all the way
+        ([78, 114, 157, 216, 324], "holds", "holds", "fails", "fails"),
+        # a floor up to dilation 20
+        ([78, 80, 85, 130, 324], "holds", "fails", "holds", "holds"),
+        # a size that falls at one step
+        ([78, 120, 90, 216, 324], "fails", "fails", "holds", "fails"),
+    ],
+)
+def test_rules_of_the_reaches_in_between(
+    sizes: list[int], steps: str, grows: str, floor_20: str, floor_9: str
+) -> None:
+    config = config_of("kinds=[pieces,validation]", name="model_pairs_between")
+    labels = [f"dilation {d}" for d in (1, 9, 20, 40, 85)]
+    assert list(mp.models_named(config)) == labels
+    named = mp.models_named(config)
+    assert named["dilation 20"] == ("radboud_rpv", {"data.dilation": 20})
+    of_model = {
+        label: readings_of(config, size)
+        for label, size in zip(labels, sizes, strict=True)
+    }
+    table = mp.pair_table(config, of_model)
+    rules = rbt.rule_table(config, table).set_index("of")
+    by_size = dict(zip(labels, sizes, strict=True))
+
+    def ratio(model: str, reference: str) -> float:
+        return by_size[f"dilation {model}"] / by_size[f"dilation {reference}"]
+
+    # (4): the four steps, each read alone, and dilation 40 against dilation 1
+    step = rules.loc["dilation 20 against dilation 9"]
+    assert step["value"] == pytest.approx(ratio("20", "9"))
+    assert step["read"] == steps
+    assert rules.loc["dilation 85 against dilation 40", "read"] == "holds"
+    assert rules.loc["dilation 40 against dilation 1", "read"] == "holds"
+    # (5) and (6) at dilation 20: the guess and the floor, of which at most one holds
+    at_20 = rules.loc["dilation 20 against dilation 1"]
+    assert at_20["value"].tolist() == pytest.approx([ratio("20", "1")] * 2)
+    assert at_20["inside"].tolist() == [[1.25, float("inf")], [0.8, 1.25]]
+    assert at_20["read"].tolist() == [grows, floor_20]
+    assert "holds" not in {grows, floor_20} or grows != floor_20
+    # (4) and (6) at dilation 9
+    at_9 = rules.loc["dilation 9 against dilation 1"]
+    assert at_9["inside"].tolist() == [[1.0, float("inf")], [0.8, 1.25]]
+    assert at_9["read"].tolist() == ["holds", floor_9]
+    assert len(rules) == len(config.reach_by_token.rules) == 8
