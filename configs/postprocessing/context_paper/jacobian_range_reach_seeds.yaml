@@ -8,6 +8,12 @@
 #     postprocessing=context_paper/jacobian_range_reach_seeds
 # on a GPU of 24 GB: ct.shards_gpu=3
 #
+# CORRECTION, 2027-01-01. The first run of this config (40e38bdc) took the distances between
+# nuclei with reduced precision on the GPU (see jacobian_range.yaml; fixed in c43f8fd0) and was
+# read before the fault was found. No range of it is to be used. The expectations below were not
+# changed; their outcome is that of the corrected run. The ranges of seed 0 named below were
+# computed on the CPU and are right.
+#
 # Stated on 2027-01-01 at 09:28 UTC, before the range of any of these eight trainings was computed.
 # Known when stated: the ranges of seed 0 (outlines 89 and 277 um, texture 76 and 241 um, texture
 # against outlines with dilation 85 0.87 [0.85, 0.89]) and the recovery sizes of every seed

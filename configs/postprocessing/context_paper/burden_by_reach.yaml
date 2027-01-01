@@ -73,7 +73,7 @@
 #   7 Holds in all seven pairs at all three thresholds (+0.021 to +0.119, +0.016 to +0.099,
 #     +0.028 to +0.147), and for both tokens of the attention over three seeds, in every seed.
 #     Among the slides with carcinoma the slope at the stated thresholds is 0.976 with the
-#     shorter and 1.020 with the longer reach with outlines, 0.998 and 1.030 with texture.
+#     shorter and 1.019 with the longer reach with outlines, 0.998 and 1.030 with texture.
 #   8 The guess is not decided: a smaller share in all seven pairs at the stated thresholds and
 #     at the own call, with its interval in 4 and in 5; undecided in all seven at the third.
 #   9 The guess holds at the models' own call only. There the absolute error differs by less
@@ -83,8 +83,12 @@
 #     larger error: +0.0144 [0.0122, 0.0167] with outlines over three seeds (fails), +0.0114
 #     [0.0096, 0.0133] with texture (undecided); of the seven pairs 3 fail, 3 are undecided and 1
 #     holds. At the rate of the slides without carcinoma it fails in all seven (+0.016 to
-#     +0.054). A threshold set by a rate on benign tissue lies lower for the longer reach, and
-#     both reaches call too much at it already (error +0.041 and +0.058 with outlines).
+#     +0.054). In the attention arms a threshold set by a rate on benign tissue lies lower for
+#     the longer reach, and both reaches call too much at it already (error +0.041 and +0.058
+#     with outlines). Read after the fact: at the stated thresholds it lies lower in four of the
+#     seven pairs, and these four have the larger error with the longer reach (+0.011 to
+#     +0.018; the other three -0.009 to +0.007); at the rate of the slides without carcinoma
+#     it lies lower in all seven.
 # What the burden hides (three seeds of the attention with outlines, own call): on slides with 1
 # to 5 % of carcinoma the longer reach has the smaller error of the burden (+0.033 against
 # +0.044) although it finds 0.259 in place of 0.435 of the carcinoma. Both reaches call too much

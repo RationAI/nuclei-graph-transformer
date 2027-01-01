@@ -7,6 +7,17 @@
 #
 #   uv run -m postprocessing.context_paper.jacobian_range
 #
+# CORRECTION, 2027-01-01. Until commit c43f8fd0 this analysis took the distances between nuclei
+# with reduced precision when it ran on a GPU (a product of matrices in float32 on the coordinates
+# of a slide, with TF32). Near nuclei were placed at wrong distances and the range came out too
+# long: by 13 and 22 % for the two attention models with the 24 nearest nuclei and by 1 and 3 %
+# for the two with dilation 85, against the same weights on the CPU. The gradients were right.
+# Both readings below (runs 8de7a51a and 77eaee4a) were computed that way, as were the runs
+# ea5b7bff, 6f3d65e8 and 40e38bdc of jacobian_range_reach and of its seeds; the runs of
+# size_by_range before this date read these ranges (11344798, 193ce167, 977cfca1). No range of
+# these runs is to be used. The readings below stay as the record of what was read on 2026-12-24;
+# the corrected run and its reading against the same expectations are added at the end.
+#
 # Expectations, stated on 2026-12-24 before any of these gradients was computed (influence of the
 # tokens, pieces in their own surroundings, 95 % intervals over the slide resamples):
 # (1) Check of the measure by the attention: the model on its exact 24 neighbours has the shortest

@@ -13,6 +13,20 @@
 # on the CPU: inference.device=cpu ct.shards_gpu=2 ct.threads_per_shard=4 (one to two hours per
 # model); on a GPU of 24 GB: ct.shards_gpu=3
 #
+# CORRECTION, 2027-01-01. Until commit c43f8fd0 the distances between nuclei were taken with
+# reduced precision when this analysis ran on a GPU, and the ranges came out too long (see
+# jacobian_range.yaml). Of what is named below, these values came from such runs and are not to
+# be used: the 273 um [247, 310] of run ea5b7bff, the 101 um [96, 106] of the older models with
+# the 24 nearest nuclei, the 237 and 249 um of the stored block models, and the nine ranges of
+# run 8de7a51a from which the rule of 2026-12-28 was made. The rule stays as the dated statement
+# it is; how the models lie to it is read again in size_by_range with the corrected ranges of
+# the stored models. Every other range named below was computed on the CPU of the pod and is
+# right. The corrected code gives the same on a GPU: 88.94 um against 88.95 um for outlines with
+# dilation 1, and the same range for every nucleus (correlation 0.99995 over 1,370 nuclei).
+# The expectations (e) to (h) of 2027-01-01 were first run with the fault (run 6f3d65e8), and
+# that run was read before the fault was found. They were not changed; their outcome is that of
+# the corrected run.
+#
 # The reading rule (c) of radboud_rpv, stated on 2026-12-25: only if the range of dilation 85 lies
 # above that of dilation 1 with its interval are the recovery sizes of reach_by_token read as the
 # effect of a longer reach. If it does not, the model leaves its far neighbors aside, and equal
