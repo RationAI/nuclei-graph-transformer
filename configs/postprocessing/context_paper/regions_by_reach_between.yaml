@@ -1,0 +1,101 @@
+# @package _global_
+
+# Context paper (postprocessing.context_paper.regions_by_reach), PANDA Radboud: the reading
+# inside a slide at the reaches in between. Outlines in the attention with dilation 1, 9, 20, 40
+# and 85 (radboud_rpv, seed 0) on the untouched test slides. Stored predictions; no GPU.
+#
+#   uv run -m postprocessing.context_paper.regions_by_reach \
+#     postprocessing=context_paper/regions_by_reach_between
+# after the runs of dilation 9, 20 and 40 are listed in `arm_predictions` (arms.radboud_rpv)
+# and `arm_predictions only=[radboud_rpv]` has made their predictions.
+#
+# The rules are expectation (8) of the training config radboud_rpv, stated there on 2027-01-01
+# at 14:45 UTC before any of the three was trained. This file gives it the form that the module
+# reads and adds nothing; it was written on 2027-01-01 at 15:04 UTC, before any of the three
+# trainings had a run. At the model's own call: the pull of the far surroundings on the called
+# share of a region stands in the order of the dilations, and the pull of the regions beside it
+# in the reverse order. A step against the order fails only if its whole interval lies on the
+# wrong side of zero, and dilation 40 lies apart from dilation 1 with its interval. At an equal
+# rate of false alarms (the two thresholds from the validation slides): carcinoma whose far
+# surroundings hold less than 0.1 of carcinoma is found the less the larger the dilation, read
+# step by step in the same way.
+# Known when stated, from the pair of dilation 1 and 85 (regions_by_reach, run cb5da198): the
+# far surroundings pull more at dilation 85 and the regions beside a region less, the second
+# not stated beforehand for the pair.
+
+defaults:
+  - /postprocessing/context_paper/regions_by_reach
+  - _self_
+
+model_pairs:
+  models:
+    - {label: dilation 1, arm: radboud_rpv, arguments: {data.dilation: 1}, kind: shorter}
+    - {label: dilation 9, arm: radboud_rpv, arguments: {data.dilation: 9}, kind: between}
+    - {label: dilation 20, arm: radboud_rpv, arguments: {data.dilation: 20}, kind: between}
+    - {label: dilation 40, arm: radboud_rpv, arguments: {data.dilation: 40}, kind: between}
+    - {label: dilation 85, arm: radboud_rpv, arguments: {data.dilation: 85}, kind: longer}
+  # every dilation against the one before it, and dilation 40 against dilation 1
+  pairs:
+    - {model: dilation 9, reference: dilation 1, kind: step}
+    - {model: dilation 20, reference: dilation 9, kind: step}
+    - {model: dilation 40, reference: dilation 20, kind: step}
+    - {model: dilation 85, reference: dilation 40, kind: step}
+    - {model: dilation 40, reference: dilation 1, kind: apart}
+
+reach_by_token:
+  seeds: [0]
+
+regions:
+  rules:
+    - rule: the far surroundings pull no less at the larger dilation (fails only below zero)
+      quantity: pull on the called share
+      regions: far surroundings
+      contrast: pair
+      scale: difference
+      among: step
+      inside: [0, .inf]
+      at: [probability of one half]
+    - rule: the far surroundings pull more at dilation 40 than at dilation 1
+      quantity: pull on the called share
+      regions: far surroundings
+      contrast: pair
+      scale: difference
+      among: apart
+      inside: [0, .inf]
+      at: [probability of one half]
+    - rule: the regions beside a region pull no more at the larger dilation (fails only above zero)
+      quantity: pull on the called share
+      regions: adjacent regions
+      contrast: pair
+      scale: difference
+      among: step
+      inside: [-.inf, 0]
+      at: [probability of one half]
+    - rule: the regions beside a region pull less at dilation 40 than at dilation 1
+      quantity: pull on the called share
+      regions: adjacent regions
+      contrast: pair
+      scale: difference
+      among: apart
+      inside: [-.inf, 0]
+      at: [probability of one half]
+    - rule: carcinoma in benign far surroundings is found no more at the larger dilation (fails only above zero)
+      quantity: share of the carcinoma found
+      regions: far share below 0.1
+      contrast: pair
+      scale: difference
+      among: step
+      inside: [-.inf, 0]
+      at: [benign epithelium, benign epithelium of slides without carcinoma]
+
+metadata:
+  run_name: "context paper: the regions of a slide at the reaches in between (PANDA Radboud)"
+  description: >-
+    POST HOC (stored predictions of the arm; no training). Every untouched test slide is cut
+    into regions of 125 um. The called share of a region is set beside the share that the same
+    calls give when they are placed at random among the nuclei of the same class of the
+    annotation in the same slide, and the difference is read on the annotated carcinoma share
+    of the region, of the regions beside it and of its far surroundings, for outlines in the
+    attention with dilation 1, 9, 20, 40 and 85: every dilation against the one before it and
+    the stated rules, at two thresholds from the validation slides and at a probability of one
+    half, with slide-bootstrap intervals.

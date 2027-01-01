@@ -440,3 +440,44 @@ def test_the_rules_without_context_are_read_on_their_model_and_pairs() -> None:
     without, shorter, _ = models
     assert set(tenth["of"]) == {mp.pair_name(shorter, without)}
     assert (tenth["replaced"] == "adjacent regions").all()
+
+
+def test_the_reaches_in_between_are_read_step_by_step() -> None:
+    config = config_of(name="regions_by_reach_between")
+    models = mp.models_named(config)
+    assert list(models) == [f"dilation {d}" for d in (1, 9, 20, 40, 85)]
+    kinds = rr.kinds_of(config)
+    assert [pair for pair, kind in kinds.items() if kind == "step"] == [
+        "dilation 9 against dilation 1",
+        "dilation 20 against dilation 9",
+        "dilation 40 against dilation 20",
+        "dilation 85 against dilation 40",
+    ]
+    # every rule names a quantity and regions that the module reads
+    cfg = config.regions
+    known = {(rr.pull_on(rr.SHARE), ring) for ring in rr.rings_of(config)}
+    known |= {(rr.RATE_FOUND, g) for g in rr.share_labels(list(cfg.found_edges))}
+    for rule in cfg.rules:
+        assert (rule.quantity, rule.regions) in known, rule.rule
+        assert (rule.contrast, rule.scale) == (mp.PAIR, "difference")
+        assert rule.among in {"step", "apart"}
+        assert set(rule.at) <= {rbt.STATED, rbt.NEGATIVE, rr.HALF}
+
+    # from dilation 20 on a model follows its far surroundings, the others do not
+    pulled = {"dilation 20", "dilation 40", "dilation 85"}
+    of_model = {m: readings_of(config, m in pulled) for m in models}
+    wheres = [rbt.STATED, rbt.NEGATIVE, rr.HALF]
+    pairs = mp.pairs_of(config, dict.fromkeys(wheres, of_model))
+    rules = rr.rules_read(config, pairs, pairs.assign(seed=0))
+    assert len(rules) == 4 + 1 + 4 + 1 + 2 * 4
+    far = rules[rules["rule"].str.startswith("the far surroundings pull")]
+    assert set(far["same_rate_on"]) == {rr.HALF}
+    by = far.set_index("of")
+    assert by.loc["dilation 20 against dilation 9", "read"] == "holds"
+    assert by.loc["dilation 20 against dilation 9", "value"] > 0.1
+    assert by.loc["dilation 40 against dilation 1", "read"] == "holds"
+    # both models of this step are the same one here
+    assert by.loc["dilation 40 against dilation 20", "value"] == 0
+    found = rules[rules["quantity"] == rr.RATE_FOUND]
+    assert set(found["same_rate_on"]) == {rbt.STATED, rbt.NEGATIVE}
+    assert (found["of"].map(kinds) == "step").all()
