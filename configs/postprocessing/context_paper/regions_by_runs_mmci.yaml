@@ -60,6 +60,12 @@
 #      the slide's other carcinoma gives, at the own call and at the rate from the table.
 # (M7) With context a smaller part of what the other carcinoma gives is found than without.
 #      With ten patients an undecided reading with the stated sign would not surprise.
+# OUTCOME of (M6) and (M7) (read on 2027-01-01 at 17:18 UTC; the run is on the MLflow of the
+# sensitive cluster, code 7e3e2872; the numbers stay there). The readings (M1) to (M5) repeat.
+# (M6) HOLDS at the own call and at the rate from the table. Every slide that holds carcinoma
+#      in benign far surroundings holds other carcinoma too, so no nucleus loses its
+#      reference, and the reading lies a little lower than beside the random placement.
+# (M7) HOLDS at the rate from the table, UNDECIDED at the own call with the stated sign.
 
 defaults:
   - /postprocessing/context_paper/separation_by_distance_mmci

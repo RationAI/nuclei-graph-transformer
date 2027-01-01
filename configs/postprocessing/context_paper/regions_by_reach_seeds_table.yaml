@@ -71,6 +71,31 @@
 # the reaches is lost with this reference, the reading beside the random placement owed it
 # to the slides in which little of the carcinoma is isolated, and it is reported with that
 # limit.
+# OUTCOME of (R1) and (R2) (read on 2027-01-01 between 17:29 and 17:42 UTC; run 19bb0b4c, code
+# 7e3e2872; every earlier reading of this config repeats exactly). Of the 55,866 carcinoma
+# nuclei in benign far surroundings 55,736 lie in 516 of the 523 slides that hold other
+# carcinoma of their class, so seven slides lose their reference.
+# (R1) HOLDS. Beside the slide's other carcinoma, dilation 85: -0.351 [-0.380, -0.318] with
+#      outlines and -0.332 [-0.365, -0.296] with texture at the own call, -0.342 [-0.371,
+#      -0.312] and -0.378 [-0.411, -0.345] at the rate from the table. Dilation 85 against
+#      dilation 1 as a difference: -0.081 [-0.103, -0.059] with outlines (seeds -0.072,
+#      -0.088, -0.084) and -0.055 [-0.070, -0.039] with texture (-0.064, -0.059, -0.040) at
+#      the own call, -0.056 [-0.075, -0.037] and -0.055 [-0.070, -0.041] at the rate from the
+#      table. As a ratio: -0.132 [-0.164, -0.101] and -0.071 [-0.091, -0.052] at the own
+#      call, -0.136 [-0.170, -0.103] and -0.087 [-0.108, -0.066] at the rate from the table.
+# (R2) The signs hold, my guess of the size does not. Every model lies lower beside its other
+#      carcinoma than beside the random placement, by 0.008 to 0.015 and not by 0.02 to
+#      0.08: in nearly every slide the isolated carcinoma is a small part of the carcinoma.
+#      The longer reach lies lower than the shorter by 0.055 to 0.081, inside the stated
+#      0.05 to 0.10. Shares found at the own call, isolated carcinoma and the slide's other
+#      carcinoma: 0.457 and 0.726 (outlines, dilation 1), 0.347 and 0.697 (outlines,
+#      dilation 85), 0.502 and 0.779 (texture, dilation 1), 0.444 and 0.776 (texture,
+#      dilation 85). The other carcinoma is found alike at both reaches; the isolated
+#      carcinoma carries the difference.
+# What follows, as stated: the loss of isolated carcinoma at the longer reach does not come
+# from how much of a slide's carcinoma is isolated. On these slides the two references agree
+# within 0.015; on a cohort where isolated carcinoma makes up much of a slide's carcinoma
+# they would part, so both are kept and the shares found are reported beside them.
 
 defaults:
   - /postprocessing/context_paper/regions_by_reach_seeds_binary
