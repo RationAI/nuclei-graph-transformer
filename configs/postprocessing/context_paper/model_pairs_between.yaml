@@ -11,9 +11,13 @@
 # and `arm_predictions only=[radboud_rpv]` has made their predictions.
 #
 # The rules are the expectations (4) to (6) of the training config radboud_rpv, stated there on
-# 2027-01-01 at 13:33 and 14:45 UTC before any of the three was trained. This file gives them
-# the form that the module reads and adds nothing; it was written on 2027-01-01 at 14:59 UTC,
-# before any of the three trainings had a run.
+# 2027-01-01 at 13:33 and 14:45 UTC. This file gives them the form that the module reads and
+# adds nothing; it was written on 2027-01-01 at 14:59 UTC.
+# CORRECTION of 15:14 UTC: this said that both were stated before any of the three was
+# trained and that the file was written before any of the trainings had a run. The three
+# trainings had been started at 14:30, 14:45 and 14:47 UTC, which was not known here before
+# 15:10 UTC (see the correction in the training config). All three were in their first
+# epochs of 300 when this was written, and nothing of them had been read.
 # (4) No recovery size lies below that of the dilation before it: a step fails only if the
 #     whole interval of its ratio lies below one, and is met otherwise. Dilation 40 needs more
 #     than dilation 1 with its interval.

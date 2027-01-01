@@ -10,9 +10,13 @@
 # and `arm_predictions only=[radboud_rpv]` has made their predictions.
 #
 # The rules are expectation (8) of the training config radboud_rpv, stated there on 2027-01-01
-# at 14:45 UTC before any of the three was trained. This file gives it the form that the module
-# reads and adds nothing; it was written on 2027-01-01 at 15:04 UTC, before any of the three
-# trainings had a run. At the model's own call: the pull of the far surroundings on the called
+# at 14:45 UTC. This file gives it the form that the module reads and adds nothing; it was
+# written on 2027-01-01 at 15:04 UTC. CORRECTION of 15:14 UTC: this said that the expectation
+# was stated before any of the three was trained and that the file was written before any of
+# the trainings had a run. The three trainings had been started at 14:30, 14:45 and
+# 14:47 UTC, which was not known here before 15:10 UTC (see the correction in the training
+# config). All three were in their first epochs of 300 when this was written, and nothing of
+# them had been read. At the model's own call: the pull of the far surroundings on the called
 # share of a region stands in the order of the dilations, and the pull of the regions beside it
 # in the reverse order. A step against the order fails only if its whole interval lies on the
 # wrong side of zero, and dilation 40 lies apart from dilation 1 with its interval. At an equal

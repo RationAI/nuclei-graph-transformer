@@ -137,8 +137,16 @@
 #     second, so dilation 20 needs more than 98 nuclei with its interval. If dilations 9 and 20
 #     need what dilation 1 needs, the floor is real, and context within about 180 um costs
 #     nothing in the size of the piece that is found.
-# The three readings against each other, added on 2027-01-01 at 14:45 UTC, before any of the
-# three was trained. What the lists of neighbors say is known before a training; the range is
+# The three readings against each other, added on 2027-01-01 at 14:45 UTC (the commit is of
+# 14:45:22 UTC). CORRECTION of 15:14 UTC: this said "before any of the three was trained",
+# which was not so. The training with dilation 20 had been started at 14:30:33 UTC and was in
+# its second epoch of 300; those with dilation 40 and 9 were started at 14:45:44 and
+# 14:47:35 UTC. The runs were first looked for on the tracking server at 15:10 UTC; until
+# then it was not known here that they ran, and nothing of them had been read. What holds:
+# the readings a to c and the expectations (6) to (8) were fixed before any of the three
+# models existed and before anything of their trainings was seen; (3) to (5) were in the
+# code that the three trainings started from (51d6a3ce).
+# What the lists of neighbors say is known before a training; the range is
 # measured on the trained model. Over the 22 models read so far the two reaches alone order the
 # sizes almost as well as the measured range (size_by_range: 0.87 against 0.91), so a third
 # reading is set beside the two of (5), at the stated thresholds, for a model with the measured
@@ -147,7 +155,8 @@
 #      at the guessed ranges. (The 63 to 98 nuclei of (5) are the size of dilation 1 within a
 #      factor of 1.25 and not the rule's floor of 95; both are kept as written.)
 #   b  a power of the range: 78.46 (r / 88.94)^1.249; 114, 157 and 216 at the guessed ranges.
-#   c  a power of the distance: 78.46 (D / 39)^0.697; 126, 167 and 222, fixed before training.
+#   c  a power of the distance: 78.46 (D / 39)^0.697; 126, 167 and 222, which needs no
+#      trained model.
 # b and c pass through the two trained outline models of seed 0 (78.46 and 324.41 nuclei). At
 # the rate of the slides without carcinoma (86.72 and 281.71 nuclei): a is 62 + 0.39 r (109,
 # 122 and 140 at the guessed ranges), b is 86.72 (r / 88.94)^1.036 (118, 154 and 201) and c is
@@ -175,6 +184,11 @@
 #     the order with its interval and dilation 40 apart from dilation 1 with its interval.
 #     Carcinoma whose far surroundings hold less than 0.1 of carcinoma is found the less the
 #     larger the dilation, at an equal rate of false alarms.
+# The trainings (public tracking server, code 51d6a3ce, seed 0, started on 2027-01-01):
+# dilation 20 run e3af8336 (14:30 UTC), dilation 40 run 79025514 (14:45 UTC), dilation 9 run
+# e0e1118e (14:47 UTC). They are listed in arm_predictions (arms.radboud_rpv) and read by
+# jacobian_range_between (3, 7), model_pairs_between (4 to 6), size_by_range (a to c) and
+# regions_by_reach_between (8).
 
 defaults:
   - /experiment/modeling/training/nuclei_level/small_foci/_base
