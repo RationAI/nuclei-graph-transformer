@@ -35,6 +35,29 @@
 # calls of a model follow the tissue, in steps of 125 um. If the coefficients alternate in
 # sign or their intervals are wide, the rings are too alike to be told apart and the two
 # rings remain the reading.
+# OUTCOME (read on 2027-01-01 between 16:50 and 17:04 UTC; run dabab3f4, code 074de66e; of the
+# 28 readings 25 hold, 3 are undecided, none fails). The rings from the adjacent regions
+# outward, at the own call unless said.
+# (P1) HOLDS. Without context the rings pull -0.018, -0.012, -0.004, +0.007 and -0.003, and
+#      within 0.005 of zero at the rate from the table.
+# (P2) HOLDS at the rate from the table, in part UNDECIDED at the own call. At dilation 1 the
+#      adjacent regions pull 0.093 [0.078, 0.109] (0.078 [0.062, 0.093] at the rate from the
+#      table). The third ring, the fourth and what lies beyond pull 0.019, 0.016 and 0.023,
+#      and the intervals of the third ring and of what lies beyond reach past 0.03 (0.034
+#      and 0.043); at the rate from the table 0.007, 0.011 and 0.004.
+# (P3) HOLDS. Dilation 85 against dilation 1: the adjacent regions -0.058 [-0.067, -0.050],
+#      the second ring +0.031 [0.021, 0.042], the third +0.042 [0.031, 0.053], the fourth
+#      +0.023 [0.012, 0.033]; at the rate from the table -0.050, +0.029, +0.042, +0.018, each
+#      with its interval.
+# (P4) HOLDS at the rate from the table (0.012 [-0.007, 0.032]), UNDECIDED at the own call
+#      (0.042 [0.023, 0.064]).
+# (P5) HOLDS. The ring that pulls most is the first at dilation 1 (0.093, the second 0.049)
+#      and the second at dilation 85 (0.080, the third 0.061, the first 0.035). No
+#      coefficient of a model with context changes its sign from ring to ring.
+# So the rings can be told apart, and the profile moves outward with the reach by one ring.
+# A review of the same day (read after this was stated) warns against reading the profile as
+# a distance of the model: it is the scale at which the tissue around a region goes with its
+# calls, in steps of 125 um, and the tissue's own arrangement enters it.
 
 defaults:
   - /postprocessing/context_paper/regions_by_reach_none_binary

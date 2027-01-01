@@ -36,6 +36,21 @@
 # that finds as much as the models with context does not exist here. If the ratio of the
 # model without context falls toward that of the models with context at the rate from the
 # table, the difference at the own call came from the operating point.
+# OUTCOME (read on 2027-01-01 between 16:50 and 17:04 UTC; run df8bf837, code 397044bc).
+# (T4) HOLDS at the own call, UNDECIDED at the rate from the table. Part of the carcinoma of
+#      a random placement that is found without context: 0.921 [0.893, 0.948] at the own call
+#      and 0.851 [0.803, 0.901] at the rate from the table (the guess was at least 0.85).
+# (T5) HOLDS. With context a smaller part is found. Against the model without context:
+#      dilation 1 -0.311 [-0.352, -0.268] at the own call and -0.372 [-0.427, -0.317] at the
+#      rate from the table, dilation 85 -0.451 [-0.498, -0.402] and -0.539 [-0.599, -0.481].
+#      Dilation 85 against dilation 1: -0.140 [-0.172, -0.109] and -0.167 [-0.205, -0.129].
+# (T6) HOLDS. All seven rules of the parent read at the rate from the table as at the
+#      threshold on benign epithelium.
+# So the part found without context falls a little at the rate from the table (0.92 to 0.85)
+# and stays far above the parts found with context (0.48 at dilation 1, 0.31 at dilation 85).
+# The model without context finds less of this carcinoma at the equal rate (0.145 against
+# 0.258 and 0.162), so what share of the loss the tissue and its labels explain stays open,
+# as stated. An earlier reading of mine, that they explain about a tenth, is withdrawn.
 
 defaults:
   - /postprocessing/context_paper/regions_by_reach_none_binary

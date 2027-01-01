@@ -46,6 +46,31 @@
 # it can stand in where no exchange is possible (a model of others, a cohort without donors).
 # If the slopes are not below zero, the measure follows the lists and not the model: it stays
 # a measure of where a classifier errs and is no substitute for the exchange test.
+# OUTCOME (read on 2027-01-01 between 16:53 and 17:04 UTC; run dee24ba3, code 76a9d59c).
+# (S1) The difference HOLDS at the threshold on benign epithelium (-0.096 [-0.124, -0.067]
+#      per doubling of the recovery size) and FAILS at the rate from the table with the
+#      opposite sign (+0.041 [0.020, 0.062]): what I stated was wrong there. The ratio HOLDS
+#      at both (-0.190 [-0.227, -0.154] and -0.141 [-0.175, -0.104]), and at the own call,
+#      not stated, it reads -0.128 [-0.163, -0.092].
+# (S2) The difference HOLDS at the threshold on benign epithelium (-0.100 [-0.130, -0.067])
+#      and is UNDECIDED at the rate from the table (+0.014 [-0.009, 0.038]). The ratio, which
+#      (S2) did not name, lies below zero at both (-0.186 [-0.226, -0.144] and -0.154
+#      [-0.195, -0.112]).
+# (S3) HOLDS at the threshold on benign epithelium (texture against outlines +0.043 [0.015,
+#      0.071] in the attention, +0.051 [0.022, 0.078] in message passing, -0.005 [-0.030,
+#      0.020] in GraphSAGE) and FAILS at the rate from the table (-0.051 [-0.072, -0.030],
+#      -0.052 [-0.071, -0.033], and GraphSAGE -0.091 [-0.110, -0.072]).
+# (S4) At dilation 1 the slopes are mixed, as left open.
+# Why the difference fails, seen after the fact: at the rate from the table a random
+# placement of the calls of a model with texture finds 0.54 to 0.64 of this carcinoma and of
+# a model with outlines 0.43 to 0.52, so the model with texture can lose more as a difference
+# while it loses a smaller part. Read after the fact, the ratio of the token pairs repeats
+# the exchange test at all four operating points: texture against outlines +0.040 to +0.094
+# in the attention and +0.056 to +0.114 in message passing, each interval above zero, and
+# -0.029 to +0.020 in GraphSAGE, each interval with zero inside.
+# So by what was stated: the measure tells apart models with the same lists as the exchange
+# test does only as a ratio to the random placement. The difference is not comparable
+# between models that find different amounts, and the ratio is the form to report.
 
 defaults:
   - /postprocessing/context_paper/regions_by_reach

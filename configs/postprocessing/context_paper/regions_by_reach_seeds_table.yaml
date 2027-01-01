@@ -32,6 +32,24 @@
 # only, for the random placement and for the operating point alike. If the difference of the
 # reaches is lost at the rate from the table, the measure holds at the own call only, and a
 # comparison of models at an equal rate still needs labels of benign epithelium.
+# OUTCOME (read on 2027-01-01 between 16:46 and 17:04 UTC; run c21595a2, code 397044bc).
+# (T1) HOLDS. At the rate from the table carcinoma in benign far surroundings lies 0.329
+#      [0.300, 0.356] below the random placement at dilation 85 with outlines and 0.363
+#      [0.332, 0.395] with texture, and lower than at dilation 1 by 0.053 [0.036, 0.070] with
+#      outlines (seeds 0.049, 0.060, 0.049; the guess was 0.05 to 0.10) and by 0.052 [0.039,
+#      0.066] with texture.
+# (T2) HOLDS. Longer minus shorter reach, part of the carcinoma of a random placement that is
+#      found: -0.129 [-0.159, -0.100] at the own call and -0.136 [-0.168, -0.104] at the rate
+#      from the table with outlines, -0.071 [-0.091, -0.052] and -0.086 [-0.107, -0.065] with
+#      texture.
+# (T3) HOLDS. Of the 21 readings of the parent's rules at the two equal rates 14 read alike
+#      and 7 differ; none turns from holds to fails or back (rule 3 from fails to undecided
+#      twice, rule 6b from holds to undecided twice, rule 7 from holds to undecided, the guess
+#      8b from undecided to fails twice).
+# Not stated, seen in the table: at the rate from the table texture lies lower beside the
+# random placement than outlines at dilation 85 (0.363 against 0.329), the opposite of the
+# threshold on benign epithelium (0.240 against 0.306). A difference to the random placement
+# grows with what a model finds at the rate; regions_by_reach_sizes reads what follows.
 
 defaults:
   - /postprocessing/context_paper/regions_by_reach_seeds_binary

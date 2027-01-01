@@ -38,6 +38,21 @@
 # as far below its random placement as the model with context, the tissue or its labels
 # explain the loss on MMCI and the measure tells the models apart on PANDA only. The reach
 # itself is read on MMCI when the trainings with dilation 1 and 85 have ended.
+# OUTCOME (read on 2027-01-01 between 16:53 and 17:04 UTC; the run is on the MLflow of the
+# sensitive cluster, code bdefb7d8; the numbers stay there).
+# (M1) HOLDS at the own call and at the rate from the table.
+# (M2) UNDECIDED at both: the interval by patient holds the guess and values well below it.
+#      At its own call the model without context calls a very small share of all nuclei, so
+#      that reading says little; the rate from the table is the one to read.
+# (M3) The difference HOLDS at both. The ratio HOLDS at the rate from the table and is
+#      UNDECIDED at the own call, with the stated sign.
+# (M4) HOLDS at both, with context and without.
+# (M5) HOLDS at the rate from the table, UNDECIDED at the own call with the stated sign.
+# So the measure shows on the second cohort what it shows on PANDA: the calls of the model
+# with context follow the far surroundings and carcinoma in benign far surroundings is found
+# far less often than a random placement of the same calls finds it, and the model without
+# context is not pulled. Whether the model without context loses nothing there is not
+# decided with ten patients.
 
 defaults:
   - /postprocessing/context_paper/separation_by_distance_mmci

@@ -33,6 +33,30 @@
 # calls of a model follow the tissue, in steps of 125 um. If the coefficients alternate in
 # sign or their intervals are wide, the rings are too alike to be told apart and the two
 # rings remain the reading.
+# OUTCOME (read on 2027-01-01 between 16:58 and 17:04 UTC; run 47bb6664, code 074de66e; of the
+# 36 readings 32 hold, 4 are undecided, none fails, and every seed reads as the mean). The
+# rings from the adjacent regions outward, at the own call unless said.
+# (P2) HOLDS at the rate from the table, in part UNDECIDED at the own call. At dilation 1 the
+#      adjacent regions pull 0.072 [0.059, 0.087] with outlines and 0.049 [0.036, 0.062] with
+#      texture. The third ring pulls 0.009 and 0.008, the fourth 0.019 and 0.011, what lies
+#      beyond 0.026 and 0.022; undecided are the fourth ring with outlines and what lies
+#      beyond with both tokens (intervals up to 0.033, 0.044 and 0.039).
+# (P3) HOLDS with both tokens at both operating points. Dilation 85 against dilation 1, the
+#      adjacent regions: -0.055 [-0.063, -0.047] with outlines (seeds -0.052, -0.061, -0.051)
+#      and -0.049 [-0.056, -0.043] with texture (-0.060, -0.027, -0.060). The second ring
+#      +0.026 [0.015, 0.037] and +0.037 [0.029, 0.045], the third +0.048 [0.039, 0.058] and
+#      +0.037 [0.029, 0.044], the fourth +0.016 [0.004, 0.027] and +0.013 [0.006, 0.020].
+# (P4) HOLDS at the rate from the table (0.007 and 0.010) and for texture at the own call
+#      (0.019 [0.003, 0.038]); UNDECIDED for outlines at the own call (0.038 [0.019, 0.057]).
+# (P5) HOLDS. The ring that pulls most is the first at dilation 1 (0.072 and 0.049, the
+#      second 0.041 and 0.040) and the second at dilation 85 (0.067 and 0.077, the third
+#      0.058 and 0.045, the first 0.018 and -0.001).
+# So with either token the longer reach gives up the pull of the adjacent regions (by three
+# quarters with outlines, all of it with texture) and takes up the pull of the second to the
+# fourth ring. Seen after the fact: the pulls of the five rings sum to 0.168 and 0.215 with
+# outlines (dilation 1 and 85) and to 0.129 and 0.164 with texture, so the whole dependence
+# on the surroundings grows by about a quarter while it moves outward. Part of the move is
+# by construction: a list of fixed length that looks farther holds fewer near nuclei.
 
 defaults:
   - /postprocessing/context_paper/regions_by_reach_seeds_binary
