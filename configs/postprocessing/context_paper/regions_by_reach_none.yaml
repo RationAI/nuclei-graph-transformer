@@ -43,6 +43,32 @@
 # of the tissue and of the annotation, and only the differences between the reaches remain.
 # If 13 fails at the longer reach, the longer reach finds less of the carcinoma that lies
 # alone than a model that reads no context at all.
+#
+# Outcome: run 88713d5c (code d00c7d6e). All six hold, at every threshold they are read at.
+#   9 holds: without context the far surroundings do not move the called share (own call
+#     -0.007 [-0.016, 0.002]; 0.062 at the shorter reach, 0.151 at the longer).
+#   10 holds: the regions beside a region move it by 0.026 without context and by 0.114 at the
+#     shorter reach (own call, difference 0.088 [0.076, 0.101]).
+#   11 holds: carcinoma in benign far surroundings lies 0.030 [0.018, 0.041] below the random
+#     placement without context, and 0.239 and 0.325 below it at the two reaches (own call,
+#     differences -0.209 [-0.234, -0.183] and -0.295 [-0.324, -0.265]).
+#   12 holds: the dispersion is 5.4 without context, 18.1 and 16.9 with it (own call).
+#   13 holds: at an equal rate on benign epithelium, context finds more of the carcinoma in
+#     benign far surroundings (0.355 [0.323, 0.388] and 0.288 [0.252, 0.325] more).
+# So a model without context lies almost where a random placement of its calls lies, and what
+# the regions show is the work of context at either reach. At the stated threshold, the share
+# of the carcinoma that is found, by the carcinoma share of the far surroundings (below 0.1,
+# 0.1 to 0.3, 0.3 to 0.6, 0.6 or more): 0.209, 0.225, 0.250, 0.288 without context; 0.564,
+# 0.700, 0.853, 0.946 at the shorter reach; 0.497, 0.724, 0.891, 0.965 at the longer. The
+# benign nuclei of regions away from carcinoma that are called, by that share (none, below
+# 0.1, 0.1 to 0.3, 0.3 or more): 0.098, 0.095, 0.095, 0.087 without context; 0.092, 0.138,
+# 0.132, 0.133 at the shorter reach; 0.081, 0.171, 0.196, 0.211 at the longer.
+# The limit stands: the model without context is weak (validation AUROC against benign
+# epithelium 0.609; 0.944 and 0.955 with context), so part of its flatness is that its calls
+# say little. At the models' own calls it finds more of the carcinoma in benign far
+# surroundings than the longer reach (0.394 against 0.317), but there it also calls 0.205 to
+# 0.222 of the benign nuclei away from carcinoma, against 0.041 to 0.109: a difference of
+# thresholds. What differs between the two reaches alone is the controlled reading.
 
 defaults:
   - /postprocessing/context_paper/regions_by_reach

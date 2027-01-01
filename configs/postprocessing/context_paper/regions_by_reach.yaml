@@ -78,6 +78,45 @@
 # measured inside a slide by more than the scores of the slide tell, and the paper can be led by
 # that. If 1 and 2 hold and 5 does not, the pull exists and is small: one section. If 2 does not
 # hold, this reading adds nothing to the exchange test and to the burden of a slide.
+#
+# Outcome: runs cb5da198 (seed 0 of the seven pairs) and 2a9825e0 (three seeds of the attention
+# arms), code 352c5f54. Counts are of the models or pairs of seed 0, in the order: stated
+# threshold, rate of slides without carcinoma, own call. The same calls placed at random give
+# no pull and a dispersion of one in every model, as they must (control.csv).
+#   1 holds in 7, 7, 7 of the seven models (own call 0.131 to 0.208 per unit of the far share).
+#   2 holds in 7, 7, 7 pairs (own call 0.076 to 0.175 more at the longer reach). Three seeds of
+#     the attention, own call: 0.080 [0.069, 0.092] with outlines, 0.073 [0.065, 0.081] with
+#     texture.
+#   3 (a guess) fails: the shorter reach is not free of it. Own call 0.030 to 0.062; the interval
+#     lies outside the bound in 6, 5, 4 of the seven models and inside it in none.
+#   4 the carcinoma found: holds in 7, 6, 7 pairs (one undecided); the benign nuclei called:
+#     holds in 7, 7, 7.
+#   5 holds with three seeds. At the longer reach -0.306 [-0.332, -0.278] beside the random
+#     placement (seed 0: -0.300 [-0.329, -0.272]). Against the shorter reach -0.071
+#     [-0.091, -0.052], every seed beyond the bound (-0.061, -0.077, -0.076); seed 0 alone is
+#     undecided (-0.061 [-0.084, -0.038]). The shorter reach itself lies 0.235 below the random
+#     placement: most of that distance is not the work of the longer reach.
+#   6 the first part fails and was badly put. Benign nuclei away from carcinoma are called less
+#     than the random placement gives in every model (own call -0.044 to 0.001), because the
+#     slide's rate is set by the benign nuclei beside carcinoma. The second part, more than at
+#     the shorter reach, holds in 5, 4, 5 of the seven pairs and fails in none.
+#   7 attention: undecided, holds, undecided at seed 0 (own call -0.004 [-0.019, 0.011]); holds
+#     at all three thresholds with three seeds (own call -0.019 [-0.031, -0.007]). Message
+#     passing: holds, holds, undecided (own call -0.013 [-0.029, 0.001]). The protection is
+#     small, and carcinoma in benign far surroundings is not found more with texture (three
+#     seeds, own call: 0.011 [-0.010, 0.032]).
+#   8 the errors come in clusters in all fourteen models at all thresholds (dispersion 16.4 to
+#     20.8). The guess fails: not more so at the longer reach (own call -1.742 to -0.167; fails
+#     in 5, 1, 5 of the seven pairs and holds in 1, 2, 0).
+# Not stated beforehand: the regions beside a region move its called share less at the longer
+# reach (own call 0.098 to 0.143 at the shorter reach, -0.002 to 0.057 at the longer; the
+# interval of the difference lies below zero in all seven pairs at all thresholds). The pull
+# moves outwards with the reach.
+# By what was stated to follow: 1 and 2 hold at the own call in all seven pairs, and 5 holds
+# with three seeds. What a model without context shows beside the random placement, and so
+# what of this is the work of context, is read in regions_by_reach_none.
+# A count above is of the slides with carcinoma alone: 42,848 regions away from carcinoma with
+# none in their far surroundings. The group that is read holds those of all slides, 81,061.
 
 defaults:
   - /postprocessing/context_paper/model_pairs
