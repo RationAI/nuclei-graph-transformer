@@ -36,6 +36,25 @@
 # adjacent regions do not pull less at the longer reach, it is stated for the attention alone
 # and the paper says so. All three ways of aggregating normalize over the neighbors, so
 # neither outcome shows a learned preference for far tissue.
+#
+# Outcome, read on 2027-01-01 at 22:40 UTC: run 4904a169 (code 494d8624), 18 readings, of
+# which 15 hold, 3 are undecided and none fails. A random placement of the same calls pulls
+# 0.003 at most.
+# (S1) holds at both operating points, in the mean with its interval and with the same sign
+#      in every seed. At the own call the adjacent regions pull 0.118 at the shorter reach and
+#      0.027 at the longer (-0.091 [-0.103, -0.080]), the second ring 0.015 and 0.107 (+0.093
+#      [0.079, 0.107]), the third 0.001 and 0.085 (+0.084 [0.071, 0.096]), the fourth 0.029
+#      and 0.051 (+0.021 [0.008, 0.034]). At the rate from the table: 0.086 and 0.023 (-0.063
+#      [-0.073, -0.054]), -0.006 and 0.081 (+0.087 [0.075, 0.098]), 0.005 and 0.055 (+0.050
+#      [0.039, 0.061]), 0.014 and 0.034 (+0.021 [0.010, 0.032]). The guess of the fall holds.
+#      The hunch holds as two values from two runs, without an interval of their difference:
+#      the attention falls by 0.055 and by 0.048.
+# (S2) holds at the rate from the table. At the own call three readings are undecided: at the
+#      shorter reach the fourth ring (0.029 [0.014, 0.044]) and the rings beyond (0.022 [0.004,
+#      0.041]) against 0.03, at the longer reach the rings beyond (0.042 [0.020, 0.065])
+#      against 0.05.
+# So the move of the pull away from the adjacent tissue is no property of the attention: the
+# mean over the neighbors shows it in each of three seeds.
 
 defaults:
   - /postprocessing/context_paper/regions_by_reach_seeds_profile

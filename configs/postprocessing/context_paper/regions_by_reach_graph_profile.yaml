@@ -22,6 +22,29 @@
 # falls alike with outlines and with texture (0.055 and 0.049).
 # What follows: as stated in regions_by_reach_sage_profile; a pair in which the adjacent
 # regions do not pull less is named with its model. One seed per model.
+#
+# Outcome, read on 2027-01-01 at 22:40 UTC: run fc507349 (code 494d8624), 72 readings, of
+# which 62 hold, 10 are undecided and none fails. A random placement of the same calls pulls
+# 0.003 at most.
+# (G1) holds in each of the four pairs at both operating points (32 readings). The fall of the
+#      adjacent pull at the own call and at the rate from the table: GraphSAGE with outlines
+#      -0.093 [-0.106, -0.080] and -0.065 [-0.076, -0.055], with texture -0.124 [-0.136,
+#      -0.112] and -0.113 [-0.125, -0.101]; message passing with outlines -0.063 [-0.075,
+#      -0.052] and -0.069 [-0.079, -0.059], with texture -0.094 [-0.105, -0.084] and -0.081
+#      [-0.091, -0.070]. The guess of 0.03 to 0.10 is too small for GraphSAGE with texture.
+#      The rise at the own call, second, third and fourth ring: GraphSAGE +0.090, +0.082,
+#      +0.022 (outlines) and +0.062, +0.075, +0.026 (texture); message passing +0.033, +0.070,
+#      +0.030 and +0.039, +0.064, +0.021; every interval above zero, also at the rate from
+#      the table.
+# (G2) holds for the third ring. Undecided are, at the shorter reach, the fourth ring with
+#      outlines (both networks at the own call, GraphSAGE also at the rate from the table) and
+#      the rings beyond at the own call (all four models, 0.021 to 0.025 against 0.03), and at
+#      the longer reach the rings beyond at the own call in three of four models (0.033 to
+#      0.041 against 0.05). At the rate from the table the rings beyond hold throughout.
+# Seen afterwards, not stated: with texture the adjacent regions pull below zero at the
+# longer reach in both networks (GraphSAGE -0.041 [-0.055, -0.028], message passing -0.020
+# [-0.033, -0.007] at the own call); the attention with texture lies at -0.001 (run 47bb6664).
+# One seed per model.
 
 defaults:
   - /postprocessing/context_paper/regions_by_reach_seeds_profile
