@@ -1,0 +1,74 @@
+# @package _global_
+
+# Context paper (postprocessing.context_paper.separation_by_distance), PANDA Radboud: the
+# separation of carcinoma from benign nuclei by the distance of the two nuclei, for the models
+# that differ in their reach alone. Outlines and texture in the attention with dilation 1 and
+# 85, three seeds each, beside the same tokens without context. Definitions, models and
+# comparisons are those of separation_by_distance; `only` names the models that are read.
+# Stored test predictions; no GPU.
+#
+#   uv run -m postprocessing.context_paper.separation_by_distance \
+#     postprocessing=context_paper/separation_by_distance_reach
+#
+# Why now. A review proposed (2027-01-01) to read the scale at which a model decides from this
+# curve: the distance at which the separation reaches a share of its value far away, in
+# micrometres and without a threshold. Whether the curve can carry that is read here on the
+# two reaches, whose Jacobian ranges are 89 and 277 um and whose recovery sizes 78 and 324
+# nuclei (outlines, seed 0).
+#
+# Stated on 2027-01-01 at 15:44 UTC. Known when stated, so the run documents more than it
+# tests: the curves of the stored models (run 4eccb2fd: against benign epithelium the models
+# without context, with the 24 nearest nuclei and with blocks of about 800 rise alike once
+# scaled to their value beyond 1,600 um, 0.40, 0.44 and 0.46 of it at 50 to 100 um; against all
+# benign nuclei they are flat), and for seed 0 of outlines the two windows (radboud_rpv,
+# outcome of 2026-12-28, on the pod and not logged: dilation 85 lies 0.021 lower near and
+# 0.032 lower distant). Not known: the three seeds, the eight distances and texture.
+# (C1) Against benign epithelium the longer reach lies below the shorter one in the near and in
+#      the distant window, with outlines and with texture (reach, three seeds, interval below
+#      zero).
+# (C2) The longer reach does not lose more near than far: distant minus near of the longer
+#      reach minus the shorter is at or below 0.02 with its interval, for either token. A
+#      scale that follows the reach would show the opposite, a loss near that exceeds the loss
+#      far away by more than 0.05.
+# (C3) Against all benign nuclei the curve shows no scale: near and distant differ by less
+#      than 0.03 for every model with context.
+# (C4) Not read here, stated for the reaches in between before their trainings end (outlines
+#      with dilation 9, 20 and 40, seed 0; their test predictions join this config when they
+#      exist): in the distant and in the near window the separation against benign epithelium
+#      stands in the reverse order of the five dilations, no step upward with its interval, and
+#      distant minus near of no step leaves 0.03 with its interval. So the reach shows as a
+#      level of the curve and not as a distance on it.
+# What follows, stated with it. If (C2) holds, the curve by distance gives no spatial
+# resolution of a model, and the measure from a table is the reading of regions beside a
+# random placement (regions_by_reach). If (C2) fails with a loss near that exceeds the loss far
+# away by more than 0.05, the curve is worth a summary distance, and that distance is then
+# read on the five reaches.
+
+defaults:
+  - /postprocessing/context_paper/separation_by_distance
+  - _self_
+
+separation:
+  only:
+    - outline_self
+    - rpv_outline_1
+    - rpv_outline_85
+    - texture_self
+    - rpv_texture_1
+    - rpv_texture_85
+  # model minus reference: either reach against the same token without context, the longer
+  # reach against the shorter, and texture against outlines at either reach
+  comparisons:
+    - {kind: context, model: rpv_outline_1, reference: outline_self}
+    - {kind: context, model: rpv_outline_85, reference: outline_self}
+    - {kind: context, model: rpv_texture_1, reference: texture_self}
+    - {kind: context, model: rpv_texture_85, reference: texture_self}
+    - {kind: reach, model: rpv_outline_85, reference: rpv_outline_1}
+    - {kind: reach, model: rpv_texture_85, reference: rpv_texture_1}
+    - {kind: token, model: rpv_texture_1, reference: rpv_outline_1}
+    - {kind: token, model: rpv_texture_85, reference: rpv_outline_85}
+  interactions:
+    - {name: "reach, texture against outlines", step: [rpv_texture_1, rpv_texture_85], against: [rpv_outline_1, rpv_outline_85]}
+
+metadata:
+  run_name: "context paper: separation by distance at the two reaches, three seeds (PANDA Radboud)"

@@ -15,6 +15,8 @@ applies to any such model. Two cohorts, one config each (definitions and expecta
     python -m postprocessing.context_paper.separation_by_distance
     python -m postprocessing.context_paper.separation_by_distance \
         postprocessing=context_paper/separation_by_distance_mmci
+    python -m postprocessing.context_paper.separation_by_distance \
+        postprocessing=context_paper/separation_by_distance_reach
 """
 
 import json
@@ -665,6 +667,29 @@ def mmci_nuclei(config: DictConfig) -> Nuclei:
 COHORTS = {"radboud": radboud_nuclei, "mmci": mmci_nuclei}
 
 
+def models_read(config: DictConfig) -> DictConfig:
+    """The config with the models of `separation.only` alone; all of them if none is named.
+
+    A comparison or an interaction is kept if every model that it names is read.
+    """
+    only = [str(m) for m in config.separation.get("only") or []]
+    if not only:
+        return config
+    config = config.copy()
+    sp = config.separation
+    unknown = sorted(set(only) - set(sp.models))
+    assert not unknown, f"separation.only names no model: {unknown}"
+
+    def read(names: list[str | None]) -> bool:
+        return all(m is None or str(m) in only for m in names)
+
+    sp.models = {m: sp.models[m] for m in only}
+    sp.comparisons = [c for c in sp.comparisons if read([c.model, c.reference])]
+    crossed = sp.get("interactions") or []
+    sp.interactions = [c for c in crossed if read([*c.step, *c.against])]
+    return config
+
+
 # --------------------------------------------------------------------------
 
 
@@ -727,6 +752,7 @@ def compute(
 )
 @autolog
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
+    config = models_read(config)
     with results_folder(logger) as out:
         n = compute(config, out)
         runs = {r for m in config.separation.models.values() for r in m.eval_runs}

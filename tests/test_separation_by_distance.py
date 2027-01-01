@@ -6,11 +6,13 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
+from hydra import compose, initialize_config_dir
 from omegaconf import OmegaConf
 from scipy.spatial.distance import cdist
 from sklearn.metrics import roc_auc_score
 
 import postprocessing.context_paper.separation_by_distance as sbd
+from postprocessing.common import REPO
 
 
 EDGES = np.array([0.0, 25, 50, 100, 200, np.inf])
@@ -182,3 +184,36 @@ def test_fetched_test_predictions_are_kept_where_the_config_says(
     (shared / "r2.json").write_text("{}")
     assert sbd.probabilities(config, n, "r2").tolist() == pytest.approx([0.7, 0.9])
     assert len(fetched) == 3 and not (kept / "r2.parquet").exists()
+
+
+def test_only_the_named_models_are_read_with_the_comparisons_among_them() -> None:
+    name = "+postprocessing=context_paper/separation_by_distance"
+    with initialize_config_dir(str(REPO / "configs"), version_base=None):
+        config = compose("postprocessing", overrides=[name])
+        reach = compose("postprocessing", overrides=[f"{name}_reach"])
+    assert sbd.models_read(config) is config  # none is named: all are read
+    read = sbd.models_read(reach).separation
+    only = list(reach.separation.only)
+    assert list(read.models) == only and len(only) == 6
+    assert dict(read.models) == {m: config.separation.models[m] for m in only}
+    assert len(read.comparisons) == 8  # its own comparisons, all among its models
+    assert {c.kind for c in read.comparisons} == {"context", "reach", "token"}
+    assert [c.name for c in read.interactions] == ["reach, texture against outlines"]
+    # of the comparisons of the whole config, those among the models that are read are kept
+    some = OmegaConf.merge(config, {"separation": {"only": only}})
+    kept = [
+        (c.kind, c.model, c.reference)
+        for c in sbd.models_read(some).separation.comparisons
+    ]
+    assert kept == [
+        ("token", "rpv_texture_1", "rpv_outline_1"),
+        ("token", "rpv_texture_85", "rpv_outline_85"),
+        ("reach", "rpv_outline_85", "rpv_outline_1"),
+        ("reach", "rpv_texture_85", "rpv_texture_1"),
+    ]
+    assert len(some.separation.comparisons) > len(
+        kept
+    )  # the config itself is not changed
+    unknown = OmegaConf.merge(config, {"separation": {"only": ["no_model"]}})
+    with pytest.raises(AssertionError, match="names no model"):
+        sbd.models_read(unknown)
