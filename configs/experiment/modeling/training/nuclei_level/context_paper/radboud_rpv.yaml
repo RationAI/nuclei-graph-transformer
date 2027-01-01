@@ -137,6 +137,44 @@
 #     second, so dilation 20 needs more than 98 nuclei with its interval. If dilations 9 and 20
 #     need what dilation 1 needs, the floor is real, and context within about 180 um costs
 #     nothing in the size of the piece that is found.
+# The three readings against each other, added on 2027-01-01 at 14:45 UTC, before any of the
+# three was trained. What the lists of neighbors say is known before a training; the range is
+# measured on the trained model. Over the 22 models read so far the two reaches alone order the
+# sizes almost as well as the measured range (size_by_range: 0.87 against 0.91), so a third
+# reading is set beside the two of (5), at the stated thresholds, for a model with the measured
+# range r um and the root mean square distance D um of its neighbors (77, 115 and 174 um):
+#   a  the floor: max(95, 0.0030 r^2) nuclei, the rule of 2026-12-28 as written; 95, 95 and 120
+#      at the guessed ranges. (The 63 to 98 nuclei of (5) are the size of dilation 1 within a
+#      factor of 1.25 and not the rule's floor of 95; both are kept as written.)
+#   b  a power of the range: 78.46 (r / 88.94)^1.249; 114, 157 and 216 at the guessed ranges.
+#   c  a power of the distance: 78.46 (D / 39)^0.697; 126, 167 and 222, fixed before training.
+# b and c pass through the two trained outline models of seed 0 (78.46 and 324.41 nuclei). At
+# the rate of the slides without carcinoma (86.72 and 281.71 nuclei): a is 62 + 0.39 r (109,
+# 122 and 140 at the guessed ranges), b is 86.72 (r / 88.94)^1.036 (118, 154 and 201) and c is
+# 86.72 (D / 39)^0.578 (129, 162 and 206).
+# Read by the absolute logarithm of predicted over found for every new model, and by whether it
+# lies within a factor of 1.5, at both thresholds, with the recovery curves beside them.
+# (6) What these trainings can decide: the floor against growth, at the stated thresholds. At
+#     dilations 20 and 40, a lies a factor of 1.65 to 1.85 below b and c, more than the interval
+#     of a size (a factor of about 1.2 to either side); at dilation 9 a factor of 1.2 to 1.3,
+#     which decides nothing. At the rate of the slides without carcinoma a is a line and lies
+#     within a factor of 1.5 of b and c at all three dilations: nothing is decided there. A
+#     floor is shown only by a small difference: the size at dilation 9 or 20 over that of
+#     dilation 1 inside 0.8 to 1.25 with its whole interval. An interval across 1.25 leaves it
+#     open; that no rise was found is no floor.
+# (7) What they cannot decide, as expected: b against c. Both pass through the same two models
+#     and differ only where the measured range leaves the line through them, 130, 163 and
+#     205 um (88.94 (D / 39)^0.558). A range 16 % off that line moves b by a factor of 1.2.
+#     Expected: every new range within 16 % of the line, so b and c are not told apart, and the
+#     range is then reported as a description of how far a model looks and not as a better
+#     predictor than the lists. The two can be told apart among models that share their lists
+#     (size_by_range, `within_lists`).
+# (8) Inside a slide (regions_by_reach, the five dilations with outlines, seed 0, own call): the
+#     pull of the far surroundings on the called share of a region stands in the order of the
+#     dilations and the pull of the regions beside it in the reverse order, with no step against
+#     the order with its interval and dilation 40 apart from dilation 1 with its interval.
+#     Carcinoma whose far surroundings hold less than 0.1 of carcinoma is found the less the
+#     larger the dilation, at an equal rate of false alarms.
 
 defaults:
   - /experiment/modeling/training/nuclei_level/small_foci/_base
