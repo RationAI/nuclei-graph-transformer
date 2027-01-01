@@ -370,10 +370,9 @@ def beside_random(n: sbd.Nuclei, on: Regions, called: NDArray) -> Beside:
     variance of drawing without replacement; the classes are placed apart from one another.
     """
     slides, classes = len(n.slide_ids), len(on.carcinoma)
-    in_slide = np.bincount(on.group, minlength=slides * classes).astype(np.float64)
-    in_slide = in_slide.reshape(slides, classes)
-    hit = np.bincount(on.group, called, minlength=slides * classes)
-    hit = hit.reshape(slides, classes)
+    size, shape = slides * classes, (slides, classes)
+    in_slide = np.bincount(on.group, minlength=size).astype(np.float64).reshape(shape)
+    hit = np.bincount(on.group, called, minlength=size).reshape(shape)
     rate = (hit / np.maximum(in_slide, 1))[on.slide]
     held = in_slide[on.slide]
     expected = on.counts * rate
