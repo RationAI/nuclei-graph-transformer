@@ -7,15 +7,17 @@ calls every nucleus, and the score of a nucleus is
 
     its own logit + strength x log odds of the mean called probability around it
 
-with the mean over the OTHER nuclei of the slide within a radius (`surroundings_term`). One
-trained model, no training, two numbers, both chosen on the validation slides. This is one
+with the mean over the OTHER nuclei of the slide within a radius (`surroundings_term`), or the
+mean of that term over several radii. One trained model, no training, the radii and the strength
+chosen on the validation slides. This is one
 step of auto-context (Tu, CVPR 2008) with a fixed form and no new kind of method; what is read
 is whether the cost of the long reach comes from the far tissue or from where it enters.
 
 Read beside the two reaches and the means of their logits (`reach_combination`), on the
 untouched slides of either split: the separation without a threshold, the small carcinoma and
 the rates at the stated threshold, and two groups of nuclei whose surroundings speak against
-their label (`against_their_surroundings`), where such a term can only do harm.
+their label (`against_their_surroundings`), where such a term can only do harm. On request
+(`explicit_surroundings.pieces`) also on the pieces of the exchange test (`crop_terms`).
 
     python -m postprocessing.context_paper.explicit_surroundings
 """
@@ -44,6 +46,7 @@ import postprocessing.context_paper.natural_foci as nf
 import postprocessing.context_paper.piece_size_sweep as ps
 import postprocessing.context_paper.reach_by_token as rbt
 import postprocessing.context_paper.separation_by_distance as sbd
+import postprocessing.context_paper.transplant_heads as th_mod
 import postprocessing.foci.receptive_field_radboud as rf
 import postprocessing.transplants.context_transplant as ct_mod
 from postprocessing.common import results_folder
@@ -69,6 +72,13 @@ class Split(NamedTuple):
     sides: nf.Sides
     weights: NDArray[np.float64]
     share: NDArray[np.float64]
+
+
+class Crops(NamedTuple):
+    """The read nuclei of the crops of the exchange test, and what reads their logits."""
+
+    keys: pd.DataFrame
+    inputs: rbt.Inputs
 
 
 # --------------------------------------------------------------------------
@@ -128,6 +138,47 @@ def surroundings_term(
     mean = (total + extra * prior) / (n + extra)
     mean = mean.clip(float(cfg.clip), 1 - float(cfg.clip))
     return np.log(mean / (1 - mean))
+
+
+def crop_terms(
+    config: DictConfig,
+    n: sbd.Nuclei,
+    untouched: NDArray,
+    keys: pd.DataFrame,
+    pieces: NDArray,
+    radii: list[float],
+) -> dict[float, NDArray[np.float64]]:
+    """Per radius the `surroundings_term` of the read nuclei `keys` of the exchange test.
+
+    `pieces` holds their logits in the crops. Any other nucleus of a crop counts with the logit
+    of its own slide (`untouched`). That of the short reach holds in the crop as well, save for
+    nuclei that border on the exchange and are not read.
+    """
+    folder = ps.sweep_dir(config, "build")
+    known = keys.assign(at=np.arange(len(keys)))
+    out = {r: np.full(len(keys), np.nan) for r in radii}
+    for j in range(int(config.ct.shards_cpu)):
+        table = pd.read_parquet(folder / f"crops_{j}.parquet").sort_values("start")
+        with np.load(folder / f"members_{j}.npz") as f:
+            gid, src, role = f["gid"], f["src"], f["role"]
+        crop = np.repeat(np.arange(len(table)), table["length"])
+        assert len(crop) == len(gid), "every nucleus lies in one crop"
+        moved = table[["offset_x", "offset_y"]].to_numpy()[crop]
+        xy = n.xy[gid] + np.where(src[:, None] > 0, moved, 0.0) * src[:, None]
+        read = np.flatnonzero(role > 0)
+        here = {"gid": gid[read], "src": src[read], "role": role[read]}
+        here["crop_id"] = table["crop_id"].to_numpy()[crop[read]]
+        at = pd.DataFrame(here).merge(
+            known, on=th_mod.KEYS, how="left", validate="1:1"
+        )["at"]
+        assert at.notna().all(), "a read nucleus has no logit"
+        at = at.to_numpy(np.int64)
+        z = untouched[gid].astype(np.float64)
+        z[read] = pieces[at]
+        for r, term in out.items():
+            term[at] = surroundings_term(config, crop, xy, z, r)[read]
+    assert all(np.isfinite(term).all() for term in out.values())
+    return out
 
 
 def carcinoma_share(config: DictConfig, n: sbd.Nuclei) -> NDArray[np.float64]:
@@ -243,51 +294,87 @@ def scores_of(
     on: Split,
     short: Scores,
     long: Scores,
-) -> dict[str, tuple[NDArray, NDArray]]:
-    """Per label the logits on the validation slides and on the slides that are read."""
+    keys: pd.DataFrame | None = None,
+) -> dict[str, Scores]:
+    """Per label the logits of a model; `keys` name the read nuclei of the crops, if any."""
     cfg = config.explicit_surroundings
-    test = cfg.split == "test"
     near, far = (calibrated(val, s)[0] for s in (short, long))
-    out = {
-        SHORT: (short.validation, short.untouched),
-        LONG: (long.validation, long.untouched),
-    }
+    out = {SHORT: short, LONG: long}
     for m in cfg.means:
         w = float(m.short)
-        out[str(m.label)] = tuple(
-            w * a + (1 - w) * b
-            for a, b in zip(near[::2], far[::2], strict=True)  # without the pieces
+        out[str(m.label)] = Scores(
+            *(w * a + (1 - w) * b for a, b in zip(near, far, strict=True))
         )
-    terms: dict[float, tuple[NDArray, NDArray]] = {}
+    n = on.nuclei
+    radii = sorted({float(r) for a in cfg.added for r in a.radii_um})
+    first = {
+        r: surroundings_term(config, *val_slides, short.validation, r) for r in radii
+    }
+    read = (
+        {r: surroundings_term(config, n.slide, n.xy, short.untouched, r) for r in radii}
+        if cfg.split == "test"
+        else first
+    )
+    moved = (
+        dict.fromkeys(radii, NO_PIECES)
+        if keys is None
+        else crop_terms(config, n, short.untouched, keys, short.pieces, radii)
+    )
     for a in cfg.added:
-        radius, strength = float(a.radius_um), float(a.strength)
-        if radius not in terms:
-            first = surroundings_term(config, *val_slides, short.validation, radius)
-            n = on.nuclei
-            second = (
-                surroundings_term(config, n.slide, n.xy, short.untouched, radius)
-                if test
-                else first
+        of = [float(r) for r in a.radii_um]
+        out[str(a.label)] = Scores(
+            *(
+                z + float(a.strength) * np.mean([term[r] for r in of], axis=0)
+                for z, term in zip(short, (first, moved, read), strict=True)
             )
-            terms[radius] = first, second
-        out[str(a.label)] = (
-            short.validation + strength * terms[radius][0],
-            short.untouched + strength * terms[radius][1],
         )
     return out
 
 
+def crops_of(
+    config: DictConfig, val: dict, rate: float, on: Split, run: arms.TrainingRun
+) -> Crops | None:
+    """What the pieces of the exchange test are read on, if they are; `run` names the nuclei."""
+    if not config.explicit_surroundings.pieces:
+        return None
+    assert config.explicit_surroundings.split == "test", "the pieces are of test slides"
+    folder = ps.sweep_dir(config, "units")
+    inputs = rbt.Inputs(
+        val=val,
+        rate=rate,
+        weights=on.weights,
+        crops=ps.load_crops(config),
+        units=pd.read_parquet(folder / "units.parquet"),
+        members=pd.read_parquet(folder / "members.parquet"),
+        nuclei=None,
+        groups={},
+        same_slide=None,
+    )
+    return Crops(rbt.piece_logits(config, run)[th_mod.KEYS], inputs)
+
+
 def read_pair(job: tuple[str, int]) -> tuple[str, int, list[dict], dict]:
     """Every model of one token and seed: thresholds and readings."""
-    config, val, on = _G["config"], _G["val"], _G["on"]
+    config, val, on, crops = (_G[k] for k in ("config", "val", "on", "crops"))
     token, seed = job
-    listed = scores_of(config, val, _G["val_slides"], on, *_G["scores"][job])
+    listed = scores_of(
+        config,
+        val,
+        _G["val_slides"],
+        on,
+        *_G["scores"][job],
+        None if crops is None else crops.keys,
+    )
     rows, read = [], {}
-    for label, (z_val, z) in listed.items():
+    for label, z in listed.items():
         name = model_name(token, label)
-        t = rbt.thresholds(config, z_val, val, _G["rate"])[rbt.STATED]
+        t = rbt.thresholds(config, z.validation, val, _G["rate"])[rbt.STATED]
         rows.append({"model": name, "seed": seed, "threshold": t})
-        read[name] = readings(config, on, z, t)
+        read[name] = readings(config, on, z.untouched, t)
+        if crops is not None:
+            pieces = rbt.Logits(crops.keys.assign(z_model=z.pieces))
+            stated = rbt.read_logits(config, crops.inputs, pieces, {rbt.STATED: t})
+            read[name] |= stated[rbt.STATED][1]
     return token, seed, rows, read
 
 
@@ -307,19 +394,29 @@ def analyze(
     )
     short, long = (int(d) for d in config.reach_by_token.dilations)
 
+    jobs = [(token, seed) for token in rbt.tokens_of(config) for seed in seeds]
+    rate = ctab.baseline_fpr(config, val)[0]
+    crops = crops_of(config, val, rate, on, cells[jobs[0][0], short][jobs[0][1]])
+
     def stored(token: str, dilation: int, seed: int) -> Scores:
         run = cells[token, dilation][seed]
         z = rbt.validation_logits(config, data, run).astype(np.float64)
         if cfg.split != "test":
             return Scores(z, NO_PIECES, z)
-        return Scores(z, NO_PIECES, rbt.untouched_logits(config, on.nuclei, run))
+        pieces = NO_PIECES
+        if crops is not None:
+            read = crops.keys.merge(
+                rbt.piece_logits(config, run), on=th_mod.KEYS, validate="1:1"
+            )
+            assert len(read) == len(crops.keys)
+            pieces = read["z"].to_numpy(np.float64)
+        return Scores(z, pieces, rbt.untouched_logits(config, on.nuclei, run))
 
-    jobs = [(token, seed) for token in rbt.tokens_of(config) for seed in seeds]
     # one after another: a run may have to be fetched from the tracking server
     scores = {j: (stored(j[0], short, j[1]), stored(j[0], long, j[1])) for j in jobs}
     print("all predictions read", flush=True)
     _G.update(config=config, val=val, on=on, val_slides=(slide, xy), scores=scores)
-    _G["rate"] = ctab.baseline_fpr(config, val)[0]
+    _G.update(rate=rate, crops=crops)
     rows, of_seed = [], {s: {rbt.STATED: {}} for s in seeds}
     with mp.get_context("fork").Pool(int(cfg.workers)) as pool:
         for token, seed, models, read in pool.imap(read_pair, jobs):

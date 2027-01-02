@@ -1,0 +1,132 @@
+# @package _global_
+# Context paper: the last layer of `radboud_rpv_local_first` put on the stored models of the short
+# reach afterwards, without training (see `explicit_surroundings`): the own logit plus the mean,
+# over 100, 200 and 450 um, of the log odds of the calls around the nucleus. It is the reference
+# that the trained network has to beat (E4 in the config of its training), and the first reading
+# of such a layer on the exchange test: a piece of carcinoma is moved into benign tissue, and the
+# layer then adds what is called there. No GPU.
+#
+#   uv run -m postprocessing.context_paper.explicit_surroundings postprocessing=context_paper/explicit_surroundings_layer
+#
+# The form was fixed on the validation slides on 2027-01-02, before the test slides were read for
+# it (the two candidates of `explicit_surroundings` had been read on them at 11:10 UTC).
+#
+# Stated on 2027-01-02 at 11:44 UTC, before the run; three seeds, against the same bounds as there:
+#   l1  the gain against slides without carcinoma is at least half of that of the long reach.
+#       Expected to hold with outlines and to fail with texture, as for the radius of 200 um.
+#   l2  the separation inside a slide is higher than with the short reach: expected for both.
+#   l3  it loses at most a quarter of the isolated foci that the long reach loses: expected for
+#       both.
+#   l4  exchange test: the recovery size is below that of the long reach. Expected for both, as
+#       the features of a moved piece stay those of the short reach.
+#   l5  exchange test: the recovery size is below that of the average of both reaches. Open. In
+#       benign tissue the layer adds low log odds to a piece of any size, so its recovery size
+#       will lie above that of the short reach; by how much is not known.
+# If l4 fails, the layer moves the cost of the long reach to small carcinoma in benign tissue, and
+# the isolated foci of l3, which lie in slides with more carcinoma, hide it.
+
+defaults:
+  - /postprocessing/context_paper/explicit_surroundings
+  - _self_
+
+explicit_surroundings:
+  pieces: true
+  workers: 6
+  means:
+    - {label: average of both reaches, short: 0.5}
+  added:
+    - {label: short reach plus surroundings, radii_um: [450], strength: 0.5}
+    - {label: "short reach plus surroundings, 200 um", radii_um: [200], strength: 1}
+    - {label: the layer put on the short reach, radii_um: [100, 200, 450], strength: 1}
+  pairs: # per token
+    - {model: long reach, reference: short reach}
+    - {model: average of both reaches, reference: short reach}
+    - {model: short reach plus surroundings, reference: short reach}
+    - {model: "short reach plus surroundings, 200 um", reference: short reach}
+    - {model: the layer put on the short reach, reference: short reach}
+    - {model: short reach plus surroundings, reference: long reach}
+    - {model: "short reach plus surroundings, 200 um", reference: long reach}
+    - {model: the layer put on the short reach, reference: long reach}
+    - {model: the layer put on the short reach, reference: average of both reaches}
+    - {model: the layer put on the short reach, reference: short reach plus surroundings}
+    - {model: the layer put on the short reach, reference: "short reach plus surroundings, 200 um"}
+
+reach_by_token:
+  rules:
+    - rule: "l1 outlines: keeps at least half of the gain of the long reach"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of slides with no carcinoma
+      replaced: nothing
+      contrast: pair
+      of: "outlines, the layer put on the short reach against outlines, short reach"
+      scale: difference
+      inside: [0.0054, .inf]
+    - rule: "l2 outlines: separates better inside a slide than the short reach"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of the same slide
+      replaced: nothing
+      contrast: pair
+      of: "outlines, the layer put on the short reach against outlines, short reach"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "l3 outlines: loses no more than a quarter of the isolated foci that the long reach loses"
+      quantity: recall, isolated foci
+      replaced: nothing
+      contrast: pair
+      of: "outlines, the layer put on the short reach against outlines, short reach"
+      scale: difference
+      inside: [-0.0311, .inf]
+    - rule: "l4 outlines: needs smaller pieces than the long reach"
+      quantity: recovery size
+      replaced: all
+      contrast: pair
+      of: "outlines, the layer put on the short reach against outlines, long reach"
+      scale: ratio
+      inside: [0, 1]
+    - rule: "l5 outlines: needs smaller pieces than the average of both reaches"
+      quantity: recovery size
+      replaced: all
+      contrast: pair
+      of: "outlines, the layer put on the short reach against outlines, average of both reaches"
+      scale: ratio
+      inside: [0, 1]
+    - rule: "l1 texture: keeps at least half of the gain of the long reach"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of slides with no carcinoma
+      replaced: nothing
+      contrast: pair
+      of: "texture, the layer put on the short reach against texture, short reach"
+      scale: difference
+      inside: [0.0067, .inf]
+    - rule: "l2 texture: separates better inside a slide than the short reach"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of the same slide
+      replaced: nothing
+      contrast: pair
+      of: "texture, the layer put on the short reach against texture, short reach"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "l3 texture: loses no more than a quarter of the isolated foci that the long reach loses"
+      quantity: recall, isolated foci
+      replaced: nothing
+      contrast: pair
+      of: "texture, the layer put on the short reach against texture, short reach"
+      scale: difference
+      inside: [-0.0100, .inf]
+    - rule: "l4 texture: needs smaller pieces than the long reach"
+      quantity: recovery size
+      replaced: all
+      contrast: pair
+      of: "texture, the layer put on the short reach against texture, long reach"
+      scale: ratio
+      inside: [0, 1]
+    - rule: "l5 texture: needs smaller pieces than the average of both reaches"
+      quantity: recovery size
+      replaced: all
+      contrast: pair
+      of: "texture, the layer put on the short reach against texture, average of both reaches"
+      scale: ratio
+      inside: [0, 1]
+
+metadata:
+  run_name: "context paper: the layer of calls around a nucleus put on the short reach (PANDA Radboud)"
+  description: >-
+    The last layer of the network trained local first, put on the stored models of the short
+    reach without training: untouched test slides and the exchange test, beside both reaches,
+    their average and two single radii. Three seeds, outlines and texture.

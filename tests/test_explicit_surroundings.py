@@ -1,14 +1,19 @@
 """The surroundings of a nucleus added to the score of a local model."""
 
+import inspect
 from itertools import pairwise
+from pathlib import Path
 
 import numpy as np
+import pandas as pd
 import pytest
 from hydra import compose, initialize_config_dir
 from omegaconf import DictConfig
 
+import nuclei_graph.__main__  # noqa: F401  (the resolvers of the training configs)
 import postprocessing.context_paper.explicit_surroundings as ex
 import postprocessing.context_paper.reach_by_token as rbt
+from nuclei_graph.modeling.layers.surroundings import CalledSurroundings
 from postprocessing.common import REPO
 from postprocessing.context_paper.stored_scores import Scores
 
@@ -63,13 +68,71 @@ def test_the_models_of_a_pair_of_reaches(
     on = type("On", (), {"nuclei": type("N", (), {"slide": slide, "xy": xy})()})()
     short, long = Scores(z, ex.NO_PIECES, z + 1), Scores(z[::-1], ex.NO_PIECES, z)
     got = ex.scores_of(config, {}, (slide, xy), on, short, long)  # type: ignore[arg-type]
-    assert np.array_equal(got[ex.SHORT][1], z + 1)
-    assert got["average of both reaches"][0] == pytest.approx((z + z[::-1]) / 2)
+    assert np.array_equal(got[ex.SHORT].untouched, z + 1)
+    mean = got["average of both reaches"].validation
+    assert mean == pytest.approx((z + z[::-1]) / 2)
     term = ex.surroundings_term(config, slide, xy, z + 1, 450)
-    added = got["short reach plus surroundings"][1]
+    added = got["short reach plus surroundings"].untouched
     assert added == pytest.approx(z + 1 + 0.5 * term)
+    assert not len(got["short reach plus surroundings"].pieces)
     named = {str(p[k]) for p in config.explicit_surroundings.pairs for k in p}
     assert named <= set(got)
+
+
+@pytest.fixture(scope="module")
+def layer() -> DictConfig:
+    with initialize_config_dir(str(REPO / "configs"), version_base=None):
+        return compose(
+            "postprocessing",
+            ["+postprocessing=context_paper/explicit_surroundings_layer"],
+        )
+
+
+def test_the_surroundings_of_a_piece_are_those_of_its_crop(
+    layer: DictConfig, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Two crops of one piece: in its own tissue, and beside nuclei moved in from elsewhere."""
+    monkeypatch.setattr(ex.ps, "sweep_dir", lambda *_: tmp_path)
+    monkeypatch.setattr(layer.ct, "shards_cpu", 1)
+    xy = np.array([[0.0, 0], [60, 0], [9000, 0], [9050, 0]])
+    table = pd.DataFrame({"crop_id": [7, 3], "start": [2, 0], "length": [3, 2]})
+    table["offset_x"], table["offset_y"] = [-8900.0, np.nan], [0.0, np.nan]
+    table.to_parquet(tmp_path / "crops_0.parquet")
+    np.savez(
+        tmp_path / "members_0.npz",
+        gid=np.array([0, 1, 0, 2, 3]),
+        src=np.array([0, 0, 0, 1, 1], np.int8),
+        role=np.array([1, 0, 1, 0, 3], np.int8),
+    )
+    keys = pd.DataFrame(
+        {"crop_id": [7, 3, 7], "gid": [3, 0, 0], "src": [1, 0, 0], "role": [3, 1, 1]}
+    )
+    keys = keys.astype({"src": np.int8, "role": np.int8})
+    own, pieces = np.array([9.0, 1, -1, 9]), np.array([-2.0, 5, 0.5])
+    n = type("N", (), {"xy": xy})()
+    got = ex.crop_terms(layer, n, own, keys, pieces, [70, 200])
+
+    def odds(*z: float) -> float:
+        p = (sum(1 / (1 + np.exp(-x)) for x in z) + 0.15) / (len(z) + 0.5)
+        return float(np.log(p / (1 - p)))
+
+    # the piece lies at 0, what was moved in at 100 and 150
+    assert got[70] == pytest.approx([odds(-1), odds(1), odds()])
+    assert got[200] == pytest.approx([odds(-1, 0.5), odds(1), odds(-1, -2)])
+
+
+def test_the_layer_is_that_of_the_network(layer: DictConfig) -> None:
+    name = "experiment/modeling/training=nuclei_level/context_paper/radboud_rpv_local_first"
+    with initialize_config_dir(str(REPO / "configs"), version_base=None):
+        net = compose("ml", [name, "seed=0"])
+    trained = net.model.net.config.called_surroundings
+    cfg = layer.explicit_surroundings
+    added = {str(a.label): a for a in cfg.added}["the layer put on the short reach"]
+    assert list(added.radii_um) == list(trained.radii_um)
+    assert added.strength == trained.strength
+    stated = inspect.signature(CalledSurroundings).parameters
+    for key in ("cell_um", "prior", "prior_nuclei", "clip"):
+        assert cfg[key] == trained.get(key, stated[key].default), key
 
 
 def test_nuclei_whose_surroundings_speak_against_them(config: DictConfig) -> None:
@@ -93,7 +156,11 @@ def test_the_resamples_keep_both_kinds_of_slides(config: DictConfig) -> None:
     assert (W[:, :5].sum(1) == 5).all() and (W[:, 5:].sum(1) == 3).all()
 
 
-def test_every_rule_names_a_pair_that_is_read(config: DictConfig) -> None:
+@pytest.mark.parametrize("name", ["config", "layer"])
+def test_every_rule_names_a_pair_that_is_read(
+    name: str, request: pytest.FixtureRequest
+) -> None:
+    config: DictConfig = request.getfixturevalue(name)
     pairs = {
         f"{ex.model_name(t, p.model)} against {ex.model_name(t, p.reference)}"
         for t in rbt.tokens_of(config)

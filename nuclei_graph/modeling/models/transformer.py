@@ -165,7 +165,7 @@ class Transformer(nn.Module):
         self.final_norm = nn.RMSNorm(config.dim)
         self.class_head = nn.Linear(config.dim, config.num_classes)
 
-        # the last step: the local logits around each nucleus correct its own
+        # the last step: what is called around each nucleus is added to its own logit
         surroundings = config.get("called_surroundings")
         self.called_surroundings = (
             CalledSurroundings(**surroundings) if surroundings is not None else None

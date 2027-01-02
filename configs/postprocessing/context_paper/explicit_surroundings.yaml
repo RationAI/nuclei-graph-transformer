@@ -86,6 +86,7 @@ defaults:
 
 explicit_surroundings:
   split: test # or validation, where the strength and the radius were chosen
+  pieces: false # also the pieces of the exchange test
   workers: 3
   cell_um: 10 # of the grid on which the nuclei around a nucleus are summed
   prior: 0.3 # the called probability of the `prior_nuclei` added around every nucleus
@@ -96,12 +97,12 @@ explicit_surroundings:
   means: # of the fitted logits of both reaches (`short`: the weight of the short reach)
     - {label: average of both reaches, short: 0.5}
     - {label: three quarters of the short reach, short: 0.75}
-  added: # to the logits of the short reach
-    - {label: short reach plus surroundings, radius_um: 450, strength: 0.5}
-    - {label: "short reach plus surroundings, 200 um", radius_um: 200, strength: 1}
-    - {label: "short reach plus surroundings, strength 0.25", radius_um: 450, strength: 0.25}
-    - {label: "short reach plus surroundings, strength 1", radius_um: 450, strength: 1}
-    - {label: "short reach plus surroundings, strength 2", radius_um: 450, strength: 2}
+  added: # to the logits of the short reach: strength times the mean of the terms of the radii
+    - {label: short reach plus surroundings, radii_um: [450], strength: 0.5}
+    - {label: "short reach plus surroundings, 200 um", radii_um: [200], strength: 1}
+    - {label: "short reach plus surroundings, strength 0.25", radii_um: [450], strength: 0.25}
+    - {label: "short reach plus surroundings, strength 1", radii_um: [450], strength: 1}
+    - {label: "short reach plus surroundings, strength 2", radii_um: [450], strength: 2}
   groups: # nuclei whose surroundings (labels) speak against their own label
     radius_um: 450
     surrounded: 0.5 # benign epithelium with at least this carcinoma share around it

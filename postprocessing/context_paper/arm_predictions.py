@@ -224,6 +224,8 @@ def analysis_arguments(run: TrainingRun, config: DictConfig, kind: str) -> list[
             "stages=[validation]",
             "~coupling.thresholds_only",
             f"+coupling.thresholds_only={{{name}:['{ref}']}}",
+            # a model listed there as predicted elsewhere would be skipped
+            "~coupling.validation_runs",
             f"coupling.loader_workers={int(config.slide_workers)}",
         ]
     read = kind.replace("_", " ")
