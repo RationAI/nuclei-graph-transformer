@@ -363,7 +363,11 @@ def test_arms_of_the_config() -> None:
         assert settings["trained"] == {"data.dataset.efd_order": order}
     runs = [run for settings in arms.values() for run in settings["runs"]]
     assert all(re.fullmatch(r"[0-9a-f]{32}", run) for run in runs)
-    assert len(set(runs)) == len(runs)
+    # the control of the losses is the ladder at its full order, predicted there on the test
+    # slides alone; no other run is listed twice
+    twice = sorted(run for run in set(runs) if runs.count(run) > 1)
+    assert twice == list(arms["loss_control"]["runs"])
+    assert twice[0] in ladder["efd_order_16"]["runs"]
     for (
         arm,
         settings,

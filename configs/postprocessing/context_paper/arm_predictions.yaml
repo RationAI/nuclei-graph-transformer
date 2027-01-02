@@ -93,6 +93,45 @@ arms:
       - 1fcc9be8d4af49ddaa2bd366241a0080
       - cb9c115ad08b49a28395f05901ff4e41
       - 046350870ebb44b988326b2b9a65cb87
+  # The loss of the training (experiment/modeling/training=nuclei_level/small_foci/<arm>): the
+  # control configuration, which is the outline ladder at K = 16, trained with other weights of
+  # the nuclei in the loss, seed 0 each. The stored configs differ in the loss alone (checked on
+  # 2027-01-02). Read by `model_pairs_losses`.
+  loss_control: # the mean BCE
+    prediction_config: nuclei_level/context_paper/outline_ladder
+    role: ladder_test_predictions
+    arguments: [data.dataset.efd_order]
+    trained: {data.dataset.efd_order: 16, model.train_loss: bce}
+    runs:
+      - 1fcc9be8d4af49ddaa2bd366241a0080
+  loss_focus_floored_benign: # small foci up to 4, benign epithelium 2.5
+    prediction_config: nuclei_level/context_paper/outline_ladder
+    role: ladder_test_predictions
+    arguments: [data.dataset.efd_order]
+    trained: {data.dataset.efd_order: 16, model.train_loss: floored_focus_weighted, model.benign_epithelium_weight: 2.5}
+    runs:
+      - e1037c2a705f479f86df7968f11d6a62
+  loss_focus_floored: # small foci up to 4
+    prediction_config: nuclei_level/context_paper/outline_ladder
+    role: ladder_test_predictions
+    arguments: [data.dataset.efd_order]
+    trained: {data.dataset.efd_order: 16, model.train_loss: floored_focus_weighted, model.benign_epithelium_weight: 1.0}
+    runs:
+      - 102b80d9299f4869901a125f85050ecd
+  loss_focus: # by the size of the focus, without a floor
+    prediction_config: nuclei_level/context_paper/outline_ladder
+    role: ladder_test_predictions
+    arguments: [data.dataset.efd_order]
+    trained: {data.dataset.efd_order: 16, model.train_loss: focus_weighted}
+    runs:
+      - 17c151b78875422383793c8b1b4aa175
+  loss_crop_balanced: # both classes alike in every crop
+    prediction_config: nuclei_level/context_paper/outline_ladder
+    role: ladder_test_predictions
+    arguments: [data.dataset.efd_order]
+    trained: {data.dataset.efd_order: 16, model.train_loss: crop_balanced}
+    runs:
+      - 1efaa80fb2824274be22aaddb71590bb
   # The models with explicit neighbor lists (experiment/modeling/training=nuclei_level/
   # context_paper/<arm>), 300 epochs (positions 600) with the weights of epoch 200 logged,
   # started on 2026-12-24. An arm holds its runs of every dilation; the dilation of a run is

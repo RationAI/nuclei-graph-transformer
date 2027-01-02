@@ -1,0 +1,150 @@
+# @package _global_
+
+# Context paper (postprocessing.context_paper.model_pairs), PANDA Radboud, post hoc.
+# Does the loss of the training set how much carcinoma a nucleus needs around it? A reviewer may
+# say that the models do what the mean loss rewards. Four models of the small-foci study were
+# trained as its control, seed 0, with other weights of the nuclei in the loss and nothing else
+# changed; here they go through the exchange test beside that control. Their attention is the
+# block-sparse one of the control, so this reads the loss at one reach and says nothing on
+# whether the cost of a longer reach depends on the loss.
+#
+# What is expected, stated on 2027-01-02 at 09:44 UTC, before any piece was predicted with them.
+# Known: on the untouched test slides the four find more of the small foci than the control
+# (at a matched rate of false positives +0.10 [0.09, 0.12] with small foci weighted and +0.13
+# [0.11, 0.14] with benign epithelium weighted as well, run bd891ca0), with a lower pooled AUPRC
+# (-0.004 and -0.006); the control over its three seeds needs 167 nuclei in the exchange test;
+# refitting the output layer alone on balanced surroundings does not recover the pieces (run
+# f5d513a1).
+# (W1) Each of the four needs fewer nuclei than the control: the ratio of the recovery sizes
+#      below 1 with its whole interval, at both thresholds. A guess of the ratio: 0.5 to 0.9.
+# (W2) Each separates carcinoma from the benign epithelium of its own slide better than the
+#      control. A guess: +0.002 to +0.015; the least certain of the three.
+# (W3) Each separates carcinoma from the benign epithelium of slides without carcinoma worse.
+#      A guess: -0.002 to -0.02.
+# What follows. If (W1) holds, the size of the structure a model needs is set by the loss as
+# well as by the reach, and the paper says so. If a ratio lies above 0.8 with its whole interval,
+# that loss hardly moves the size, and the small foci it gains on untouched slides come from
+# elsewhere. (W2) with (W3) is the exchange of one separation for the other that the reach
+# makes too. One seed of each loss: preliminary in every case.
+
+defaults:
+  - /postprocessing/context_paper/model_pairs
+  - _self_
+
+model_pairs:
+  models:
+    - {label: "mean loss", arm: loss_control, arguments: {data.dataset.efd_order: 16}}
+    - {label: "small foci and benign epithelium weighted", arm: loss_focus_floored_benign, arguments: {data.dataset.efd_order: 16}}
+    - {label: "small foci weighted", arm: loss_focus_floored, arguments: {data.dataset.efd_order: 16}}
+    - {label: "small foci weighted, no floor", arm: loss_focus, arguments: {data.dataset.efd_order: 16}}
+    - {label: "classes balanced in a crop", arm: loss_crop_balanced, arguments: {data.dataset.efd_order: 16}}
+  pairs:
+    - {model: "small foci and benign epithelium weighted", reference: mean loss}
+    - {model: "small foci weighted", reference: mean loss}
+    - {model: "small foci weighted, no floor", reference: mean loss}
+    - {model: "classes balanced in a crop", reference: mean loss}
+
+reach_by_token:
+  seeds: [0]
+  rules:
+    - rule: w1 another loss lowers the recovery size
+      quantity: recovery size
+      replaced: all
+      contrast: pair
+      of: "small foci and benign epithelium weighted against mean loss"
+      scale: ratio
+      inside: [0, 1]
+    - rule: w1 another loss lowers the recovery size
+      quantity: recovery size
+      replaced: all
+      contrast: pair
+      of: "small foci weighted against mean loss"
+      scale: ratio
+      inside: [0, 1]
+    - rule: w1 another loss lowers the recovery size
+      quantity: recovery size
+      replaced: all
+      contrast: pair
+      of: "small foci weighted, no floor against mean loss"
+      scale: ratio
+      inside: [0, 1]
+    - rule: w1 another loss lowers the recovery size
+      quantity: recovery size
+      replaced: all
+      contrast: pair
+      of: "classes balanced in a crop against mean loss"
+      scale: ratio
+      inside: [0, 1]
+    - rule: w2 another loss raises the separation inside a slide
+      kind: test
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of the same slide
+      replaced: nothing
+      contrast: pair
+      of: "small foci and benign epithelium weighted against mean loss"
+      scale: difference
+      inside: [0, .inf]
+    - rule: w2 another loss raises the separation inside a slide
+      kind: test
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of the same slide
+      replaced: nothing
+      contrast: pair
+      of: "small foci weighted against mean loss"
+      scale: difference
+      inside: [0, .inf]
+    - rule: w2 another loss raises the separation inside a slide
+      kind: test
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of the same slide
+      replaced: nothing
+      contrast: pair
+      of: "small foci weighted, no floor against mean loss"
+      scale: difference
+      inside: [0, .inf]
+    - rule: w2 another loss raises the separation inside a slide
+      kind: test
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of the same slide
+      replaced: nothing
+      contrast: pair
+      of: "classes balanced in a crop against mean loss"
+      scale: difference
+      inside: [0, .inf]
+    - rule: w3 another loss lowers the separation from slides without carcinoma
+      kind: test
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of slides with no carcinoma
+      replaced: nothing
+      contrast: pair
+      of: "small foci and benign epithelium weighted against mean loss"
+      scale: difference
+      inside: [-.inf, 0]
+    - rule: w3 another loss lowers the separation from slides without carcinoma
+      kind: test
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of slides with no carcinoma
+      replaced: nothing
+      contrast: pair
+      of: "small foci weighted against mean loss"
+      scale: difference
+      inside: [-.inf, 0]
+    - rule: w3 another loss lowers the separation from slides without carcinoma
+      kind: test
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of slides with no carcinoma
+      replaced: nothing
+      contrast: pair
+      of: "small foci weighted, no floor against mean loss"
+      scale: difference
+      inside: [-.inf, 0]
+    - rule: w3 another loss lowers the separation from slides without carcinoma
+      kind: test
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of slides with no carcinoma
+      replaced: nothing
+      contrast: pair
+      of: "classes balanced in a crop against mean loss"
+      scale: difference
+      inside: [-.inf, 0]
+
+metadata:
+  run_name: "context paper: the loss of the training in the exchange test (PANDA Radboud)"
+  description: >-
+    POST HOC (stored models of the small-foci study; no training). The control and four models
+    trained with other weights of the nuclei in the loss, on the tumour pieces of the exchange
+    test and on the untouched test slides: recall by size, recovery sizes, separation from three
+    kinds of benign epithelium, the stated pairs and rules, at two thresholds from the
+    validation slides, with slide-bootstrap intervals.

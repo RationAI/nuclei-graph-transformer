@@ -304,3 +304,29 @@ def test_without_combinations_the_pairs_are_read_alone() -> None:
     sizes = {"outlines": 320, "own texture": 100, "texture": 210}
     of_model = {model: readings_of(config, size) for model, size in sizes.items()}
     assert set(mp.pair_table(config, of_model)["contrast"]) == {"", mp.PAIR}
+
+
+def test_the_losses_are_each_read_against_the_control() -> None:
+    config = config_of(name="model_pairs_losses")
+    named = mp.models_named(config)
+    assert {arguments["data.dataset.efd_order"] for _, arguments in named.values()} == {
+        16
+    }
+    assert all(len(config.arms[arm].runs) == 1 for arm, _ in named.values())
+    pairs = mp.pairs_named(config)
+    assert [model for model, _ in pairs] == list(named)[1:]
+    assert {reference for _, reference in pairs} == {"mean loss"}
+    # every rule names a stated pair, and every pair has the three rules
+    stated = [rule.of for rule in config.reach_by_token.rules]
+    assert sorted(stated) == sorted(3 * [mp.pair_name(*pair) for pair in pairs])
+
+
+def test_the_recovery_sizes_of_the_losses() -> None:
+    config = config_of("kinds=[pieces,validation]", name="model_pairs_losses")
+    sizes = dict(zip(mp.models_named(config), (160, 80, 100, 200, 130), strict=True))
+    of_model = {model: readings_of(config, size) for model, size in sizes.items()}
+    rules = rbt.rule_table(config, mp.pair_table(config, of_model))
+    assert rules["value"].tolist() == pytest.approx(
+        [80 / 160, 100 / 160, 1.25, 130 / 160]
+    )
+    assert rules["read"].tolist()[2] == "fails"
