@@ -122,6 +122,8 @@ arms:
     trained: {logger.tags.intervention: radboud_rpv, data.k: 12}
     runs:
       - 861e230d36544c52a7e0ac46123b540e # dilation 1, seed 0 (started on 2026-12-28)
+      - b08ac72ec20149a092f66eb02efc8a65 # dilation 1, seed 1 (started on 2027-01-02)
+      - 8d057d7e486b420d9d4fbed30fba4487 # dilation 1, seed 2 (started on 2027-01-02)
   radboud_sage:
     prediction_config: nuclei_level/context_paper/radboud_sage
     role: reach_test_predictions
