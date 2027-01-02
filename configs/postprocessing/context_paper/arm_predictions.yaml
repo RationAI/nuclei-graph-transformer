@@ -172,6 +172,14 @@ arms:
     runs:
       - aabcbcb147834fa3bc20c951ba0e79d6 # dilation 85, seed 0 (started on 2027-01-02)
       - 95cae52524234b8581379a8d54fc8fa1 # dilation 1, seed 0 (started on 2027-01-02)
+  # the local decision first, then the calls around each nucleus, trained as one network
+  radboud_rpv_local_first:
+    prediction_config: nuclei_level/context_paper/radboud_rpv_local_first
+    role: local_first_test_predictions
+    arguments: []
+    trained: {logger.tags.intervention: radboud_rpv_local_first, data.k: 24, data.dilation: 1}
+    runs:
+      - a477ce65b8154ebbae655cb493a76556 # seed 0 (started on 2027-01-02)
   radboud_sage:
     prediction_config: nuclei_level/context_paper/radboud_sage
     role: reach_test_predictions
