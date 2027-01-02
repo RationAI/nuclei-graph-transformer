@@ -28,6 +28,21 @@
 # which YAML reads as true and not as a name, so it was ignored and every form was compared with
 # itself; all its rules read exactly 0. The validation values above were not read through this
 # config and stand. The option is now named `scale`; the run is repeated with unchanged rules.
+#
+# OUTCOME (run f35c867b, 2027-01-02, code f081b6bc): all 20 readings hold, in every seed. Test slides,
+# change against the short reach, mean of three seeds:
+#                                gain     inside   foci   surrounded   alone
+#   outlines  free, original    +0.014    +0.021   +1.2     +9.7       -5.0
+#             free, fitted      +0.014    +0.020   +1.2     +9.5       -4.9
+#             bounded, original +0.011    +0.016   +1.3     +7.0       -1.7
+#             bounded, fitted   +0.011    +0.016   +1.3     +6.6       -1.5
+#   texture   free, original    +0.005    +0.012   -0.2    +11.7       -7.5
+#             free, fitted      +0.005    +0.011   -0.2    +10.9       -6.9
+#             bounded, original +0.004    +0.009   +0.4     +7.8       -1.9
+#             bounded, fitted   +0.004    +0.009   +0.4     +6.8       -1.6
+# The scale moves the separations by at most 0.001 and the rates by at most 1.0 point, so what sets
+# the two forms apart is the bound. Whether the bound does more than a smaller strength is the
+# question of `equal_gain`.
 
 defaults:
   - /postprocessing/context_paper/explicit_surroundings_layer
