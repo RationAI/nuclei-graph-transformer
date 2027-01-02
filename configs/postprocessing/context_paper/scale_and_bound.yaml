@@ -187,3 +187,10 @@ reach_by_token:
       of: "texture, the bounded layer put on the short reach against texture, the bounded layer put on the original short reach"
       scale: difference
       inside: [-0.02, 0.02]
+
+metadata:
+  run_name: "context paper: the scale of the own score and the bound taken apart (PANDA Radboud)"
+  description: >-
+    The calls around a nucleus added to its own score, freely or under a smooth bound, on the
+    original logit or on the one fitted to the validation labels: untouched test slides, the
+    exchange test, three seeds, outlines and texture, no training.

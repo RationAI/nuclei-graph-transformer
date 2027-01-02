@@ -1,6 +1,7 @@
 # @package _global_
 # Context paper: the local decision with the calls added afterwards (`explicit_surroundings_layer`)
-# under the bound of Kim et al. (`gated_reaches.smooth_bound`, scale 1). The calls around a
+# under a smooth bound (`gated_reaches.smooth_bound`, scale 1; a simple late fusion in Table S5
+# of Kim et al., not their method PathBox). The calls around a
 # nucleus confirm its own score freely; a score that they contradict has its odds divided by two
 # where it is sure, by three at even odds, at most. Two known parts, joined because each leaves
 # what the other saves (known_remedies, run 1a8ac558): the layer separates better inside a slide
@@ -192,6 +193,6 @@ reach_by_token:
 metadata:
   run_name: "context paper: the calls around a nucleus added under a bound (PANDA Radboud)"
   description: >-
-    The logit of the short reach with the log odds of the calls around a nucleus added under the
-    bound of Kim et al., beside the plain layer, the bounded long reach and both reaches:
+    The logit of the short reach with the log odds of the calls around a nucleus added under a
+    smooth bound, beside the plain layer, the bounded long reach and both reaches:
     untouched test slides and the exchange test. Three seeds, outlines and texture, no training.

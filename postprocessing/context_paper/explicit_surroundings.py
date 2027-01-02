@@ -10,16 +10,16 @@ calls every nucleus, and the score of a nucleus is
 with the mean over the OTHER nuclei of the slide within a radius (`surroundings_term`), or the
 mean of that term over several radii. One trained model, no training, the radii and the strength
 chosen on the validation slides. On request the nuclei around count by how alike their groups
-are called (`alike_surroundings`), or the term is `bounded` by the rule of Kim et al. for a far
-logit (`gated_reaches.smooth_bound`): the calls around then confirm a score freely, and divide
+are called (`alike_surroundings`), or the term is `bounded` as a far logit is in one of the
+late fusions of Kim et al. (`gated_reaches.smooth_bound`): the calls around then confirm a score freely, and divide
 the odds of a score that they contradict by two where it is sure and by three at even odds, at
 most. This is one step of auto-context (Tu, CVPR 2008) with a fixed form and no new kind of
 method; what is read is whether the cost of the long reach comes from the far tissue or from
 where it enters.
 
 Read beside the two reaches, the means of their logits (`reach_combination`) and, if listed,
-known remedies that join both reaches nucleus by nucleus (`gated_reaches`), on the untouched
-slides of either split: the separation without a threshold, the small carcinoma and
+known remedies that join both reaches nucleus by nucleus (`gated_reaches`) and gates that learn
+where the surroundings help (`benefit_gate`), on the untouched slides of either split: the separation without a threshold, the small carcinoma and
 the rates at the stated threshold, and two groups of nuclei whose surroundings speak against
 their label (`against_their_surroundings`), where such a term can only do harm. On request
 (`explicit_surroundings.pieces`) also on the pieces of the exchange test (`crop_terms`).
@@ -52,6 +52,7 @@ import postprocessing.context_paper.coupling_table as ctab
 import postprocessing.context_paper.gated_reaches as gated
 import postprocessing.context_paper.model_pairs as pairs_mod
 import postprocessing.context_paper.natural_foci as nf
+import postprocessing.context_paper.neighbor_average as averages
 import postprocessing.context_paper.piece_size_sweep as ps
 import postprocessing.context_paper.reach_by_token as rbt
 import postprocessing.context_paper.separation_by_distance as sbd
@@ -59,6 +60,7 @@ import postprocessing.context_paper.transplant_heads as th_mod
 import postprocessing.foci.receptive_field_radboud as rf
 import postprocessing.transplants.context_transplant as ct_mod
 from postprocessing.common import results_folder
+from postprocessing.context_paper import benefit_gate
 from postprocessing.context_paper.stored_scores import Scores, calibrated
 from postprocessing.privacy import check_private
 
@@ -155,15 +157,25 @@ def surroundings_term(
 
 
 def terms_of(config: DictConfig) -> dict[float | str, Term]:
-    """What is added: the `surroundings_term` per radius, a term of alike groups per label."""
-    added = config.explicit_surroundings.added
+    """What is read around a nucleus.
+
+    The `surroundings_term` per radius and a term of alike groups per label, which are added,
+    and per label what a gate sees (`benefit_gate.calls_around`).
+    """
+    cfg = config.explicit_surroundings
+    added, gates = cfg.added, [g for g in cfg.gates if g.sees_around]
     radii = sorted({float(r) for a in added if "alike" not in a for r in a.radii_um})
     plain = {r: partial(surroundings_term, config, radius_um=r) for r in radii}
-    return plain | {
+    groups = {
         str(a.label): partial(alike.alike_term, config, a)
         for a in added
         if "alike" in a
     }
+    return (
+        plain
+        | groups
+        | {str(g.label): partial(benefit_gate.calls_around, config, g) for g in gates}
+    )
 
 
 def crop_terms[K](
@@ -182,7 +194,7 @@ def crop_terms[K](
     """
     folder = ps.sweep_dir(config, "build")
     known = keys.assign(at=np.arange(len(keys)))
-    out = {k: np.full(len(keys), np.nan) for k in terms}
+    out = {}
     for j in range(int(config.ct.shards_cpu)):
         table = pd.read_parquet(folder / f"crops_{j}.parquet").sort_values("start")
         with np.load(folder / f"members_{j}.npz") as f:
@@ -202,18 +214,28 @@ def crop_terms[K](
         z = untouched[gid].astype(np.float64)
         z[read] = pieces[at]
         for k, term in terms.items():
-            out[k][at] = term(crop, xy, z)[read]
+            found = term(crop, xy, z)[read]
+            if k not in out:
+                out[k] = np.full((len(keys), *found.shape[1:]), np.nan)
+            out[k][at] = found
     assert all(np.isfinite(term).all() for term in out.values())
     return out
 
 
-def carcinoma_share(config: DictConfig, n: sbd.Nuclei) -> NDArray[np.float64]:
+def share_around(
+    slide: NDArray, xy: NDArray, carcinoma: NDArray, radius_um: float, cell_um: float
+) -> NDArray[np.float64]:
     """The share of carcinoma by the labels; NaN without another nucleus in the radius."""
-    cfg = config.explicit_surroundings.groups
-    cell = float(config.explicit_surroundings.cell_um)
-    total, count = per_slide(n.slide, n.xy, n.y == 1, float(cfg.radius_um), cell)
+    total, count = per_slide(slide, xy, carcinoma, radius_um, cell_um)
     with np.errstate(invalid="ignore", divide="ignore"):
         return np.where(count > 0, total / count, np.nan)
+
+
+def carcinoma_share(config: DictConfig, n: sbd.Nuclei) -> NDArray[np.float64]:
+    """`share_around` of the nuclei of the split."""
+    cfg = config.explicit_surroundings
+    radius, cell = float(cfg.groups.radius_um), float(cfg.cell_um)
+    return share_around(n.slide, n.xy, n.y == 1, radius, cell)
 
 
 # --------------------------------------------------------------------------
@@ -313,6 +335,45 @@ def model_name(token: str, label: str) -> str:
     return f"{token}, {label}"
 
 
+def own_kept(label: str) -> str:
+    return f"own score and {label}"
+
+
+def averaged(
+    config: DictConfig,
+    val_slides: tuple[NDArray, NDArray],
+    on: Split,
+    scores: Mapping[tuple[str, int], Scores],
+) -> dict[tuple[str, int], dict[str, Scores]]:
+    """The logits of several models averaged over the lists that the long reach reads.
+
+    `explicit_surroundings.averaged`, as `neighbor_average` takes them; not in the crops of the
+    exchange test, where the logits of most nuclei are unknown.
+    """
+    cfg, n = config.explicit_surroundings, on.nuclei
+    assert not cfg.pieces, "the averages are not read in the crops"
+
+    def means(slide: NDArray, xy: NDArray, z: list[NDArray]) -> NDArray:
+        slides = int(slide.max()) + 1
+        found = averages.slide_averages(cfg.averaged, xy, np.stack(z, 1), slide, slides)
+        return found.astype(np.float64)
+
+    first = means(*val_slides, [s.validation for s in scores.values()])
+    read = first
+    if cfg.split == "test":
+        read = means(n.slide, n.xy, [s.untouched for s in scores.values()])
+    return {
+        job: {
+            f"{averages.passes_name(int(p))}, dilation {d}": Scores(
+                first[i, j, :, k], NO_PIECES, read[i, j, :, k]
+            )
+            for i, d in enumerate(cfg.averaged.dilations)
+            for j, p in enumerate(cfg.averaged.passes)
+        }
+        for k, job in enumerate(scores)
+    }
+
+
 def scores_of(
     config: DictConfig,
     val: dict,
@@ -321,11 +382,21 @@ def scores_of(
     short: Scores,
     long: Scores,
     keys: pd.DataFrame | None = None,
+    listed: Mapping[str, Scores] | None = None,
 ) -> dict[str, Scores]:
-    """Per label the logits of a model; `keys` name the read nuclei of the crops, if any."""
+    """Per label the logits of a model; `keys` name the read nuclei of the crops, if any.
+
+    `listed`: the logits of the short reach averaged over lists of neighbors (`averaged`). They
+    are read alone and, with the same weight, beside the own score of the nucleus.
+    """
     cfg = config.explicit_surroundings
-    near, far = (calibrated(val, s)[0] for s in (short, long))
+    near, slope, offset = calibrated(val, short)
+    far = calibrated(val, long)[0]
     out = {SHORT: short, LONG: long}
+    for label, mean in (listed or {}).items():
+        mean = Scores(*(slope * z + offset for z in mean))
+        out[label] = mean
+        out[own_kept(label)] = Scores(*(a + b for a, b in zip(near, mean, strict=True)))
     for m in cfg.means:
         w = float(m.short)
         out[str(m.label)] = Scores(
@@ -371,7 +442,38 @@ def scores_of(
                 for z, t in zip(own, around, strict=True)
             )
         )
+    for g in cfg.gates:
+        label = str(g.label)
+        seen = [term[label] if g.sees_around else None for term in (first, moved, read)]
+        on_val = labeled(config, val, val_slides)
+        share, gate = benefit_gate.fitted_gate(
+            g, near.validation, far.validation, seen[0], on_val
+        )
+        moved_share, read_share = (
+            gate(z, f, s if len(z) else None)
+            for z, f, s in zip(near[1:], far[1:], seen[1:], strict=True)
+        )
+        if cfg.split != "test":  # the same nuclei, so by the gate of the other half
+            read_share = share
+        shares = (share, moved_share, read_share)
+        print(f"{label}: mean share of the long reach {share.mean():.2f}", flush=True)
+        out[label] = Scores(
+            *(z + s * (f - z) for z, f, s in zip(near, far, shares, strict=True))
+        )
     return out
+
+
+def labeled(
+    config: DictConfig, val: dict, val_slides: tuple[NDArray, NDArray]
+) -> benefit_gate.Labeled:
+    """The validation nuclei as the gates are fitted on them."""
+    cfg, (slide, xy) = config.explicit_surroundings, val_slides
+    carcinoma = val["data"]["y"] == 1
+    y = np.where(carcinoma, 1, np.where(val["g"]["benign_epi"], 0, -1))
+    radius, cell = float(cfg.groups.radius_um), float(cfg.cell_um)
+    return benefit_gate.Labeled(
+        slide, y, share_around(slide, xy, carcinoma, radius, cell)
+    )
 
 
 def crops_of(
@@ -407,6 +509,7 @@ def read_pair(job: tuple[str, int]) -> tuple[str, int, list[dict], dict]:
         on,
         *_G["scores"][job],
         None if crops is None else crops.keys,
+        _G["averaged"].get(job),
     )
     rows, read = [], {}
     for label, z in listed.items():
@@ -459,7 +562,12 @@ def analyze(
     scores = {j: (stored(j[0], short, j[1]), stored(j[0], long, j[1])) for j in jobs}
     print("all predictions read", flush=True)
     _G.update(config=config, val=val, on=on, val_slides=(slide, xy), scores=scores)
-    _G.update(rate=rate, crops=crops)
+    listed = {}
+    if cfg.averaged is not None:
+        of_short = {job: short for job, (short, _) in scores.items()}
+        listed = averaged(config, (slide, xy), on, of_short)
+        print("averages over the lists taken", flush=True)
+    _G.update(rate=rate, crops=crops, averaged=listed)
     rows, of_seed = [], {s: {rbt.STATED: {}} for s in seeds}
     with mp.get_context("fork").Pool(int(cfg.workers)) as pool:
         for token, seed, models, read in pool.imap(read_pair, jobs):

@@ -2,10 +2,12 @@
 # Context paper: what known remedies for the dilution by context do to small carcinoma at the
 # level of nuclei, beside the local decision with the calls added afterwards
 # (`explicit_surroundings_layer`). Each remedy joins the stored models of the short and of the long
-# reach nucleus by nucleus (`gated_reaches`, with the sources): the gates on the local score and the
-# smooth bound of Kim et al., the gate on the confidence of the local model (Zeng et al.), and a
-# gate per nucleus trained on the validation nuclei (Xu et al., Deng et al.). Read on the untouched
-# test slides and in the exchange test. No GPU.
+# reach nucleus by nucleus (`gated_reaches`, with the sources): two gates on the local score and a
+# smooth bound, which Kim et al. compare as simple late fusions in the supplement of their paper
+# (Table S5; their own method, PathBox, is a network that is not rebuilt here), the gate on the
+# confidence of the local model (Zeng et al.), and a gate per nucleus trained on the validation
+# nuclei, after Xu et al. and Deng et al. Read on the untouched test slides and in the exchange
+# test. No GPU.
 #
 #   uv run -m postprocessing.context_paper.explicit_surroundings postprocessing=context_paper/known_remedies
 #
@@ -65,7 +67,7 @@
 #     learned gate      +0.013   +0.005    -1.3   -2.3   +21.6       1.80
 #     the layer         +0.005   +0.012    -0.2   -7.5   +11.7       1.10
 # The expectation that no remedy from the literature meets k1 to k3 with outlines was WRONG: the
-# smooth bound of Kim et al. meets all three there, in every seed, as the layer does. With
+# smooth bound meets all three there, in every seed, as the layer does. With
 # texture k1 is undecided for both (and for the soft gate), and the bound keeps the foci (k3),
 # which is undecided for the layer. So the two are equal answers by the stated criteria, and they
 # need pieces of about the same size. They differ in what they cost: the bound loses no carcinoma

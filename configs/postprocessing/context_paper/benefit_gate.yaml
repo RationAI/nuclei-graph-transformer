@@ -1,0 +1,247 @@
+# @package _global_
+# Context paper: a gate that learns where the surroundings help (`benefit_gate`), on the stored
+# models of both reaches, beside the learned gate of the literature, which is trained on the mean
+# loss, and the same gate without what it sees around a nucleus. Attention, three seeds. No
+# training of a network, no GPU; it needs the models of both reaches.
+#
+#   uv run -m postprocessing.context_paper.explicit_surroundings postprocessing=context_paper/benefit_gate
+#
+# Validation slides, read on 2027-01-02, each half by the gate of the other half, change against
+# the short reach, mean of three seeds (gain: against slides without carcinoma; inside a slide;
+# isolated foci found; carcinoma with less than a tenth around it that is found; benign
+# epithelium with at least half carcinoma around it that is called; the last three in points):
+#                                gain     inside   foci    alone   surrounded
+#   outlines  long reach        +0.013    -0.017   -6.0    -1.8    +26.8
+#             average           +0.017    +0.006   +1.4    +2.2    +19.7
+#             learned gate (*)  +0.020    +0.006   -0.9    +5.2    +15.2
+#             bounded layer     +0.011    +0.016   +0.8    -0.7     +6.1
+#             gate, scores only +0.016    +0.006   +0.3    +4.3    +12.2
+#             this gate         +0.017    +0.009   +3.8    +5.7    +10.0
+#   texture   long reach        +0.007    -0.005  -14.1    -5.1    +26.0
+#             average           +0.007    +0.004   -5.9    -1.0    +17.6
+#             learned gate (*)  +0.008    +0.003   -9.8    -1.7    +19.5
+#             bounded layer     +0.005    +0.009    0.0    -1.1     +6.5
+#             gate, scores only +0.006    +0.003   -6.1    -0.2     +8.8
+#             this gate         +0.006    +0.005   -5.4    +1.9     +6.3
+# (*) read on the nuclei it was fitted on.
+# Where the change to the long reach turns a call, the gate tells right from wrong with an AUROC
+# of 0.57 to 0.69 inside and across slides, and of 0.70 to 0.81 if every nucleus weighs alike.
+# It was the one form kept of seven gates on the long reach and seven on the layer. Forms that
+# quiet the term where near and far tissue disagree were no better than the bound.
+#
+# The test slides are harder for outlines where a far view is used: the foci and the lone carcinoma
+# that the long reach, the average and the learned gate find there fell 5 to 7 points short of the
+# validation slides (known_remedies, run 1a8ac558). For texture the foci were 6 to 10 points better
+# and the lone carcinoma was the same. The expectations take that into account.
+#
+# Stated on 2027-01-02 at 14:49 UTC, before the test slides were read for it:
+#   h1   at least half of the gain of the long reach: holds for both.
+#   h2   better inside a slide than the short reach: holds for both.
+#   h3   at most a quarter of the isolated foci lost that the long reach loses: open for outlines;
+#        holds or is undecided for texture.
+#   h4   no less of the carcinoma that lies alone found, within a point: open for outlines, holds
+#        for texture.
+#   h5   at most half as much more of the surrounded benign epithelium called: holds for both.
+#   h6   gains more than the bounded layer: holds for both.
+#   h7   finds more of the carcinoma that lies alone than the bounded layer: holds for texture,
+#        likely for outlines.
+#   h8   finds no fewer isolated foci than without the surroundings: holds for outlines, undecided
+#        for texture.
+#   h9   exchange test: needs smaller pieces than the long reach: holds for both.
+#   h10  exchange test: needs pieces at most a quarter larger than the short reach: open.
+# The last candidate that is read on these slides. It becomes the solution that is fixed for the
+# second cohort only if h1 to h5 hold for both tokens and h6 and h7 hold for both. Otherwise the
+# layer or its bounded form is fixed, whichever `bounded_surroundings` decides for. Where the gate
+# is better for one token only, the paper says so and names its cost, the second model.
+
+defaults:
+  - /postprocessing/context_paper/explicit_surroundings_layer
+  - _self_
+
+explicit_surroundings:
+  joined:
+    - {label: learned gate, rule: learned gate, seed: 0, per_class: 200000, hidden: 16, steps: 200}
+  added:
+    - {label: the bounded layer put on the short reach, radii_um: [100, 200, 450], strength: 1, bounded: true}
+  gates:
+    - label: gate that sees the surroundings
+      sees_around: true
+      groups_um: [30, 50] # the immediate group, the nucleus included
+      rings_um: [50, 200, 450] # outer radii
+      counts_um: [50, 200]
+      situations: [0.02, 0.1, 0.5] # carcinoma shares around a nucleus that divide the situations
+      per_half: 250000 # nuclei of each half of the validation slides at most
+      seed: 0
+      trees: {max_iter: 120, learning_rate: 0.1, max_leaf_nodes: 15, min_samples_leaf: 300, l2_regularization: 5}
+    - label: the same gate without the surroundings
+      sees_around: false
+      groups_um: [30, 50] # the immediate group, the nucleus included
+      rings_um: [50, 200, 450] # outer radii
+      counts_um: [50, 200]
+      situations: [0.02, 0.1, 0.5] # carcinoma shares around a nucleus that divide the situations
+      per_half: 250000 # nuclei of each half of the validation slides at most
+      seed: 0
+      trees: {max_iter: 120, learning_rate: 0.1, max_leaf_nodes: 15, min_samples_leaf: 300, l2_regularization: 5}
+  pairs: # per token
+    - {model: long reach, reference: short reach}
+    - {model: average of both reaches, reference: short reach}
+    - {model: learned gate, reference: short reach}
+    - {model: the bounded layer put on the short reach, reference: short reach}
+    - {model: the same gate without the surroundings, reference: short reach}
+    - {model: gate that sees the surroundings, reference: short reach}
+    - {model: the bounded layer put on the short reach, reference: long reach}
+    - {model: gate that sees the surroundings, reference: long reach}
+    - {model: gate that sees the surroundings, reference: the bounded layer put on the short reach}
+    - {model: gate that sees the surroundings, reference: learned gate}
+    - {model: gate that sees the surroundings, reference: the same gate without the surroundings}
+    - {model: gate that sees the surroundings, reference: average of both reaches}
+
+reach_by_token:
+  rules:
+    - rule: "h1 outlines: keeps at least half of the gain of the long reach"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of slides with no carcinoma
+      replaced: nothing
+      contrast: pair
+      of: "outlines, gate that sees the surroundings against outlines, short reach"
+      scale: difference
+      inside: [0.0054, .inf]
+    - rule: "h2 outlines: separates better inside a slide than the short reach"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of the same slide
+      replaced: nothing
+      contrast: pair
+      of: "outlines, gate that sees the surroundings against outlines, short reach"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "h3 outlines: loses no more than a quarter of the isolated foci that the long reach loses"
+      quantity: recall, isolated foci
+      replaced: nothing
+      contrast: pair
+      of: "outlines, gate that sees the surroundings against outlines, short reach"
+      scale: difference
+      inside: [-0.0311, .inf]
+    - rule: "h4 outlines: finds no less of the carcinoma that lies alone than the short reach, within a point"
+      quantity: recall, carcinoma surrounded by benign tissue
+      replaced: nothing
+      contrast: pair
+      of: "outlines, gate that sees the surroundings against outlines, short reach"
+      scale: difference
+      inside: [-0.01, .inf]
+    - rule: "h5 outlines: calls at most half as much more of the surrounded benign epithelium as the long reach"
+      quantity: rate on benign epithelium surrounded by carcinoma
+      replaced: nothing
+      contrast: pair
+      of: "outlines, gate that sees the surroundings against outlines, short reach"
+      scale: difference
+      inside: [-.inf, 0.129]
+    - rule: "h6 outlines: gains more on slides without carcinoma than the bounded layer"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of slides with no carcinoma
+      replaced: nothing
+      contrast: pair
+      of: "outlines, gate that sees the surroundings against outlines, the bounded layer put on the short reach"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "h7 outlines: finds more of the carcinoma that lies alone than the bounded layer"
+      quantity: recall, carcinoma surrounded by benign tissue
+      replaced: nothing
+      contrast: pair
+      of: "outlines, gate that sees the surroundings against outlines, the bounded layer put on the short reach"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "h8 outlines: finds no fewer isolated foci than without the surroundings"
+      quantity: recall, isolated foci
+      replaced: nothing
+      contrast: pair
+      of: "outlines, gate that sees the surroundings against outlines, the same gate without the surroundings"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "h9 outlines: needs smaller pieces than the long reach"
+      quantity: recovery size
+      replaced: all
+      contrast: pair
+      of: "outlines, gate that sees the surroundings against outlines, long reach"
+      scale: ratio
+      inside: [-.inf, 1]
+    - rule: "h10 outlines: needs pieces at most a quarter larger than the short reach"
+      quantity: recovery size
+      replaced: all
+      contrast: pair
+      of: "outlines, gate that sees the surroundings against outlines, short reach"
+      scale: ratio
+      inside: [-.inf, 1.25]
+    - rule: "h1 texture: keeps at least half of the gain of the long reach"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of slides with no carcinoma
+      replaced: nothing
+      contrast: pair
+      of: "texture, gate that sees the surroundings against texture, short reach"
+      scale: difference
+      inside: [0.0066, .inf]
+    - rule: "h2 texture: separates better inside a slide than the short reach"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of the same slide
+      replaced: nothing
+      contrast: pair
+      of: "texture, gate that sees the surroundings against texture, short reach"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "h3 texture: loses no more than a quarter of the isolated foci that the long reach loses"
+      quantity: recall, isolated foci
+      replaced: nothing
+      contrast: pair
+      of: "texture, gate that sees the surroundings against texture, short reach"
+      scale: difference
+      inside: [-0.0101, .inf]
+    - rule: "h4 texture: finds no less of the carcinoma that lies alone than the short reach, within a point"
+      quantity: recall, carcinoma surrounded by benign tissue
+      replaced: nothing
+      contrast: pair
+      of: "texture, gate that sees the surroundings against texture, short reach"
+      scale: difference
+      inside: [-0.01, .inf]
+    - rule: "h5 texture: calls at most half as much more of the surrounded benign epithelium as the long reach"
+      quantity: rate on benign epithelium surrounded by carcinoma
+      replaced: nothing
+      contrast: pair
+      of: "texture, gate that sees the surroundings against texture, short reach"
+      scale: difference
+      inside: [-.inf, 0.145]
+    - rule: "h6 texture: gains more on slides without carcinoma than the bounded layer"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of slides with no carcinoma
+      replaced: nothing
+      contrast: pair
+      of: "texture, gate that sees the surroundings against texture, the bounded layer put on the short reach"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "h7 texture: finds more of the carcinoma that lies alone than the bounded layer"
+      quantity: recall, carcinoma surrounded by benign tissue
+      replaced: nothing
+      contrast: pair
+      of: "texture, gate that sees the surroundings against texture, the bounded layer put on the short reach"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "h8 texture: finds no fewer isolated foci than without the surroundings"
+      quantity: recall, isolated foci
+      replaced: nothing
+      contrast: pair
+      of: "texture, gate that sees the surroundings against texture, the same gate without the surroundings"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "h9 texture: needs smaller pieces than the long reach"
+      quantity: recovery size
+      replaced: all
+      contrast: pair
+      of: "texture, gate that sees the surroundings against texture, long reach"
+      scale: ratio
+      inside: [-.inf, 1]
+    - rule: "h10 texture: needs pieces at most a quarter larger than the short reach"
+      quantity: recovery size
+      replaced: all
+      contrast: pair
+      of: "texture, gate that sees the surroundings against texture, short reach"
+      scale: ratio
+      inside: [-.inf, 1.25]
+
+metadata:
+  run_name: "context paper: a gate that learns where the surroundings help (PANDA Radboud)"
+  description: >-
+    The stored models of both reaches joined by a gate that is trained on whether the change to the
+    long reach helps a nucleus, with and without the calls around it: untouched test slides and the
+    exchange test. Three seeds, outlines and texture, no training of a network.

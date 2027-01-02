@@ -1,0 +1,140 @@
+# @package _global_
+# Context paper: is it enough to decide locally first? The layer (`explicit_surroundings_layer`) lets
+# the surroundings in after the local decision. It also differs from a model of the long reach in the
+# tissue it reads, how it is weighed, and in how often. Here the order is the same for both forms
+# that are compared, and so are the nuclei that are read: the scores of the short reach are final,
+# and they are averaged over the lists of neighbors of the long reach (12 nearest, then every 85th,
+# 24 in all), once and 8 times, as often as the models read their lists. In one form the average
+# replaces the score of the nucleus, in the other it is added to it with the same weight. Attention,
+# three seeds, untouched slides. No training, no GPU.
+#
+#   uv run -m postprocessing.context_paper.explicit_surroundings postprocessing=context_paper/own_score_kept
+#
+# Validation slides, read on 2027-01-02, change against the short reach, mean of three seeds (gain:
+# against slides without carcinoma; inside a slide; isolated foci found; carcinoma with less than a
+# tenth around it that is found; benign epithelium with at least half carcinoma around it that is
+# called; the last three in points):
+#                                     gain     inside   foci    alone   surrounded
+#   outlines  averaged 8x            +0.031    -0.026  -20.8   -17.3    +50.8
+#             own score and that     +0.029    +0.018   -8.6    -4.5    +33.5
+#             averaged 1x            +0.022    +0.020   -9.1    -8.6    +29.4
+#             own score and that     +0.016    +0.018   -2.6    -3.0    +13.3
+#             the layer              +0.014    +0.021   +1.2    -2.4     +9.4
+#   texture   averaged 8x            +0.006    -0.051  -36.8   -28.3    +40.3
+#             own score and that     +0.013    +0.006  -20.4   -15.2    +31.3
+#             averaged 1x            +0.005     0.000  -21.6   -22.0    +26.0
+#             own score and that     +0.007    +0.008   -9.8    -9.5    +14.9
+#             the layer              +0.006    +0.012   -0.7    -5.0    +10.5
+#
+# Stated on 2027-01-02 at 14:47 UTC, before the test slides were read for it; each holds for both
+# tokens:
+#   o1  averaged away over 8 passes, the local decision separates worse inside a slide than the short
+#       reach, although it was made first.
+#   o2  with the own score kept it separates better inside a slide than the short reach.
+#   o3  the own score saves at least 5 points of the isolated foci.
+#   o4  with the own score kept, isolated foci are still lost against the short reach.
+#   o5  the layer finds more isolated foci than the own score with the average of 8 passes.
+# If o1 to o4 hold, the order of the two steps does not explain what the layer saves. The own score
+# has to stay, and that alone is not enough: how far the added term looks and how strongly it
+# counts matter too, which this comparison does not take apart.
+
+defaults:
+  - /postprocessing/context_paper/explicit_surroundings_layer
+  - _self_
+
+explicit_surroundings:
+  pieces: false # the logits of most nuclei of a crop are unknown
+  averaged: {k: 24, dilations: [85], passes: [1, 8], workers: 9}
+  added:
+    - {label: the layer put on the short reach, radii_um: [100, 200, 450], strength: 1}
+  pairs: # per token
+    - {model: long reach, reference: short reach}
+    - {model: the layer put on the short reach, reference: short reach}
+    - {model: "averaged 1x, dilation 85", reference: "short reach"}
+    - {model: "own score and averaged 1x, dilation 85", reference: "short reach"}
+    - {model: "own score and averaged 1x, dilation 85", reference: "averaged 1x, dilation 85"}
+    - {model: "the layer put on the short reach", reference: "own score and averaged 1x, dilation 85"}
+    - {model: "averaged 8x, dilation 85", reference: "short reach"}
+    - {model: "own score and averaged 8x, dilation 85", reference: "short reach"}
+    - {model: "own score and averaged 8x, dilation 85", reference: "averaged 8x, dilation 85"}
+    - {model: "the layer put on the short reach", reference: "own score and averaged 8x, dilation 85"}
+
+reach_by_token:
+  rules:
+    - rule: "o1 outlines: averaged away, it separates worse inside a slide than the short reach"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of the same slide
+      replaced: nothing
+      contrast: pair
+      of: "outlines, averaged 8x, dilation 85 against outlines, short reach"
+      scale: difference
+      inside: [-.inf, 0]
+    - rule: "o2 outlines: own score kept, it separates better inside a slide than the short reach"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of the same slide
+      replaced: nothing
+      contrast: pair
+      of: "outlines, own score and averaged 8x, dilation 85 against outlines, short reach"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "o3 outlines: the own score saves at least 5 points of the isolated foci"
+      quantity: recall, isolated foci
+      replaced: nothing
+      contrast: pair
+      of: "outlines, own score and averaged 8x, dilation 85 against outlines, averaged 8x, dilation 85"
+      scale: difference
+      inside: [0.05, .inf]
+    - rule: "o4 outlines: own score kept, isolated foci are still lost"
+      quantity: recall, isolated foci
+      replaced: nothing
+      contrast: pair
+      of: "outlines, own score and averaged 8x, dilation 85 against outlines, short reach"
+      scale: difference
+      inside: [-.inf, 0]
+    - rule: "o5 outlines: the layer finds more isolated foci than the own score with the average"
+      quantity: recall, isolated foci
+      replaced: nothing
+      contrast: pair
+      of: "outlines, the layer put on the short reach against outlines, own score and averaged 8x, dilation 85"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "o1 texture: averaged away, it separates worse inside a slide than the short reach"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of the same slide
+      replaced: nothing
+      contrast: pair
+      of: "texture, averaged 8x, dilation 85 against texture, short reach"
+      scale: difference
+      inside: [-.inf, 0]
+    - rule: "o2 texture: own score kept, it separates better inside a slide than the short reach"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of the same slide
+      replaced: nothing
+      contrast: pair
+      of: "texture, own score and averaged 8x, dilation 85 against texture, short reach"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "o3 texture: the own score saves at least 5 points of the isolated foci"
+      quantity: recall, isolated foci
+      replaced: nothing
+      contrast: pair
+      of: "texture, own score and averaged 8x, dilation 85 against texture, averaged 8x, dilation 85"
+      scale: difference
+      inside: [0.05, .inf]
+    - rule: "o4 texture: own score kept, isolated foci are still lost"
+      quantity: recall, isolated foci
+      replaced: nothing
+      contrast: pair
+      of: "texture, own score and averaged 8x, dilation 85 against texture, short reach"
+      scale: difference
+      inside: [-.inf, 0]
+    - rule: "o5 texture: the layer finds more isolated foci than the own score with the average"
+      quantity: recall, isolated foci
+      replaced: nothing
+      contrast: pair
+      of: "texture, the layer put on the short reach against texture, own score and averaged 8x, dilation 85"
+      scale: difference
+      inside: [0, .inf]
+
+metadata:
+  run_name: "context paper: the own score kept or averaged away over the same lists (PANDA Radboud)"
+  description: >-
+    The final scores of the short reach averaged over the neighbor lists of the long reach, which
+    replaces the score of a nucleus or is added to it: untouched test slides, three seeds, outlines
+    and texture, no training.

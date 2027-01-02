@@ -9,12 +9,13 @@ import numpy as np
 import pandas as pd
 import pytest
 from hydra import compose, initialize_config_dir
-from omegaconf import DictConfig
+from omegaconf import DictConfig, OmegaConf
 
 import nuclei_graph.__main__  # noqa: F401  (the resolvers of the training configs)
 import postprocessing.context_paper.explicit_surroundings as ex
 import postprocessing.context_paper.gated_reaches as gated
 import postprocessing.context_paper.reach_by_token as rbt
+from nuclei_graph.data.datamodules.collator import nearest_neighbors
 from nuclei_graph.modeling.layers.surroundings import CalledSurroundings
 from postprocessing.common import REPO
 from postprocessing.context_paper.stored_scores import Scores
@@ -111,19 +112,52 @@ def test_a_term_is_put_on_the_fitted_or_the_original_logit(
     monkeypatch.setattr(ex, "calibrated", lambda _, s: (fitted, 2.0, 1.0))
     on = type("On", (), {"nuclei": type("N", (), {"slide": slide, "xy": xy})()})()
     item, short = {"radii_um": [200], "strength": 1}, Scores(z, ex.NO_PIECES, z)
-    config.explicit_surroundings.added = [
+    own = config.copy()
+    own.explicit_surroundings.added = [
         item | {"label": "free"},
         item | {"label": "free, fitted", "on": "fitted"},
         item | {"label": "bounded", "bounded": True},
         item | {"label": "bounded, original", "bounded": True, "on": "original"},
     ]
-    got = ex.scores_of(config, {}, (slide, xy), on, short, short)  # type: ignore[arg-type]
+    got = ex.scores_of(own, {}, (slide, xy), on, short, short)  # type: ignore[arg-type]
     term = ex.surroundings_term(config, slide, xy, z, 200)
-    for label, own in (("free", z), ("free, fitted", fitted.untouched)):
-        assert got[label].untouched == pytest.approx(own + term)
-    for label, own in (("bounded", fitted.untouched), ("bounded, original", z)):
-        expected = gated.smooth_bound(own, term, 1.0)
+    for label, score in (("free", z), ("free, fitted", fitted.untouched)):
+        assert got[label].untouched == pytest.approx(score + term)
+    for label, score in (("bounded", fitted.untouched), ("bounded, original", z)):
+        expected = gated.smooth_bound(score, term, 1.0)
         assert got[label].untouched == pytest.approx(expected)
+
+
+def test_the_own_score_is_kept_beside_the_average_or_replaced(
+    config: DictConfig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    slide, xy, z = nuclei()
+    lists = {"k": 24, "dilations": [5], "passes": [1, 2], "workers": 2}
+    own = OmegaConf.merge(
+        config, {"explicit_surroundings": {"split": "test", "averaged": lists}}
+    )
+    n = type("N", (), {"slide": slide, "xy": xy})()
+    on, jobs = type("On", (), {"nuclei": n})(), [("outlines", 0), ("outlines", 1)]
+    short = [Scores(s * z, ex.NO_PIECES, s * z[::-1]) for s in (1.0, -3.0)]
+    found = ex.averaged(own, (slide, xy), on, dict(zip(jobs, short, strict=True)))  # type: ignore[arg-type]
+    for a, b in pairwise([0, 400, 401, 701]):
+        of = nearest_neighbors(xy[a:b], 24, 5)
+        assert (of[:, 0] == np.arange(b - a)).all(), "the nucleus is in its own list"
+        once = z[a:b][of].mean(1)
+        for passes, expected in ((1, once), (2, once[of].mean(1))):
+            got = found[jobs[1]][f"averaged {passes}x, dilation 5"].validation[a:b]
+            assert got == pytest.approx(-3 * expected, abs=1e-5)
+
+    fitted = Scores(2 * z + 1, ex.NO_PIECES, 2 * z[::-1] + 1)
+    monkeypatch.setattr(ex, "calibrated", lambda _, s: (fitted, 2.0, 1.0))
+    listed = found[jobs[0]]
+    got = ex.scores_of(own, {}, (slide, xy), on, short[0], short[0], listed=listed)  # type: ignore[arg-type]
+    for label, mean in listed.items():
+        for k in ("validation", "untouched"):
+            average = 2 * getattr(mean, k) + 1
+            assert getattr(got[label], k) == pytest.approx(average)
+            kept = getattr(got[ex.own_kept(label)], k)
+            assert kept == pytest.approx(getattr(fitted, k) + average)
 
 
 def test_the_known_remedies_join_both_reaches(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -239,6 +273,8 @@ def test_the_resamples_keep_both_kinds_of_slides(config: DictConfig) -> None:
         "alike_surroundings",
         "bounded_surroundings",
         "scale_and_bound",
+        "benefit_gate",
+        "own_score_kept",
         "known_remedies_sage",
         "known_remedies_mpnn",
     ],

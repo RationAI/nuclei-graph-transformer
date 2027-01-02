@@ -97,6 +97,8 @@ explicit_surroundings:
   means: # of the fitted logits of both reaches (`short`: the weight of the short reach)
     - {label: average of both reaches, short: 0.5}
     - {label: three quarters of the short reach, short: 0.75}
+  averaged: null # lists of neighbors over which the short reach is averaged (`neighbor_average`)
+  gates: [] # gates that learn where the surroundings help (`benefit_gate`)
   joined: [] # known remedies that join both reaches by rule (`gated_reaches`)
   added: # to the logits of the short reach: strength times the mean of the terms of the radii
     - {label: short reach plus surroundings, radii_um: [450], strength: 0.5}

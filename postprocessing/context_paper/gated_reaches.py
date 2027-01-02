@@ -3,7 +3,8 @@
 Every function joins the logits of the short reach (`near`) and of the long reach (`far`), both
 fitted to the labels of the validation nuclei (`stored_scores.calibrated`), and returns logits.
 The rules are those of the literature, put on two stored models; the networks they come from
-are not rebuilt.
+are not rebuilt. The first three are simple late fusions that Kim et al. compare in Table S5 of
+their supplement. They are not the method of that paper, PathBox, which scores boxes.
 
     hard gate        near + a max(far, 0) where near > t            Kim et al., arXiv 2612.45223
     soft gate        near + a sigmoid(4 (near - t)) far             the same
