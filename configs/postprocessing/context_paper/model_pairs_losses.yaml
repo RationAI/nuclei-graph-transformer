@@ -26,6 +26,23 @@
 # that loss hardly moves the size, and the small foci it gains on untouched slides come from
 # elsewhere. (W2) with (W3) is the exchange of one separation for the other that the reach
 # makes too. One seed of each loss: preliminary in every case.
+#
+# Outcome: run ce0e7e18 (2027-01-02, code e098e08f), against the mean loss.
+#                                        recovery size    ratio                inside a slide            slides without carcinoma
+#   mean loss                            173 nuclei                            0.896                     0.957
+#   small foci and benign epithelium     167              0.96 [0.85, 1.11]    -0.021 [-0.025, -0.016]   -0.006 [-0.013, -0.001]
+#   small foci                           180              1.04 [0.90, 1.22]    -0.033 [-0.038, -0.028]   -0.007 [-0.012, -0.002]
+#   small foci, no floor                 163              0.94 [0.82, 1.08]    -0.054 [-0.060, -0.048]   -0.021 [-0.027, -0.014]
+#   classes balanced in a crop           150              0.86 [0.73, 1.04]    -0.002 [-0.007, 0.003]    -0.012 [-0.019, -0.006]
+# (W1) is not met: undecided for all four at the stated threshold; at the second one undecided for
+# three (1.04 to 1.07), and without the floor the size rises (1.19 [1.03, 1.36]). The three losses
+# that weight small foci lie above 0.8 with their whole interval, so they hardly move the size.
+# (W2) fails: the three separate worse inside a slide, the fourth is undecided. (W3) holds for all.
+# So these losses make neither exchange: both separations fall, or one falls and nothing rises.
+# The isolated foci are found about as often as with the mean loss (-0.002 to +0.056 at the stated
+# threshold, only the last clear of 0; -0.043 to +0.002 at the second one). Run bd891ca0 read its gain
+# on small foci by another protocol (other foci, another rate); why it does not show here was not
+# examined. One seed of each loss.
 
 defaults:
   - /postprocessing/context_paper/model_pairs
