@@ -102,6 +102,30 @@ def test_a_bounded_term_confirms_and_hardly_contradicts(
         assert (moved[np.abs(around)[against] > 3] < np.log(2) + 0.05).all()
 
 
+def test_a_term_is_put_on_the_fitted_or_the_original_logit(
+    config: DictConfig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Free terms go on the original logit and bounded ones on the fitted, unless `on` says."""
+    slide, xy, z = nuclei()
+    fitted = Scores(2 * z + 1, ex.NO_PIECES, 2 * z + 1)
+    monkeypatch.setattr(ex, "calibrated", lambda _, s: (fitted, 2.0, 1.0))
+    on = type("On", (), {"nuclei": type("N", (), {"slide": slide, "xy": xy})()})()
+    item, short = {"radii_um": [200], "strength": 1}, Scores(z, ex.NO_PIECES, z)
+    config.explicit_surroundings.added = [
+        item | {"label": "free"},
+        item | {"label": "free, fitted", "on": "fitted"},
+        item | {"label": "bounded", "bounded": True},
+        item | {"label": "bounded, original", "bounded": True, "on": "original"},
+    ]
+    got = ex.scores_of(config, {}, (slide, xy), on, short, short)  # type: ignore[arg-type]
+    term = ex.surroundings_term(config, slide, xy, z, 200)
+    for label, own in (("free", z), ("free, fitted", fitted.untouched)):
+        assert got[label].untouched == pytest.approx(own + term)
+    for label, own in (("bounded", fitted.untouched), ("bounded, original", z)):
+        expected = gated.smooth_bound(own, term, 1.0)
+        assert got[label].untouched == pytest.approx(expected)
+
+
 def test_the_known_remedies_join_both_reaches(monkeypatch: pytest.MonkeyPatch) -> None:
     """All that are paired exist, on every kind of nuclei, fitted to the validation labels."""
     with initialize_config_dir(str(REPO / "configs"), version_base=None):
@@ -214,6 +238,7 @@ def test_the_resamples_keep_both_kinds_of_slides(config: DictConfig) -> None:
         "known_remedies",
         "alike_surroundings",
         "bounded_surroundings",
+        "scale_and_bound",
         "known_remedies_sage",
         "known_remedies_mpnn",
     ],

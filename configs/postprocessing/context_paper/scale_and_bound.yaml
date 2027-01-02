@@ -1,0 +1,189 @@
+# @package _global_
+# Context paper: is it the bound, or the scale of the own logit? `bounded_surroundings` puts the
+# bounded term on the own logit fitted to the validation labels, while the plain layer adds its
+# term to the logit as the model gives it, so two things differ between them. Here all four:
+# free or bounded, on the original or the fitted logit (`on`). Attention, three seeds.
+#
+#   uv run -m postprocessing.context_paper.explicit_surroundings postprocessing=context_paper/scale_and_bound
+#
+# Validation slides, read on 2027-01-02, change against the short reach, mean of three seeds (gain:
+# against slides without carcinoma; inside a slide; isolated foci found; benign epithelium with at
+# least half carcinoma around it that is called; carcinoma with less than a tenth around it that is
+# found; the last three in points):
+#                                gain     inside   foci   surrounded   alone
+#   outlines  free, original    +0.014    +0.021   +1.2     +9.4       -2.4
+#             free, fitted      +0.014    +0.021   +1.1     +9.2       -2.4
+#             bounded, original +0.011    +0.017   +0.9     +6.6       -0.8
+#             bounded, fitted   +0.011    +0.016   +0.8     +6.1       -0.7
+#   texture   free, original    +0.006    +0.012   -0.7    +10.5       -5.0
+#             free, fitted      +0.006    +0.012   -0.6     +9.8       -4.6
+#             bounded, original +0.005    +0.010   -0.1     +7.3       -1.3
+#             bounded, fitted   +0.005    +0.009    0.0     +6.5       -1.1
+#
+# Stated on 2027-01-02 at 14:39 UTC, before the test slides were read for it (c1 to c5, each token,
+# with and without the bound): the scale changes the two separations by less than 0.002 and the
+# three rates by less than two points, so what `bounded_surroundings` finds is the bound's.
+
+defaults:
+  - /postprocessing/context_paper/explicit_surroundings_layer
+  - _self_
+
+explicit_surroundings:
+  added:
+    - {label: the layer put on the short reach, radii_um: [100, 200, 450], strength: 1}
+    - {label: the layer put on the fitted short reach, radii_um: [100, 200, 450], strength: 1, on: fitted}
+    - {label: the bounded layer put on the original short reach, radii_um: [100, 200, 450], strength: 1, bounded: true, on: original}
+    - {label: the bounded layer put on the short reach, radii_um: [100, 200, 450], strength: 1, bounded: true}
+  pairs: # per token
+    - {model: long reach, reference: short reach}
+    - {model: the layer put on the short reach, reference: short reach}
+    - {model: the layer put on the fitted short reach, reference: short reach}
+    - {model: the bounded layer put on the original short reach, reference: short reach}
+    - {model: the bounded layer put on the short reach, reference: short reach}
+    - {model: the layer put on the fitted short reach, reference: the layer put on the short reach}
+    - {model: the bounded layer put on the short reach, reference: the bounded layer put on the original short reach}
+    - {model: the bounded layer put on the original short reach, reference: the layer put on the short reach}
+    - {model: the bounded layer put on the short reach, reference: the layer put on the fitted short reach}
+
+reach_by_token:
+  rules:
+    - rule: "c1 outlines, free: the scale leaves the gain as it is"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of slides with no carcinoma
+      replaced: nothing
+      contrast: pair
+      of: "outlines, the layer put on the fitted short reach against outlines, the layer put on the short reach"
+      scale: difference
+      inside: [-0.002, 0.002]
+    - rule: "c1 outlines, bounded: the scale leaves the gain as it is"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of slides with no carcinoma
+      replaced: nothing
+      contrast: pair
+      of: "outlines, the bounded layer put on the short reach against outlines, the bounded layer put on the original short reach"
+      scale: difference
+      inside: [-0.002, 0.002]
+    - rule: "c2 outlines, free: the scale leaves the separation inside a slide as it is"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of the same slide
+      replaced: nothing
+      contrast: pair
+      of: "outlines, the layer put on the fitted short reach against outlines, the layer put on the short reach"
+      scale: difference
+      inside: [-0.002, 0.002]
+    - rule: "c2 outlines, bounded: the scale leaves the separation inside a slide as it is"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of the same slide
+      replaced: nothing
+      contrast: pair
+      of: "outlines, the bounded layer put on the short reach against outlines, the bounded layer put on the original short reach"
+      scale: difference
+      inside: [-0.002, 0.002]
+    - rule: "c3 outlines, free: the scale leaves the isolated foci found as it is"
+      quantity: recall, isolated foci
+      replaced: nothing
+      contrast: pair
+      of: "outlines, the layer put on the fitted short reach against outlines, the layer put on the short reach"
+      scale: difference
+      inside: [-0.02, 0.02]
+    - rule: "c3 outlines, bounded: the scale leaves the isolated foci found as it is"
+      quantity: recall, isolated foci
+      replaced: nothing
+      contrast: pair
+      of: "outlines, the bounded layer put on the short reach against outlines, the bounded layer put on the original short reach"
+      scale: difference
+      inside: [-0.02, 0.02]
+    - rule: "c4 outlines, free: the scale leaves the lone carcinoma found as it is"
+      quantity: recall, carcinoma surrounded by benign tissue
+      replaced: nothing
+      contrast: pair
+      of: "outlines, the layer put on the fitted short reach against outlines, the layer put on the short reach"
+      scale: difference
+      inside: [-0.02, 0.02]
+    - rule: "c4 outlines, bounded: the scale leaves the lone carcinoma found as it is"
+      quantity: recall, carcinoma surrounded by benign tissue
+      replaced: nothing
+      contrast: pair
+      of: "outlines, the bounded layer put on the short reach against outlines, the bounded layer put on the original short reach"
+      scale: difference
+      inside: [-0.02, 0.02]
+    - rule: "c5 outlines, free: the scale leaves the surrounded benign epithelium called as it is"
+      quantity: rate on benign epithelium surrounded by carcinoma
+      replaced: nothing
+      contrast: pair
+      of: "outlines, the layer put on the fitted short reach against outlines, the layer put on the short reach"
+      scale: difference
+      inside: [-0.02, 0.02]
+    - rule: "c5 outlines, bounded: the scale leaves the surrounded benign epithelium called as it is"
+      quantity: rate on benign epithelium surrounded by carcinoma
+      replaced: nothing
+      contrast: pair
+      of: "outlines, the bounded layer put on the short reach against outlines, the bounded layer put on the original short reach"
+      scale: difference
+      inside: [-0.02, 0.02]
+    - rule: "c1 texture, free: the scale leaves the gain as it is"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of slides with no carcinoma
+      replaced: nothing
+      contrast: pair
+      of: "texture, the layer put on the fitted short reach against texture, the layer put on the short reach"
+      scale: difference
+      inside: [-0.002, 0.002]
+    - rule: "c1 texture, bounded: the scale leaves the gain as it is"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of slides with no carcinoma
+      replaced: nothing
+      contrast: pair
+      of: "texture, the bounded layer put on the short reach against texture, the bounded layer put on the original short reach"
+      scale: difference
+      inside: [-0.002, 0.002]
+    - rule: "c2 texture, free: the scale leaves the separation inside a slide as it is"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of the same slide
+      replaced: nothing
+      contrast: pair
+      of: "texture, the layer put on the fitted short reach against texture, the layer put on the short reach"
+      scale: difference
+      inside: [-0.002, 0.002]
+    - rule: "c2 texture, bounded: the scale leaves the separation inside a slide as it is"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of the same slide
+      replaced: nothing
+      contrast: pair
+      of: "texture, the bounded layer put on the short reach against texture, the bounded layer put on the original short reach"
+      scale: difference
+      inside: [-0.002, 0.002]
+    - rule: "c3 texture, free: the scale leaves the isolated foci found as it is"
+      quantity: recall, isolated foci
+      replaced: nothing
+      contrast: pair
+      of: "texture, the layer put on the fitted short reach against texture, the layer put on the short reach"
+      scale: difference
+      inside: [-0.02, 0.02]
+    - rule: "c3 texture, bounded: the scale leaves the isolated foci found as it is"
+      quantity: recall, isolated foci
+      replaced: nothing
+      contrast: pair
+      of: "texture, the bounded layer put on the short reach against texture, the bounded layer put on the original short reach"
+      scale: difference
+      inside: [-0.02, 0.02]
+    - rule: "c4 texture, free: the scale leaves the lone carcinoma found as it is"
+      quantity: recall, carcinoma surrounded by benign tissue
+      replaced: nothing
+      contrast: pair
+      of: "texture, the layer put on the fitted short reach against texture, the layer put on the short reach"
+      scale: difference
+      inside: [-0.02, 0.02]
+    - rule: "c4 texture, bounded: the scale leaves the lone carcinoma found as it is"
+      quantity: recall, carcinoma surrounded by benign tissue
+      replaced: nothing
+      contrast: pair
+      of: "texture, the bounded layer put on the short reach against texture, the bounded layer put on the original short reach"
+      scale: difference
+      inside: [-0.02, 0.02]
+    - rule: "c5 texture, free: the scale leaves the surrounded benign epithelium called as it is"
+      quantity: rate on benign epithelium surrounded by carcinoma
+      replaced: nothing
+      contrast: pair
+      of: "texture, the layer put on the fitted short reach against texture, the layer put on the short reach"
+      scale: difference
+      inside: [-0.02, 0.02]
+    - rule: "c5 texture, bounded: the scale leaves the surrounded benign epithelium called as it is"
+      quantity: rate on benign epithelium surrounded by carcinoma
+      replaced: nothing
+      contrast: pair
+      of: "texture, the bounded layer put on the short reach against texture, the bounded layer put on the original short reach"
+      scale: difference
+      inside: [-0.02, 0.02]

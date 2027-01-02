@@ -67,6 +67,8 @@ SHORT, LONG = "short reach", "long reach"
 SURROUNDED = "rate on benign epithelium surrounded by carcinoma"
 ALONE = "recall, carcinoma surrounded by benign tissue"
 NO_PIECES = np.empty(0)
+# the own logit an added term is put on (`on`): on the scale of the validation labels, or as stored
+FITTED, ORIGINAL = "fitted", "original"
 _G: dict = {}
 
 # the term of every nucleus from slide (or crop), position and logit
@@ -359,14 +361,14 @@ def scores_of(
             float(a.strength) * np.mean([term[k] for k in of], axis=0)
             for term in (first, moved, read)
         ]
+        bounded = bool(a.get("bounded", False))
+        scale = str(a.get("on", FITTED if bounded else ORIGINAL))
+        assert scale in (FITTED, ORIGINAL), scale
+        own = near if scale == FITTED else short
         out[str(a.label)] = Scores(
             *(
-                (
-                    gated.smooth_bound(z, t, 1.0)
-                    for z, t in zip(near, around, strict=True)
-                )
-                if a.get("bounded", False)
-                else (z + t for z, t in zip(short, around, strict=True))
+                gated.smooth_bound(z, t, 1.0) if bounded else z + t
+                for z, t in zip(own, around, strict=True)
             )
         )
     return out
