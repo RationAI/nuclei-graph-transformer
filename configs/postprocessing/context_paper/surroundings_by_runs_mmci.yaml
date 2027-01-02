@@ -39,6 +39,12 @@
 #       cohort and a3 and b3 say only that the forms do no harm.
 #   c2  (a) finds more isolated foci than the long reach, where c1 holds.
 #   c3  (b) finds more isolated foci than the long reach, where c1 holds.
+# Added on 2027-01-02 at 16:58 UTC, before the long reach has ended its training: a weighted average with
+# a fifth of the long reach. On the PANDA validation slides the smooth bound did nothing that this
+# average does not do (equal_gain), so the bound may be no remedy of its own.
+#   d1, d2, d3  as b1, b2 and b3, with the same expectations.
+#   d4  the smooth bound and a fifth of the long reach give the same: holds for both tokens. Then the
+#       average is the form that is reported, as the simpler one.
 # What follows. If a1 to a3 hold, the bounded layer is confirmed on the second cohort for labels
 # of this kind. If a3 fails, it costs small carcinoma here and is not recommended, whatever it
 # gains. The same for (b). If both hold, (b) is the safer form, because it lost less on PANDA when
@@ -74,28 +80,36 @@ model_pairs:
     - {label: "outlines, short reach", of: rpv_outline_1}
     - {label: "outlines, long reach", of: rpv_outline_85}
     - {label: "outlines, average of both reaches", of: rpv_outline_1, joined: {rule: mean, far: rpv_outline_85}}
+    - {label: "outlines, a fifth of the long reach", of: rpv_outline_1, joined: {rule: weighted average, far: rpv_outline_85, share: 0.2}}
     - {label: "outlines, smooth bound", of: rpv_outline_1, joined: {rule: smooth bound, far: rpv_outline_85, a: 0.25}}
     - {label: "outlines, bounded layer", of: rpv_outline_1, surroundings: "${fixed_form}"}
     - {label: "texture, no context", of: texture_none}
     - {label: "texture, short reach", of: rpv_texture_1}
     - {label: "texture, long reach", of: rpv_texture_85}
     - {label: "texture, average of both reaches", of: rpv_texture_1, joined: {rule: mean, far: rpv_texture_85}}
+    - {label: "texture, a fifth of the long reach", of: rpv_texture_1, joined: {rule: weighted average, far: rpv_texture_85, share: 0.2}}
     - {label: "texture, smooth bound", of: rpv_texture_1, joined: {rule: smooth bound, far: rpv_texture_85, a: 0.25}}
     - {label: "texture, bounded layer", of: rpv_texture_1, surroundings: "${fixed_form}"}
   pairs:
     - {model: "outlines, long reach", reference: "outlines, short reach"}
     - {model: "outlines, average of both reaches", reference: "outlines, short reach"}
+    - {model: "outlines, a fifth of the long reach", reference: "outlines, short reach"}
     - {model: "outlines, smooth bound", reference: "outlines, short reach"}
     - {model: "outlines, bounded layer", reference: "outlines, short reach"}
     - {model: "outlines, bounded layer", reference: "outlines, long reach"}
     - {model: "outlines, smooth bound", reference: "outlines, long reach"}
+    - {model: "outlines, a fifth of the long reach", reference: "outlines, long reach"}
+    - {model: "outlines, smooth bound", reference: "outlines, a fifth of the long reach"}
     - {model: "outlines, bounded layer", reference: "outlines, smooth bound"}
     - {model: "texture, long reach", reference: "texture, short reach"}
     - {model: "texture, average of both reaches", reference: "texture, short reach"}
+    - {model: "texture, a fifth of the long reach", reference: "texture, short reach"}
     - {model: "texture, smooth bound", reference: "texture, short reach"}
     - {model: "texture, bounded layer", reference: "texture, short reach"}
     - {model: "texture, bounded layer", reference: "texture, long reach"}
     - {model: "texture, smooth bound", reference: "texture, long reach"}
+    - {model: "texture, a fifth of the long reach", reference: "texture, long reach"}
+    - {model: "texture, smooth bound", reference: "texture, a fifth of the long reach"}
     - {model: "texture, bounded layer", reference: "texture, smooth bound"}
 
 surroundings_by_runs:
@@ -275,6 +289,102 @@ surroundings_by_runs:
       of: "texture, smooth bound against texture, long reach"
       scale: difference
       inside: [0, .inf]
+      at: [benign nuclei of the test slides]
+    - rule: "d1 outlines, a fifth of the long reach: separates no worse from slides without carcinoma than the short reach"
+      quantity: "AUROC, slides with more carcinoma, against benign nuclei of slides with no carcinoma"
+      replaced: nothing
+      contrast: pair
+      of: "outlines, a fifth of the long reach against outlines, short reach"
+      scale: difference
+      inside: [-0.001, .inf]
+      at: [benign nuclei of the test slides]
+    - rule: "d1 outlines, a fifth of the long reach: separates better from slides without carcinoma"
+      quantity: "AUROC, slides with more carcinoma, against benign nuclei of slides with no carcinoma"
+      replaced: nothing
+      contrast: pair
+      of: "outlines, a fifth of the long reach against outlines, short reach"
+      scale: difference
+      inside: [0, .inf]
+      at: [benign nuclei of the test slides]
+    - rule: "d2 outlines, a fifth of the long reach: separates better inside a slide"
+      quantity: "AUROC, slides with more carcinoma, against benign nuclei of the same slide"
+      replaced: nothing
+      contrast: pair
+      of: "outlines, a fifth of the long reach against outlines, short reach"
+      scale: difference
+      inside: [0, .inf]
+      at: [benign nuclei of the test slides]
+    - rule: "d3 outlines, a fifth of the long reach: loses no more than 3 points of the isolated foci"
+      quantity: "recall, isolated foci"
+      replaced: nothing
+      contrast: pair
+      of: "outlines, a fifth of the long reach against outlines, short reach"
+      scale: difference
+      inside: [-0.03, .inf]
+      at: [benign nuclei of the test slides]
+    - rule: "d4 outlines: the smooth bound separates inside a slide as a fifth of the long reach does"
+      quantity: "AUROC, slides with more carcinoma, against benign nuclei of the same slide"
+      replaced: nothing
+      contrast: pair
+      of: "outlines, smooth bound against outlines, a fifth of the long reach"
+      scale: difference
+      inside: [-0.002, 0.002]
+      at: [benign nuclei of the test slides]
+    - rule: "d4 outlines: the smooth bound finds as many isolated foci as a fifth of the long reach, within a point"
+      quantity: "recall, isolated foci"
+      replaced: nothing
+      contrast: pair
+      of: "outlines, smooth bound against outlines, a fifth of the long reach"
+      scale: difference
+      inside: [-0.01, 0.01]
+      at: [benign nuclei of the test slides]
+    - rule: "d1 texture, a fifth of the long reach: separates no worse from slides without carcinoma than the short reach"
+      quantity: "AUROC, slides with more carcinoma, against benign nuclei of slides with no carcinoma"
+      replaced: nothing
+      contrast: pair
+      of: "texture, a fifth of the long reach against texture, short reach"
+      scale: difference
+      inside: [-0.001, .inf]
+      at: [benign nuclei of the test slides]
+    - rule: "d1 texture, a fifth of the long reach: separates better from slides without carcinoma"
+      quantity: "AUROC, slides with more carcinoma, against benign nuclei of slides with no carcinoma"
+      replaced: nothing
+      contrast: pair
+      of: "texture, a fifth of the long reach against texture, short reach"
+      scale: difference
+      inside: [0, .inf]
+      at: [benign nuclei of the test slides]
+    - rule: "d2 texture, a fifth of the long reach: separates better inside a slide"
+      quantity: "AUROC, slides with more carcinoma, against benign nuclei of the same slide"
+      replaced: nothing
+      contrast: pair
+      of: "texture, a fifth of the long reach against texture, short reach"
+      scale: difference
+      inside: [0, .inf]
+      at: [benign nuclei of the test slides]
+    - rule: "d3 texture, a fifth of the long reach: loses no more than 3 points of the isolated foci"
+      quantity: "recall, isolated foci"
+      replaced: nothing
+      contrast: pair
+      of: "texture, a fifth of the long reach against texture, short reach"
+      scale: difference
+      inside: [-0.03, .inf]
+      at: [benign nuclei of the test slides]
+    - rule: "d4 texture: the smooth bound separates inside a slide as a fifth of the long reach does"
+      quantity: "AUROC, slides with more carcinoma, against benign nuclei of the same slide"
+      replaced: nothing
+      contrast: pair
+      of: "texture, smooth bound against texture, a fifth of the long reach"
+      scale: difference
+      inside: [-0.002, 0.002]
+      at: [benign nuclei of the test slides]
+    - rule: "d4 texture: the smooth bound finds as many isolated foci as a fifth of the long reach, within a point"
+      quantity: "recall, isolated foci"
+      replaced: nothing
+      contrast: pair
+      of: "texture, smooth bound against texture, a fifth of the long reach"
+      scale: difference
+      inside: [-0.01, 0.01]
       at: [benign nuclei of the test slides]
 
 metadata:

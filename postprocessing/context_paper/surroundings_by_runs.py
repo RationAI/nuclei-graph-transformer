@@ -11,7 +11,8 @@ the nuclei, their labels of carcinoma and the stored scores. So it reads either 
   `explicit_surroundings.surroundings_term`, the mean over the stated radii, is added to the
   stored logit of every nucleus, on request under the bound of `gated_reaches.smooth_bound`.
   With `joined` the stored logits of a second model come in by rule, run by run: their mean,
-  or the second under the same bound after it is multiplied by `a`. A model without an
+  an average in which the second has the weight `share`, or the second under the same bound
+  after it is multiplied by `a`. A model without an
   evaluation run is left out with its pairs, so a config can name trainings that still run.
 - The surroundings of a nucleus hold every nucleus that the model scored, also those that are
   left out of the evaluation (`Nuclei.kept`). What is read holds the evaluated nuclei only.
@@ -72,7 +73,7 @@ NEGATIVE = f"rate on {BENIGN} of slides with {nf.NONE}"
 SURROUNDED = f"rate on {BENIGN} surrounded by carcinoma"
 ALONE = explicit.ALONE
 APART = "benign nuclei with hardly any carcinoma around them"
-MEAN, BOUND = "mean", "smooth bound"  # the rules of `joined`
+MEAN, WEIGHTED, BOUND = "mean", "weighted average", "smooth bound"  # rules of `joined`
 _G: dict = {}
 
 
@@ -199,9 +200,10 @@ def with_surroundings(
 def joined(m: DictConfig, near: NDArray, far: NDArray) -> NDArray[np.float64]:
     """Two stored logits per nucleus by a rule without anything fitted."""
     rule = str(m.rule)
-    assert rule in (MEAN, BOUND), rule
-    if rule == MEAN:
-        return (near + far) / 2
+    assert rule in (MEAN, WEIGHTED, BOUND), rule
+    if rule != BOUND:
+        share = 0.5 if rule == MEAN else float(m.share)
+        return near + share * (far - near)
     return gated.smooth_bound(near, far, float(m.a))
 
 

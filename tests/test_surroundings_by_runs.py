@@ -183,6 +183,8 @@ def test_two_models_are_joined_without_a_fit() -> None:
     near, far = np.array([-2.0, 0.0, 3.0]), np.array([1.0, -1.0, 1.0])
     mean = sr.joined(OmegaConf.create({"rule": "mean"}), near, far)
     assert np.allclose(mean, [-0.5, -0.5, 2.0])
+    fifth = {"rule": "weighted average", "share": 0.2}
+    assert np.allclose(sr.joined(OmegaConf.create(fifth), near, far), [-1.4, -0.2, 2.6])
     bound = sr.joined(OmegaConf.create({"rule": "smooth bound", "a": 0.25}), near, far)
     assert np.allclose(bound, gated.smooth_bound(near, far, 0.25))
     with pytest.raises(AssertionError):
