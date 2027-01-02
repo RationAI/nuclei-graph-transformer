@@ -24,6 +24,29 @@
 #       will lie above that of the short reach; by how much is not known.
 # If l4 fails, the layer moves the cost of the long reach to small carcinoma in benign tissue, and
 # the isolated foci of l3, which lie in slides with more carcinoma, hide it.
+#
+# Outcome: run 6bb606e8 (2027-01-02, code d38e8b55), three seeds.
+#                                    short reach   long reach    average of both   the layer
+#   outlines
+#     AUROC, slides without carcinoma  0.937         0.948         0.954             0.952
+#     AUROC, inside a slide            0.920         0.897         0.924             0.940
+#     isolated foci found              60.5 %        48.0 %        56.5 %            61.7 %
+#     recovery size (nuclei)           80            327           131               86
+#   texture
+#     AUROC, slides without carcinoma  0.966         0.979         0.977             0.971
+#     AUROC, inside a slide            0.950         0.946         0.955             0.961
+#     isolated foci found              70.7 %        66.7 %        70.4 %            70.6 %
+#     recovery size (nuclei)           80            188           116               88
+# Outlines: l1 to l5 hold, in every seed. Texture: l1 fails as expected (+0.0054 [0.0040, 0.0068]
+# of +0.0130), l2, l4 and l5 hold, l3 is undecided (-0.002 [-0.016, 0.011] against -0.010).
+# l5 was open and holds for both: against the average of both reaches the recovery size is 0.66
+# [0.60, 0.70] times as large with outlines and 0.76 [0.72, 0.80] with texture; against the short
+# reach 1.07 [1.04, 1.10] and 1.10 [1.07, 1.13].
+# The cost: carcinoma with less than a tenth of carcinoma around it is found less often than with
+# the short reach, by 0.050 [0.037, 0.063] with outlines and 0.075 [0.059, 0.090] with texture,
+# there no better than with the long reach; benign epithelium with at least half carcinoma around
+# it is called more often, by 0.097 and 0.117 (the long reach: 0.259 and 0.291).
+# The three radii are as good as 200 um alone (gain 0.952 and 0.950, recovery size 86 and 85).
 
 defaults:
   - /postprocessing/context_paper/explicit_surroundings
