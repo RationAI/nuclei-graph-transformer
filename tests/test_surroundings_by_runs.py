@@ -76,7 +76,10 @@ def test_the_form_is_the_bounded_layer_as_it_was_read(config: DictConfig) -> Non
     for key in ("nuclei", "alone_um", "min_benign"):
         assert config.natural[key] == read.natural[key], key
     for m in config.model_pairs.models:
-        assert m.get("surroundings") in (None, form)
+        if "plain" in m.label:  # the same form without its bound
+            assert m.surroundings == {**form, "bounded": False}
+        else:
+            assert m.get("surroundings") in (None, form)
 
 
 def test_every_model_and_rule_is_known(config: DictConfig) -> None:
@@ -160,7 +163,8 @@ def test_left_out_nuclei_count_around_the_others(
     )
     stored = pd.DataFrame({"slide": n.slide, "key": n.key, "p": p})
     monkeypatch.setattr(sbd, "stored_predictions", lambda *_: stored)
-    m = next(m for m in config.model_pairs.models if m.get("surroundings") is not None)
+    bounded = [m for m in config.model_pairs.models if "bounded" in m.label]
+    m = bounded[0]
     term = np.mean(
         [
             explicit.surroundings_term(config, n.slide, n.xy, z, r)

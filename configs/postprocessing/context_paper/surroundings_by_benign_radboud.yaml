@@ -7,13 +7,48 @@
 # threshold (5 % of them called) and for the separation. Post hoc: asked after the rehearsal (run
 # 5c94be43) had shown that the bounded layer loses isolated foci at an equal rate over all benign
 # nuclei and not on benign epithelium. The values were seen on stored scores on 2027-01-02 at
-# 16:15 UTC; this run logs them with their intervals.
+# 16:15 UTC; this run logs them with their intervals. The layer without the bound is added here and
+# was not seen: it is expected to lose more isolated foci over all benign nuclei than with it.
 #
 #   uv run -m postprocessing.context_paper.surroundings_by_runs postprocessing=context_paper/surroundings_by_benign_radboud
 
 defaults:
   - /postprocessing/context_paper/surroundings_by_runs_radboud
   - _self_
+
+plain_form: {radii_um: "${fixed_form.radii_um}", strength: "${fixed_form.strength}", bounded: false} # without the bound
+
+model_pairs:
+  models:
+    - {label: "outlines, short reach", of: rpv_outline_1}
+    - {label: "outlines, long reach", of: rpv_outline_85}
+    - {label: "outlines, average of both reaches", of: rpv_outline_1, joined: {rule: mean, far: rpv_outline_85}}
+    - {label: "outlines, smooth bound", of: rpv_outline_1, joined: {rule: smooth bound, far: rpv_outline_85, a: 0.25}}
+    - {label: "outlines, plain layer", of: rpv_outline_1, surroundings: "${plain_form}"}
+    - {label: "outlines, bounded layer", of: rpv_outline_1, surroundings: "${fixed_form}"}
+    - {label: "texture, short reach", of: rpv_texture_1}
+    - {label: "texture, long reach", of: rpv_texture_85}
+    - {label: "texture, average of both reaches", of: rpv_texture_1, joined: {rule: mean, far: rpv_texture_85}}
+    - {label: "texture, smooth bound", of: rpv_texture_1, joined: {rule: smooth bound, far: rpv_texture_85, a: 0.25}}
+    - {label: "texture, plain layer", of: rpv_texture_1, surroundings: "${plain_form}"}
+    - {label: "texture, bounded layer", of: rpv_texture_1, surroundings: "${fixed_form}"}
+  pairs:
+    - {model: "outlines, long reach", reference: "outlines, short reach"}
+    - {model: "outlines, average of both reaches", reference: "outlines, short reach"}
+    - {model: "outlines, smooth bound", reference: "outlines, short reach"}
+    - {model: "outlines, plain layer", reference: "outlines, short reach"}
+    - {model: "outlines, bounded layer", reference: "outlines, short reach"}
+    - {model: "outlines, bounded layer", reference: "outlines, long reach"}
+    - {model: "outlines, smooth bound", reference: "outlines, long reach"}
+    - {model: "outlines, bounded layer", reference: "outlines, smooth bound"}
+    - {model: "texture, long reach", reference: "texture, short reach"}
+    - {model: "texture, average of both reaches", reference: "texture, short reach"}
+    - {model: "texture, smooth bound", reference: "texture, short reach"}
+    - {model: "texture, plain layer", reference: "texture, short reach"}
+    - {model: "texture, bounded layer", reference: "texture, short reach"}
+    - {model: "texture, bounded layer", reference: "texture, long reach"}
+    - {model: "texture, smooth bound", reference: "texture, long reach"}
+    - {model: "texture, bounded layer", reference: "texture, smooth bound"}
 
 surroundings_by_runs:
   benign: [benign epithelium, benign nuclei with hardly any carcinoma around them]
