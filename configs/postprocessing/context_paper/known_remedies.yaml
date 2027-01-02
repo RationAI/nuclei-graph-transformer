@@ -39,6 +39,43 @@
 # So no remedy from the literature is expected to meet k1 to k3 with outlines, where the layer
 # does. If one does, the paper names it as an equal answer, and if it also needs a smaller
 # piece in the exchange test, as the better one.
+#
+# Outcome: run 1a8ac558 (2027-01-02, code 4fc6bfa5), three seeds, change against the short reach at
+# the stated threshold. Gain: AUROC against benign epithelium of slides without carcinoma; inside a
+# slide; isolated foci found, carcinoma with less than a tenth of carcinoma around it found
+# (alone) and benign epithelium with at least half around it called (surrounded), in points;
+# recovery size as a multiple of that of the short reach.
+#                       gain     inside   foci    alone  surrounded  size
+#   outlines
+#     long reach        +0.011   -0.023   -12.5   -7.8   +25.9       4.06
+#     average           +0.017   +0.004    -4.0   -2.4   +18.8       1.63
+#     hard gate         +0.003   +0.002    -0.1   -0.4    +3.3       1.02
+#     soft gate         +0.013   +0.005    -1.8   -0.4   +12.6       1.28
+#     smooth bound      +0.010   +0.005    -0.4   +0.1    +6.6       1.09
+#     confidence gate   +0.015   -0.003    -6.0   -3.1   +20.9       1.72
+#     learned gate      +0.019   +0.006    -5.5   -1.5   +15.2       2.28
+#     the layer         +0.014   +0.020    +1.2   -5.0    +9.7       1.07
+#   texture
+#     long reach        +0.013   -0.004    -4.0   -5.4   +29.1       2.35
+#     average           +0.011   +0.005    -0.3   -1.4   +19.4       1.45
+#     hard gate         +0.002   +0.002    -0.1   -0.3    +3.6       1.01
+#     soft gate         +0.006   +0.004    +0.1   -0.4    +9.4       1.20
+#     smooth bound      +0.006   +0.004    +0.2   -0.2    +7.6       1.11
+#     confidence gate   +0.011   +0.003    -1.5   -2.7   +21.6       1.49
+#     learned gate      +0.013   +0.005    -1.3   -2.3   +21.6       1.80
+#     the layer         +0.005   +0.012    -0.2   -7.5   +11.7       1.10
+# The expectation that no remedy from the literature meets k1 to k3 with outlines was WRONG: the
+# smooth bound of Kim et al. meets all three there, in every seed, as the layer does. With
+# texture k1 is undecided for both (and for the soft gate), and the bound keeps the foci (k3),
+# which is undecided for the layer. So the two are equal answers by the stated criteria, and they
+# need pieces of about the same size. They differ in what they cost: the bound loses no carcinoma
+# that lies alone and calls fewer of the surrounded benign nuclei, the layer gains more with
+# outlines and separates far better inside a slide, and it needs one model where the bound needs
+# both reaches.
+# The others: the hard gate fails k1 for both tokens, as expected. The soft gate meets k1 and k2
+# with outlines; k3 is undecided and did not fail. The confidence gate and the learned gate have the
+# largest gains and the largest recovery sizes (1.5 to 2.3); k3 is undecided for them, with -6.0
+# and -5.5 points of isolated foci with outlines.
 
 defaults:
   - /postprocessing/context_paper/explicit_surroundings_layer
