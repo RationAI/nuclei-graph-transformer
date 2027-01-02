@@ -25,6 +25,35 @@
 # at which the rules could be read; r9 to r11 are stated for outlines only.
 # What follows: if r1 to r4 hold, the fifth is recommended for every aggregation. If r3 or r4 fails,
 # the recommendation names the aggregation, or a smaller share.
+#
+# OUTCOME (run 4134c267, 2027-01-02, code eae5c446, two seeds), change against the short reach in
+# thousandths of AUROC and in points; foci, all: at an equal rate on every benign nucleus; close pairs of
+# carcinoma and benign epithelium put wrong / right in percent:
+#                                gain  inside   foci   foci, all   lone  surrounded  wrong / right
+#   outlines
+#     long reach                +38.4   -19.9  -16.9    -15.2     -9.8     +36.7     13.9 / 13.8
+#     a fifth of the long reach +21.0   +10.1   -0.9     -3.4     -0.3      +9.8      2.4 /  2.8
+#     bound on the long reach   +20.1    +9.8   -0.7     -3.3     -0.3      +8.1      2.5 /  2.7
+#     surroundings              +25.5   +30.4   +2.6     -4.9     -3.5      +9.0      1.4 /  3.3
+#   texture
+#     long reach                 -1.2   -37.2  -23.5    -18.6    -21.5     +29.7     16.2 / 13.4
+#     a fifth of the long reach  +6.0    +4.1   -0.8     -3.8     -2.0      +7.5      2.8 /  3.2
+#     bound on the long reach    +6.0    +4.0   -0.6     -3.5     -1.7      +6.6      2.8 /  3.1
+#     surroundings               +9.1   +15.3   +0.7     -5.8     -5.1      +8.4      1.5 /  3.6
+#   r1, r2      HOLD for both tokens, in both seeds.
+#   r3          UNDECIDED for outlines (-0.9 [-2.4, +0.5] points), HOLDS for texture.
+#   r4          FAILS for both: -3.4 [-4.9, -2.1] and -3.8 [-5.3, -2.4] points.
+#   r5          UNDECIDED for outlines, HOLDS for texture (-2.7 [-4.4, -1.1] points).
+#   r6          UNDECIDED for both, against the expectation.
+#   r7, r8, r9  HOLD: the bound is a smaller correction here as well.
+#   r10 HOLDS (+13.3 [+9.9, +17.6]), r11 is UNDECIDED (-0.1 [-1.6, +1.3] points).
+# So a fifth of the long reach separates better than the short reach on both sides with every aggregation
+# and token, but it is not free. Once every benign nucleus counts it loses 3 to 4 points of the
+# isolated foci with GraphSAGE and message passing against 1.6 at most with the attention. That is in each
+# of the six cases between 14 and 25 % of what the long reach loses: there the cost grows about as the share
+# of the long reach does, while on the benign epithelium it stays below 6 % of it. The claim is
+# therefore that a small correction keeps most of the small foci, not that it keeps them all. No
+# smaller share is chosen from these numbers: that would be a choice on the test slides.
 
 defaults:
   - /postprocessing/context_paper/equal_gain

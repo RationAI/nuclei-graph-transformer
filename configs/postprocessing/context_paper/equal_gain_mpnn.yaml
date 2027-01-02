@@ -20,11 +20,33 @@
 #            the attention, so a fifth may cost more than two points.
 #   r5, r6   hold for both tokens.
 #   r7, r8, r9   hold: the bound is again a smaller correction.
-#   r10, r11 r10 holds for outlines, r11 is open.
+#   r10      holds for outlines; r11 is open.
 # With texture the long reach gains nothing against slides without carcinoma, so there is no equal gain
 # at which the rules could be read; r9 to r11 are stated for outlines only.
 # What follows: if r1 to r4 hold, the fifth is recommended for every aggregation. If r3 or r4 fails,
 # the recommendation names the aggregation, or a smaller share.
+#
+# OUTCOME (run 33c2d49d, 2027-01-02, code eae5c446, one seed, preliminary), change against the short reach in
+# thousandths of AUROC and in points; foci, all: at an equal rate on every benign nucleus; close pairs of
+# carcinoma and benign epithelium put wrong / right in percent:
+#                                gain  inside   foci   foci, all   lone  surrounded  wrong / right
+#   outlines
+#     long reach                +25.9   -28.1  -17.2    -11.8    -11.0     +27.3     13.4 / 12.2
+#     a fifth of the long reach +16.1    +6.1   -0.6     -3.0     -0.6      +6.6      2.2 /  2.4
+#     bound on the long reach   +15.4    +5.8   -0.6     -3.0     -0.6      +5.7      2.1 /  2.3
+#     surroundings              +20.0   +25.4   +2.3     -6.9     -4.9      +8.8      1.3 /  2.9
+#   texture
+#     long reach                 -0.3   -27.6  -13.0    -13.8    -12.6     +29.7     14.6 / 11.4
+#     a fifth of the long reach  +4.3    +2.4   -0.4     -2.8     -0.4     +10.2      2.5 /  2.8
+#     bound on the long reach    +4.4    +2.4   -0.4     -2.7     -0.4      +9.2      2.5 /  2.9
+#     surroundings               +7.2   +12.9   +0.2     -7.0     -5.1     +11.0      1.6 /  3.5
+#   r1, r2, r3  HOLD for both tokens.
+#   r4          UNDECIDED for both: -3.0 [-5.0, -1.2] and -2.8 [-4.6, -1.1] points.
+#   r5          UNDECIDED for outlines, HOLDS for texture (-3.2 [-4.9, -1.6] points).
+#   r6          UNDECIDED for both, against the expectation.
+#   r7, r8, r9  HOLD: the bound is a smaller correction here as well.
+#   r10 HOLDS (+11.1 [+7.6, +15.1]), r11 is UNDECIDED (-1.2 [-2.8, +0.1] points).
+# What follows is in `equal_gain_sage`, whose two seeds say the same.
 
 defaults:
   - /postprocessing/context_paper/equal_gain
