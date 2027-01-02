@@ -13,8 +13,9 @@ chosen on the validation slides. This is one
 step of auto-context (Tu, CVPR 2008) with a fixed form and no new kind of method; what is read
 is whether the cost of the long reach comes from the far tissue or from where it enters.
 
-Read beside the two reaches and the means of their logits (`reach_combination`), on the
-untouched slides of either split: the separation without a threshold, the small carcinoma and
+Read beside the two reaches, the means of their logits (`reach_combination`) and, if listed,
+known remedies that join both reaches nucleus by nucleus (`gated_reaches`), on the untouched
+slides of either split: the separation without a threshold, the small carcinoma and
 the rates at the stated threshold, and two groups of nuclei whose surroundings speak against
 their label (`against_their_surroundings`), where such a term can only do harm. On request
 (`explicit_surroundings.pieces`) also on the pieces of the exchange test (`crop_terms`).
@@ -41,6 +42,7 @@ from scipy.signal import fftconvolve
 
 import postprocessing.context_paper.arm_predictions as arms
 import postprocessing.context_paper.coupling_table as ctab
+import postprocessing.context_paper.gated_reaches as gated
 import postprocessing.context_paper.model_pairs as pairs_mod
 import postprocessing.context_paper.natural_foci as nf
 import postprocessing.context_paper.piece_size_sweep as ps
@@ -305,6 +307,17 @@ def scores_of(
         out[str(m.label)] = Scores(
             *(w * a + (1 - w) * b for a, b in zip(near, far, strict=True))
         )
+    if cfg.joined:
+        y, benign = val["data"]["y"] == 1, val["g"]["benign_epi"]
+        use = y | benign
+        for j in cfg.joined:
+            rule, member = gated.fitted_rule(
+                j, near.validation[use], far.validation[use], y[use].astype(np.float64)
+            )
+            print(f"{j.label}: {member}", flush=True)
+            out[str(j.label)] = Scores(
+                *(rule(a, b) for a, b in zip(near, far, strict=True))
+            )
     n = on.nuclei
     radii = sorted({float(r) for a in cfg.added for r in a.radii_um})
     first = {

@@ -22,6 +22,27 @@
 #       attention.
 # If l2 to l4 hold here as well, the order of the two steps, and not the attention, keeps the
 # small carcinoma. Two seeds.
+#
+# Outcome: run 3d79cb96 (2027-01-02, code 48e1055f), two seeds.
+#                                    short reach   long reach    average of both   the layer
+#   outlines
+#     AUROC, slides without carcinoma  0.907         0.945         0.945             0.933
+#     AUROC, inside a slide            0.889         0.869         0.902             0.921
+#     isolated foci found              56.2 %        39.3 %        51.2 %            58.9 %
+#     recovery size (nuclei)           62            325           130               68
+#   texture
+#     AUROC, slides without carcinoma  0.955         0.954         0.965             0.965
+#     AUROC, inside a slide            0.934         0.897         0.937             0.951
+#     isolated foci found              69.1 %        45.6 %        63.5 %            69.8 %
+#     recovery size (nuclei)           67            342           132               81
+# All ten rules hold, in both seeds. l1 was open for the outlines and holds: the layer keeps +0.026
+# [0.024, 0.028] of +0.038, less than the long reach itself by 0.012 [0.005, 0.020].
+# Recovery size against the short reach 1.10 [1.06, 1.14] with outlines and 1.21 [1.15, 1.26] with
+# texture, against the average of both reaches 0.52 [0.46, 0.59] and 0.62 [0.54, 0.69].
+# The cost: carcinoma with less than a tenth of carcinoma around it is found less often than with
+# the short reach, by 0.037 [0.024, 0.049] and 0.058 [0.042, 0.073], here more often than with the
+# long reach; benign epithelium with at least half carcinoma around it is called more often, by
+# 0.095 and 0.094 (the long reach: 0.367 and 0.297).
 
 defaults:
   - /postprocessing/context_paper/explicit_surroundings_layer

@@ -12,6 +12,7 @@ from omegaconf import DictConfig
 
 import nuclei_graph.__main__  # noqa: F401  (the resolvers of the training configs)
 import postprocessing.context_paper.explicit_surroundings as ex
+import postprocessing.context_paper.gated_reaches as gated
 import postprocessing.context_paper.reach_by_token as rbt
 from nuclei_graph.modeling.layers.surroundings import CalledSurroundings
 from postprocessing.common import REPO
@@ -77,6 +78,30 @@ def test_the_models_of_a_pair_of_reaches(
     assert not len(got["short reach plus surroundings"].pieces)
     named = {str(p[k]) for p in config.explicit_surroundings.pairs for k in p}
     assert named <= set(got)
+
+
+def test_the_known_remedies_join_both_reaches(monkeypatch: pytest.MonkeyPatch) -> None:
+    """All that are paired exist, on every kind of nuclei, fitted to the validation labels."""
+    with initialize_config_dir(str(REPO / "configs"), version_base=None):
+        chosen = ["+postprocessing=context_paper/known_remedies"]
+        config = compose("postprocessing", chosen)
+    slide, xy, z = nuclei()
+    config.explicit_surroundings.split = "test"
+    monkeypatch.setattr(ex, "calibrated", lambda _, s: (s, 1.0, 0.0))
+    y = (z + np.random.default_rng(1).normal(0, 1, len(z)) > 0).astype(np.int8)
+    y[:5] = -1  # neither carcinoma nor benign epithelium
+    val = {"data": {"y": y}, "g": {"benign_epi": y == 0}}
+    on = type("On", (), {"nuclei": type("N", (), {"slide": slide, "xy": xy})()})()
+    short = Scores(z, ex.NO_PIECES, z[::-1])
+    long = Scores(z[::-1], ex.NO_PIECES, z)
+    got = ex.scores_of(config, val, (slide, xy), on, short, long)  # type: ignore[arg-type]
+    named = {str(p[k]) for p in config.explicit_surroundings.pairs for k in p}
+    assert named == set(got)
+    for s in got.values():
+        assert len(s.validation) == len(s.untouched) == len(z) and not len(s.pieces)
+        assert np.isfinite(s.untouched).all()
+    gate = got["confidence gate"]
+    assert gate.untouched == pytest.approx(gated.confidence_gate(z[::-1], z))
 
 
 @pytest.fixture(scope="module")
@@ -156,9 +181,18 @@ def test_the_resamples_keep_both_kinds_of_slides(config: DictConfig) -> None:
     assert (W[:, :5].sum(1) == 5).all() and (W[:, 5:].sum(1) == 3).all()
 
 
-@pytest.mark.parametrize("name", ["", "_layer", "_layer_sage", "_layer_mpnn"])
+@pytest.mark.parametrize(
+    "name",
+    [
+        "explicit_surroundings",
+        "explicit_surroundings_layer",
+        "explicit_surroundings_layer_sage",
+        "explicit_surroundings_layer_mpnn",
+        "known_remedies",
+    ],
+)
 def test_every_rule_names_a_pair_that_is_read(name: str) -> None:
-    chosen = f"+postprocessing=context_paper/explicit_surroundings{name}"
+    chosen = f"+postprocessing=context_paper/{name}"
     with initialize_config_dir(str(REPO / "configs"), version_base=None):
         config = compose("postprocessing", [chosen])
     pairs = {
