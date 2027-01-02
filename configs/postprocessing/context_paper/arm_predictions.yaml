@@ -163,14 +163,15 @@ arms:
       - 861e230d36544c52a7e0ac46123b540e # dilation 1, seed 0 (started on 2026-12-28)
       - b08ac72ec20149a092f66eb02efc8a65 # dilation 1, seed 1 (started on 2027-01-02)
       - 8d057d7e486b420d9d4fbed30fba4487 # dilation 1, seed 2 (started on 2027-01-02)
-  # `radboud_rpv` with the loss that balances the surroundings (model_pairs_surroundings); its
-  # two trainings are listed when they have started
+  # `radboud_rpv` with the loss that balances the surroundings (model_pairs_surroundings)
   radboud_rpv_surroundings:
     prediction_config: nuclei_level/context_paper/radboud_rpv_surroundings
     role: surroundings_test_predictions
     arguments: [data.dilation]
     trained: {logger.tags.intervention: radboud_rpv_surroundings, data.k: 24}
-    runs: []
+    runs:
+      - aabcbcb147834fa3bc20c951ba0e79d6 # dilation 85, seed 0 (started on 2027-01-02)
+      - 95cae52524234b8581379a8d54fc8fa1 # dilation 1, seed 0 (started on 2027-01-02)
   radboud_sage:
     prediction_config: nuclei_level/context_paper/radboud_sage
     role: reach_test_predictions
@@ -215,6 +216,7 @@ arms:
     runs:
       - ed50425450bc491c8a827b1b6f50a3fa # dilation 85, seed 0
       - f07e951adbd846edad087b152afdf1b0 # dilation 1, seed 0
+      - e0a0981bf39e4b5684740fcbfb414395 # dilation 85, seed 1 (started on 2027-01-02)
   radboud_rpv_texture:
     prediction_config: nuclei_level/context_paper/radboud_rpv_texture
     role: token_by_reach_test_predictions
