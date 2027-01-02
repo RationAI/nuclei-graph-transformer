@@ -66,6 +66,21 @@
 # 4.18) and 2.8 to 4.6 times at the rate of the slides without carcinoma (3.60). A row that
 # fails in seed 1 is reported as failing in one seed of two.
 #
+# Outcome of seeds 0 and 1: run 85e154bc (code 6572a878), read on 2027-01-02 at 09:08 UTC.
+# Nine of the ten rows hold in seed 1 and in the mean of the two seeds, each with the same sign
+# in both seeds; one is undecided, so the expectation is met for nine rows and not for the
+# tenth. The recovery size rises by 268 nuclei [227, 313] at the stated threshold (259 and 276
+# in the seeds) and by 233 [190, 276] at the rate of the slides without carcinoma (236, 229),
+# which is 4.36 times [3.87, 4.95] and 3.55 times [3.15, 4.00]; seed 1 alone gives 4.54
+# [3.98, 5.18] and 3.51, inside both stated bands. Little carcinoma of untouched slides is
+# found less at the stated threshold (-0.103 [-0.142, -0.064]); at the rate of the slides
+# without carcinoma the row is undecided in the mean (-0.036 [-0.076, 0.003]) and in seed 1
+# (-0.013 [-0.057, 0.030]), while it held in seed 0 (-0.059 [-0.099, -0.019]). Inside a slide
+# the separation falls by 0.030 [0.024, 0.036], between slides it rises by 0.024
+# [0.019, 0.030], against other slides with carcinoma it falls by 0.038 [0.032, 0.044], and
+# the gain against slides without carcinoma is larger by 0.054 [0.046, 0.062]. The recall lost
+# to a benign donor grows by 0.331 [0.299, 0.364] and 0.287 [0.255, 0.320].
+#
 # What is expected of three seeds, stated on 2027-01-01 at 22:46 UTC. Seed 2 trains at both
 # reaches (training runs 7aea22d1 and c426cf22, found running on 2027-01-01; they end on 2 and
 # on 4 January), seed 1 with dilation 85 still trains, and no analysis has read seed 1 or
