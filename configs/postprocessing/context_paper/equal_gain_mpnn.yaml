@@ -1,0 +1,179 @@
+# @package _global_
+# Context paper: a fifth of the long reach and the other rules of `equal_gain` on the stored models of
+# message passing (one seed, preliminary), outlines and texture. The fifth and every strength are those of the
+# attention; nothing is chosen on these models but the learned gate, which is fitted on their
+# validation nuclei. No training, no GPU.
+#
+#   uv run -m postprocessing.context_paper.equal_gain postprocessing=context_paper/equal_gain_mpnn
+#
+# Why: with the attention (run d85e2846) a fifth of the long reach lost at most 1.6 points of the isolated
+# foci, and a bound did nothing that this smaller correction did not do. A rule that is
+# recommended has to hold for the other aggregations as well.
+#
+# Stated on 2027-01-02 at 17:36 UTC, before these models were read under a fifth of the long reach, on
+# close pairs, or at an equal rate on every benign nucleus. Not blind: run e1617727 holds
+# the average of both reaches (isolated foci -6.1 and -2.6 points) and the
+# bound at 0.25 (-0.6 and -0.4).
+#   r1, r2   hold for both tokens; with texture r1 although the long reach itself gains nothing.
+#   r3       holds for texture; for outlines the lower end of the interval may pass two points.
+#   r4       open: the long reach loses 17 and 13 points of the isolated foci here, more than with
+#            the attention, so a fifth may cost more than two points.
+#   r5, r6   hold for both tokens.
+#   r7, r8, r9   hold: the bound is again a smaller correction.
+#   r10, r11 r10 holds for outlines, r11 is open.
+# With texture the long reach gains nothing against slides without carcinoma, so there is no equal gain
+# at which the rules could be read; r9 to r11 are stated for outlines only.
+# What follows: if r1 to r4 hold, the fifth is recommended for every aggregation. If r3 or r4 fails,
+# the recommendation names the aggregation, or a smaller share.
+
+defaults:
+  - /postprocessing/context_paper/equal_gain
+  - _self_
+
+reach_by_token:
+  seeds: [0]
+  tokens:
+    - {label: outlines, arm: radboud_mpnn}
+    - {label: texture, arm: radboud_mpnn_texture}
+  rules:
+    - rule: "r1 outlines: a fifth of the long reach gains against slides without carcinoma"
+      quantity: "AUROC, slides with more carcinoma, against benign epithelium of slides with no carcinoma"
+      replaced: nothing
+      contrast: pair
+      of: "outlines, weighted average, strength 0.2 against outlines, short reach"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "r2 outlines: a fifth of the long reach separates better inside a slide than the short reach"
+      quantity: "AUROC, slides with more carcinoma, against benign epithelium of the same slide"
+      replaced: nothing
+      contrast: pair
+      of: "outlines, weighted average, strength 0.2 against outlines, short reach"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "r3 outlines: a fifth of the long reach loses no more than two points of the isolated foci"
+      quantity: "recall, isolated foci"
+      replaced: nothing
+      contrast: pair
+      of: "outlines, weighted average, strength 0.2 against outlines, short reach"
+      scale: difference
+      inside: [-0.02, .inf]
+    - rule: "r4 outlines: the same at an equal rate on every benign nucleus"
+      quantity: "recall, isolated foci, at an equal rate on all benign nuclei"
+      replaced: nothing
+      contrast: pair
+      of: "outlines, weighted average, strength 0.2 against outlines, short reach"
+      scale: difference
+      inside: [-0.02, .inf]
+    - rule: "r5 outlines: the long reach puts no more close pairs right than wrong"
+      quantity: "close pairs, net benefit, benign epithelium"
+      replaced: nothing
+      contrast: pair
+      of: "outlines, long reach against outlines, short reach"
+      scale: difference
+      inside: [-.inf, 0]
+    - rule: "r6 outlines: a fifth of the long reach puts more close pairs right than wrong"
+      quantity: "close pairs, net benefit, benign epithelium"
+      replaced: nothing
+      contrast: pair
+      of: "outlines, weighted average, strength 0.2 against outlines, short reach"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "r7 outlines: the bound on the long reach separates inside a slide as the fifth does"
+      quantity: "AUROC, slides with more carcinoma, against benign epithelium of the same slide"
+      replaced: nothing
+      contrast: pair
+      of: "outlines, bound on the long reach, strength 0.25 against outlines, weighted average, strength 0.2"
+      scale: difference
+      inside: [-0.002, 0.002]
+    - rule: "r8 outlines: the bound on the long reach finds as many isolated foci as the fifth, within a point"
+      quantity: "recall, isolated foci"
+      replaced: nothing
+      contrast: pair
+      of: "outlines, bound on the long reach, strength 0.25 against outlines, weighted average, strength 0.2"
+      scale: difference
+      inside: [-0.01, 0.01]
+    - rule: "r9 outlines: at half the gain the bound on the long reach separates inside a slide as the average does"
+      quantity: "AUROC, slides with more carcinoma, against benign epithelium of the same slide"
+      replaced: nothing
+      contrast: pair
+      of: "outlines, bound on the long reach at 50 % of the gain against outlines, weighted average at 50 % of the gain"
+      scale: difference
+      inside: [-0.002, 0.002]
+    - rule: "r10 outlines: at half the gain the surroundings separate better inside a slide than the average"
+      quantity: "AUROC, slides with more carcinoma, against benign epithelium of the same slide"
+      replaced: nothing
+      contrast: pair
+      of: "outlines, surroundings at 50 % of the gain against outlines, weighted average at 50 % of the gain"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "r11 outlines: at half the gain and an equal rate on every benign nucleus the surroundings find fewer isolated foci than the average"
+      quantity: "recall, isolated foci, at an equal rate on all benign nuclei"
+      replaced: nothing
+      contrast: pair
+      of: "outlines, surroundings at 50 % of the gain against outlines, weighted average at 50 % of the gain"
+      scale: difference
+      inside: [-.inf, 0]
+    - rule: "r1 texture: a fifth of the long reach gains against slides without carcinoma"
+      quantity: "AUROC, slides with more carcinoma, against benign epithelium of slides with no carcinoma"
+      replaced: nothing
+      contrast: pair
+      of: "texture, weighted average, strength 0.2 against texture, short reach"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "r2 texture: a fifth of the long reach separates better inside a slide than the short reach"
+      quantity: "AUROC, slides with more carcinoma, against benign epithelium of the same slide"
+      replaced: nothing
+      contrast: pair
+      of: "texture, weighted average, strength 0.2 against texture, short reach"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "r3 texture: a fifth of the long reach loses no more than two points of the isolated foci"
+      quantity: "recall, isolated foci"
+      replaced: nothing
+      contrast: pair
+      of: "texture, weighted average, strength 0.2 against texture, short reach"
+      scale: difference
+      inside: [-0.02, .inf]
+    - rule: "r4 texture: the same at an equal rate on every benign nucleus"
+      quantity: "recall, isolated foci, at an equal rate on all benign nuclei"
+      replaced: nothing
+      contrast: pair
+      of: "texture, weighted average, strength 0.2 against texture, short reach"
+      scale: difference
+      inside: [-0.02, .inf]
+    - rule: "r5 texture: the long reach puts no more close pairs right than wrong"
+      quantity: "close pairs, net benefit, benign epithelium"
+      replaced: nothing
+      contrast: pair
+      of: "texture, long reach against texture, short reach"
+      scale: difference
+      inside: [-.inf, 0]
+    - rule: "r6 texture: a fifth of the long reach puts more close pairs right than wrong"
+      quantity: "close pairs, net benefit, benign epithelium"
+      replaced: nothing
+      contrast: pair
+      of: "texture, weighted average, strength 0.2 against texture, short reach"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "r7 texture: the bound on the long reach separates inside a slide as the fifth does"
+      quantity: "AUROC, slides with more carcinoma, against benign epithelium of the same slide"
+      replaced: nothing
+      contrast: pair
+      of: "texture, bound on the long reach, strength 0.25 against texture, weighted average, strength 0.2"
+      scale: difference
+      inside: [-0.002, 0.002]
+    - rule: "r8 texture: the bound on the long reach finds as many isolated foci as the fifth, within a point"
+      quantity: "recall, isolated foci"
+      replaced: nothing
+      contrast: pair
+      of: "texture, bound on the long reach, strength 0.25 against texture, weighted average, strength 0.2"
+      scale: difference
+      inside: [-0.01, 0.01]
+
+metadata:
+  run_name: "context paper: a fifth of the long reach and the other rules at an equal gain, message passing (PANDA Radboud)"
+  description: >-
+    The stored message passing models of both reaches joined by a weighted average, by a bound, by the calls of the
+    short reach around a nucleus and by a learned gate, each at rising strengths: untouched test
+    slides, close nuclei and isolated foci. One seed, outlines and texture, no training of a
+    network.

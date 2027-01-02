@@ -339,8 +339,10 @@ def read_model(
 
 
 def models_of(config: DictConfig) -> list[tuple[str, str, float]]:
-    """Label, rule and strength of every model that is read from logits."""
-    fixed = [(SHORT, SHORT, 0.0), (LONG, LONG, np.nan), (OTHER_SEED, OTHER_SEED, 0.0)]
+    """Label, rule and strength of every model read from logits; another seed if there is one."""
+    fixed = [(SHORT, SHORT, 0.0), (LONG, LONG, np.nan)]
+    if len(config.reach_by_token.seeds) > 1:
+        fixed.append((OTHER_SEED, OTHER_SEED, 0.0))
     return fixed + [
         (at_strength(str(r.label), float(s)), str(r.rule), float(s))
         for r in config.equal_gain.rules

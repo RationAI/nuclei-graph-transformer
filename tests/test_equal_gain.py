@@ -12,10 +12,14 @@ import postprocessing.context_paper.reach_by_token as rbt
 from postprocessing.common import REPO
 
 
-@pytest.fixture(scope="module")
-def config() -> DictConfig:
+@pytest.fixture(
+    scope="module", params=["equal_gain", "equal_gain_sage", "equal_gain_mpnn"]
+)
+def config(request: pytest.FixtureRequest) -> DictConfig:
     with initialize_config_dir(str(REPO / "configs"), version_base=None):
-        return compose("postprocessing", ["+postprocessing=context_paper/equal_gain"])
+        return compose(
+            "postprocessing", [f"+postprocessing=context_paper/{request.param}"]
+        )
 
 
 def parts(n: int = 500) -> eg.Parts:
@@ -103,3 +107,9 @@ def test_every_rule_names_a_pair_and_a_reading(config: DictConfig) -> None:
         strengths = [float(s) for s in r.strengths]
         assert strengths == sorted(set(strengths)) and strengths[0] > 0
         assert str(r.rule) in eg.RULES
+
+
+def test_another_seed_is_read_only_where_there_is_one(config: DictConfig) -> None:
+    seeds = list(config.reach_by_token.seeds)
+    labels = [label for label, _, _ in eg.models_of(config)]
+    assert (eg.OTHER_SEED in labels) == (len(seeds) > 1)
