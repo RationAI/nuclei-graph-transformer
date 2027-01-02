@@ -25,6 +25,17 @@
 #      seed 0.
 # The candidate is the model with dilation 85. The one with dilation 1 serves (C2) to (C4).
 # (M1) to (M3) are read on the untouched test slides, where nothing is exchanged.
+#
+# What the models have to beat, read on 2027-01-02 at 10:13 UTC from the stored predictions
+# alone, before either training had started (not logged; the two models repeat their values of
+# run 6a5fecff). Seed 0, each against the mean loss with dilation 1:
+#   separation from slides without carcinoma: dilation 85 +0.0082 [0.0012, 0.0155], so (M2) asks
+#     for more than +0.0041; the average +0.0157 [0.0119, 0.0198];
+#   separation inside a slide: -0.0261 [-0.0318, -0.0206]; the average +0.0030 [0.0007, 0.0053];
+#   isolated foci: -0.139 [-0.199, -0.078]; the average -0.048 [-0.089, -0.011].
+# Recovery size: 78 [66, 92] and 324 [260, 375] nuclei; the average 140 [117, 172].
+# In this seed the average gains more than the long reach itself, as two trainings do beside
+# one, so (M3) is likelier to be met by the isolated foci than by the gain.
 
 defaults:
   - /postprocessing/context_paper/model_pairs
