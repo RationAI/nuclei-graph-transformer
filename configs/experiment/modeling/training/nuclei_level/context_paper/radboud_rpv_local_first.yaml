@@ -1,0 +1,59 @@
+# @package _global_
+# Context paper, a network that keeps the gain of the long reach without its cost (PANDA Radboud):
+# local first, then the calls around each nucleus. The attention layers are those of
+# `radboud_rpv` at dilation 1 (24 nearest nuclei, median 47 um) and give each nucleus a local
+# logit. The last layer (`CalledSurroundings`) adds the log odds of the mean called probability
+# of the other nuclei within 100, 200 and 450 um (the median reach of dilation 85), the mean of
+# the three, with the same say as the local logit. Tissue farther away than the 24 neighbors thus
+# enters only by what was called there, as one number, and never through the features.
+# Loss: the mean BCE of the local and of the final logit, added, over all labelled nuclei of the
+# batch. Nothing new is weighted or balanced. Against the final logit the local layers learn most
+# from the nuclei whose surroundings point the wrong way, which is what training the layer with
+# the network can add to putting it on afterwards.
+#   uv run -m nuclei_graph experiment/modeling/training=nuclei_level/context_paper/radboud_rpv_local_first seed=0
+# Why the say and the radii are fixed: the layer alone was fitted on the stored validation logits
+# of `radboud_rpv` at dilation 1 (three seeds, cross-fitted by slide, 2027-01-02, before this
+# config was written). Changes against those logits: AUROC against benign epithelium of slides
+# without carcinoma / AUROC inside a slide / recall of isolated foci (5 to 320 nuclei) at an equal
+# false positive rate:
+#   dilation 85                                  +0.013  -0.017  -0.063
+#   learned freely, mean BCE                     +0.016  +0.011  -0.03
+#   learned freely, other weights of the kinds   +0.022 to +0.027  +0.02 to +0.03  -0.05 to -0.06
+#   learned freely, balanced surroundings        -0.026  -0.028  -0.016
+#   fixed, equal say of 100, 200, 450 um         +0.014  +0.021  +0.014
+# A learned layer trusts the farthest tissue as far as it may (with an upper limit on its say, all
+# of it went to 450 um), since most labels reward that; the small foci pay for it.
+# Expectations, stated on 2027-01-02 at 11:39 UTC, before the training was queued; seed 0, untouched
+# test slides, final logit, against `radboud_rpv` at dilation 1 of the same seed unless said:
+#   E1  gain: the AUROC against benign epithelium of slides without carcinoma rises by at least
+#       0.0082, the gain of dilation 85 in this seed
+#   E2  the AUROC inside a slide rises (dilation 85 lowers it)
+#   E3  the recall of isolated foci falls by at most 0.035, about a quarter of the fall at
+#       dilation 85
+#   E4  better than the same layer put on the stored model of dilation 1 afterwards, in E1 or E3
+#       (interval of the paired slides clear of 0) and worse in neither. Open: if it fails, the
+#       layer needs no training of its own and the paper reports the version put on afterwards.
+# Known cost, not expected to vanish: carcinoma with hardly any other carcinoma around it is
+# called less often than at dilation 1 (-0.026 on validation for the layer put on afterwards).
+# One seed is preliminary; seeds 1 and 2 follow only if E1 to E3 hold.
+
+defaults:
+  - /experiment/modeling/training/nuclei_level/context_paper/radboud_rpv
+  - _self_
+
+data:
+  dilation: 1
+
+model:
+  net:
+    config:
+      called_surroundings:
+        radii_um: [100, 200, 450]
+        strength: 1.0
+
+logger:
+  tags:
+    intervention: radboud_rpv_local_first
+
+metadata:
+  run_name: "context paper, Radboud: outlines + RPV, local first, then the calls around each nucleus"

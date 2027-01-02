@@ -11,6 +11,7 @@ from nuclei_graph.modeling.layers.attention import (
     NeighborMessages,
     RelativePositionValueAttention,
 )
+from nuclei_graph.modeling.layers.surroundings import CalledSurroundings
 from nuclei_graph.nuclei_graph_typing import (
     CONTEXT_MODES,
     EMBEDDING_MODES,
@@ -164,6 +165,12 @@ class Transformer(nn.Module):
         self.final_norm = nn.RMSNorm(config.dim)
         self.class_head = nn.Linear(config.dim, config.num_classes)
 
+        # the last step: the local logits around each nucleus correct its own
+        surroundings = config.get("called_surroundings")
+        self.called_surroundings = (
+            CalledSurroundings(**surroundings) if surroundings is not None else None
+        )
+
         self.attn_head = nn.Sequential(
             nn.Linear(config.dim, config.dim // 2),
             nn.Tanh(),
@@ -291,6 +298,12 @@ class Transformer(nn.Module):
         x = x[:real_seq_len]
 
         seq_lens_list = seq_lens.tolist()
+        local = {}
+        if self.called_surroundings is not None:
+            local["local"] = nuclei_logits
+            nuclei_logits = self.called_surroundings(
+                nuclei_logits, pos[0, :real_seq_len], seq_lens_list
+            )
         attn_scores = self.attn_head(x)
         graph_logits, attn_weights = self.pool(
             nuclei_logits, attn_scores, seq_lens_list
@@ -300,4 +313,5 @@ class Transformer(nn.Module):
             graph=graph_logits,
             nuclei=nuclei_logits[:real_seq_len],
             attn_weights=attn_weights,
+            **local,
         )

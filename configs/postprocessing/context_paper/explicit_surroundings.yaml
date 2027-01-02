@@ -16,7 +16,7 @@
 #   200 um, strength 1: nearer tissue. The better one on the validation slides.
 # local_prior_posthoc took such a term (200 um) OFF the score and never added it.
 #
-# Validation slides (not logged; 300 resamples), three seeds, change against the short reach.
+# Validation slides (300 resamples; logged with 1,000 as run cffeb51a), three seeds, change against the short reach.
 # Gain: AUROC against the benign epithelium of slides without carcinoma; inside: against that
 # of the same slide; foci: recall of isolated foci; surrounded: calls on benign epithelium with
 # at least half carcinoma within 450 um.
@@ -54,6 +54,31 @@
 # surroundings afterwards keep the gain. If (s1) fails, the long reach holds something that the
 # calls around a nucleus do not. If (s3) fails with (s1) met, the term trades foci for the gain
 # as the averages do, and is no solution.
+#
+# Outcome: run ae63c98e (2027-01-02, code 842134c1), test slides, three seeds, change against
+# the short reach at the stated threshold.
+#                        gain                     inside                   foci                    surrounded
+#   outlines
+#     long reach         +0.011 [0.006, 0.016]    -0.023 [-0.028, -0.018]  -0.125 [-0.173, -0.075] +0.259
+#     average of both    +0.017 [0.014, 0.020]    +0.004 [0.002, 0.006]    -0.040 [-0.072, -0.011] +0.188
+#     450 um             +0.014 [0.013, 0.016]    +0.015 [0.014, 0.016]    -0.005 [-0.019, 0.007]  +0.120
+#     200 um             +0.013 [0.011, 0.015]    +0.021 [0.020, 0.023]    +0.018 [0.006, 0.029]   +0.081
+#   texture
+#     long reach         +0.013 [0.009, 0.018]    -0.004 [-0.006, -0.001]  -0.040 [-0.078, -0.005] +0.291
+#     average of both    +0.011 [0.008, 0.014]    +0.005 [0.004, 0.006]    -0.003 [-0.025, 0.018]  +0.194
+#     450 um             +0.006 [0.005, 0.007]    +0.008 [0.008, 0.009]    -0.019 [-0.036, -0.004] +0.139
+#     200 um             +0.005 [0.003, 0.006]    +0.012 [0.011, 0.013]    +0.007 [-0.004, 0.018]  +0.101
+# Outlines: (s1) to (s6) hold for both candidates and in every seed, so both are a solution in
+# the sense stated above.
+# Texture: no candidate is one. (s1) is undecided with 450 um and fails with 200 um: less than
+# half of the gain is kept. (s2), (s5) and (s6) hold for both, (s3) and (s4) for 200 um and are
+# undecided for 450 um. So with texture the long reach holds something that the calls around a
+# nucleus do not, as stated for a failure of (s1). The average of both reaches keeps more of the
+# gain there, and the term with 200 um separates better inside a slide.
+# The cost of the term itself: carcinoma with less than a tenth of carcinoma around it is found
+# less often, by 0.041 [0.031, 0.051] (450 um) and 0.050 [0.036, 0.063] (200 um) with outlines
+# and by about 0.07 with texture. The long reach costs 0.078 and 0.054 there, the average of
+# both reaches 0.024 and 0.014.
 
 defaults:
   - /postprocessing/context_paper/reach_by_token # inputs, thresholds, arms, kinds

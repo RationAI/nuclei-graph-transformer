@@ -1,0 +1,25 @@
+# @package _global_
+# Context paper: test predictions of a model of `radboud_rpv_local_first` (PANDA Radboud). With
+# model.net.config.called_surroundings.strength=0 those of its local score alone.
+
+defaults:
+  - /experiment/modeling/prediction/nuclei_level/context_paper/radboud_rpv
+  - _self_
+
+data:
+  dilation: 1
+
+model:
+  net:
+    config:
+      called_surroundings:
+        radii_um: [100, 200, 450]
+        strength: 1.0
+
+logger:
+  tags:
+    intervention: radboud_rpv_local_first
+    role: local_first_test_predictions
+
+metadata:
+  run_name: "context paper, Radboud: test predictions, local first, then the calls around each nucleus"

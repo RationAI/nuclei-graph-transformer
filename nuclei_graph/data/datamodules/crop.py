@@ -11,16 +11,8 @@ from nuclei_graph.nuclei_graph_typing import Batch
 
 
 class CropDataModule(BaseDataModule):
-    """Crops for training, whole slides for evaluation.
-
-    Args:
-        validation_surroundings: Keeps the benign-epithelium flags and the share of the
-            surroundings in the validation samples (for the loss "surroundings_prior").
-    """
-
-    def __init__(self, *args, validation_surroundings: bool = False, **kwargs) -> None:
+    def __init__(self, *args, **kwargs) -> None:
         super().__init__(*args, **kwargs)
-        self.validation_surroundings = validation_surroundings
         self.positivity: dict[str, float] = {}
 
     def min_count_filter(self, df: pd.DataFrame, min_count: int) -> pd.DataFrame:
@@ -115,17 +107,13 @@ class CropDataModule(BaseDataModule):
                 validation_sup = self.prepare_supervision(
                     validation_df, self.eval_strategy.paths, self.eval_strategy
                 )
-                overrides = self.eval_dataset_overrides()
-                if self.validation_surroundings:
-                    for name in ("benign_epithelium", "surroundings_um"):
-                        del overrides[name]
                 self.validation_dataset = instantiate(
                     self.dataset_cfg,
                     metadata=validation_df,
                     supervision=validation_sup,
                     augmentations=None,
                     full_slide=True,
-                    **overrides,
+                    **self.eval_dataset_overrides(),
                 )
             case "test":
                 slides_df = self.load_df(

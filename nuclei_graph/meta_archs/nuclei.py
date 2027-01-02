@@ -16,7 +16,6 @@ TRAIN_LOSSES = (
     "focal",
     "floored_focus_weighted",
     "surroundings_balanced",
-    "surroundings_prior",
 )
 
 
@@ -140,19 +139,6 @@ def surroundings_weights(counts: Tensor, cap: float) -> Tensor:
     return weights * kept
 
 
-def surroundings_log_odds(counts: Tensor) -> Tensor:
-    """(benign kinds, bins): what the surroundings alone say about a nucleus, in log odds.
-
-    The odds of carcinoma against a benign kind (other benign nuclei 0, benign epithelium 1)
-    in a bin over those in all bins, so a bin that says nothing has 0. One nucleus, split over
-    the kinds as all nuclei are, is added to each bin, so an empty one says nothing.
-    """
-    kinds = counts.sum(1, keepdim=True).clamp(min=1)
-    smooth = counts + kinds / kinds.sum()
-    odds = smooth.log() - smooth.sum(1, keepdim=True).log()
-    return odds[2:] - odds[:2]
-
-
 class NucleiModelMetaArch(BaseMetaArch):
     """Nucleus-level classification.
 
@@ -164,12 +150,8 @@ class NucleiModelMetaArch(BaseMetaArch):
             or "floored_focus_weighted" (`floored_focus_weighted_bce`; needs `focus_nuclei`)
             or "surroundings_balanced" (`surroundings_weights` of the nuclei seen in training so
             far, this batch included; needs the dataset's `benign_epithelium` and
-            `surroundings_um`)
-            or "surroundings_prior" (the mean BCE of the logit plus the `surroundings_log_odds`
-            of those nuclei, so the loss itself knows what the surroundings say and the logit
-            is left with the rest; same labels).
-            Validation and test use the mean BCE, except the validation of "surroundings_prior",
-            which uses that loss too (the data module's `validation_surroundings`).
+            `surroundings_um`).
+            Validation and test always use the mean BCE.
         focus_weight_power: The exponent of "focus_weighted".
         focal_gamma: The focusing parameter gamma of "focal".
         focus_weight_n0, focus_weight_exponent, focus_weight_cap: n0, exponent and cap of
@@ -177,8 +159,8 @@ class NucleiModelMetaArch(BaseMetaArch):
         benign_epithelium_weight: Weight of the benign-epithelium negatives in
             "floored_focus_weighted" (1: none; otherwise needs the dataset's `benign_epithelium`
             labels).
-        surroundings_edges: Inner edges of the bins of the carcinoma share of both.
-        surroundings_cap: The cap of the weights of "surroundings_balanced".
+        surroundings_edges, surroundings_cap: inner edges of the bins of the carcinoma share and
+            the cap of the weights of "surroundings_balanced".
     """
 
     def __init__(
@@ -209,12 +191,11 @@ class NucleiModelMetaArch(BaseMetaArch):
         self.focus_weight_cap = focus_weight_cap
         self.benign_epithelium_weight = benign_epithelium_weight
         self.surroundings_cap = surroundings_cap
-        if train_loss in ("surroundings_balanced", "surroundings_prior"):
+        if train_loss == "surroundings_balanced":
             edges = torch.tensor(list(surroundings_edges), dtype=torch.float32)
             assert bool((edges.diff() > 0).all()), "edges in rising order"
             self.register_buffer("surroundings_edges", edges, persistent=False)
-            # kept in the checkpoint: a resumed training goes on with the same weights, and
-            # "surroundings_prior" can give back what it took out
+            # kept in the checkpoint, so a resumed training goes on with the same weights
             counts = torch.zeros(3, len(edges) + 2, dtype=torch.float64)
             self.register_buffer("surroundings_counts", counts)
 
@@ -246,6 +227,11 @@ class NucleiModelMetaArch(BaseMetaArch):
         self.log("train/pos_ratio", pos_ratio, on_step=True, prog_bar=True)
 
         loss_sup = self.training_loss(batch, logits_sup, targets_sup, sup_mask)
+        if "local" in logits:
+            # the local logit is a judgment by itself and is trained as one
+            local = self.bce(logits["local"][sup_mask].squeeze(-1), targets_sup)
+            self.log("train/local_loss", local, on_epoch=True, batch_size=int(sup_size))
+            loss_sup = loss_sup + local
         self.log(
             "train/loss",
             loss_sup,
@@ -301,18 +287,18 @@ class NucleiModelMetaArch(BaseMetaArch):
                 benign,
                 self.benign_epithelium_weight,
             )
-        if self.train_loss in ("surroundings_balanced", "surroundings_prior"):
-            kind, where = self.tissue_cells(batch, targets_sup, sup_mask)
-            counts = self.surroundings_counts
-            cell = kind * counts.shape[1] + where
-            counts += torch.bincount(cell, minlength=counts.numel()).view_as(counts)
-            if self.train_loss == "surroundings_prior":
-                return self.surroundings_prior_bce(logits_sup, targets_sup, kind, where)
-            weights = surroundings_weights(counts, self.surroundings_cap)
-            bce = F.binary_cross_entropy_with_logits(
-                logits_sup, targets_sup, reduction="none"
+        if self.train_loss == "surroundings_balanced":
+            benign = batch["labels"].get("benign_epithelium")
+            share = batch["labels"].get("surroundings")
+            assert benign is not None and share is not None, (
+                "surroundings_balanced needs benign_epithelium and surroundings_um"
             )
-            return (weights.to(bce.dtype)[kind, where] * bce).mean()
+            return self.surroundings_balanced_bce(
+                logits_sup,
+                targets_sup,
+                benign[: len(sup_mask)][sup_mask],
+                share[: len(sup_mask)][sup_mask],
+            )
         seq_lens = batch["seq_lens"]
         crop_ids = torch.repeat_interleave(
             torch.arange(len(seq_lens), device=seq_lens.device), seq_lens.long()
@@ -321,34 +307,17 @@ class NucleiModelMetaArch(BaseMetaArch):
             logits_sup, targets_sup, crop_ids[sup_mask], len(seq_lens)
         )
 
-    def tissue_cells(
-        self, batch: Batch, targets_sup: Tensor, sup_mask: Tensor
-    ) -> tuple[Tensor, Tensor]:
-        """The `tissue_groups` of the supervised nuclei of a batch."""
-        benign = batch["labels"].get("benign_epithelium")
-        share = batch["labels"].get("surroundings")
-        assert benign is not None and share is not None, (
-            f"{self.train_loss} needs benign_epithelium and surroundings_um"
-        )
-        n = len(sup_mask)
-        return tissue_groups(
-            targets_sup,
-            benign[:n][sup_mask],
-            share[:n][sup_mask],
-            self.surroundings_edges,
-        )
-
-    def surroundings_prior_bce(
-        self, logits: Tensor, targets: Tensor, kind: Tensor, where: Tensor
+    def surroundings_balanced_bce(
+        self, logits: Tensor, targets: Tensor, benign: Tensor, share: Tensor
     ) -> Tensor:
-        """The mean BCE of the logits plus what the surroundings say (`surroundings_log_odds`).
-
-        A carcinoma nucleus is set against benign epithelium, which it can be mistaken for.
-        """
-        known = surroundings_log_odds(self.surroundings_counts).to(logits.dtype)
-        return F.binary_cross_entropy_with_logits(
-            logits + known[kind.clamp(max=1), where], targets
-        )
+        """BCE weighted by `surroundings_weights`, the mean over all nuclei (sum / count)."""
+        kind, where = tissue_groups(targets, benign, share, self.surroundings_edges)
+        counts = self.surroundings_counts
+        cell = kind * counts.shape[1] + where
+        counts += torch.bincount(cell, minlength=counts.numel()).view_as(counts)
+        weights = surroundings_weights(counts, self.surroundings_cap)
+        bce = F.binary_cross_entropy_with_logits(logits, targets, reduction="none")
+        return (weights.to(bce.dtype)[kind, where] * bce).mean()
 
     def validation_step(self, batch: Batch) -> Outputs | None:
         seq_len = int(batch["seq_lens"].sum().item())
@@ -364,14 +333,7 @@ class NucleiModelMetaArch(BaseMetaArch):
         if sup_size == 0:
             return None
 
-        if self.train_loss == "surroundings_prior":
-            # the logit alone is not meant to match the labels' frequencies
-            kind, where = self.tissue_cells(batch, targets_sup, sup_mask)
-            loss_sup = self.surroundings_prior_bce(
-                logits_nuclei_sup, targets_sup, kind, where
-            )
-        else:
-            loss_sup = self.bce(logits_nuclei_sup, targets_sup)
+        loss_sup = self.bce(logits_nuclei_sup, targets_sup)
         self.log(
             "validation/loss",
             loss_sup,

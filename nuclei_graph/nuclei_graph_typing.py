@@ -90,6 +90,8 @@ class Outputs(TypedDict):
     graph: Tensor
     nuclei: Tensor
     attn_weights: Tensor
+    # the logits before `CalledSurroundings`, of a model that has it
+    local: NotRequired[Tensor]
 
 
 class BatchMetadata(TypedDict):
