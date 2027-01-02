@@ -1,0 +1,143 @@
+# @package _global_
+
+# Context paper (postprocessing.context_paper.model_pairs), PANDA Radboud, post hoc.
+# As `model_pairs_aggregations`, with message passing as the third family. Message passing with
+# texture has one seed, so this reads seed 0 of every model; it is read again with seeds 0 and 1
+# when the second seed of `radboud_mpnn_texture` is trained (`reach_by_token.seeds=[0,1]`).
+#
+# What is expected of seed 0, stated on 2027-01-02 at 09:14 UTC, before the run. Known, each family
+# by itself at the stated threshold: with dilation 85 texture needs 0.58 (attention, three
+# seeds), 1.05 (GraphSAGE, two seeds) and 0.64 [0.56, 0.74] (message passing, seed 0, run
+# 4adfa2e0) of the nuclei of outlines; the rise of texture over that of outlines is 0.58, 0.97
+# and 0.76 [0.63, 0.90].
+# (D1), (D2) as in `model_pairs_aggregations`, here in seed 0 alone.
+# (D3) With dilation 85 the ratio of texture to outlines with message passing lies below that
+#      with GraphSAGE: the quotient below 1 with its whole interval (a guess: 0.45 to 0.8). For
+#      the rise I expect a value below 1 (0.6 to 0.95) and do not state whether its interval
+#      leaves 1 out.
+# (D4) Message passing beside the attention with dilation 85: no difference of a half, the
+#      quotient inside 0.67 to 1.5 with its whole interval (a guess: 0.9 to 1.4). For the rise
+#      I expect a value above 1 (1.1 to 1.6), which would mean that texture takes less from the
+#      rise with message passing than with the attention, and do not state whether its interval
+#      leaves 1 out.
+# What follows. (D3) with (D1) sets the plain mean apart from both other families by a direct
+# comparison; (D4) says how far message passing reads as the attention. One seed: nothing of
+# (D3) and (D4) is stated in the paper before the second seed of message passing with texture.
+
+defaults:
+  - /postprocessing/context_paper/model_pairs
+  - _self_
+
+model_pairs:
+  models:
+    - {label: "attention, outlines, dilation 1", arm: radboud_rpv, arguments: {data.dilation: 1}}
+    - {label: "attention, outlines, dilation 85", arm: radboud_rpv, arguments: {data.dilation: 85}}
+    - {label: "attention, texture, dilation 1", arm: radboud_rpv_texture, arguments: {data.dilation: 1}}
+    - {label: "attention, texture, dilation 85", arm: radboud_rpv_texture, arguments: {data.dilation: 85}}
+    - {label: "GraphSAGE, outlines, dilation 1", arm: radboud_sage, arguments: {data.dilation: 1}}
+    - {label: "GraphSAGE, outlines, dilation 85", arm: radboud_sage, arguments: {data.dilation: 85}}
+    - {label: "GraphSAGE, texture, dilation 1", arm: radboud_sage_texture, arguments: {data.dilation: 1}}
+    - {label: "GraphSAGE, texture, dilation 85", arm: radboud_sage_texture, arguments: {data.dilation: 85}}
+    - {label: "message passing, outlines, dilation 1", arm: radboud_mpnn, arguments: {data.dilation: 1}}
+    - {label: "message passing, outlines, dilation 85", arm: radboud_mpnn, arguments: {data.dilation: 85}}
+    - {label: "message passing, texture, dilation 1", arm: radboud_mpnn_texture, arguments: {data.dilation: 1}}
+    - {label: "message passing, texture, dilation 85", arm: radboud_mpnn_texture, arguments: {data.dilation: 85}}
+  pairs:
+    - {model: "attention, texture, dilation 1", reference: "attention, outlines, dilation 1"}
+    - {model: "attention, texture, dilation 85", reference: "attention, outlines, dilation 85"}
+    - {model: "attention, outlines, dilation 85", reference: "attention, outlines, dilation 1"}
+    - {model: "attention, texture, dilation 85", reference: "attention, texture, dilation 1"}
+    - {model: "GraphSAGE, texture, dilation 1", reference: "GraphSAGE, outlines, dilation 1"}
+    - {model: "GraphSAGE, texture, dilation 85", reference: "GraphSAGE, outlines, dilation 85"}
+    - {model: "GraphSAGE, outlines, dilation 85", reference: "GraphSAGE, outlines, dilation 1"}
+    - {model: "GraphSAGE, texture, dilation 85", reference: "GraphSAGE, texture, dilation 1"}
+    - {model: "message passing, texture, dilation 1", reference: "message passing, outlines, dilation 1"}
+    - {model: "message passing, texture, dilation 85", reference: "message passing, outlines, dilation 85"}
+    - {model: "message passing, outlines, dilation 85", reference: "message passing, outlines, dilation 1"}
+    - {model: "message passing, texture, dilation 85", reference: "message passing, texture, dilation 1"}
+  # for over against: the sum of the first minus that of the second, and for the recovery
+  # sizes the product of the first over that of the second
+  combined:
+    - label: "the rise of texture against the rise of outlines, attention"
+      plus: ["attention, texture, dilation 85", "attention, outlines, dilation 1"]
+      minus: ["attention, texture, dilation 1", "attention, outlines, dilation 85"]
+    - label: "the rise of texture against the rise of outlines, GraphSAGE"
+      plus: ["GraphSAGE, texture, dilation 85", "GraphSAGE, outlines, dilation 1"]
+      minus: ["GraphSAGE, texture, dilation 1", "GraphSAGE, outlines, dilation 85"]
+    - label: "the rise of texture against the rise of outlines, message passing"
+      plus: ["message passing, texture, dilation 85", "message passing, outlines, dilation 1"]
+      minus: ["message passing, texture, dilation 1", "message passing, outlines, dilation 85"]
+    - label: "texture against outlines with dilation 85, GraphSAGE over attention"
+      plus: ["GraphSAGE, texture, dilation 85", "attention, outlines, dilation 85"]
+      minus: ["GraphSAGE, outlines, dilation 85", "attention, texture, dilation 85"]
+    - label: "the rise of texture against the rise of outlines, GraphSAGE over attention"
+      plus: ["GraphSAGE, texture, dilation 85", "GraphSAGE, outlines, dilation 1", "attention, texture, dilation 1", "attention, outlines, dilation 85"]
+      minus: ["GraphSAGE, texture, dilation 1", "GraphSAGE, outlines, dilation 85", "attention, texture, dilation 85", "attention, outlines, dilation 1"]
+    - label: "texture against outlines with dilation 85, message passing over GraphSAGE"
+      plus: ["message passing, texture, dilation 85", "GraphSAGE, outlines, dilation 85"]
+      minus: ["message passing, outlines, dilation 85", "GraphSAGE, texture, dilation 85"]
+    - label: "the rise of texture against the rise of outlines, message passing over GraphSAGE"
+      plus: ["message passing, texture, dilation 85", "message passing, outlines, dilation 1", "GraphSAGE, texture, dilation 1", "GraphSAGE, outlines, dilation 85"]
+      minus: ["message passing, texture, dilation 1", "message passing, outlines, dilation 85", "GraphSAGE, texture, dilation 85", "GraphSAGE, outlines, dilation 1"]
+    - label: "texture against outlines with dilation 85, message passing over attention"
+      plus: ["message passing, texture, dilation 85", "attention, outlines, dilation 85"]
+      minus: ["message passing, outlines, dilation 85", "attention, texture, dilation 85"]
+    - label: "the rise of texture against the rise of outlines, message passing over attention"
+      plus: ["message passing, texture, dilation 85", "message passing, outlines, dilation 1", "attention, texture, dilation 1", "attention, outlines, dilation 85"]
+      minus: ["message passing, texture, dilation 1", "message passing, outlines, dilation 85", "attention, texture, dilation 85", "attention, outlines, dilation 1"]
+
+reach_by_token:
+  seeds: [0]
+  rules:
+    - rule: d1 with dilation 85 texture lowers the size less with GraphSAGE than with the attention
+      quantity: recovery size
+      replaced: all
+      contrast: combination
+      of: "texture against outlines with dilation 85, GraphSAGE over attention"
+      scale: ratio
+      inside: [1, .inf]
+    - rule: d2 texture takes less from the rise with the reach with GraphSAGE than with the attention
+      quantity: recovery size
+      replaced: all
+      contrast: combination
+      of: "the rise of texture against the rise of outlines, GraphSAGE over attention"
+      scale: ratio
+      inside: [1, .inf]
+    - rule: d3 with dilation 85 texture lowers the size more with message passing than with GraphSAGE
+      quantity: recovery size
+      replaced: all
+      contrast: combination
+      of: "texture against outlines with dilation 85, message passing over GraphSAGE"
+      scale: ratio
+      inside: [0, 1]
+    - rule: d3 texture takes more from the rise with the reach with message passing than with GraphSAGE
+      quantity: recovery size
+      replaced: all
+      contrast: combination
+      of: "the rise of texture against the rise of outlines, message passing over GraphSAGE"
+      scale: ratio
+      inside: [0, 1]
+    - rule: d4 with dilation 85 texture lowers the size as much with message passing as with the attention
+      quantity: recovery size
+      replaced: all
+      contrast: combination
+      of: "texture against outlines with dilation 85, message passing over attention"
+      scale: ratio
+      inside: [0.67, 1.5]
+    - rule: d4 texture takes as much from the rise with the reach with message passing as with the attention
+      quantity: recovery size
+      replaced: all
+      contrast: combination
+      of: "the rise of texture against the rise of outlines, message passing over attention"
+      scale: ratio
+      inside: [0.67, 1.5]
+
+metadata:
+  run_name: "context paper: texture under the reach in three ways of aggregating (PANDA Radboud)"
+  description: >-
+    POST HOC (stored predictions of the arms; no training). Outlines and texture with the 24
+    nearest nuclei and with 12 of 24 neighbors moved up to about 400 um away, with the
+    attention, GraphSAGE and message passing, on the tumour pieces of the exchange test:
+    recovery sizes, the stated pairs, and the ratio of texture to outlines of one family over
+    that of another, over the same slide-bootstrap resamples, at two thresholds from the
+    validation slides.

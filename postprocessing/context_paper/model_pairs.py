@@ -12,6 +12,13 @@ for the recovery sizes also their ratio, each also per seed. The expectations st
 are read as rules (`reach_by_token.rules`, with `contrast: pair` and
 `of: <model> against <reference>`).
 
+Pairs may be set beside one another (`model_pairs.combined`): models that count for and models
+that count against, as many of each, under a label. Over the same resamples the sum of the
+first minus that of the second, and for the recovery sizes also the product of the first over
+that of the second. Two models for and two against make the ratio of one pair over the ratio
+of another: whether a token lowers the recovery size as much in one family of models as in
+another (`contrast: combination` and `of: <label>` in a rule).
+
 The predictions are those of `arm_predictions`, found on MLflow as the child runs of the arms'
 training runs.
 
@@ -42,6 +49,7 @@ from postprocessing.privacy import check_private
 
 
 PAIR = "pair"  # the contrast of a model with its reference
+COMBINATION = "combination"  # the contrast of several models with as many others
 Models = dict[str, dict[int, arms.TrainingRun]]  # label: the runs by seed
 
 
@@ -66,6 +74,22 @@ def pairs_named(config: DictConfig) -> list[tuple[str, str]]:
     assert not unknown, f"pairs of models that are not read: {sorted(unknown)}"
     assert len(set(pairs)) == len(pairs), "a pair is named twice"
     return pairs
+
+
+def combined_named(config: DictConfig) -> dict[str, tuple[list[str], list[str]]]:
+    """Label: the models that count for and those that count against, as many of each."""
+    listed = config.model_pairs.get("combined") or []
+    named = {
+        str(c.label): ([str(m) for m in c.plus], [str(m) for m in c.minus])
+        for c in listed
+    }
+    assert len(named) == len(listed), "a combination is named twice"
+    known = set(models_named(config))
+    for label, (plus, minus) in named.items():
+        unknown = set(plus + minus) - known
+        assert not unknown, f"{label}: models that are not read: {sorted(unknown)}"
+        assert plus and len(plus) == len(minus), f"{label}: as many for as against"
+    return named
 
 
 def models_of(config: DictConfig, runs: list[arms.TrainingRun]) -> Models:
@@ -129,9 +153,11 @@ def pair_table(
     """Every reading per model, and the model against its reference for every pair.
 
     `scale` tells a difference from a ratio (recovery sizes only). A recovery size that does
-    not exist has its `bound` in words. `pairs`: (model, reference), if not `pairs_named`.
+    not exist has its `bound` in words. `pairs`: (model, reference), if not `pairs_named`;
+    the combinations of the config (`combined_named`) are read beside the config's own pairs.
     """
     level, rows = float(config.rf.ci_level), []
+    combined = combined_named(config) if pairs is None else {}
     pairs = pairs_named(config) if pairs is None else pairs
     for quantity, replaced in next(iter(of_model.values())):
         x = {model: r[quantity, replaced] for model, r in of_model.items()}
@@ -148,6 +174,14 @@ def pair_table(
                 of = pair_name(model, reference)
                 row = {**base, "contrast": PAIR, "of": of, "scale": scale}
                 v = minus(x[model], x[reference])
+                rows.append(row | rbt.interval_row(v, level) | {"bound": ""})
+            whole = np.add if scale == "difference" else np.multiply
+            for label, (plus, against) in combined.items():
+                row = {**base, "contrast": COMBINATION, "of": label, "scale": scale}
+                v = minus(
+                    whole.reduce([x[m] for m in plus]),
+                    whole.reduce([x[m] for m in against]),
+                )
                 rows.append(row | rbt.interval_row(v, level) | {"bound": ""})
     return pd.DataFrame(rows)
 
@@ -289,6 +323,7 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
         client = MlflowClient()
         listed = dict.fromkeys(arm for arm, _ in models_named(config).values())
         pairs_named(config)  # stops here if a pair names a model that is not read
+        combined_named(config)
         with TemporaryDirectory() as tmp:
             runs = [
                 arms.read_run(client, config, str(arm), str(run), Path(tmp))

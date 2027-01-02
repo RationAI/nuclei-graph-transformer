@@ -216,3 +216,91 @@ def test_rules_of_the_reaches_in_between(
     assert at_9["inside"].tolist() == [[1.0, float("inf")], [0.8, 1.25]]
     assert at_9["read"].tolist() == ["holds", floor_9]
     assert len(rules) == len(config.reach_by_token.rules) == 8
+
+
+AT_85 = "texture against outlines with dilation 85"
+RISE = "the rise of texture against the rise of outlines"
+
+
+def sizes_of_families(texture_85: dict[str, float]) -> dict[str, float]:
+    """Outlines 80 and 320, texture 80 and the named size with dilation 85, per family."""
+    sizes = {}
+    for family, size in texture_85.items():
+        sizes |= {
+            f"{family}, outlines, dilation 1": 80,
+            f"{family}, outlines, dilation 85": 320,
+            f"{family}, texture, dilation 1": 80,
+            f"{family}, texture, dilation 85": size,
+        }
+    return sizes
+
+
+@pytest.mark.parametrize(
+    ("sage", "read"),
+    [
+        (
+            320,
+            ["holds", "holds"],
+        ),  # the plain mean gives texture nothing: twice the ratio
+        (120, ["fails", "fails"]),  # texture lowers the size more with GraphSAGE
+    ],
+)
+def test_the_ratio_of_one_family_over_that_of_another(sage: int, read: list) -> None:
+    config = config_of("kinds=[pieces,validation]", name="model_pairs_aggregations")
+    sizes = sizes_of_families({"attention": 160, "GraphSAGE": sage})
+    assert list(mp.models_named(config)) == list(sizes)
+    of_model = {model: readings_of(config, size) for model, size in sizes.items()}
+    table = mp.pairs_of(config, {rbt.STATED: of_model})
+    rules = rbt.rule_table(config, table, table.assign(seed=0))
+    over = "GraphSAGE over attention"
+    assert rules["of"].tolist() == [f"{AT_85}, {over}", f"{RISE}, {over}"]
+    quotient = (sage / 320) / (160 / 320)
+    assert rules["value"].tolist() == pytest.approx([quotient, quotient])
+    assert rules["read"].tolist() == read
+    assert rules["over_seeds"].tolist() == read
+    size = table[table["quantity"].eq(rbt.SIZE) & table["replaced"].eq("all")]
+    own = size[size["contrast"].eq(mp.COMBINATION) & size["scale"].eq("ratio")]
+    own = own.set_index("of")["value"]
+    assert own[f"{RISE}, attention"] == pytest.approx(0.5)
+    assert own[f"{RISE}, GraphSAGE"] == pytest.approx(sage / 320)
+    # as a difference: what texture lowers the size by, of one family minus the other
+    apart = size[size["contrast"].eq(mp.COMBINATION) & size["scale"].eq("difference")]
+    apart = apart.set_index("of")["value"]
+    assert apart[f"{AT_85}, {over}"] == pytest.approx((sage - 320) - (160 - 320))
+
+
+def test_the_third_family_is_read_beside_both_others() -> None:
+    name = "model_pairs_aggregations_three"
+    config = config_of("kinds=[pieces,validation]", name=name)
+    texture = {"attention": 180, "GraphSAGE": 330, "message passing": 210}
+    sizes = sizes_of_families(texture)
+    assert list(mp.models_named(config)) == list(sizes)
+    assert len(mp.combined_named(config)) == 3 + 2 * 3
+    of_model = {model: readings_of(config, size) for model, size in sizes.items()}
+    rules = rbt.rule_table(config, mp.pair_table(config, of_model))
+    at_85 = rules[rules["of"].str.startswith(AT_85)].set_index("of")["value"]
+    for over, value in at_85.items():
+        first, second = str(over).removeprefix(f"{AT_85}, ").split(" over ")
+        assert value == pytest.approx(texture[first] / texture[second])
+    assert len(at_85) == 3 and len(rules) == 6
+
+
+@pytest.mark.parametrize(
+    ("combined", "message"),
+    [
+        ("{label: a, plus: [outlines, texture], minus: [own texture]}", "as many"),
+        ("{label: a, plus: [outlines], minus: [silhouette]}", "not read"),
+    ],
+)
+def test_a_combination_names_models_that_are_read(combined: str, message: str) -> None:
+    config = config_of(f"+model_pairs.combined=[{combined}]")
+    with pytest.raises(AssertionError, match=message):
+        mp.combined_named(config)
+
+
+def test_without_combinations_the_pairs_are_read_alone() -> None:
+    config = config_of("kinds=[pieces,validation]")
+    assert mp.combined_named(config) == {}
+    sizes = {"outlines": 320, "own texture": 100, "texture": 210}
+    of_model = {model: readings_of(config, size) for model, size in sizes.items()}
+    assert set(mp.pair_table(config, of_model)["contrast"]) == {"", mp.PAIR}
