@@ -22,12 +22,19 @@
 #
 # Written on 2027-01-02 at 16:31 UTC, while the three networks were training and before any of
 # them was read on the test slides.
+#
+# Added on 2027-01-02 at 17:30 UTC, still before any of them was read: a fifth of the long reach, the
+# simplest rule that keeps small carcinoma (`equal_gain`). A network is recommended over it only if
+# it is better in the gain or in the isolated foci and worse in neither; the pairs are read for that.
 
 defaults:
   - /postprocessing/context_paper/explicit_surroundings_layer
   - _self_
 
 explicit_surroundings:
+  means:
+    - {label: average of both reaches, short: 0.5}
+    - {label: a fifth of the long reach, short: 0.8}
   joined: # the member of the grid that the validation nuclei chose in every pair of models
     - {label: smooth bound, rule: smooth bound, grid: {a: [0.25, 0.5, 1, 2]}}
   added:
@@ -40,6 +47,7 @@ explicit_surroundings:
   pairs:
     - {model: long reach, reference: short reach}
     - {model: average of both reaches, reference: short reach}
+    - {model: a fifth of the long reach, reference: short reach}
     - {model: smooth bound, reference: short reach}
     - {model: the layer put on the short reach, reference: short reach}
     - {model: the bounded layer put on the short reach, reference: short reach}
@@ -61,6 +69,9 @@ explicit_surroundings:
     - {model: exchanged tissue, reference: smooth bound}
     - {model: exchanged tissue, reference: average of both reaches}
     - {model: the layer trained in the network, reference: the bounded layer put on the short reach}
+    - {model: the layer trained in the network, reference: a fifth of the long reach}
+    - {model: balanced surroundings, reference: a fifth of the long reach}
+    - {model: exchanged tissue, reference: a fifth of the long reach}
 
 reach_by_token:
   tokens: [{label: outlines, arm: radboud_rpv}]
