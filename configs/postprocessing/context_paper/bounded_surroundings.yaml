@@ -1,0 +1,197 @@
+# @package _global_
+# Context paper: the local decision with the calls added afterwards (`explicit_surroundings_layer`)
+# under the bound of Kim et al. (`gated_reaches.smooth_bound`, scale 1). The calls around a
+# nucleus confirm its own score freely; a score that they contradict has its odds divided by two
+# where it is sure, by three at even odds, at most. Two known parts, joined because each leaves
+# what the other saves (known_remedies, run 1a8ac558): the layer separates better inside a slide
+# and loses carcinoma that lies alone; the bound on the long reach keeps that carcinoma, gains
+# less and needs a second model. Here one model, no training, no GPU.
+#
+#   uv run -m postprocessing.context_paper.explicit_surroundings postprocessing=context_paper/bounded_surroundings
+#
+# Chosen on the validation slides on 2027-01-02 after the forms of `alike_surroundings`, among 13
+# more: this bound on the long reach, on the layer, on one radius and on alike groups with scales
+# from 0.1 to 2, and a plain cut of the term at five heights. Change against the short reach there,
+# mean of three seeds, as in `alike_surroundings`:
+#                              gain      inside    foci    surrounded   alone
+#   outlines  long, bounded    +0.010    +0.005    +0.8     +6.2        +1.5
+#             the layer        +0.014    +0.021    +1.2     +9.4        -2.4
+#             bounded layer    +0.011    +0.016    +0.8     +6.1        -0.7
+#   texture   long, bounded    +0.004    +0.003    -1.2     +6.5        -0.1
+#             the layer        +0.006    +0.012    -0.7    +10.5        -5.0
+#             bounded layer    +0.005    +0.009     0.0     +6.5        -1.1
+#
+# Stated on 2027-01-02 at 13:48 UTC, before the test slides were read for it; three seeds, the
+# bounds of `explicit_surroundings_layer`:
+#   b1  at least half of the gain of the long reach: holds for outlines, fails for texture.
+#   b2  better inside a slide than the short reach: holds for both.
+#   b3  at most a quarter of the isolated foci lost that the long reach loses: holds for
+#       outlines; for texture held or undecided.
+#   b4  better inside a slide than the bounded long reach: holds for both.
+#   b5  gains no less than the bounded long reach: open. Higher on the validation slides, by less
+#       than 0.002.
+#   b6  finds more of the carcinoma that lies alone than the layer: holds for both.
+#   b7  calls less of the surrounded benign epithelium than the layer: holds for both.
+#   b8  exchange test: needs smaller pieces than the long reach: holds for both.
+#   b9  exchange test: needs pieces no larger than with the layer, within a tenth: holds for
+#       both, because the bound limits what the benign tissue takes from a piece.
+# It replaces the layer as the solution of the paper if b1 to b3 hold wherever they hold for the
+# layer, and b4, b6 and b7 hold for both tokens.
+
+defaults:
+  - /postprocessing/context_paper/explicit_surroundings_layer
+  - _self_
+
+explicit_surroundings:
+  joined:
+    - {label: smooth bound, rule: smooth bound, grid: {a: [0.25, 0.5, 1, 2]}}
+  added:
+    - {label: the layer put on the short reach, radii_um: [100, 200, 450], strength: 1}
+    - {label: the bounded layer put on the short reach, radii_um: [100, 200, 450], strength: 1, bounded: true}
+  pairs: # per token
+    - {model: long reach, reference: short reach}
+    - {model: smooth bound, reference: short reach}
+    - {model: the layer put on the short reach, reference: short reach}
+    - {model: the bounded layer put on the short reach, reference: short reach}
+    - {model: smooth bound, reference: long reach}
+    - {model: the layer put on the short reach, reference: long reach}
+    - {model: the bounded layer put on the short reach, reference: long reach}
+    - {model: the bounded layer put on the short reach, reference: smooth bound}
+    - {model: the bounded layer put on the short reach, reference: the layer put on the short reach}
+    - {model: the bounded layer put on the short reach, reference: average of both reaches}
+
+reach_by_token:
+  rules:
+    - rule: "b1 outlines: keeps at least half of the gain of the long reach"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of slides with no carcinoma
+      replaced: nothing
+      contrast: pair
+      of: "outlines, the bounded layer put on the short reach against outlines, short reach"
+      scale: difference
+      inside: [0.0054, .inf]
+    - rule: "b2 outlines: separates better inside a slide than the short reach"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of the same slide
+      replaced: nothing
+      contrast: pair
+      of: "outlines, the bounded layer put on the short reach against outlines, short reach"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "b3 outlines: loses no more than a quarter of the isolated foci that the long reach loses"
+      quantity: recall, isolated foci
+      replaced: nothing
+      contrast: pair
+      of: "outlines, the bounded layer put on the short reach against outlines, short reach"
+      scale: difference
+      inside: [-0.0311, .inf]
+    - rule: "b4 outlines: separates better inside a slide than the bounded long reach"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of the same slide
+      replaced: nothing
+      contrast: pair
+      of: "outlines, the bounded layer put on the short reach against outlines, smooth bound"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "b5 outlines: gains no less than the bounded long reach"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of slides with no carcinoma
+      replaced: nothing
+      contrast: pair
+      of: "outlines, the bounded layer put on the short reach against outlines, smooth bound"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "b6 outlines: finds more of the carcinoma surrounded by benign tissue than the layer"
+      quantity: recall, carcinoma surrounded by benign tissue
+      replaced: nothing
+      contrast: pair
+      of: "outlines, the bounded layer put on the short reach against outlines, the layer put on the short reach"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "b7 outlines: calls less of the benign epithelium surrounded by carcinoma than the layer"
+      quantity: rate on benign epithelium surrounded by carcinoma
+      replaced: nothing
+      contrast: pair
+      of: "outlines, the bounded layer put on the short reach against outlines, the layer put on the short reach"
+      scale: difference
+      inside: [-.inf, 0]
+    - rule: "b8 outlines: needs smaller pieces than the long reach"
+      quantity: recovery size
+      replaced: all
+      contrast: pair
+      of: "outlines, the bounded layer put on the short reach against outlines, long reach"
+      scale: ratio
+      inside: [0, 1]
+    - rule: "b9 outlines: needs pieces no larger than with the layer, within a tenth"
+      quantity: recovery size
+      replaced: all
+      contrast: pair
+      of: "outlines, the bounded layer put on the short reach against outlines, the layer put on the short reach"
+      scale: ratio
+      inside: [0, 1.1]
+    - rule: "b1 texture: keeps at least half of the gain of the long reach"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of slides with no carcinoma
+      replaced: nothing
+      contrast: pair
+      of: "texture, the bounded layer put on the short reach against texture, short reach"
+      scale: difference
+      inside: [0.0067, .inf]
+    - rule: "b2 texture: separates better inside a slide than the short reach"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of the same slide
+      replaced: nothing
+      contrast: pair
+      of: "texture, the bounded layer put on the short reach against texture, short reach"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "b3 texture: loses no more than a quarter of the isolated foci that the long reach loses"
+      quantity: recall, isolated foci
+      replaced: nothing
+      contrast: pair
+      of: "texture, the bounded layer put on the short reach against texture, short reach"
+      scale: difference
+      inside: [-0.0100, .inf]
+    - rule: "b4 texture: separates better inside a slide than the bounded long reach"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of the same slide
+      replaced: nothing
+      contrast: pair
+      of: "texture, the bounded layer put on the short reach against texture, smooth bound"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "b5 texture: gains no less than the bounded long reach"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of slides with no carcinoma
+      replaced: nothing
+      contrast: pair
+      of: "texture, the bounded layer put on the short reach against texture, smooth bound"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "b6 texture: finds more of the carcinoma surrounded by benign tissue than the layer"
+      quantity: recall, carcinoma surrounded by benign tissue
+      replaced: nothing
+      contrast: pair
+      of: "texture, the bounded layer put on the short reach against texture, the layer put on the short reach"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "b7 texture: calls less of the benign epithelium surrounded by carcinoma than the layer"
+      quantity: rate on benign epithelium surrounded by carcinoma
+      replaced: nothing
+      contrast: pair
+      of: "texture, the bounded layer put on the short reach against texture, the layer put on the short reach"
+      scale: difference
+      inside: [-.inf, 0]
+    - rule: "b8 texture: needs smaller pieces than the long reach"
+      quantity: recovery size
+      replaced: all
+      contrast: pair
+      of: "texture, the bounded layer put on the short reach against texture, long reach"
+      scale: ratio
+      inside: [0, 1]
+    - rule: "b9 texture: needs pieces no larger than with the layer, within a tenth"
+      quantity: recovery size
+      replaced: all
+      contrast: pair
+      of: "texture, the bounded layer put on the short reach against texture, the layer put on the short reach"
+      scale: ratio
+      inside: [0, 1.1]
+
+metadata:
+  run_name: "context paper: the calls around a nucleus added under a bound (PANDA Radboud)"
+  description: >-
+    The logit of the short reach with the log odds of the calls around a nucleus added under the
+    bound of Kim et al., beside the plain layer, the bounded long reach and both reaches:
+    untouched test slides and the exchange test. Three seeds, outlines and texture, no training.

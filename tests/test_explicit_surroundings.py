@@ -81,6 +81,27 @@ def test_the_models_of_a_pair_of_reaches(
     assert named <= set(got)
 
 
+def test_a_bounded_term_confirms_and_hardly_contradicts(
+    config: DictConfig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    slide, xy, z = nuclei()
+    monkeypatch.setattr(ex, "calibrated", lambda _, s: (s, 1.0, 0.0))
+    on = type("On", (), {"nuclei": type("N", (), {"slide": slide, "xy": xy})()})()
+    bounded = config.copy()
+    item = {"label": "b", "radii_um": [200], "strength": 1, "bounded": True}
+    bounded.explicit_surroundings.added = [item]
+    for other in (-9.0, 9.0):
+        around = np.where(np.arange(len(z)) % 2, z, other)
+        short = Scores(around, ex.NO_PIECES, around)
+        got = ex.scores_of(bounded, {}, (slide, xy), on, short, short)["b"].untouched  # type: ignore[arg-type]
+        term = ex.surroundings_term(bounded, slide, xy, around, 200)
+        assert got == pytest.approx(gated.smooth_bound(around, term, 1.0))
+        against = (np.sign(term) != np.sign(around)) & (np.abs(around) < 9)
+        moved = np.abs(got - around)[against]
+        assert against.any() and (moved < np.log(3) + 1e-6).all()
+        assert (moved[np.abs(around)[against] > 3] < np.log(2) + 0.05).all()
+
+
 def test_the_known_remedies_join_both_reaches(monkeypatch: pytest.MonkeyPatch) -> None:
     """All that are paired exist, on every kind of nuclei, fitted to the validation labels."""
     with initialize_config_dir(str(REPO / "configs"), version_base=None):
@@ -192,6 +213,7 @@ def test_the_resamples_keep_both_kinds_of_slides(config: DictConfig) -> None:
         "explicit_surroundings_layer_mpnn",
         "known_remedies",
         "alike_surroundings",
+        "bounded_surroundings",
     ],
 )
 def test_every_rule_names_a_pair_that_is_read(name: str) -> None:

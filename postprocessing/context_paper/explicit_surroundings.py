@@ -10,9 +10,12 @@ calls every nucleus, and the score of a nucleus is
 with the mean over the OTHER nuclei of the slide within a radius (`surroundings_term`), or the
 mean of that term over several radii. One trained model, no training, the radii and the strength
 chosen on the validation slides. On request the nuclei around count by how alike their groups
-are called (`alike_surroundings`). This is one
-step of auto-context (Tu, CVPR 2008) with a fixed form and no new kind of method; what is read
-is whether the cost of the long reach comes from the far tissue or from where it enters.
+are called (`alike_surroundings`), or the term is `bounded` by the rule of Kim et al. for a far
+logit (`gated_reaches.smooth_bound`): the calls around then confirm a score freely, and divide
+the odds of a score that they contradict by two where it is sure and by three at even odds, at
+most. This is one step of auto-context (Tu, CVPR 2008) with a fixed form and no new kind of
+method; what is read is whether the cost of the long reach comes from the far tissue or from
+where it enters.
 
 Read beside the two reaches, the means of their logits (`reach_combination`) and, if listed,
 known remedies that join both reaches nucleus by nucleus (`gated_reaches`), on the untouched
@@ -352,10 +355,18 @@ def scores_of(
     )
     for a in cfg.added:
         of = [str(a.label)] if "alike" in a else [float(r) for r in a.radii_um]
+        around = [
+            float(a.strength) * np.mean([term[k] for k in of], axis=0)
+            for term in (first, moved, read)
+        ]
         out[str(a.label)] = Scores(
             *(
-                z + float(a.strength) * np.mean([term[k] for k in of], axis=0)
-                for z, term in zip(short, (first, moved, read), strict=True)
+                (
+                    gated.smooth_bound(z, t, 1.0)
+                    for z, t in zip(near, around, strict=True)
+                )
+                if a.get("bounded", False)
+                else (z + t for z, t in zip(short, around, strict=True))
             )
         )
     return out

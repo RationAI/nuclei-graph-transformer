@@ -1,0 +1,76 @@
+# @package _global_
+# Context paper, a candidate for a mitigation (PANDA Radboud): `radboud_rpv` trained on exchanged
+# tissue. Every training crop receives 1 to 3 pieces of other training slides
+# (`nuclei_graph.data.context_swap`, the values of `context_swap`): a piece of carcinoma or of
+# benign epithelium (equal odds, 5 to 640 nuclei of that class) on a carcinoma or a benign
+# nucleus of the crop (equal odds, drawn independently), so the surroundings of a pasted nucleus
+# do not tell its label. The lists of neighbors are built after the exchange, so the far
+# neighbors of a pasted nucleus are those of its new place. Model, loss, schedule and checkpoint
+# rule are those of `radboud_rpv`; the validation crops hold no exchanged tissue.
+#   uv run -m nuclei_graph \
+#     experiment/modeling/training=nuclei_level/context_paper/radboud_rpv_exchanged \
+#     data.dilation=85 seed=0
+#
+# Why. A last step on stored calls does not remove the trade-off: of about 40 forms and a
+# flexible model fitted to the calls around a nucleus, none kept the gain without a cost
+# somewhere (`alike_surroundings`). `radboud_rpv_surroundings` weighs the nuclei whose
+# surroundings mislead, but such nuclei are rare (benign epithelium with more than half
+# carcinoma around it: 0.2 % of the supervised nuclei). Exchanged tissue makes more of them.
+# Pasting tissue or objects for training is an established idea (Mix3D, Nekrasov et al. 2021;
+# InsMix, Lin et al. 2022) and no new method.
+#
+# How it is read. The exchange test moves pieces in the same way, so a smaller recovery size there
+# only shows that the training did what it should. The judge is the untouched test slides, seed 0,
+# each against `radboud_rpv`, as for `radboud_rpv_surroundings`:
+# (M1) more of the isolated carcinoma is found than by the long reach with the plain training, at
+#      an equal rate of false positives, and the separation inside a slide is higher;
+# (M2) at least half of what the long reach gains over the short one against the slides without
+#      carcinoma stays;
+# (M3) it is better than the short reach with the calls added afterwards (run 6bb606e8: gain
+#      0.015, inside a slide +0.020, isolated foci +1.2 points, surrounded benign epithelium +9.7
+#      points against the short reach) on one of the four without losing another.
+# The first bound that a mitigation from the literature sets, known since 13:50 UTC of 2027-01-02:
+# the smooth bound of Kim et al. on both stored reaches meets the criteria with outlines
+# (known_remedies, run 1a8ac558). A training is worth its cost only if it does better than that.
+# A trial of 12 steps on real crops (batches of 16, one GPU): finite losses, 1.3 s per step as
+# `radboud_rpv`, peak 5.3 GB at these crop sizes as there.
+# Stated on 2027-01-02 at 13:39 UTC, before any model was trained this way: (M1) is met; (M2) is
+# open, because a model that learns to leave the far tissue aside also gives up the gain; (M3) is
+# not expected from the long reach alone. If (M1) holds and (M2) fails, the exchange moves the
+# model between the two reaches, as expected of the weights in the loss. One seed; a second
+# follows before either is stated.
+
+defaults:
+  - /experiment/modeling/training/nuclei_level/context_paper/radboud_rpv
+  - _self_
+
+# seeds of the pieces: focus sizes and flags of the benign epithelium, as in `context_swap`
+foci_table: ${mlflow_project_pc}/f02506e14faf47cab11d50ad19b32c3e/artifacts/foci_table/radboud_train_foci.parquet
+benign_epithelium_table_run: 0605705066084e7ab9e2e2dc18c8367b
+benign_epithelium_table: ${mlflow_project_pc}/${benign_epithelium_table_run}/artifacts/benign_table/radboud_train_benign_epithelium.parquet
+
+data:
+  dataset:
+    foci: ${foci_table}
+    benign_epithelium: ${benign_epithelium_table}
+    context_swap:
+      _target_: nuclei_graph.data.context_swap.ContextSwap
+      prob: 1.0
+      max_pieces: 3
+      piece_nuclei_min: 5
+      piece_nuclei_max: 640
+      carcinoma_prob: 0.5
+      carcinoma_min_focus_nuclei: 50
+      benign_negative_slides: true
+      site_carcinoma_prob: 0.5
+      clear_factor: 1.0
+      rotate: true
+
+logger:
+  tags:
+    intervention: radboud_rpv_exchanged
+
+metadata:
+  run_name: "context paper, Radboud: outlines + RPV, exchanged tissue, dilation ${data.dilation}"
+  hyperparams:
+    context_swap: ${data.dataset.context_swap}
