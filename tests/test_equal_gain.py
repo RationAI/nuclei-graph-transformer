@@ -12,19 +12,20 @@ import postprocessing.context_paper.reach_by_token as rbt
 from postprocessing.common import REPO
 
 
-@pytest.fixture(
-    scope="module", params=["equal_gain", "equal_gain_sage", "equal_gain_mpnn"]
-)
+@pytest.fixture(scope="module", params=["", "_sage", "_mpnn", "_recipients"])
 def config(request: pytest.FixtureRequest) -> DictConfig:
     with initialize_config_dir(str(REPO / "configs"), version_base=None):
         return compose(
-            "postprocessing", [f"+postprocessing=context_paper/{request.param}"]
+            "postprocessing",
+            [f"+postprocessing=context_paper/equal_gain{request.param}"],
         )
 
 
 def parts(n: int = 500) -> eg.Parts:
     rng = np.random.default_rng(0)
-    return eg.Parts(*rng.normal(0, 2, (3, n)), gate=rng.uniform(0, 1, n))
+    return eg.Parts(
+        *rng.normal(0, 2, (3, n)), gate=rng.uniform(0, 1, n), slide=rng.normal(0, 2, n)
+    )
 
 
 @pytest.mark.parametrize("rule", eg.RULES)
@@ -107,9 +108,32 @@ def test_every_rule_names_a_pair_and_a_reading(config: DictConfig) -> None:
         strengths = [float(s) for s in r.strengths]
         assert strengths == sorted(set(strengths)) and strengths[0] > 0
         assert str(r.rule) in eg.RULES
+        assert str(r.get("recipients", eg.EVERYONE)) in eg.RECIPIENTS
 
 
 def test_another_seed_is_read_only_where_there_is_one(config: DictConfig) -> None:
     seeds = list(config.reach_by_token.seeds)
-    labels = [label for label, _, _ in eg.models_of(config)]
+    labels = [m.label for m in eg.models_of(config)]
     assert (eg.OTHER_SEED in labels) == (len(seeds) > 1)
+
+
+def test_a_slide_shift_keeps_the_order_inside_a_slide() -> None:
+    slide = np.array([3, 3, 3, 7, 7])
+    z = np.array([-40.0, 0.0, 40.0, -40.0, -40.0])
+    term = eg.slide_term(slide, z, 1e-4)
+    # mean called probability one half and the clip
+    low = np.log(1e-4 / (1 - 1e-4))
+    np.testing.assert_allclose(term, [-low / 2] * 3 + [low / 2] * 2)
+
+
+def test_the_recipients_by_hand() -> None:
+    # one slide: carcinoma, benign epithelium, stroma near, stroma far; one without carcinoma
+    slide, y = np.array([0, 0, 0, 0, 1]), np.array([1, 0, 0, 0, 0])
+    xy = np.array([[0, 0], [10, 0], [0, 90], [0, 110], [0, 0]], float)
+    near = eg.near_carcinoma(slide, xy, y, 100.0)
+    assert near.tolist() == [True, True, True, False, False]
+    of = eg.recipients_of(y, np.array([0, 1, 0, 0, 0], bool), near)
+    assert set(of) == set(eg.RECIPIENTS) and of[eg.EVERYONE].all()
+    assert of[eg.ON_EPITHELIUM].tolist() == [True, True, False, False, False]
+    assert of[eg.ON_OTHERS].tolist() == [False, False, True, True, True]
+    assert of[eg.NOT_NEAR].tolist() == [True, True, False, True, True]

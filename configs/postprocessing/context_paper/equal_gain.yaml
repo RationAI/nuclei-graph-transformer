@@ -113,6 +113,7 @@ equal_gain:
   shares: [0.25, 0.5, 0.75, 1] # of the gain of the long reach at which the rules are read
   benign_rate: 0.05 # of all benign nuclei called, for the reading at an equal rate on them
   close_um: 50
+  near_um: 100 # of a carcinoma nucleus, for a rule that spares the other nuclei there
   pairs_per_slide: 1500 # at most
   seed: 0
   rules: # the strengths rise; zero is the short reach

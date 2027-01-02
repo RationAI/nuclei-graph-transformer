@@ -1,0 +1,245 @@
+# @package _global_
+# Context paper: which nuclei the surroundings may change, and what one number per slide reaches
+# (postprocessing.context_paper.equal_gain). Attention, three seeds, outlines and texture. Stored
+# predictions, no training, no GPU.
+#
+#   uv run -m postprocessing.context_paper.equal_gain postprocessing=context_paper/equal_gain_recipients
+#
+# Why: (1) the surroundings lose isolated foci only when stroma counts as benign (run 87082ade). If
+# that comes from calls in stroma, which move the threshold, sparing these nuclei gives the foci
+# back. The labels name the nuclei to spare: this says where the rule pays and is no model.
+# (2) The gain is read against slides without carcinoma. A number that is the same for all nuclei
+# of a slide can raise it too, and it cannot change the order inside a slide. Here it is the
+# mean probability that the short reach itself calls on the slide.
+#
+# Validation slides, read on 2027-01-02 at 19:27 UTC from stored scores, isolated foci at 5 % of all
+# benign nuclei called, in points against the short reach, outlines / texture:
+#   surroundings on every nucleus               -5.1 / -5.4
+#   on epithelium alone                         -1.0 / -2.3
+#   on the other nuclei alone                   -5.2 / -5.0
+#   on all but those within 100 um of carcinoma -0.9 / -2.1
+#   long reach                                  -9.9 / -6.1, on epithelium alone -8.7 / -5.4
+#   slide shift, strength 0.25                  -2.1 / -1.9
+# The shift gained 0.013 / 0.007 against slides without carcinoma, the long reach 0.013 / 0.007, and
+# it lost 4.9 / 4.7 points on slides with little carcinoma. There a predicted epithelium (trees on
+# outlines and the short reach's calls, AUROC 0.92 / 0.95, halves of the slides) in place of the
+# labels gave nothing back at an equal gain: -0.1 / +0.3 points of the isolated foci. Of the added
+# calls in stroma 77 / 81 % lie within 20 um of a carcinoma nucleus, where the masks are least sure.
+#
+# Stated on 2027-01-02 at 19:32 UTC, before the test slides were read with recipients or with the shift.
+#   w1, w2, w3   hold for both tokens.
+#   w4           open.
+#   w5           holds for outlines, open for texture.
+#   w6           holds for both: the loss of the long reach is in the scores of the carcinoma.
+#   v1           holds for outlines; open for texture, where the long reach gains more on the test
+#                slides (0.013) than on the validation slides.
+#   v2           holds for both. v3 holds for outlines, open for texture.
+#   v4, v5, v6   hold for both.
+# What follows: if w1 to w3 hold, the loss of the surroundings is a matter of stroma next to
+# carcinoma, and a remedy for it needs to know the epithelium better than the trees do; a
+# pathologist looks at these places before anything is trained for it. If v1 and v2 hold, the gain
+# of the long reach is not by itself evidence for spatial context, and the paper shows the shift
+# beside it.
+
+defaults:
+  - /postprocessing/context_paper/equal_gain
+  - _self_
+
+equal_gain:
+  shares: [0.25, 0.5, 0.75]
+  rules:
+    - {label: weighted average, rule: weighted average, strengths: [0.1, 0.2, 0.3, 0.5, 0.75, 1]}
+    - {label: slide shift, rule: slide shift, strengths: [0.05, 0.1, 0.25, 0.5, 1]}
+    - {label: surroundings, rule: surroundings, strengths: [0.25, 0.5, 1, 2]}
+    - {label: surroundings on epithelium, rule: surroundings, recipients: epithelium, strengths: [0.25, 0.5, 1, 2]}
+    - {label: surroundings on other nuclei, rule: surroundings, recipients: other nuclei, strengths: [1]}
+    - {label: surroundings away from carcinoma, rule: surroundings, recipients: all but the other nuclei near carcinoma, strengths: [1]}
+    - {label: long reach on epithelium, rule: weighted average, recipients: epithelium, strengths: [1]}
+    - {label: long reach on other nuclei, rule: weighted average, recipients: other nuclei, strengths: [1]}
+  pairs: # beside every model against the short reach; per token
+    - {model: "surroundings on epithelium, strength 1", reference: "surroundings, strength 1"}
+    - {model: "surroundings away from carcinoma, strength 1", reference: "surroundings on epithelium, strength 1"}
+    - {model: "long reach on epithelium, strength 1", reference: "long reach"}
+    - {model: "slide shift, strength 0.25", reference: "long reach"}
+    - {model: "weighted average at 50 % of the gain", reference: "slide shift at 50 % of the gain"}
+    - {model: surroundings at 50 % of the gain, reference: slide shift at 50 % of the gain}
+
+reach_by_token:
+  rules:
+    - rule: "w1 outlines: the surroundings on epithelium alone find more isolated foci than on every nucleus"
+      quantity: "recall, isolated foci, at an equal rate on all benign nuclei"
+      replaced: nothing
+      contrast: pair
+      of: "outlines, surroundings on epithelium, strength 1 against outlines, surroundings, strength 1"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "w2 outlines: the surroundings on the other nuclei alone cost at least two points of the isolated foci"
+      quantity: "recall, isolated foci, at an equal rate on all benign nuclei"
+      replaced: nothing
+      contrast: pair
+      of: "outlines, surroundings on other nuclei, strength 1 against outlines, short reach"
+      scale: difference
+      inside: [-.inf, -0.02]
+    - rule: "w3 outlines: sparing the other nuclei near carcinoma is as good as sparing all of them, within a point"
+      quantity: "recall, isolated foci, at an equal rate on all benign nuclei"
+      replaced: nothing
+      contrast: pair
+      of: "outlines, surroundings away from carcinoma, strength 1 against outlines, surroundings on epithelium, strength 1"
+      scale: difference
+      inside: [-0.01, 0.01]
+    - rule: "w4 outlines: the surroundings on epithelium alone cost less than two points of the isolated foci"
+      quantity: "recall, isolated foci, at an equal rate on all benign nuclei"
+      replaced: nothing
+      contrast: pair
+      of: "outlines, surroundings on epithelium, strength 1 against outlines, short reach"
+      scale: difference
+      inside: [-0.02, .inf]
+    - rule: "w5 outlines: the long reach on epithelium alone still finds fewer isolated foci than the short reach"
+      quantity: "recall, isolated foci, at an equal rate on all benign nuclei"
+      replaced: nothing
+      contrast: pair
+      of: "outlines, long reach on epithelium, strength 1 against outlines, short reach"
+      scale: difference
+      inside: [-.inf, 0]
+    - rule: "w6 outlines: the long reach on epithelium alone gets back less than three points of the isolated foci"
+      quantity: "recall, isolated foci, at an equal rate on all benign nuclei"
+      replaced: nothing
+      contrast: pair
+      of: "outlines, long reach on epithelium, strength 1 against outlines, long reach"
+      scale: difference
+      inside: [-.inf, 0.03]
+    - rule: "v1 outlines: a shift of whole slides gains as much as the long reach, within 0.004"
+      quantity: "AUROC, slides with more carcinoma, against benign epithelium of slides with no carcinoma"
+      replaced: nothing
+      contrast: pair
+      of: "outlines, slide shift, strength 0.25 against outlines, long reach"
+      scale: difference
+      inside: [-0.004, .inf]
+    - rule: "v2 outlines: a shift of whole slides finds more isolated foci than the long reach"
+      quantity: "recall, isolated foci, at an equal rate on all benign nuclei"
+      replaced: nothing
+      contrast: pair
+      of: "outlines, slide shift, strength 0.25 against outlines, long reach"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "v3 outlines: a shift of whole slides, which leaves the order inside a slide, separates better there than the long reach"
+      quantity: "AUROC, slides with more carcinoma, against benign epithelium of the same slide"
+      replaced: nothing
+      contrast: pair
+      of: "outlines, slide shift, strength 0.25 against outlines, long reach"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "v4 outlines: a shift of whole slides costs recall where a slide holds little carcinoma"
+      quantity: "recall, little carcinoma, at an equal rate on all benign nuclei"
+      replaced: nothing
+      contrast: pair
+      of: "outlines, slide shift, strength 0.25 against outlines, short reach"
+      scale: difference
+      inside: [-.inf, 0]
+    - rule: "v5 outlines: at half the gain the weighted average finds more of it than the shift"
+      quantity: "recall, little carcinoma, at an equal rate on all benign nuclei"
+      replaced: nothing
+      contrast: pair
+      of: "outlines, weighted average at 50 % of the gain against outlines, slide shift at 50 % of the gain"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "v6 outlines: at half the gain the weighted average finds as many isolated foci as the shift, within a point"
+      quantity: "recall, isolated foci, at an equal rate on all benign nuclei"
+      replaced: nothing
+      contrast: pair
+      of: "outlines, weighted average at 50 % of the gain against outlines, slide shift at 50 % of the gain"
+      scale: difference
+      inside: [-0.01, 0.01]
+    - rule: "w1 texture: the surroundings on epithelium alone find more isolated foci than on every nucleus"
+      quantity: "recall, isolated foci, at an equal rate on all benign nuclei"
+      replaced: nothing
+      contrast: pair
+      of: "texture, surroundings on epithelium, strength 1 against texture, surroundings, strength 1"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "w2 texture: the surroundings on the other nuclei alone cost at least two points of the isolated foci"
+      quantity: "recall, isolated foci, at an equal rate on all benign nuclei"
+      replaced: nothing
+      contrast: pair
+      of: "texture, surroundings on other nuclei, strength 1 against texture, short reach"
+      scale: difference
+      inside: [-.inf, -0.02]
+    - rule: "w3 texture: sparing the other nuclei near carcinoma is as good as sparing all of them, within a point"
+      quantity: "recall, isolated foci, at an equal rate on all benign nuclei"
+      replaced: nothing
+      contrast: pair
+      of: "texture, surroundings away from carcinoma, strength 1 against texture, surroundings on epithelium, strength 1"
+      scale: difference
+      inside: [-0.01, 0.01]
+    - rule: "w4 texture: the surroundings on epithelium alone cost less than two points of the isolated foci"
+      quantity: "recall, isolated foci, at an equal rate on all benign nuclei"
+      replaced: nothing
+      contrast: pair
+      of: "texture, surroundings on epithelium, strength 1 against texture, short reach"
+      scale: difference
+      inside: [-0.02, .inf]
+    - rule: "w5 texture: the long reach on epithelium alone still finds fewer isolated foci than the short reach"
+      quantity: "recall, isolated foci, at an equal rate on all benign nuclei"
+      replaced: nothing
+      contrast: pair
+      of: "texture, long reach on epithelium, strength 1 against texture, short reach"
+      scale: difference
+      inside: [-.inf, 0]
+    - rule: "w6 texture: the long reach on epithelium alone gets back less than three points of the isolated foci"
+      quantity: "recall, isolated foci, at an equal rate on all benign nuclei"
+      replaced: nothing
+      contrast: pair
+      of: "texture, long reach on epithelium, strength 1 against texture, long reach"
+      scale: difference
+      inside: [-.inf, 0.03]
+    - rule: "v1 texture: a shift of whole slides gains as much as the long reach, within 0.004"
+      quantity: "AUROC, slides with more carcinoma, against benign epithelium of slides with no carcinoma"
+      replaced: nothing
+      contrast: pair
+      of: "texture, slide shift, strength 0.25 against texture, long reach"
+      scale: difference
+      inside: [-0.004, .inf]
+    - rule: "v2 texture: a shift of whole slides finds more isolated foci than the long reach"
+      quantity: "recall, isolated foci, at an equal rate on all benign nuclei"
+      replaced: nothing
+      contrast: pair
+      of: "texture, slide shift, strength 0.25 against texture, long reach"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "v3 texture: a shift of whole slides, which leaves the order inside a slide, separates better there than the long reach"
+      quantity: "AUROC, slides with more carcinoma, against benign epithelium of the same slide"
+      replaced: nothing
+      contrast: pair
+      of: "texture, slide shift, strength 0.25 against texture, long reach"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "v4 texture: a shift of whole slides costs recall where a slide holds little carcinoma"
+      quantity: "recall, little carcinoma, at an equal rate on all benign nuclei"
+      replaced: nothing
+      contrast: pair
+      of: "texture, slide shift, strength 0.25 against texture, short reach"
+      scale: difference
+      inside: [-.inf, 0]
+    - rule: "v5 texture: at half the gain the weighted average finds more of it than the shift"
+      quantity: "recall, little carcinoma, at an equal rate on all benign nuclei"
+      replaced: nothing
+      contrast: pair
+      of: "texture, weighted average at 50 % of the gain against texture, slide shift at 50 % of the gain"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "v6 texture: at half the gain the weighted average finds as many isolated foci as the shift, within a point"
+      quantity: "recall, isolated foci, at an equal rate on all benign nuclei"
+      replaced: nothing
+      contrast: pair
+      of: "texture, weighted average at 50 % of the gain against texture, slide shift at 50 % of the gain"
+      scale: difference
+      inside: [-0.01, 0.01]
+
+metadata:
+  run_name: "context paper: which nuclei the surroundings may change, and one number per slide (PANDA Radboud)"
+  description: >-
+    The calls of the short reach around a nucleus added to every nucleus, to the epithelium alone or
+    to the other nuclei alone, by their labels, and a shift of whole slides by the mean call of the
+    short reach, beside both reaches and their average: untouched test slides, isolated foci and
+    slides with little carcinoma at an equal rate on all benign nuclei. Three seeds, outlines and
+    texture, no training of a network.
