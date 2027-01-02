@@ -1,0 +1,139 @@
+# @package _global_
+
+# Context paper (postprocessing.context_paper.model_pairs), PANDA Radboud: the models trained
+# with the loss that balances the surroundings of a nucleus (`radboud_rpv_surroundings`) beside
+# those trained with the mean loss (`radboud_rpv`), with both reaches, and beside the average
+# of the two stored reaches of the mean loss. Seed 0.
+#
+# What is expected is stated in the config of the training (2027-01-02, 09:56 UTC): (C1) to
+# (C4) on the cause, (M1) to (M3) on the loss as a mitigation. Here each is written as a rule,
+# on 2027-01-02, before either model was trained:
+# (C1) recovery size with dilation 85 over that of the mean loss, below 1.
+# (C2) the rise of the size from dilation 1 to 85 over the rise of the mean loss, below 1.
+# (C3) the size with dilation 85 over that with dilation 1, both with this loss, above 1.
+# (C4) the gain of dilation 85 over dilation 1 in the separation from the benign epithelium of
+#      slides without carcinoma, minus the same gain of the mean loss, below 0.
+# (M1) with dilation 85 against the mean loss with dilation 85: more of the isolated foci at an
+#      equal rate on benign epithelium, and a higher separation inside a slide.
+# (M2) half of the gain stays. With A for that separation: 2 A(this loss, 85) - A(mean loss, 85)
+#      - A(mean loss, 1) above 0, where the gain is read against the short reach of the mean
+#      loss, the model that one would use otherwise.
+# (M3) against the average of both reaches: the separation from slides without carcinoma and
+#      the isolated foci, both read against 0. (M3) is met if one of them holds and the other
+#      does not fail. The average joins two trained models and the new model is one, which
+#      favors the average. In the run bbb4fe77 it joined the seeds crosswise; here both are
+#      seed 0.
+# The candidate is the model with dilation 85. The one with dilation 1 serves (C2) to (C4).
+# (M1) to (M3) are read on the untouched test slides, where nothing is exchanged.
+
+defaults:
+  - /postprocessing/context_paper/model_pairs
+  - _self_
+
+model_pairs:
+  models:
+    - {label: "mean loss, dilation 1", arm: radboud_rpv, arguments: {data.dilation: 1}}
+    - {label: "mean loss, dilation 85", arm: radboud_rpv, arguments: {data.dilation: 85}}
+    - {label: "balanced surroundings, dilation 1", arm: radboud_rpv_surroundings, arguments: {data.dilation: 1}}
+    - {label: "balanced surroundings, dilation 85", arm: radboud_rpv_surroundings, arguments: {data.dilation: 85}}
+  averaged:
+    - {label: "average of both reaches", of: ["mean loss, dilation 1", "mean loss, dilation 85"]}
+  pairs:
+    - {model: "balanced surroundings, dilation 85", reference: "mean loss, dilation 85"}
+    - {model: "balanced surroundings, dilation 1", reference: "mean loss, dilation 1"}
+    - {model: "balanced surroundings, dilation 85", reference: "balanced surroundings, dilation 1"}
+    - {model: "mean loss, dilation 85", reference: "mean loss, dilation 1"}
+    - {model: "balanced surroundings, dilation 85", reference: "mean loss, dilation 1"}
+    - {model: "balanced surroundings, dilation 85", reference: "average of both reaches"}
+    - {model: "average of both reaches", reference: "mean loss, dilation 1"}
+    - {model: "average of both reaches", reference: "mean loss, dilation 85"}
+  combined:
+    - label: "the rise with balanced surroundings against the rise with the mean loss"
+      plus: ["balanced surroundings, dilation 85", "mean loss, dilation 1"]
+      minus: ["balanced surroundings, dilation 1", "mean loss, dilation 85"]
+    - label: "twice the gain with balanced surroundings against the gain with the mean loss"
+      plus: ["balanced surroundings, dilation 85", "balanced surroundings, dilation 85"]
+      minus: ["mean loss, dilation 85", "mean loss, dilation 1"]
+
+reach_by_token:
+  seeds: [0]
+  rules:
+    - rule: c1 the loss lowers the recovery size of the long reach
+      quantity: recovery size
+      replaced: all
+      contrast: pair
+      of: "balanced surroundings, dilation 85 against mean loss, dilation 85"
+      scale: ratio
+      inside: [0, 1]
+    - rule: c2 the loss lowers the rise of the recovery size with the reach
+      quantity: recovery size
+      replaced: all
+      contrast: combination
+      of: "the rise with balanced surroundings against the rise with the mean loss"
+      scale: ratio
+      inside: [0, 1]
+    - rule: c3 the reach still raises the recovery size
+      quantity: recovery size
+      replaced: all
+      contrast: pair
+      of: "balanced surroundings, dilation 85 against balanced surroundings, dilation 1"
+      scale: ratio
+      inside: [1, .inf]
+    - rule: c4 the reach gains less against slides without carcinoma
+      kind: test
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of slides with no carcinoma
+      replaced: nothing
+      contrast: combination
+      of: "the rise with balanced surroundings against the rise with the mean loss"
+      scale: difference
+      inside: [-.inf, 0]
+    - rule: m1 more of the isolated foci is found than by the long reach with the mean loss
+      kind: test
+      quantity: recall, isolated foci
+      replaced: nothing
+      contrast: pair
+      of: "balanced surroundings, dilation 85 against mean loss, dilation 85"
+      scale: difference
+      inside: [0, .inf]
+    - rule: m1 the separation inside a slide is higher than that of the long reach with the mean loss
+      kind: test
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of the same slide
+      replaced: nothing
+      contrast: pair
+      of: "balanced surroundings, dilation 85 against mean loss, dilation 85"
+      scale: difference
+      inside: [0, .inf]
+    - rule: m2 at least half of the gain against slides without carcinoma stays
+      kind: test
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of slides with no carcinoma
+      replaced: nothing
+      contrast: combination
+      of: "twice the gain with balanced surroundings against the gain with the mean loss"
+      scale: difference
+      inside: [0, .inf]
+    - rule: m3 better against slides without carcinoma than the average of both reaches
+      kind: test
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of slides with no carcinoma
+      replaced: nothing
+      contrast: pair
+      of: "balanced surroundings, dilation 85 against average of both reaches"
+      scale: difference
+      inside: [0, .inf]
+    - rule: m3 more of the isolated foci than the average of both reaches
+      kind: test
+      quantity: recall, isolated foci
+      replaced: nothing
+      contrast: pair
+      of: "balanced surroundings, dilation 85 against average of both reaches"
+      scale: difference
+      inside: [0, .inf]
+
+metadata:
+  run_name: "context paper: a loss that balances the surroundings, both reaches (PANDA Radboud)"
+  description: >-
+    Stored predictions of the arms. Outlines with the 24 nearest nuclei and with 12 of 24
+    neighbors moved up to about 400 um away, trained with the mean loss and with a loss whose
+    weights make the surroundings of a nucleus say less about its label, and the average of both
+    reaches of the mean loss: on the tumour pieces of the exchange test and on the untouched
+    test slides, the stated pairs and rules, at two thresholds from the validation slides, with
+    slide-bootstrap intervals.

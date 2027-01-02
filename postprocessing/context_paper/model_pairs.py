@@ -19,6 +19,11 @@ that of the second. Two models for and two against make the ratio of one pair ov
 of another: whether a token lowers the recovery size as much in one family of models as in
 another (`contrast: combination` and `of: <label>` in a rule).
 
+Two models may also be averaged (`model_pairs.averaged`): the mean of their logits, each first
+on the scale of its validation labels (`stored_scores.calibrated`), seed by seed. Such a mean
+is read as any other model and may stand in a pair or a combination: the plain use of two
+trained models that a single one has to beat.
+
 The predictions are those of `arm_predictions`, found on MLflow as the child runs of the arms'
 training runs.
 
@@ -45,6 +50,11 @@ import postprocessing.context_paper.piece_size_sweep as ps
 import postprocessing.context_paper.reach_by_token as rbt
 import postprocessing.transplants.context_transplant as ct_mod
 from postprocessing.common import results_folder
+from postprocessing.context_paper.stored_scores import (
+    StoredScores,
+    calibrated,
+    mean_of,
+)
 from postprocessing.privacy import check_private
 
 
@@ -62,15 +72,33 @@ def models_named(config: DictConfig) -> dict[str, tuple[str, dict[str, object]]]
     return named
 
 
+def averaged_named(config: DictConfig) -> dict[str, list[str]]:
+    """Label: the models whose logits are averaged, each of them a model that is read."""
+    listed = config.model_pairs.get("averaged") or []
+    named = {str(a.label): [str(m) for m in a.of] for a in listed}
+    assert len(named) == len(listed), "an average is named twice"
+    trained = set(models_named(config))
+    assert not trained & set(named), "an average bears the label of a model"
+    for label, of in named.items():
+        unknown = set(of) - trained
+        assert not unknown, f"{label}: models that are not read: {sorted(unknown)}"
+        assert len(set(of)) == len(of) >= 2, f"{label}: two different models or more"
+    return named
+
+
+def read_named(config: DictConfig) -> set[str]:
+    """Every label that a pair or a combination may name: the models and their averages."""
+    return {*models_named(config), *averaged_named(config)}
+
+
 def pair_name(model: str, reference: str) -> str:
     return f"{model} against {reference}"
 
 
 def pairs_named(config: DictConfig) -> list[tuple[str, str]]:
     """(model, reference) of every pair; both are models that are read."""
-    named = models_named(config)
     pairs = [(str(p.model), str(p.reference)) for p in config.model_pairs.pairs]
-    unknown = {m for pair in pairs for m in pair} - set(named)
+    unknown = {m for pair in pairs for m in pair} - read_named(config)
     assert not unknown, f"pairs of models that are not read: {sorted(unknown)}"
     assert len(set(pairs)) == len(pairs), "a pair is named twice"
     return pairs
@@ -84,7 +112,7 @@ def combined_named(config: DictConfig) -> dict[str, tuple[list[str], list[str]]]
         for c in listed
     }
     assert len(named) == len(listed), "a combination is named twice"
-    known = set(models_named(config))
+    known = read_named(config)
     for label, (plus, minus) in named.items():
         unknown = set(plus + minus) - known
         assert not unknown, f"{label}: models that are not read: {sorted(unknown)}"
@@ -258,6 +286,20 @@ class ModelsRead:
         pd.concat(self.recalls).to_csv(out / "recall_by_size.csv", index=False)
 
 
+def averages(
+    config: DictConfig, on: rbt.Inputs, models: Models, seeds: list[int]
+) -> ModelsRead:
+    """The averages of the config, each read from the mean of its models' logits."""
+    read, stored = ModelsRead(config, on, seeds), StoredScores(config, on)
+    for label, of in averaged_named(config).items():
+        for seed in seeds:
+            fitted = [calibrated(on.val, stored.of(models[m][seed]))[0] for m in of]
+            mean = mean_of(fitted)
+            read.add(label, seed, mean.validation, stored.logits(mean))
+        print(f"{label}: read", flush=True)
+    return read
+
+
 def analyze(config: DictConfig, models: Models, out: Path) -> None:
     """Writes the tables of all models to `out`: models, recall, pairs and rules.
 
@@ -283,6 +325,13 @@ def analyze(config: DictConfig, models: Models, out: Path) -> None:
                     recalls.append(recall.assign(**named))
                 of_seed[seed].setdefault(where, {})[label] = readings
         print(f"{label}: read", flush=True)
+    if averaged_named(config):
+        means = averages(config, on, models, seeds)
+        tables.append(pd.DataFrame(means.tables))
+        recalls += means.recalls
+        for seed, read_at in means.of_seed.items():
+            for where, readings in read_at.items():
+                of_seed[seed][where] |= readings
 
     pairs = pairs_of(config, rbt.mean_of_seeds(of_seed))  # type: ignore[arg-type]
     by_seed = pd.concat(

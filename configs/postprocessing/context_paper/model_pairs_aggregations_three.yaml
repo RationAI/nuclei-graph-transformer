@@ -23,6 +23,18 @@
 # What follows. (D3) with (D1) sets the plain mean apart from both other families by a direct
 # comparison; (D4) says how far message passing reads as the attention. One seed: nothing of
 # (D3) and (D4) is stated in the paper before the second seed of message passing with texture.
+#
+# Outcome: run 6a5fecff (2027-01-02, code ed5de7f7), seed 0, read at 10:08 UTC; the stated
+# threshold first, the rate of the slides without carcinoma second.
+# (D1) holds at both: 1.71 [1.42, 2.00] and 1.63 [1.31, 1.96].
+# (D2) holds at both: 1.52 [1.17, 1.91] and 1.44 [1.09, 1.85].
+# (D3) holds at both with dilation 85: 0.58 [0.50, 0.67] and 0.54 [0.46, 0.66]. The rise, left
+#      open beforehand: 0.82 [0.63, 1.06], undecided, and 0.75 [0.58, 0.99].
+# (D4) holds at both with dilation 85: 1.00 [0.83, 1.16] and 0.88 [0.73, 1.07]. The rise: 1.25
+#      [0.98, 1.51], above 1 as guessed but undecided, and 1.07 [0.86, 1.34], below the guess.
+# In seed 0 message passing with the longer reach reads as the attention and not as the plain
+# mean. Whether texture takes as much from the rise itself is open: with dilation 1 message
+# passing already needs fewer nuclei with texture (0.84 [0.72, 1.01] of outlines).
 
 defaults:
   - /postprocessing/context_paper/model_pairs

@@ -1,5 +1,7 @@
 """Models of the arms in stated pairs, on small cases with known values."""
 
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 from hydra import compose, initialize_config_dir
@@ -8,6 +10,7 @@ from omegaconf import DictConfig
 import postprocessing.context_paper.model_pairs as mp
 import postprocessing.context_paper.piece_size_sweep as ps
 import postprocessing.context_paper.reach_by_token as rbt
+import postprocessing.context_paper.stored_scores as ss
 from postprocessing.common import REPO
 from postprocessing.context_paper.arm_predictions import TrainingRun
 
@@ -330,3 +333,91 @@ def test_the_recovery_sizes_of_the_losses() -> None:
         [80 / 160, 100 / 160, 1.25, 130 / 160]
     )
     assert rules["read"].tolist()[2] == "fails"
+
+
+SURROUNDINGS = "model_pairs_surroundings"
+
+
+def test_the_balanced_loss_is_read_by_its_stated_rules() -> None:
+    config = config_of(name=SURROUNDINGS)
+    average = "average of both reaches"
+    both = ["mean loss, dilation 1", "mean loss, dilation 85"]
+    assert mp.averaged_named(config) == {average: both}
+    of = {mp.pair_name(*pair) for pair in mp.pairs_named(config)}
+    of |= set(mp.combined_named(config))
+    rules = config.reach_by_token.rules
+    assert {rule.of for rule in rules} <= of
+    assert [str(rule.rule)[:2] for rule in rules] == [
+        "c1",
+        "c2",
+        "c3",
+        "c4",
+        "m1",
+        "m1",
+        "m2",
+        "m3",
+        "m3",
+    ]
+
+    config = config_of("kinds=[pieces,validation]", name=SURROUNDINGS)
+    sizes = dict(zip(mp.models_named(config), (80, 320, 75, 200), strict=True))
+    of_model = {m: readings_of(config, n) for m, n in {**sizes, average: 120}.items()}
+    table = rbt.rule_table(config, mp.pair_table(config, of_model))
+    assert table["value"].tolist() == pytest.approx(
+        [200 / 320, (200 / 75) / (320 / 80), 200 / 75]
+    )
+    assert table["read"].tolist() == ["holds"] * 3
+
+
+def test_half_of_the_gain_stays() -> None:
+    config = config_of(name=SURROUNDINGS)
+    label = (
+        "twice the gain with balanced surroundings against the gain with the mean loss"
+    )
+    plus, minus = mp.combined_named(config)[label]
+    for auroc, stays in ((0.956, True), (0.954, False)):  # the gain is 0.95 to 0.96
+        a = {"mean loss, dilation 1": 0.95, "mean loss, dilation 85": 0.96}
+        a["balanced surroundings, dilation 85"] = auroc
+        assert (sum(a[m] for m in plus) - sum(a[m] for m in minus) > 0) is stays
+
+
+@pytest.mark.parametrize(
+    ("averaged", "message"),
+    [
+        ("{label: a, of: [texture, silhouette]}", "not read"),
+        ("{label: a, of: [texture, texture]}", "two different models"),
+        ("{label: texture, of: [texture, outlines]}", "label of a model"),
+    ],
+)
+def test_an_average_names_models_that_are_read(averaged: str, message: str) -> None:
+    with pytest.raises(AssertionError, match=message):
+        mp.averaged_named(config_of(f"+model_pairs.averaged=[{averaged}]"))
+
+
+def test_an_average_is_the_mean_of_calibrated_logits(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    rng = np.random.default_rng(0)
+    y = np.repeat([1, 0], 400)
+    z = rng.normal(y * 1.0, 1.0)
+    on = SimpleNamespace(val={"data": {"y": y}, "g": {"benign_epi": y == 0}})
+    # the second model stores the logits of the first on another scale
+    stored = {
+        "a": ss.Scores(z, z[:5], z[5:9]),
+        "b": ss.Scores(*(3 * x + 1 for x in (z, z[:5], z[5:9]))),
+    }
+    monkeypatch.setattr(mp.StoredScores, "of", lambda self, run: stored[run])
+    monkeypatch.setattr(mp.StoredScores, "logits", lambda self, scores: scores)
+    kept = {}
+    monkeypatch.setattr(
+        mp.ModelsRead,
+        "add",
+        lambda self, label, seed, z_val, logits: kept.update({(label, seed): logits}),
+    )
+    averaged = "+model_pairs.averaged=[{label: both, of: [texture, outlines]}]"
+    models = {"texture": {0: "a"}, "outlines": {0: "b"}}
+    mp.averages(config_of(averaged), on, models, [0])  # type: ignore[arg-type]
+    alone, _, _ = ss.calibrated(on.val, stored["a"])
+    assert list(kept) == [("both", 0)]
+    for mean, x in zip(kept["both", 0], alone, strict=True):
+        assert mean == pytest.approx(x, abs=1e-3)

@@ -374,7 +374,10 @@ def test_arms_of_the_config() -> None:
     ) in arms.items():  # three seeds, of each dilation where there are two
         most = 6 if "data.dilation" in settings["arguments"] else 3
         most += 3 if arm == "radboud_rpv" else 0  # and seed 0 of dilation 9, 20 and 40
-        assert 1 <= len(settings["runs"]) <= most
+        least = (
+            0 if arm == "radboud_rpv_surroundings" else 1
+        )  # listed when it has started
+        assert least <= len(settings["runs"]) <= most
 
 
 class Client:

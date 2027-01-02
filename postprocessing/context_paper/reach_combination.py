@@ -46,7 +46,6 @@ from functools import partial
 from itertools import pairwise
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import NamedTuple
 
 import hydra
 import numpy as np
@@ -58,14 +57,13 @@ from rationai.mlkit import autolog, with_cli_args
 from rationai.mlkit.lightning.loggers import MLFlowLogger
 
 import postprocessing.context_paper.arm_predictions as arms
-import postprocessing.context_paper.late_fusion as lf
 import postprocessing.context_paper.model_pairs as pairs_mod
 import postprocessing.context_paper.natural_foci as nf
 import postprocessing.context_paper.piece_size_sweep as ps
 import postprocessing.context_paper.reach_by_token as rbt
-import postprocessing.context_paper.transplant_heads as th_mod
 import postprocessing.transplants.context_transplant as ct_mod
 from postprocessing.common import results_folder
+from postprocessing.context_paper.stored_scores import Scores, StoredScores, calibrated
 from postprocessing.privacy import check_private
 
 
@@ -76,14 +74,6 @@ FAR, AGAIN = "the long reach", "another training"  # in place of the short reach
 CHANGE, BACK, ADDED = "change by the other model", "calls taken back", "calls added"
 SHARE = "share of all taken back"
 OfSeed = dict[int, dict[str, dict[str, rbt.Readings]]]  # seed, threshold, model
-
-
-class Scores(NamedTuple):
-    """The logits of one model: validation nuclei, the read nuclei of the crops, test nuclei."""
-
-    validation: NDArray[np.float64]
-    pieces: NDArray[np.float64]  # in the order of the keys of the first model
-    untouched: NDArray[np.float64]
 
 
 def trained_name(token: str, dilation: int) -> str:
@@ -168,20 +158,6 @@ def combined(short: NDArray, long: NDArray, combination: DictConfig) -> NDArray:
     weight = float(combination.short)
     assert 0 < weight < 1, combination
     return weight * short + (1 - weight) * long
-
-
-def calibrated(val: dict, scores: Scores) -> tuple[Scores, float, float]:
-    """The logits of one model on the scale of its validation labels: scores, slope, offset.
-
-    A logistic fit of carcinoma against benign epithelium on the validation nuclei, both
-    weighing alike (`late_fusion.fit`), applied to all of its logits.
-    """
-    carcinoma, benign = val["data"]["y"] == 1, val["g"]["benign_epi"]
-    use = carcinoma | benign
-    z, y = scores.validation[use, None], carcinoma[use].astype(np.float64)
-    slope, offset = (float(b) for b in lf.fit(z, y))
-    assert slope > 0, "the logits do not rise with the label"
-    return Scores(*(slope * x + offset for x in scores)), slope, offset
 
 
 def join(a: Scores, b: Scores, combination: DictConfig) -> Scores:
@@ -532,11 +508,8 @@ def rule_tables(
 # --------------------------------------------------------------------------
 
 
-class Stored:
-    """The stored logits of the arms' runs, the pieces of every run in the order of the first.
-
-    `keys`: the read nuclei of the crops of the exchange test, known after the first run.
-    """
+class Stored(StoredScores):
+    """The stored logits of the arms' runs, by token, dilation and seed."""
 
     def __init__(
         self,
@@ -544,23 +517,11 @@ class Stored:
         on: rbt.Inputs,
         cells: dict[rbt.Cell, dict[int, arms.TrainingRun]],
     ) -> None:
-        self.config, self.on, self.cells = config, on, cells
-        self.keys: pd.DataFrame | None = None
+        super().__init__(config, on)
+        self.cells = cells
 
     def __call__(self, token: str, dilation: int, seed: int) -> Scores:
-        run = self.cells[token, dilation][seed]
-        logits = rbt.logits_of(self.config, self.on, run)
-        assert logits.untouched is not None, "the untouched slides are read"
-        if self.keys is None:
-            self.keys = logits.pieces[th_mod.KEYS].reset_index(drop=True)
-        z = self.keys.merge(logits.pieces, on=th_mod.KEYS, how="left", validate="1:1")
-        assert z["z_model"].notna().all() and len(logits.pieces) == len(self.keys)
-        validation = rbt.validation_logits(self.config, self.on.val["data"], run)
-        return Scores(
-            validation.astype(np.float64),
-            z["z_model"].to_numpy(np.float64),
-            logits.untouched,
-        )
+        return self.of(self.cells[token, dilation][seed])
 
 
 def tables(
@@ -587,10 +548,7 @@ def tables(
     chosen_rows, scales, started = [], [], time.monotonic()
 
     def add(label: str, seed: int, scores: Scores) -> None:
-        assert source.keys is not None
-        pieces = source.keys.assign(z_model=scores.pieces)
-        logits = rbt.Logits(pieces, None, scores.untouched)
-        read.add(label, seed, scores.validation, logits)
+        read.add(label, seed, scores.validation, source.logits(scores))
         z = scores.validation
         auroc = inside_a_slide(sides, kind, z[y_val], z[benign_val])
         inside.setdefault(label, []).append(auroc)
