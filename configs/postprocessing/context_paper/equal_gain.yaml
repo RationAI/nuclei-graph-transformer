@@ -1,0 +1,254 @@
+# @package _global_
+# Context paper: every rule that lets the surroundings in, read where it gains as much as the
+# others, and on pairs of close nuclei (postprocessing.context_paper.equal_gain). Attention, three
+# seeds, outlines and texture. No training, no GPU.
+#
+#   uv run -m postprocessing.context_paper.equal_gain postprocessing=context_paper/equal_gain
+#
+# Why: `bounded_surroundings` and `known_remedies` read each rule at one strength, and the bounded
+# ones came out safest. They also changed least. If a bound protects small carcinoma by its form,
+# it must do so at an equal gain as well.
+#
+# Validation slides, read on 2027-01-02 at 16:45 UTC from stored scores, change against the short
+# reach, outlines / texture. Close pairs (carcinoma and benign epithelium within 50 um), percent
+# of the pairs:
+#                                      put wrong     put right     net
+#   long reach                         13.7 / 11.8   12.6 / 12.8   -1.1 / +1.0  (undecided)
+#   another seed of the short reach     8.9 /  9.6    8.9 /  9.6    0
+#   average of both reaches             5.7 /  4.5    6.4 /  7.1   +0.6 / +2.5
+#   bound on the long reach, 0.25       2.0 /  1.7    2.6 /  3.0   +0.6 / +1.2
+#   surroundings, strength 1            1.1 /  1.2    3.1 /  3.3   +2.0 / +2.2
+#   bounded surroundings, strength 1    0.6 /  0.8    1.8 /  1.9   +1.2 / +1.1
+# With every benign nucleus in place of the epithelium the net benefit of the surroundings was
+# -0.1 / 0.0. At half the gain of the long reach, AUROC inside a slide in thousandths and isolated
+# foci in points, at an equal rate on benign epithelium and on all benign nuclei:
+#                            inside        foci           foci, all benign
+#   weighted average         +3.2 / +2.6   +0.7 / -1.2    -1.0 / -1.5
+#   bound on the long reach  +3.2 / +2.6   +0.7 / -1.0    -0.9 / -1.3
+#   surroundings             +9.0 / +6.7   +0.6 /  0.0    -1.4 / -2.8
+#   bounded surroundings     +8.7 / +6.5   +0.6 /  0.0    -1.2 / -2.6
+#   gate                     +3.8 / +3.6   +1.2 / -1.4    -1.2 / -2.1
+# So there the bound on the long reach did nothing that a weighted average with a small share of the
+# long reach does not do, and neither bound reached the full gain. This module gives the same values
+# on the validation slides (explicit_surroundings.split=validation), the pairs within half a point,
+# because it draws others.
+#
+# Stated on 2027-01-02 at 17:04 UTC, before the test slides were read at an equal gain or on close
+# pairs. At fixed strengths every rule had been read on them (runs 1a8ac558, 6fe10e53, 87082ade),
+# so q5 to q7 are not blind: they follow in part from values that are known.
+#   q1   the long reach puts no more close pairs right than wrong: holds or is undecided for
+#        outlines, open for texture.
+#   q2   the surroundings do: holds for both.
+#   q3   not if every benign nucleus counts: holds for both.
+#   q4, q5, q6   at half the gain the bound on the long reach is the weighted average: hold for both.
+#   q7   at half the gain the surroundings separate better inside a slide: holds for both.
+#   q8, q9   at half the gain the bound on the surroundings changes nothing: hold for both.
+#   q10  the cost of the surroundings, fewer isolated foci once stroma counts: holds for texture,
+#        undecided for outlines.
+#   q11  the gate finds more lone carcinoma than the average: undecided for outlines, holds for
+#        texture.
+# What follows: if q4 to q6 and q8 to q9 hold, the bound is no remedy of its own and the paper
+# reports the strength of the correction instead. The form that goes to the second cohort is then
+# the simplest one, a weighted average with a small share of the long reach. If one of them fails,
+# the bound keeps its place for the reading in which it is better.
+
+defaults:
+  - /postprocessing/context_paper/explicit_surroundings
+  - _self_
+
+equal_gain:
+  workers: 8
+  fits: 6 # surroundings and gates taken at once, one per token and seed
+  radii_um: [100, 200, 450]
+  shares: [0.25, 0.5, 0.75, 1] # of the gain of the long reach at which the rules are read
+  benign_rate: 0.05 # of all benign nuclei called, for the reading at an equal rate on them
+  close_um: 50
+  pairs_per_slide: 1500 # at most
+  seed: 0
+  rules: # the strengths rise; zero is the short reach
+    - {label: weighted average, rule: weighted average, strengths: [0.1, 0.2, 0.3, 0.4, 0.5, 0.75, 1]}
+    - {label: bound on the long reach, rule: bound on the long reach, strengths: [0.05, 0.1, 0.15, 0.25, 0.4, 0.6, 1, 2, 5]}
+    - {label: surroundings, rule: surroundings, strengths: [0.1, 0.25, 0.5, 0.75, 1, 1.5, 2, 3]}
+    - {label: bounded surroundings, rule: bounded surroundings, strengths: [0.1, 0.25, 0.5, 0.75, 1, 1.5, 2, 4, 8]}
+    - {label: gate, rule: gate, strengths: [0.25, 0.5, 0.75, 1, 1.25, 1.5]}
+  pairs: # beside every model against the short reach; per token
+    - {model: bound on the long reach at 50 % of the gain, reference: weighted average at 50 % of the gain}
+    - {model: surroundings at 50 % of the gain, reference: weighted average at 50 % of the gain}
+    - {model: gate at 50 % of the gain, reference: weighted average at 50 % of the gain}
+    - {model: bounded surroundings at 50 % of the gain, reference: surroundings at 50 % of the gain}
+    - {model: "bound on the long reach, strength 0.25", reference: "weighted average, strength 0.2"}
+  gate: # the one of `benefit_gate` that sees the surroundings
+    sees_around: true
+    groups_um: [30, 50]
+    rings_um: [50, 200, 450]
+    counts_um: [50, 200]
+    situations: [0.02, 0.1, 0.5]
+    per_half: 250000
+    seed: 0
+    trees: {max_iter: 120, learning_rate: 0.1, max_leaf_nodes: 15, min_samples_leaf: 300, l2_regularization: 5}
+
+reach_by_token:
+  rules:
+    - rule: "q1 outlines: the long reach puts no more close pairs right than wrong"
+      quantity: "close pairs, net benefit, benign epithelium"
+      replaced: nothing
+      contrast: pair
+      of: "outlines, long reach against outlines, short reach"
+      scale: difference
+      inside: [-.inf, 0]
+    - rule: "q2 outlines: the surroundings put more close pairs right than wrong"
+      quantity: "close pairs, net benefit, benign epithelium"
+      replaced: nothing
+      contrast: pair
+      of: "outlines, surroundings, strength 1 against outlines, short reach"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "q3 outlines: with every benign nucleus the surroundings put about as many close pairs right as wrong"
+      quantity: "close pairs, net benefit, all benign nuclei"
+      replaced: nothing
+      contrast: pair
+      of: "outlines, surroundings, strength 1 against outlines, short reach"
+      scale: difference
+      inside: [-0.005, 0.005]
+    - rule: "q4 outlines: at half the gain the bound on the long reach puts as many pairs wrong as the average, within half a point"
+      quantity: "close pairs put wrong, benign epithelium"
+      replaced: nothing
+      contrast: pair
+      of: "outlines, bound on the long reach at 50 % of the gain against outlines, weighted average at 50 % of the gain"
+      scale: difference
+      inside: [-0.005, 0.005]
+    - rule: "q5 outlines: at half the gain the bound on the long reach separates inside a slide as the average does"
+      quantity: "AUROC, slides with more carcinoma, against benign epithelium of the same slide"
+      replaced: nothing
+      contrast: pair
+      of: "outlines, bound on the long reach at 50 % of the gain against outlines, weighted average at 50 % of the gain"
+      scale: difference
+      inside: [-0.002, 0.002]
+    - rule: "q6 outlines: at half the gain the bound on the long reach finds as many isolated foci as the average, within a point"
+      quantity: "recall, isolated foci"
+      replaced: nothing
+      contrast: pair
+      of: "outlines, bound on the long reach at 50 % of the gain against outlines, weighted average at 50 % of the gain"
+      scale: difference
+      inside: [-0.01, 0.01]
+    - rule: "q7 outlines: at half the gain the surroundings separate better inside a slide than the average"
+      quantity: "AUROC, slides with more carcinoma, against benign epithelium of the same slide"
+      replaced: nothing
+      contrast: pair
+      of: "outlines, surroundings at 50 % of the gain against outlines, weighted average at 50 % of the gain"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "q8 outlines: at half the gain the bound on the surroundings changes nothing inside a slide"
+      quantity: "AUROC, slides with more carcinoma, against benign epithelium of the same slide"
+      replaced: nothing
+      contrast: pair
+      of: "outlines, bounded surroundings at 50 % of the gain against outlines, surroundings at 50 % of the gain"
+      scale: difference
+      inside: [-0.002, 0.002]
+    - rule: "q9 outlines: at half the gain the bound on the surroundings changes nothing for the isolated foci, within a point"
+      quantity: "recall, isolated foci"
+      replaced: nothing
+      contrast: pair
+      of: "outlines, bounded surroundings at 50 % of the gain against outlines, surroundings at 50 % of the gain"
+      scale: difference
+      inside: [-0.01, 0.01]
+    - rule: "q10 outlines: at half the gain and an equal rate on every benign nucleus the surroundings find fewer isolated foci than the average"
+      quantity: "recall, isolated foci, at an equal rate on all benign nuclei"
+      replaced: nothing
+      contrast: pair
+      of: "outlines, surroundings at 50 % of the gain against outlines, weighted average at 50 % of the gain"
+      scale: difference
+      inside: [-.inf, 0]
+    - rule: "q11 outlines: at half the gain the gate finds more of the carcinoma that lies alone than the average"
+      quantity: "recall, carcinoma surrounded by benign tissue"
+      replaced: nothing
+      contrast: pair
+      of: "outlines, gate at 50 % of the gain against outlines, weighted average at 50 % of the gain"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "q1 texture: the long reach puts no more close pairs right than wrong"
+      quantity: "close pairs, net benefit, benign epithelium"
+      replaced: nothing
+      contrast: pair
+      of: "texture, long reach against texture, short reach"
+      scale: difference
+      inside: [-.inf, 0]
+    - rule: "q2 texture: the surroundings put more close pairs right than wrong"
+      quantity: "close pairs, net benefit, benign epithelium"
+      replaced: nothing
+      contrast: pair
+      of: "texture, surroundings, strength 1 against texture, short reach"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "q3 texture: with every benign nucleus the surroundings put about as many close pairs right as wrong"
+      quantity: "close pairs, net benefit, all benign nuclei"
+      replaced: nothing
+      contrast: pair
+      of: "texture, surroundings, strength 1 against texture, short reach"
+      scale: difference
+      inside: [-0.005, 0.005]
+    - rule: "q4 texture: at half the gain the bound on the long reach puts as many pairs wrong as the average, within half a point"
+      quantity: "close pairs put wrong, benign epithelium"
+      replaced: nothing
+      contrast: pair
+      of: "texture, bound on the long reach at 50 % of the gain against texture, weighted average at 50 % of the gain"
+      scale: difference
+      inside: [-0.005, 0.005]
+    - rule: "q5 texture: at half the gain the bound on the long reach separates inside a slide as the average does"
+      quantity: "AUROC, slides with more carcinoma, against benign epithelium of the same slide"
+      replaced: nothing
+      contrast: pair
+      of: "texture, bound on the long reach at 50 % of the gain against texture, weighted average at 50 % of the gain"
+      scale: difference
+      inside: [-0.002, 0.002]
+    - rule: "q6 texture: at half the gain the bound on the long reach finds as many isolated foci as the average, within a point"
+      quantity: "recall, isolated foci"
+      replaced: nothing
+      contrast: pair
+      of: "texture, bound on the long reach at 50 % of the gain against texture, weighted average at 50 % of the gain"
+      scale: difference
+      inside: [-0.01, 0.01]
+    - rule: "q7 texture: at half the gain the surroundings separate better inside a slide than the average"
+      quantity: "AUROC, slides with more carcinoma, against benign epithelium of the same slide"
+      replaced: nothing
+      contrast: pair
+      of: "texture, surroundings at 50 % of the gain against texture, weighted average at 50 % of the gain"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "q8 texture: at half the gain the bound on the surroundings changes nothing inside a slide"
+      quantity: "AUROC, slides with more carcinoma, against benign epithelium of the same slide"
+      replaced: nothing
+      contrast: pair
+      of: "texture, bounded surroundings at 50 % of the gain against texture, surroundings at 50 % of the gain"
+      scale: difference
+      inside: [-0.002, 0.002]
+    - rule: "q9 texture: at half the gain the bound on the surroundings changes nothing for the isolated foci, within a point"
+      quantity: "recall, isolated foci"
+      replaced: nothing
+      contrast: pair
+      of: "texture, bounded surroundings at 50 % of the gain against texture, surroundings at 50 % of the gain"
+      scale: difference
+      inside: [-0.01, 0.01]
+    - rule: "q10 texture: at half the gain and an equal rate on every benign nucleus the surroundings find fewer isolated foci than the average"
+      quantity: "recall, isolated foci, at an equal rate on all benign nuclei"
+      replaced: nothing
+      contrast: pair
+      of: "texture, surroundings at 50 % of the gain against texture, weighted average at 50 % of the gain"
+      scale: difference
+      inside: [-.inf, 0]
+    - rule: "q11 texture: at half the gain the gate finds more of the carcinoma that lies alone than the average"
+      quantity: "recall, carcinoma surrounded by benign tissue"
+      replaced: nothing
+      contrast: pair
+      of: "texture, gate at 50 % of the gain against texture, weighted average at 50 % of the gain"
+      scale: difference
+      inside: [0, .inf]
+
+metadata:
+  run_name: "context paper: the rules that let the surroundings in at an equal gain and on close nuclei (PANDA Radboud)"
+  description: >-
+    The stored models of both reaches joined by a weighted average, by a bound, by the calls of the
+    short reach around a nucleus with and without the bound, and by a learned gate, each at rising
+    strengths: untouched test slides, read where every rule has the same gain against slides without
+    carcinoma, and the pairs of close nuclei that it puts right and wrong. Three seeds, outlines and
+    texture, no training of a network.
