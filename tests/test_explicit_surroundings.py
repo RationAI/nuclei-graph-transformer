@@ -18,6 +18,7 @@ import postprocessing.context_paper.reach_by_token as rbt
 from nuclei_graph.data.datamodules.collator import nearest_neighbors
 from nuclei_graph.modeling.layers.surroundings import CalledSurroundings
 from postprocessing.common import REPO
+from postprocessing.context_paper.arm_predictions import TrainingRun
 from postprocessing.context_paper.stored_scores import Scores
 
 
@@ -277,6 +278,7 @@ def test_the_resamples_keep_both_kinds_of_slides(config: DictConfig) -> None:
         "own_score_kept",
         "known_remedies_sage",
         "known_remedies_mpnn",
+        "trained_mitigations",
     ],
 )
 def test_every_rule_names_a_pair_that_is_read(name: str) -> None:
@@ -289,3 +291,53 @@ def test_every_rule_names_a_pair_that_is_read(name: str) -> None:
         for p in config.explicit_surroundings.pairs
     }
     assert {str(r.of) for r in config.reach_by_token.rules} <= pairs
+
+
+def test_networks_without_predictions_are_left_out(
+    capsys: pytest.CaptureFixture,
+) -> None:
+    """A trained network is found by arm, reach and seed, and read once it is predicted."""
+    chosen = ["+postprocessing=context_paper/trained_mitigations"]
+    with initialize_config_dir(str(REPO / "configs"), version_base=None):
+        config = compose("postprocessing", chosen)
+    cfg, kinds = config.explicit_surroundings, [str(k) for k in config.kinds]
+
+    def run(
+        arm: str, name: str, seed: int, state: str, **arguments: int
+    ) -> TrainingRun:
+        made = {kind: {f"{name} {kind}": state} for kind in kinds}
+        arguments = {f"data.{k}": v for k, v in arguments.items()}
+        return TrainingRun(
+            arm, seed, name, "37", "FINISHED", "c", None, {}, arguments, made
+        )
+
+    runs = [
+        run("radboud_rpv", "short", 0, "FINISHED", dilation=1),
+        run("radboud_rpv_local_first", "network", 0, "FINISHED"),
+        run("radboud_rpv_surroundings", "near", 0, "FINISHED", dilation=1),
+        run("radboud_rpv_surroundings", "far", 1, "FINISHED", dilation=85),
+        run("radboud_rpv_exchanged", "running", 0, "RUNNING", dilation=85),
+    ]
+    found = ex.trained_runs(config, runs)
+    by_label = {
+        label: {s: r.run_id for s, r in of.items()} for (_, label), of in found.items()
+    }
+    assert by_label == {
+        "the layer trained in the network": {0: "network"},
+        "balanced surroundings": {1: "far"},  # the other reach is another model
+        "exchanged tissue": {},
+    }
+    read = ex.with_trained(config, found)
+    assert [t.label for t in read.explicit_surroundings.trained] == [
+        "the layer trained in the network"
+    ]
+    assert len(cfg.trained) == 3  # the config itself stays as it is
+    left = {str(p[k]) for p in read.explicit_surroundings.pairs for k in p}
+    assert not left & {"balanced surroundings", "exchanged tissue"}
+    assert {str(r.rule)[:2] for r in read.reach_by_token.rules} == {
+        "e1",
+        "e2",
+        "e3",
+        "e4",
+    }
+    assert "exchanged tissue: not predicted yet" in capsys.readouterr().out

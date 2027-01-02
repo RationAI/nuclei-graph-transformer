@@ -172,6 +172,14 @@ arms:
     runs:
       - aabcbcb147834fa3bc20c951ba0e79d6 # dilation 85, seed 0 (started on 2027-01-02)
       - 95cae52524234b8581379a8d54fc8fa1 # dilation 1, seed 0 (started on 2027-01-02)
+  # `radboud_rpv` trained on exchanged tissue (trained_mitigations)
+  radboud_rpv_exchanged:
+    prediction_config: nuclei_level/context_paper/radboud_rpv_exchanged
+    role: exchanged_test_predictions
+    arguments: [data.dilation]
+    trained: {logger.tags.intervention: radboud_rpv_exchanged, data.k: 24}
+    runs:
+      - 645c2ba5efbc4e45b5d548c6846cc8bc # dilation 85, seed 0 (started on 2027-01-02)
   # the local decision first, then the calls around each nucleus, trained as one network
   radboud_rpv_local_first:
     prediction_config: nuclei_level/context_paper/radboud_rpv_local_first

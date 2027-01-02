@@ -1,0 +1,15 @@
+# @package _global_
+# Context paper: test predictions of a model of `radboud_rpv_exchanged` (PANDA Radboud). Model and
+# lists of neighbors are those of `radboud_rpv`; the training alone differs.
+
+defaults:
+  - /experiment/modeling/prediction/nuclei_level/context_paper/radboud_rpv
+  - _self_
+
+logger:
+  tags:
+    intervention: radboud_rpv_exchanged
+    role: exchanged_test_predictions
+
+metadata:
+  run_name: "context paper, Radboud: test predictions, trained on exchanged tissue, dilation ${data.dilation}"

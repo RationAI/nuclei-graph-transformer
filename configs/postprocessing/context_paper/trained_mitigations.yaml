@@ -1,0 +1,265 @@
+# @package _global_
+# Context paper: the trained candidates for a mitigation beside the rules put on stored models
+# (`known_remedies`, `explicit_surroundings_layer`, `bounded_surroundings`), in one table. Outlines,
+# attention, seed 0, PANDA Radboud, test slides and the exchange test. No GPU.
+#   the layer trained in the network   `radboud_rpv_local_first`, lists of the short reach
+#   balanced surroundings              `radboud_rpv_surroundings`, lists of the long reach
+#   exchanged tissue                   `radboud_rpv_exchanged`, lists of the long reach
+# A network without finished predictions is left out with its pairs and rules, so the same call
+# reads what exists. Each network needs one reach; the average and the smooth bound need two.
+#
+#   uv run -m postprocessing.context_paper.explicit_surroundings postprocessing=context_paper/trained_mitigations
+#
+# The rules repeat what the configs of the trainings state: (e1) to (e4) of
+# `radboud_rpv_local_first`, (m1) to (m3) of `radboud_rpv_exchanged` for both trainings on the long
+# reach. Against the short reach in this seed the long reach gains 0.0082 and loses 0.139 of the
+# isolated foci, so half of the gain is 0.0041 and a quarter of the loss 0.035. (m3) is met
+# against a rule on stored models if one of its four holds and none of them fails.
+#
+# What it cannot decide: one seed, so an outcome is preliminary. The rates are set on benign
+# epithelium; where stroma counts as benign, the isolated foci can read otherwise
+# (`surroundings_by_benign_radboud`), so that reading follows before a network is recommended.
+#
+# Written on 2027-01-02 at 16:31 UTC, while the three networks were training and before any of
+# them was read on the test slides.
+
+defaults:
+  - /postprocessing/context_paper/explicit_surroundings_layer
+  - _self_
+
+explicit_surroundings:
+  joined: # the member of the grid that the validation nuclei chose in every pair of models
+    - {label: smooth bound, rule: smooth bound, grid: {a: [0.25, 0.5, 1, 2]}}
+  added:
+    - {label: the layer put on the short reach, radii_um: [100, 200, 450], strength: 1}
+    - {label: the bounded layer put on the short reach, radii_um: [100, 200, 450], strength: 1, bounded: true}
+  trained:
+    - {label: the layer trained in the network, token: outlines, arm: radboud_rpv_local_first}
+    - {label: balanced surroundings, token: outlines, arm: radboud_rpv_surroundings, arguments: {data.dilation: 85}}
+    - {label: exchanged tissue, token: outlines, arm: radboud_rpv_exchanged, arguments: {data.dilation: 85}}
+  pairs:
+    - {model: long reach, reference: short reach}
+    - {model: average of both reaches, reference: short reach}
+    - {model: smooth bound, reference: short reach}
+    - {model: the layer put on the short reach, reference: short reach}
+    - {model: the bounded layer put on the short reach, reference: short reach}
+    - {model: the layer trained in the network, reference: short reach}
+    - {model: balanced surroundings, reference: short reach}
+    - {model: exchanged tissue, reference: short reach}
+    - {model: smooth bound, reference: long reach}
+    - {model: the layer put on the short reach, reference: long reach}
+    - {model: the layer trained in the network, reference: long reach}
+    - {model: balanced surroundings, reference: long reach}
+    - {model: exchanged tissue, reference: long reach}
+    - {model: the layer trained in the network, reference: the layer put on the short reach}
+    - {model: the layer trained in the network, reference: smooth bound}
+    - {model: the layer trained in the network, reference: average of both reaches}
+    - {model: balanced surroundings, reference: the layer put on the short reach}
+    - {model: balanced surroundings, reference: smooth bound}
+    - {model: balanced surroundings, reference: average of both reaches}
+    - {model: exchanged tissue, reference: the layer put on the short reach}
+    - {model: exchanged tissue, reference: smooth bound}
+    - {model: exchanged tissue, reference: average of both reaches}
+    - {model: the layer trained in the network, reference: the bounded layer put on the short reach}
+
+reach_by_token:
+  tokens: [{label: outlines, arm: radboud_rpv}]
+  seeds: [0]
+  rules:
+    - rule: "e1 layer in the network: gains at least as much as the long reach"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of slides with no carcinoma
+      replaced: nothing
+      contrast: pair
+      of: "outlines, the layer trained in the network against outlines, short reach"
+      scale: difference
+      inside: [0.0082, .inf]
+    - rule: "e2 layer in the network: separates better inside a slide than the short reach"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of the same slide
+      replaced: nothing
+      contrast: pair
+      of: "outlines, the layer trained in the network against outlines, short reach"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "e3 layer in the network: loses no more than a quarter of the isolated foci that the long reach loses"
+      quantity: recall, isolated foci
+      replaced: nothing
+      contrast: pair
+      of: "outlines, the layer trained in the network against outlines, short reach"
+      scale: difference
+      inside: [-0.035, .inf]
+    - rule: "e4 layer in the network: gains more than the layer put on afterwards"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of slides with no carcinoma
+      replaced: nothing
+      contrast: pair
+      of: "outlines, the layer trained in the network against outlines, the layer put on the short reach"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "e4 layer in the network: finds more of the isolated foci than the layer put on afterwards"
+      quantity: recall, isolated foci
+      replaced: nothing
+      contrast: pair
+      of: "outlines, the layer trained in the network against outlines, the layer put on the short reach"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "m1 balanced: finds more of the isolated foci than the long reach"
+      quantity: recall, isolated foci
+      replaced: nothing
+      contrast: pair
+      of: "outlines, balanced surroundings against outlines, long reach"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "m1 balanced: separates better inside a slide than the long reach"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of the same slide
+      replaced: nothing
+      contrast: pair
+      of: "outlines, balanced surroundings against outlines, long reach"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "m2 balanced: keeps at least half of the gain of the long reach"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of slides with no carcinoma
+      replaced: nothing
+      contrast: pair
+      of: "outlines, balanced surroundings against outlines, short reach"
+      scale: difference
+      inside: [0.0041, .inf]
+    - rule: "m3 balanced: gains more than the layer put on afterwards"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of slides with no carcinoma
+      replaced: nothing
+      contrast: pair
+      of: "outlines, balanced surroundings against outlines, the layer put on the short reach"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "m3 balanced: separates better inside a slide than the layer put on afterwards"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of the same slide
+      replaced: nothing
+      contrast: pair
+      of: "outlines, balanced surroundings against outlines, the layer put on the short reach"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "m3 balanced: finds more of the isolated foci than the layer put on afterwards"
+      quantity: recall, isolated foci
+      replaced: nothing
+      contrast: pair
+      of: "outlines, balanced surroundings against outlines, the layer put on the short reach"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "m3 balanced: calls less of the surrounded benign epithelium than the layer put on afterwards"
+      quantity: rate on benign epithelium surrounded by carcinoma
+      replaced: nothing
+      contrast: pair
+      of: "outlines, balanced surroundings against outlines, the layer put on the short reach"
+      scale: difference
+      inside: [-.inf, 0]
+    - rule: "m3 balanced: gains more than the smooth bound"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of slides with no carcinoma
+      replaced: nothing
+      contrast: pair
+      of: "outlines, balanced surroundings against outlines, smooth bound"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "m3 balanced: separates better inside a slide than the smooth bound"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of the same slide
+      replaced: nothing
+      contrast: pair
+      of: "outlines, balanced surroundings against outlines, smooth bound"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "m3 balanced: finds more of the isolated foci than the smooth bound"
+      quantity: recall, isolated foci
+      replaced: nothing
+      contrast: pair
+      of: "outlines, balanced surroundings against outlines, smooth bound"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "m3 balanced: calls less of the surrounded benign epithelium than the smooth bound"
+      quantity: rate on benign epithelium surrounded by carcinoma
+      replaced: nothing
+      contrast: pair
+      of: "outlines, balanced surroundings against outlines, smooth bound"
+      scale: difference
+      inside: [-.inf, 0]
+    - rule: "m1 exchanged: finds more of the isolated foci than the long reach"
+      quantity: recall, isolated foci
+      replaced: nothing
+      contrast: pair
+      of: "outlines, exchanged tissue against outlines, long reach"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "m1 exchanged: separates better inside a slide than the long reach"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of the same slide
+      replaced: nothing
+      contrast: pair
+      of: "outlines, exchanged tissue against outlines, long reach"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "m2 exchanged: keeps at least half of the gain of the long reach"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of slides with no carcinoma
+      replaced: nothing
+      contrast: pair
+      of: "outlines, exchanged tissue against outlines, short reach"
+      scale: difference
+      inside: [0.0041, .inf]
+    - rule: "m3 exchanged: gains more than the layer put on afterwards"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of slides with no carcinoma
+      replaced: nothing
+      contrast: pair
+      of: "outlines, exchanged tissue against outlines, the layer put on the short reach"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "m3 exchanged: separates better inside a slide than the layer put on afterwards"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of the same slide
+      replaced: nothing
+      contrast: pair
+      of: "outlines, exchanged tissue against outlines, the layer put on the short reach"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "m3 exchanged: finds more of the isolated foci than the layer put on afterwards"
+      quantity: recall, isolated foci
+      replaced: nothing
+      contrast: pair
+      of: "outlines, exchanged tissue against outlines, the layer put on the short reach"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "m3 exchanged: calls less of the surrounded benign epithelium than the layer put on afterwards"
+      quantity: rate on benign epithelium surrounded by carcinoma
+      replaced: nothing
+      contrast: pair
+      of: "outlines, exchanged tissue against outlines, the layer put on the short reach"
+      scale: difference
+      inside: [-.inf, 0]
+    - rule: "m3 exchanged: gains more than the smooth bound"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of slides with no carcinoma
+      replaced: nothing
+      contrast: pair
+      of: "outlines, exchanged tissue against outlines, smooth bound"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "m3 exchanged: separates better inside a slide than the smooth bound"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of the same slide
+      replaced: nothing
+      contrast: pair
+      of: "outlines, exchanged tissue against outlines, smooth bound"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "m3 exchanged: finds more of the isolated foci than the smooth bound"
+      quantity: recall, isolated foci
+      replaced: nothing
+      contrast: pair
+      of: "outlines, exchanged tissue against outlines, smooth bound"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "m3 exchanged: calls less of the surrounded benign epithelium than the smooth bound"
+      quantity: rate on benign epithelium surrounded by carcinoma
+      replaced: nothing
+      contrast: pair
+      of: "outlines, exchanged tissue against outlines, smooth bound"
+      scale: difference
+      inside: [-.inf, 0]
+
+metadata:
+  run_name: "context paper: trained mitigations beside the rules on stored models (PANDA Radboud)"
+  description: >-
+    The layer of called surroundings trained in the network, the loss that balances the
+    surroundings and the training on exchanged tissue, beside the average, the smooth bound and
+    the layer put on the stored models: untouched test slides and the exchange test. Outlines,
+    attention, one seed.

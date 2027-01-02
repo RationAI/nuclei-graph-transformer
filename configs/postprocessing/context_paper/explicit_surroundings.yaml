@@ -100,6 +100,7 @@ explicit_surroundings:
   averaged: null # lists of neighbors over which the short reach is averaged (`neighbor_average`)
   gates: [] # gates that learn where the surroundings help (`benefit_gate`)
   joined: [] # known remedies that join both reaches by rule (`gated_reaches`)
+  trained: [] # further networks: {label, token, arm, arguments}; one not predicted yet is left out
   added: # to the logits of the short reach: strength times the mean of the terms of the radii
     - {label: short reach plus surroundings, radii_um: [450], strength: 0.5}
     - {label: "short reach plus surroundings, 200 um", radii_um: [200], strength: 1}

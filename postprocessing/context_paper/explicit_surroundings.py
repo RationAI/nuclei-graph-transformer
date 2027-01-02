@@ -383,16 +383,18 @@ def scores_of(
     long: Scores,
     keys: pd.DataFrame | None = None,
     listed: Mapping[str, Scores] | None = None,
+    trained: Mapping[str, Scores] | None = None,
 ) -> dict[str, Scores]:
     """Per label the logits of a model; `keys` name the read nuclei of the crops, if any.
 
     `listed`: the logits of the short reach averaged over lists of neighbors (`averaged`). They
     are read alone and, with the same weight, beside the own score of the nucleus.
+    `trained`: the stored logits of further networks, read as they are (`trained_runs`).
     """
     cfg = config.explicit_surroundings
     near, slope, offset = calibrated(val, short)
     far = calibrated(val, long)[0]
-    out = {SHORT: short, LONG: long}
+    out = {SHORT: short, LONG: long, **(trained or {})}
     for label, mean in (listed or {}).items():
         mean = Scores(*(slope * z + offset for z in mean))
         out[label] = mean
@@ -510,6 +512,7 @@ def read_pair(job: tuple[str, int]) -> tuple[str, int, list[dict], dict]:
         *_G["scores"][job],
         None if crops is None else crops.keys,
         _G["averaged"].get(job),
+        _G["trained"][job],
     )
     rows, read = [], {}
     for label, z in listed.items():
@@ -524,10 +527,56 @@ def read_pair(job: tuple[str, int]) -> tuple[str, int, list[dict], dict]:
     return token, seed, rows, read
 
 
+def trained_runs(
+    config: DictConfig, runs: list[arms.TrainingRun]
+) -> dict[tuple[str, str], dict[int, arms.TrainingRun]]:
+    """Per token and label of `trained` the runs by seed that have all predictions of `kinds`."""
+    found: dict = {}
+    for t in config.explicit_surroundings.trained:
+        arguments = dict(t.get("arguments", {}))
+        of_seed = found.setdefault((str(t.token), str(t.label)), {})
+        for r in runs:
+            if r.arm != str(t.arm) or any(
+                r.arguments[k] != v for k, v in arguments.items()
+            ):
+                continue
+            r = rbt.chosen(config, r)
+            if all(rbt.predicted(r, str(kind)) for kind in config.kinds):
+                assert r.seed not in of_seed, f"{t.label}: seed {r.seed} twice"
+                of_seed[r.seed] = r
+    return found
+
+
+def with_trained(
+    config: DictConfig, found: Mapping[tuple[str, str], Mapping[int, arms.TrainingRun]]
+) -> DictConfig:
+    """The config without the networks of `trained` that lack a seed, their pairs and rules."""
+    config = config.copy()
+    cfg, seeds = config.explicit_surroundings, set(config.reach_by_token.seeds)
+    missing = {label for (_, label), runs in found.items() if seeds - set(runs)}
+    for label in sorted(missing):
+        print(f"{label}: not predicted yet, not read", flush=True)
+    cfg.trained = [t for t in cfg.trained if str(t.label) not in missing]
+    cfg.pairs = [p for p in cfg.pairs if not {str(p.model), str(p.reference)} & missing]
+    gone = {model_name(t, label) for t in rbt.tokens_of(config) for label in missing}
+    config.reach_by_token.rules = [
+        r
+        for r in config.reach_by_token.rules
+        if not gone & set(str(r.of).split(" against "))
+    ]
+    return config
+
+
 def analyze(
-    config: DictConfig, cells: dict[rbt.Cell, dict[int, arms.TrainingRun]], out: Path
+    config: DictConfig,
+    cells: dict[rbt.Cell, dict[int, arms.TrainingRun]],
+    networks: Mapping[tuple[str, str], Mapping[int, arms.TrainingRun]],
+    out: Path,
 ) -> None:
-    """Writes models.csv, pairs.csv, pairs_by_seed.csv and rules.csv to `out`."""
+    """Writes models.csv, pairs.csv, pairs_by_seed.csv and rules.csv to `out`.
+
+    `networks`: of `trained_runs`, only those that are read (`with_trained`).
+    """
     cfg, seeds = config.explicit_surroundings, rbt.seeds_of(config, cells)
     val = ctab.split_inputs(config, "validation")
     on = split_of(config, val)
@@ -544,8 +593,7 @@ def analyze(
     rate = ctab.baseline_fpr(config, val)[0]
     crops = crops_of(config, val, rate, on, cells[jobs[0][0], short][jobs[0][1]])
 
-    def stored(token: str, dilation: int, seed: int) -> Scores:
-        run = cells[token, dilation][seed]
+    def stored(run: arms.TrainingRun) -> Scores:
         z = rbt.validation_logits(config, data, run).astype(np.float64)
         if cfg.split != "test":
             return Scores(z, NO_PIECES, z)
@@ -559,7 +607,21 @@ def analyze(
         return Scores(z, pieces, rbt.untouched_logits(config, on.nuclei, run))
 
     # one after another: a run may have to be fetched from the tracking server
-    scores = {j: (stored(j[0], short, j[1]), stored(j[0], long, j[1])) for j in jobs}
+    scores = {
+        (token, seed): (
+            stored(cells[token, short][seed]),
+            stored(cells[token, long][seed]),
+        )
+        for token, seed in jobs
+    }
+    trained = {
+        (token, seed): {
+            label: stored(runs[seed])
+            for (of, label), runs in networks.items()
+            if of == token
+        }
+        for token, seed in jobs
+    }
     print("all predictions read", flush=True)
     _G.update(config=config, val=val, on=on, val_slides=(slide, xy), scores=scores)
     listed = {}
@@ -567,7 +629,7 @@ def analyze(
         of_short = {job: short for job, (short, _) in scores.items()}
         listed = averaged(config, (slide, xy), on, of_short)
         print("averages over the lists taken", flush=True)
-    _G.update(rate=rate, crops=crops, averaged=listed)
+    _G.update(rate=rate, crops=crops, averaged=listed, trained=trained)
     rows, of_seed = [], {s: {rbt.STATED: {}} for s in seeds}
     with mp.get_context("fork").Pool(int(cfg.workers)) as pool:
         for token, seed, models, read in pool.imap(read_pair, jobs):
@@ -612,7 +674,9 @@ def analyze(
 @autolog
 def main(config: DictConfig, logger: MLFlowLogger) -> None:
     with results_folder(logger) as out:
-        client, listed = MlflowClient(), list(rbt.tokens_of(config).values())
+        client, of_tokens = MlflowClient(), list(rbt.tokens_of(config).values())
+        further = {str(t.arm) for t in config.explicit_surroundings.trained}
+        listed = of_tokens + sorted(further - set(of_tokens))
         with TemporaryDirectory() as tmp:
             runs = [
                 arms.read_run(client, config, str(arm), str(run), Path(tmp))
@@ -620,7 +684,13 @@ def main(config: DictConfig, logger: MLFlowLogger) -> None:
                 for run in config.arms[arm].runs
             ]
         print(arms.table(runs), flush=True)
-        analyze(config, rbt.cells_of(config, runs), out)
+        networks = trained_runs(config, runs)
+        read = with_trained(config, networks)
+        kept = {
+            (str(t.token), str(t.label)) for t in read.explicit_surroundings.trained
+        }
+        cells = rbt.cells_of(config, [r for r in runs if r.arm in of_tokens])
+        analyze(read, cells, {k: v for k, v in networks.items() if k in kept}, out)
         known = {r.run_id for r in runs} | ps.comparison_run_ids(config)
         known |= {i for r in runs for made in r.predictions.values() for i in made}
         check_private(out, run_ids=known | ct_mod.run_ids(config))
