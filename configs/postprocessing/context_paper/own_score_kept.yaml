@@ -37,6 +37,28 @@
 # If o1 to o4 hold, the order of the two steps does not explain what the layer saves. The own score
 # has to stay, and that alone is not enough: how far the added term looks and how strongly it
 # counts matter too, which this comparison does not take apart.
+# OUTCOME (run 314cf310, code 1b172cc2, read on 2027-01-02, three seeds): o1 to o5 hold for both
+# tokens, in every seed. Change against the short reach at the stated threshold, in AUROC (against
+# slides without carcinoma, inside a slide) and in points:
+#                                     gain     inside   foci    alone  surrounded
+#   outlines
+#     long reach                      +0.011   -0.023   -12.5   -7.8   +25.9
+#     averaged once                   +0.024   +0.022    -9.5  -14.0   +28.1
+#     own score and averaged once     +0.018   +0.018    -3.2   -6.3   +13.7
+#     averaged 8 times                +0.032   -0.022   -20.4  -22.4   +47.2
+#     own score and averaged 8 times  +0.030   +0.022    -8.4  -10.3   +31.6
+#     the layer                       +0.015   +0.020    +1.2   -5.0    +9.7
+#   texture
+#     long reach                      +0.013   -0.004    -4.0   -5.4   +29.1
+#     averaged once                   +0.004   -0.000   -16.0  -24.9   +27.1
+#     own score and averaged once     +0.006   +0.009    -5.7  -12.5   +15.9
+#     averaged 8 times                +0.005   -0.051   -28.0  -32.0   +40.8
+#     own score and averaged 8 times  +0.011   +0.008   -13.7  -19.1   +31.3
+#     the layer                       +0.005   +0.012    -0.2   -7.5   +11.7
+# So local first is no protection by itself: finished local scores that are averaged over the far
+# lists lose more isolated foci than the long reach does. The own score kept beside the same
+# average saves 12 and 14 points of them and turns the separation inside a slide from a loss into a
+# gain, and isolated foci are still lost.
 
 defaults:
   - /postprocessing/context_paper/explicit_surroundings_layer

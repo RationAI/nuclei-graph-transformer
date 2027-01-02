@@ -1,9 +1,49 @@
 # @package _global_
 
-# Context paper (postprocessing.context_paper.surroundings_by_runs), MMCI: the fixed form of the
-# correction (surroundings_form) on the second cohort that it was fixed for. Sensitive cluster.
-# The expectations are added here, from the rehearsal on PANDA
-# (surroundings_by_runs_radboud), before this config is run.
+# Context paper (postprocessing.context_paper.surroundings_by_runs), MMCI: two forms of the
+# correction on the second cohort, both fixed on PANDA before any score was read with them here.
+# (a) The bounded layer (surroundings_form): needs the model with the short reach alone.
+# (b) The smooth bound on the long reach (`gated_reaches.smooth_bound`, a late fusion in Table S5
+#     of Kim et al.) with the multiplier 0.25, which all six pairs of PANDA models chose on
+#     their validation slides: needs the models of both reaches.
+# Both are put on the stored logits; nothing is fitted on this cohort. Attention, one seed, the
+# kept weights. The 87 test slides of 10 patients; the intervals resample patients. Stored
+# predictions, no GPU; sensitive cluster.
+#
+#   uv run -m postprocessing.context_paper.surroundings_by_runs postprocessing=context_paper/surroundings_by_runs_mmci
+#
+# Labels. A pathologist drew regions, so the stroma inside a tumour is labelled carcinoma and
+# there is no label of benign epithelium. The benign side is every nucleus outside the regions.
+# On PANDA the stroma inside a tumour is labelled benign, and the rehearsal there
+# (surroundings_by_runs_radboud, run 5c94be43) shows what this does: the bounded layer calls more
+# of that stroma, so at an equal rate over all benign nuclei it loses 4.5 (outlines) and 6.8
+# (texture) points of the isolated foci, although it loses none at an equal rate on benign
+# epithelium. Against the PANDA nuclei with less than 0.1 carcinoma around them, which are
+# closest to the benign side here, it loses none (+0.4 and -1.0), separates better inside a
+# slide (+0.005 and +0.003) and against slides without carcinoma (+0.005 and +0.001).
+#
+# Stated on 2027-01-02 at 16:16 UTC, before any score of this cohort was read with either form and
+# before the long reach has ended its training. Known: how many foci, slides and patients each
+# reading rests on (there are isolated foci in all ten patients, enough to read them),
+# and the validation metrics of the trainings. At the threshold at which a model calls 5 % of the
+# benign nuclei; the separations need none. Against the short reach, for both tokens:
+#   a1, b1  the separation from slides without carcinoma does not fall: holds. Above zero: expected
+#           with outlines, open with texture.
+#   a2, b2  the separation inside a slide rises: holds. The labels are regions, which suits a form
+#           that looks around a nucleus.
+#   a3, b3  no more than 3 points of the isolated foci are lost: expected; with ten patients an
+#           undecided reading would not surprise.
+# And when the long reach can be read:
+#   c1  the long reach loses isolated foci against the short reach, as on PANDA. Expected with
+#       outlines, open with texture. If it loses none here, there is nothing to repair on this
+#       cohort and a3 and b3 say only that the forms do no harm.
+#   c2  (a) finds more isolated foci than the long reach, where c1 holds.
+#   c3  (b) finds more isolated foci than the long reach, where c1 holds.
+# What follows. If a1 to a3 hold, the bounded layer is confirmed on the second cohort for labels
+# of this kind. If a3 fails, it costs small carcinoma here and is not recommended, whatever it
+# gains. The same for (b). If both hold, (b) is the safer form, because it lost less on PANDA when
+# every benign nucleus counts, and (a) the one that needs one model. The carcinoma with hardly any
+# carcinoma around it is reported without a rule: too few nuclei on too few slides.
 
 defaults:
   - /postprocessing/context_paper/separation_by_distance_mmci
@@ -39,13 +79,200 @@ model_pairs:
     - {model: "outlines, smooth bound", reference: "outlines, short reach"}
     - {model: "outlines, bounded layer", reference: "outlines, short reach"}
     - {model: "outlines, bounded layer", reference: "outlines, long reach"}
+    - {model: "outlines, smooth bound", reference: "outlines, long reach"}
     - {model: "outlines, bounded layer", reference: "outlines, smooth bound"}
     - {model: "texture, long reach", reference: "texture, short reach"}
     - {model: "texture, average of both reaches", reference: "texture, short reach"}
     - {model: "texture, smooth bound", reference: "texture, short reach"}
     - {model: "texture, bounded layer", reference: "texture, short reach"}
     - {model: "texture, bounded layer", reference: "texture, long reach"}
+    - {model: "texture, smooth bound", reference: "texture, long reach"}
     - {model: "texture, bounded layer", reference: "texture, smooth bound"}
 
+surroundings_by_runs:
+  rules: # read at one threshold; the separations are the same at each
+    - rule: "a1 outlines, bounded layer: separates no worse from slides without carcinoma than the short reach"
+      quantity: "AUROC, slides with more carcinoma, against benign nuclei of slides with no carcinoma"
+      replaced: nothing
+      contrast: pair
+      of: "outlines, bounded layer against outlines, short reach"
+      scale: difference
+      inside: [-0.001, .inf]
+      at: [benign nuclei of the test slides]
+    - rule: "a1 outlines, bounded layer: separates better from slides without carcinoma"
+      quantity: "AUROC, slides with more carcinoma, against benign nuclei of slides with no carcinoma"
+      replaced: nothing
+      contrast: pair
+      of: "outlines, bounded layer against outlines, short reach"
+      scale: difference
+      inside: [0, .inf]
+      at: [benign nuclei of the test slides]
+    - rule: "a2 outlines, bounded layer: separates better inside a slide"
+      quantity: "AUROC, slides with more carcinoma, against benign nuclei of the same slide"
+      replaced: nothing
+      contrast: pair
+      of: "outlines, bounded layer against outlines, short reach"
+      scale: difference
+      inside: [0, .inf]
+      at: [benign nuclei of the test slides]
+    - rule: "a3 outlines, bounded layer: loses no more than 3 points of the isolated foci"
+      quantity: "recall, isolated foci"
+      replaced: nothing
+      contrast: pair
+      of: "outlines, bounded layer against outlines, short reach"
+      scale: difference
+      inside: [-0.03, .inf]
+      at: [benign nuclei of the test slides]
+    - rule: "b1 outlines, smooth bound: separates no worse from slides without carcinoma than the short reach"
+      quantity: "AUROC, slides with more carcinoma, against benign nuclei of slides with no carcinoma"
+      replaced: nothing
+      contrast: pair
+      of: "outlines, smooth bound against outlines, short reach"
+      scale: difference
+      inside: [-0.001, .inf]
+      at: [benign nuclei of the test slides]
+    - rule: "b1 outlines, smooth bound: separates better from slides without carcinoma"
+      quantity: "AUROC, slides with more carcinoma, against benign nuclei of slides with no carcinoma"
+      replaced: nothing
+      contrast: pair
+      of: "outlines, smooth bound against outlines, short reach"
+      scale: difference
+      inside: [0, .inf]
+      at: [benign nuclei of the test slides]
+    - rule: "b2 outlines, smooth bound: separates better inside a slide"
+      quantity: "AUROC, slides with more carcinoma, against benign nuclei of the same slide"
+      replaced: nothing
+      contrast: pair
+      of: "outlines, smooth bound against outlines, short reach"
+      scale: difference
+      inside: [0, .inf]
+      at: [benign nuclei of the test slides]
+    - rule: "b3 outlines, smooth bound: loses no more than 3 points of the isolated foci"
+      quantity: "recall, isolated foci"
+      replaced: nothing
+      contrast: pair
+      of: "outlines, smooth bound against outlines, short reach"
+      scale: difference
+      inside: [-0.03, .inf]
+      at: [benign nuclei of the test slides]
+    - rule: "c1 outlines: the long reach loses isolated foci"
+      quantity: "recall, isolated foci"
+      replaced: nothing
+      contrast: pair
+      of: "outlines, long reach against outlines, short reach"
+      scale: difference
+      inside: [-.inf, 0]
+      at: [benign nuclei of the test slides]
+    - rule: "c2 outlines: the bounded layer finds more isolated foci than the long reach"
+      quantity: "recall, isolated foci"
+      replaced: nothing
+      contrast: pair
+      of: "outlines, bounded layer against outlines, long reach"
+      scale: difference
+      inside: [0, .inf]
+      at: [benign nuclei of the test slides]
+    - rule: "c3 outlines: the smooth bound finds more isolated foci than the long reach"
+      quantity: "recall, isolated foci"
+      replaced: nothing
+      contrast: pair
+      of: "outlines, smooth bound against outlines, long reach"
+      scale: difference
+      inside: [0, .inf]
+      at: [benign nuclei of the test slides]
+    - rule: "a1 texture, bounded layer: separates no worse from slides without carcinoma than the short reach"
+      quantity: "AUROC, slides with more carcinoma, against benign nuclei of slides with no carcinoma"
+      replaced: nothing
+      contrast: pair
+      of: "texture, bounded layer against texture, short reach"
+      scale: difference
+      inside: [-0.001, .inf]
+      at: [benign nuclei of the test slides]
+    - rule: "a1 texture, bounded layer: separates better from slides without carcinoma"
+      quantity: "AUROC, slides with more carcinoma, against benign nuclei of slides with no carcinoma"
+      replaced: nothing
+      contrast: pair
+      of: "texture, bounded layer against texture, short reach"
+      scale: difference
+      inside: [0, .inf]
+      at: [benign nuclei of the test slides]
+    - rule: "a2 texture, bounded layer: separates better inside a slide"
+      quantity: "AUROC, slides with more carcinoma, against benign nuclei of the same slide"
+      replaced: nothing
+      contrast: pair
+      of: "texture, bounded layer against texture, short reach"
+      scale: difference
+      inside: [0, .inf]
+      at: [benign nuclei of the test slides]
+    - rule: "a3 texture, bounded layer: loses no more than 3 points of the isolated foci"
+      quantity: "recall, isolated foci"
+      replaced: nothing
+      contrast: pair
+      of: "texture, bounded layer against texture, short reach"
+      scale: difference
+      inside: [-0.03, .inf]
+      at: [benign nuclei of the test slides]
+    - rule: "b1 texture, smooth bound: separates no worse from slides without carcinoma than the short reach"
+      quantity: "AUROC, slides with more carcinoma, against benign nuclei of slides with no carcinoma"
+      replaced: nothing
+      contrast: pair
+      of: "texture, smooth bound against texture, short reach"
+      scale: difference
+      inside: [-0.001, .inf]
+      at: [benign nuclei of the test slides]
+    - rule: "b1 texture, smooth bound: separates better from slides without carcinoma"
+      quantity: "AUROC, slides with more carcinoma, against benign nuclei of slides with no carcinoma"
+      replaced: nothing
+      contrast: pair
+      of: "texture, smooth bound against texture, short reach"
+      scale: difference
+      inside: [0, .inf]
+      at: [benign nuclei of the test slides]
+    - rule: "b2 texture, smooth bound: separates better inside a slide"
+      quantity: "AUROC, slides with more carcinoma, against benign nuclei of the same slide"
+      replaced: nothing
+      contrast: pair
+      of: "texture, smooth bound against texture, short reach"
+      scale: difference
+      inside: [0, .inf]
+      at: [benign nuclei of the test slides]
+    - rule: "b3 texture, smooth bound: loses no more than 3 points of the isolated foci"
+      quantity: "recall, isolated foci"
+      replaced: nothing
+      contrast: pair
+      of: "texture, smooth bound against texture, short reach"
+      scale: difference
+      inside: [-0.03, .inf]
+      at: [benign nuclei of the test slides]
+    - rule: "c1 texture: the long reach loses isolated foci"
+      quantity: "recall, isolated foci"
+      replaced: nothing
+      contrast: pair
+      of: "texture, long reach against texture, short reach"
+      scale: difference
+      inside: [-.inf, 0]
+      at: [benign nuclei of the test slides]
+    - rule: "c2 texture: the bounded layer finds more isolated foci than the long reach"
+      quantity: "recall, isolated foci"
+      replaced: nothing
+      contrast: pair
+      of: "texture, bounded layer against texture, long reach"
+      scale: difference
+      inside: [0, .inf]
+      at: [benign nuclei of the test slides]
+    - rule: "c3 texture: the smooth bound finds more isolated foci than the long reach"
+      quantity: "recall, isolated foci"
+      replaced: nothing
+      contrast: pair
+      of: "texture, smooth bound against texture, long reach"
+      scale: difference
+      inside: [0, .inf]
+      at: [benign nuclei of the test slides]
+
 metadata:
-  run_name: "context paper: the fixed form of the correction on a second cohort (MMCI)"
+  run_name: "context paper: two fixed forms of the correction on a second cohort (MMCI)"
+  description: >-
+    POST HOC (stored test predictions; no training, nothing fitted). The calls of the model with
+    the short reach around a nucleus, or the logit of the model with the long reach, are added to
+    the logit of the short reach under a bound. Separation inside a slide and against slides
+    without carcinoma, recall of isolated foci, and rates on benign nuclei, every nucleus outside
+    the annotated regions counting as benign. Patient-bootstrap intervals.

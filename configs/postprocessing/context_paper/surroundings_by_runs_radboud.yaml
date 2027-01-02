@@ -13,6 +13,14 @@
 # carcinoma (more are called), with both tokens. The gain against slides without carcinoma and
 # inside a slide is smaller than on benign epithelium, because most benign nuclei are stroma,
 # which every model tells from carcinoma already. The long reach loses isolated foci here too.
+# OUTCOME (run 5c94be43, code 5c3e7a90, read on 2027-01-02 at 16:06 UTC). NOT as expected for the
+# isolated foci: at the rate of 5 % over all benign nuclei the bounded layer loses 4.5 points
+# [3.0, 6.1] with outlines and 6.8 [4.8, 8.9] with texture; the long reach loses 8.4 and 9.0, the
+# average of both reaches 4.7 and 4.4, the smooth bound 1.5 and 1.5. Inside a slide the layer
+# separates worse than the short reach (-0.004 with both tokens), the smooth bound better
+# (+0.003 and +0.002). The other signs are as expected. So that the layer loses no isolated foci
+# (`bounded_surroundings`) holds at an equal rate on benign epithelium and not at an equal rate
+# over all benign nuclei.
 #
 #   uv run -m postprocessing.context_paper.surroundings_by_runs postprocessing=context_paper/surroundings_by_runs_radboud
 
