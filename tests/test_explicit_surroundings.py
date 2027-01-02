@@ -214,6 +214,8 @@ def test_the_resamples_keep_both_kinds_of_slides(config: DictConfig) -> None:
         "known_remedies",
         "alike_surroundings",
         "bounded_surroundings",
+        "known_remedies_sage",
+        "known_remedies_mpnn",
     ],
 )
 def test_every_rule_names_a_pair_that_is_read(name: str) -> None:

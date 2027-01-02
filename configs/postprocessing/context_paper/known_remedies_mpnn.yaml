@@ -1,0 +1,454 @@
+# @package _global_
+# Context paper: the known remedies of `known_remedies`, the layer and the bounded layer of
+# `bounded_surroundings` on the stored models of message passing (one seed), outlines and texture:
+# untouched test slides and the exchange test. Nothing is chosen here on the test slides: the
+# members of the grids and the learned gate come from the validation nuclei of these models, the
+# layer and its bound are those chosen for the attention. No training, no GPU.
+#
+#   uv run -m postprocessing.context_paper.explicit_surroundings postprocessing=context_paper/known_remedies_mpnn
+#
+# k1 to k3 as in `known_remedies`, against the short reach, with the bounds of
+# `explicit_surroundings_layer_mpnn` (long against short reach: +0.026 and -17.2 points of
+# isolated foci with outlines, 0.000 and -13.0 with texture, so with texture k1 asks for any gain). And
+#   k4  the bounded layer separates better inside a slide than the smooth bound,
+#   k5  it finds more of the carcinoma that lies alone than the layer,
+#   k6  it calls less of the surrounded benign epithelium than the layer.
+#
+# Stated on 2027-01-02 at 13:53 UTC, before the remedies were read for message passing. Known: the
+# attention (run 1a8ac558), where the smooth bound and the layer meet k1 to k3 with outlines and
+# the gates do not, and the layer here (run 9ab0958d).
+#   smooth bound     k2 and k3 hold for both tokens, k1 with texture. k1 with outlines is open: the
+#                    long reach gains more here than with the attention, and a bound cuts it.
+#   bounded layer    k2 to k6 hold for both tokens, k1 with texture; k1 with outlines
+#                    holds (about +0.016 from the share that it keeps with the attention).
+#   hard gate        fails k1 with outlines and meets k3.
+#   confidence and learned gate   meet k1; k3 fails or stays undecided for both tokens.
+#   soft gate, average            k1 and k2 hold; k3 open.
+
+defaults:
+  - /postprocessing/context_paper/explicit_surroundings_layer_mpnn
+  - _self_
+
+explicit_surroundings:
+  joined:
+    - {label: hard gate, rule: hard gate, grid: {a: [0.25, 0.5, 1, 2], t: [-3, -2, -1, 0, 1]}}
+    - {label: soft gate, rule: soft gate, grid: {a: [0.25, 0.5, 1, 2], t: [-3, -2, -1, 0, 1]}}
+    - {label: smooth bound, rule: smooth bound, grid: {a: [0.25, 0.5, 1, 2]}}
+    - {label: confidence gate, rule: confidence gate}
+    - {label: learned gate, rule: learned gate, seed: 0, per_class: 200000, hidden: 16, steps: 200}
+  added:
+    - {label: the layer put on the short reach, radii_um: [100, 200, 450], strength: 1}
+    - {label: the bounded layer put on the short reach, radii_um: [100, 200, 450], strength: 1, bounded: true}
+  pairs: # per token
+    - {model: long reach, reference: short reach}
+    - {model: average of both reaches, reference: short reach}
+    - {model: hard gate, reference: short reach}
+    - {model: soft gate, reference: short reach}
+    - {model: smooth bound, reference: short reach}
+    - {model: confidence gate, reference: short reach}
+    - {model: learned gate, reference: short reach}
+    - {model: the layer put on the short reach, reference: short reach}
+    - {model: the bounded layer put on the short reach, reference: short reach}
+    - {model: average of both reaches, reference: long reach}
+    - {model: hard gate, reference: long reach}
+    - {model: soft gate, reference: long reach}
+    - {model: smooth bound, reference: long reach}
+    - {model: confidence gate, reference: long reach}
+    - {model: learned gate, reference: long reach}
+    - {model: the layer put on the short reach, reference: long reach}
+    - {model: the bounded layer put on the short reach, reference: long reach}
+    - {model: the bounded layer put on the short reach, reference: average of both reaches}
+    - {model: the bounded layer put on the short reach, reference: hard gate}
+    - {model: the bounded layer put on the short reach, reference: soft gate}
+    - {model: the bounded layer put on the short reach, reference: smooth bound}
+    - {model: the bounded layer put on the short reach, reference: confidence gate}
+    - {model: the bounded layer put on the short reach, reference: learned gate}
+    - {model: the bounded layer put on the short reach, reference: the layer put on the short reach}
+
+reach_by_token:
+  rules:
+    - rule: "k1 outlines, average of both reaches: keeps at least half of the gain of the long reach"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of slides with no carcinoma
+      replaced: nothing
+      contrast: pair
+      of: "outlines, average of both reaches against outlines, short reach"
+      scale: difference
+      inside: [0.0130, .inf]
+    - rule: "k2 outlines, average of both reaches: separates better inside a slide than the short reach"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of the same slide
+      replaced: nothing
+      contrast: pair
+      of: "outlines, average of both reaches against outlines, short reach"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "k3 outlines, average of both reaches: loses no more than a quarter of the isolated foci that the long reach loses"
+      quantity: recall, isolated foci
+      replaced: nothing
+      contrast: pair
+      of: "outlines, average of both reaches against outlines, short reach"
+      scale: difference
+      inside: [-0.0431, .inf]
+    - rule: "k1 outlines, hard gate: keeps at least half of the gain of the long reach"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of slides with no carcinoma
+      replaced: nothing
+      contrast: pair
+      of: "outlines, hard gate against outlines, short reach"
+      scale: difference
+      inside: [0.0130, .inf]
+    - rule: "k2 outlines, hard gate: separates better inside a slide than the short reach"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of the same slide
+      replaced: nothing
+      contrast: pair
+      of: "outlines, hard gate against outlines, short reach"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "k3 outlines, hard gate: loses no more than a quarter of the isolated foci that the long reach loses"
+      quantity: recall, isolated foci
+      replaced: nothing
+      contrast: pair
+      of: "outlines, hard gate against outlines, short reach"
+      scale: difference
+      inside: [-0.0431, .inf]
+    - rule: "k1 outlines, soft gate: keeps at least half of the gain of the long reach"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of slides with no carcinoma
+      replaced: nothing
+      contrast: pair
+      of: "outlines, soft gate against outlines, short reach"
+      scale: difference
+      inside: [0.0130, .inf]
+    - rule: "k2 outlines, soft gate: separates better inside a slide than the short reach"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of the same slide
+      replaced: nothing
+      contrast: pair
+      of: "outlines, soft gate against outlines, short reach"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "k3 outlines, soft gate: loses no more than a quarter of the isolated foci that the long reach loses"
+      quantity: recall, isolated foci
+      replaced: nothing
+      contrast: pair
+      of: "outlines, soft gate against outlines, short reach"
+      scale: difference
+      inside: [-0.0431, .inf]
+    - rule: "k1 outlines, smooth bound: keeps at least half of the gain of the long reach"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of slides with no carcinoma
+      replaced: nothing
+      contrast: pair
+      of: "outlines, smooth bound against outlines, short reach"
+      scale: difference
+      inside: [0.0130, .inf]
+    - rule: "k2 outlines, smooth bound: separates better inside a slide than the short reach"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of the same slide
+      replaced: nothing
+      contrast: pair
+      of: "outlines, smooth bound against outlines, short reach"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "k3 outlines, smooth bound: loses no more than a quarter of the isolated foci that the long reach loses"
+      quantity: recall, isolated foci
+      replaced: nothing
+      contrast: pair
+      of: "outlines, smooth bound against outlines, short reach"
+      scale: difference
+      inside: [-0.0431, .inf]
+    - rule: "k1 outlines, confidence gate: keeps at least half of the gain of the long reach"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of slides with no carcinoma
+      replaced: nothing
+      contrast: pair
+      of: "outlines, confidence gate against outlines, short reach"
+      scale: difference
+      inside: [0.0130, .inf]
+    - rule: "k2 outlines, confidence gate: separates better inside a slide than the short reach"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of the same slide
+      replaced: nothing
+      contrast: pair
+      of: "outlines, confidence gate against outlines, short reach"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "k3 outlines, confidence gate: loses no more than a quarter of the isolated foci that the long reach loses"
+      quantity: recall, isolated foci
+      replaced: nothing
+      contrast: pair
+      of: "outlines, confidence gate against outlines, short reach"
+      scale: difference
+      inside: [-0.0431, .inf]
+    - rule: "k1 outlines, learned gate: keeps at least half of the gain of the long reach"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of slides with no carcinoma
+      replaced: nothing
+      contrast: pair
+      of: "outlines, learned gate against outlines, short reach"
+      scale: difference
+      inside: [0.0130, .inf]
+    - rule: "k2 outlines, learned gate: separates better inside a slide than the short reach"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of the same slide
+      replaced: nothing
+      contrast: pair
+      of: "outlines, learned gate against outlines, short reach"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "k3 outlines, learned gate: loses no more than a quarter of the isolated foci that the long reach loses"
+      quantity: recall, isolated foci
+      replaced: nothing
+      contrast: pair
+      of: "outlines, learned gate against outlines, short reach"
+      scale: difference
+      inside: [-0.0431, .inf]
+    - rule: "k1 outlines, the layer put on the short reach: keeps at least half of the gain of the long reach"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of slides with no carcinoma
+      replaced: nothing
+      contrast: pair
+      of: "outlines, the layer put on the short reach against outlines, short reach"
+      scale: difference
+      inside: [0.0130, .inf]
+    - rule: "k2 outlines, the layer put on the short reach: separates better inside a slide than the short reach"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of the same slide
+      replaced: nothing
+      contrast: pair
+      of: "outlines, the layer put on the short reach against outlines, short reach"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "k3 outlines, the layer put on the short reach: loses no more than a quarter of the isolated foci that the long reach loses"
+      quantity: recall, isolated foci
+      replaced: nothing
+      contrast: pair
+      of: "outlines, the layer put on the short reach against outlines, short reach"
+      scale: difference
+      inside: [-0.0431, .inf]
+    - rule: "k1 outlines, the bounded layer put on the short reach: keeps at least half of the gain of the long reach"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of slides with no carcinoma
+      replaced: nothing
+      contrast: pair
+      of: "outlines, the bounded layer put on the short reach against outlines, short reach"
+      scale: difference
+      inside: [0.0130, .inf]
+    - rule: "k2 outlines, the bounded layer put on the short reach: separates better inside a slide than the short reach"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of the same slide
+      replaced: nothing
+      contrast: pair
+      of: "outlines, the bounded layer put on the short reach against outlines, short reach"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "k3 outlines, the bounded layer put on the short reach: loses no more than a quarter of the isolated foci that the long reach loses"
+      quantity: recall, isolated foci
+      replaced: nothing
+      contrast: pair
+      of: "outlines, the bounded layer put on the short reach against outlines, short reach"
+      scale: difference
+      inside: [-0.0431, .inf]
+    - rule: "k4 outlines: the bounded layer separates better inside a slide than the smooth bound"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of the same slide
+      replaced: nothing
+      contrast: pair
+      of: "outlines, the bounded layer put on the short reach against outlines, smooth bound"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "k5 outlines: the bounded layer finds more of the carcinoma surrounded by benign tissue than the layer"
+      quantity: recall, carcinoma surrounded by benign tissue
+      replaced: nothing
+      contrast: pair
+      of: "outlines, the bounded layer put on the short reach against outlines, the layer put on the short reach"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "k6 outlines: the bounded layer calls less of the benign epithelium surrounded by carcinoma than the layer"
+      quantity: rate on benign epithelium surrounded by carcinoma
+      replaced: nothing
+      contrast: pair
+      of: "outlines, the bounded layer put on the short reach against outlines, the layer put on the short reach"
+      scale: difference
+      inside: [-.inf, 0]
+    - rule: "k1 texture, average of both reaches: gains against slides without carcinoma, where the long reach does not"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of slides with no carcinoma
+      replaced: nothing
+      contrast: pair
+      of: "texture, average of both reaches against texture, short reach"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "k2 texture, average of both reaches: separates better inside a slide than the short reach"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of the same slide
+      replaced: nothing
+      contrast: pair
+      of: "texture, average of both reaches against texture, short reach"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "k3 texture, average of both reaches: loses no more than a quarter of the isolated foci that the long reach loses"
+      quantity: recall, isolated foci
+      replaced: nothing
+      contrast: pair
+      of: "texture, average of both reaches against texture, short reach"
+      scale: difference
+      inside: [-0.0324, .inf]
+    - rule: "k1 texture, hard gate: gains against slides without carcinoma, where the long reach does not"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of slides with no carcinoma
+      replaced: nothing
+      contrast: pair
+      of: "texture, hard gate against texture, short reach"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "k2 texture, hard gate: separates better inside a slide than the short reach"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of the same slide
+      replaced: nothing
+      contrast: pair
+      of: "texture, hard gate against texture, short reach"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "k3 texture, hard gate: loses no more than a quarter of the isolated foci that the long reach loses"
+      quantity: recall, isolated foci
+      replaced: nothing
+      contrast: pair
+      of: "texture, hard gate against texture, short reach"
+      scale: difference
+      inside: [-0.0324, .inf]
+    - rule: "k1 texture, soft gate: gains against slides without carcinoma, where the long reach does not"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of slides with no carcinoma
+      replaced: nothing
+      contrast: pair
+      of: "texture, soft gate against texture, short reach"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "k2 texture, soft gate: separates better inside a slide than the short reach"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of the same slide
+      replaced: nothing
+      contrast: pair
+      of: "texture, soft gate against texture, short reach"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "k3 texture, soft gate: loses no more than a quarter of the isolated foci that the long reach loses"
+      quantity: recall, isolated foci
+      replaced: nothing
+      contrast: pair
+      of: "texture, soft gate against texture, short reach"
+      scale: difference
+      inside: [-0.0324, .inf]
+    - rule: "k1 texture, smooth bound: gains against slides without carcinoma, where the long reach does not"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of slides with no carcinoma
+      replaced: nothing
+      contrast: pair
+      of: "texture, smooth bound against texture, short reach"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "k2 texture, smooth bound: separates better inside a slide than the short reach"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of the same slide
+      replaced: nothing
+      contrast: pair
+      of: "texture, smooth bound against texture, short reach"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "k3 texture, smooth bound: loses no more than a quarter of the isolated foci that the long reach loses"
+      quantity: recall, isolated foci
+      replaced: nothing
+      contrast: pair
+      of: "texture, smooth bound against texture, short reach"
+      scale: difference
+      inside: [-0.0324, .inf]
+    - rule: "k1 texture, confidence gate: gains against slides without carcinoma, where the long reach does not"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of slides with no carcinoma
+      replaced: nothing
+      contrast: pair
+      of: "texture, confidence gate against texture, short reach"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "k2 texture, confidence gate: separates better inside a slide than the short reach"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of the same slide
+      replaced: nothing
+      contrast: pair
+      of: "texture, confidence gate against texture, short reach"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "k3 texture, confidence gate: loses no more than a quarter of the isolated foci that the long reach loses"
+      quantity: recall, isolated foci
+      replaced: nothing
+      contrast: pair
+      of: "texture, confidence gate against texture, short reach"
+      scale: difference
+      inside: [-0.0324, .inf]
+    - rule: "k1 texture, learned gate: gains against slides without carcinoma, where the long reach does not"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of slides with no carcinoma
+      replaced: nothing
+      contrast: pair
+      of: "texture, learned gate against texture, short reach"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "k2 texture, learned gate: separates better inside a slide than the short reach"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of the same slide
+      replaced: nothing
+      contrast: pair
+      of: "texture, learned gate against texture, short reach"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "k3 texture, learned gate: loses no more than a quarter of the isolated foci that the long reach loses"
+      quantity: recall, isolated foci
+      replaced: nothing
+      contrast: pair
+      of: "texture, learned gate against texture, short reach"
+      scale: difference
+      inside: [-0.0324, .inf]
+    - rule: "k1 texture, the layer put on the short reach: gains against slides without carcinoma, where the long reach does not"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of slides with no carcinoma
+      replaced: nothing
+      contrast: pair
+      of: "texture, the layer put on the short reach against texture, short reach"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "k2 texture, the layer put on the short reach: separates better inside a slide than the short reach"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of the same slide
+      replaced: nothing
+      contrast: pair
+      of: "texture, the layer put on the short reach against texture, short reach"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "k3 texture, the layer put on the short reach: loses no more than a quarter of the isolated foci that the long reach loses"
+      quantity: recall, isolated foci
+      replaced: nothing
+      contrast: pair
+      of: "texture, the layer put on the short reach against texture, short reach"
+      scale: difference
+      inside: [-0.0324, .inf]
+    - rule: "k1 texture, the bounded layer put on the short reach: gains against slides without carcinoma, where the long reach does not"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of slides with no carcinoma
+      replaced: nothing
+      contrast: pair
+      of: "texture, the bounded layer put on the short reach against texture, short reach"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "k2 texture, the bounded layer put on the short reach: separates better inside a slide than the short reach"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of the same slide
+      replaced: nothing
+      contrast: pair
+      of: "texture, the bounded layer put on the short reach against texture, short reach"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "k3 texture, the bounded layer put on the short reach: loses no more than a quarter of the isolated foci that the long reach loses"
+      quantity: recall, isolated foci
+      replaced: nothing
+      contrast: pair
+      of: "texture, the bounded layer put on the short reach against texture, short reach"
+      scale: difference
+      inside: [-0.0324, .inf]
+    - rule: "k4 texture: the bounded layer separates better inside a slide than the smooth bound"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of the same slide
+      replaced: nothing
+      contrast: pair
+      of: "texture, the bounded layer put on the short reach against texture, smooth bound"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "k5 texture: the bounded layer finds more of the carcinoma surrounded by benign tissue than the layer"
+      quantity: recall, carcinoma surrounded by benign tissue
+      replaced: nothing
+      contrast: pair
+      of: "texture, the bounded layer put on the short reach against texture, the layer put on the short reach"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "k6 texture: the bounded layer calls less of the benign epithelium surrounded by carcinoma than the layer"
+      quantity: rate on benign epithelium surrounded by carcinoma
+      replaced: nothing
+      contrast: pair
+      of: "texture, the bounded layer put on the short reach against texture, the layer put on the short reach"
+      scale: difference
+      inside: [-.inf, 0]
+
+metadata:
+  run_name: "context paper: known remedies and the bounded layer on message passing (PANDA Radboud)"
+  description: >-
+    Gates and a bound from the literature, the local decision with the calls added afterwards, and
+    the same under the bound, on the stored models of message passing: untouched test slides and the
+    exchange test, outlines and texture, one seed.
