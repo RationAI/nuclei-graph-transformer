@@ -44,6 +44,15 @@
 # gains. The same for (b). If both hold, (b) is the safer form, because it lost less on PANDA when
 # every benign nucleus counts, and (a) the one that needs one model. The carcinoma with hardly any
 # carcinoma around it is reported without a rule: too few nuclei on too few slides.
+# OUTCOME of the part that needs the short reach alone (read on 2027-01-02 at 16:22 UTC; the run is
+# on the MLflow of the sensitive cluster, code 9497bcdd; the numbers stay there).
+#   a1  HOLDS for both tokens, also above zero with texture.
+#   a2  HOLDS with outlines, UNDECIDED with texture, with the stated sign.
+#   a3  HOLDS with outlines: no more than 3 points are lost. UNDECIDED with texture. With both tokens
+#       the interval of the change lies below zero, so some isolated foci are lost.
+# So the bounded layer gains on the second cohort what it gains on PANDA, at a small loss of isolated
+# foci that the readings on benign epithelium of PANDA do not show. b1 to b3 and c1 to c3 wait for
+# the models with the long reach.
 
 defaults:
   - /postprocessing/context_paper/separation_by_distance_mmci
