@@ -156,11 +156,11 @@ def test_the_resamples_keep_both_kinds_of_slides(config: DictConfig) -> None:
     assert (W[:, :5].sum(1) == 5).all() and (W[:, 5:].sum(1) == 3).all()
 
 
-@pytest.mark.parametrize("name", ["config", "layer"])
-def test_every_rule_names_a_pair_that_is_read(
-    name: str, request: pytest.FixtureRequest
-) -> None:
-    config: DictConfig = request.getfixturevalue(name)
+@pytest.mark.parametrize("name", ["", "_layer", "_layer_sage", "_layer_mpnn"])
+def test_every_rule_names_a_pair_that_is_read(name: str) -> None:
+    chosen = f"+postprocessing=context_paper/explicit_surroundings{name}"
+    with initialize_config_dir(str(REPO / "configs"), version_base=None):
+        config = compose("postprocessing", [chosen])
     pairs = {
         f"{ex.model_name(t, p.model)} against {ex.model_name(t, p.reference)}"
         for t in rbt.tokens_of(config)

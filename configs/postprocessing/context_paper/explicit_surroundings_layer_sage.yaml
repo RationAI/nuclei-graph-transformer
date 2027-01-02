@@ -1,0 +1,112 @@
+# @package _global_
+# Context paper: `explicit_surroundings_layer` on the stored models of GraphSAGE
+# (radboud_sage, radboud_sage_texture), seeds 0 and 1. Does a local decision first, with the calls around a
+# nucleus added afterwards, also keep the gain and avoid the cost of the long reach with another
+# aggregation? The layer is the one fixed on the validation scores of the attention; nothing was
+# chosen on GraphSAGE. No training, no GPU.
+#
+#   uv run -m postprocessing.context_paper.explicit_surroundings postprocessing=context_paper/explicit_surroundings_layer_sage
+#
+# Known from the reading of both reaches (reach_by_token_sage_texture, two seeds), change with the long reach:
+#   outlines  gain against slides without carcinoma +0.038, inside a slide -0.020, isolated foci -0.169
+#   texture   -0.001, -0.037, -0.235: no gain to keep, only the cost
+#
+# Stated on 2027-01-02 at 12:25 UTC, before the run:
+#   l1  outlines: at least half of the gain of the long reach (0.0192). Open: the gain is larger than
+#       with attention, and part of it may be what a weaker local model lacks. Texture: a gain,
+#       where the long reach has none. Expected.
+#   l2  a higher separation inside a slide than with the short reach: expected for both.
+#   l3  at most a quarter of the isolated foci lost that the long reach loses: expected for both.
+#   l4  a smaller recovery size than with the long reach: expected for both.
+#   l5  a smaller recovery size than the average of both reaches: expected for both, as with
+#       attention.
+# If l2 to l4 hold here as well, the order of the two steps, and not the attention, keeps the
+# small carcinoma. Two seeds.
+
+defaults:
+  - /postprocessing/context_paper/explicit_surroundings_layer
+  - _self_
+
+reach_by_token:
+  seeds: [0, 1]
+  tokens:
+    - {label: outlines, arm: radboud_sage}
+    - {label: texture, arm: radboud_sage_texture}
+  rules:
+    - rule: "l1 outlines: keeps at least half of the gain of the long reach"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of slides with no carcinoma
+      replaced: nothing
+      contrast: pair
+      of: "outlines, the layer put on the short reach against outlines, short reach"
+      scale: difference
+      inside: [0.0192, .inf]
+    - rule: "l2 outlines: separates better inside a slide than the short reach"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of the same slide
+      replaced: nothing
+      contrast: pair
+      of: "outlines, the layer put on the short reach against outlines, short reach"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "l3 outlines: loses no more than a quarter of the isolated foci that the long reach loses"
+      quantity: recall, isolated foci
+      replaced: nothing
+      contrast: pair
+      of: "outlines, the layer put on the short reach against outlines, short reach"
+      scale: difference
+      inside: [-0.0423, .inf]
+    - rule: "l4 outlines: needs smaller pieces than the long reach"
+      quantity: recovery size
+      replaced: all
+      contrast: pair
+      of: "outlines, the layer put on the short reach against outlines, long reach"
+      scale: ratio
+      inside: [0, 1]
+    - rule: "l5 outlines: needs smaller pieces than the average of both reaches"
+      quantity: recovery size
+      replaced: all
+      contrast: pair
+      of: "outlines, the layer put on the short reach against outlines, average of both reaches"
+      scale: ratio
+      inside: [0, 1]
+    - rule: "l1 texture: gains against slides without carcinoma, where the long reach does not"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of slides with no carcinoma
+      replaced: nothing
+      contrast: pair
+      of: "texture, the layer put on the short reach against texture, short reach"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "l2 texture: separates better inside a slide than the short reach"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of the same slide
+      replaced: nothing
+      contrast: pair
+      of: "texture, the layer put on the short reach against texture, short reach"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "l3 texture: loses no more than a quarter of the isolated foci that the long reach loses"
+      quantity: recall, isolated foci
+      replaced: nothing
+      contrast: pair
+      of: "texture, the layer put on the short reach against texture, short reach"
+      scale: difference
+      inside: [-0.0587, .inf]
+    - rule: "l4 texture: needs smaller pieces than the long reach"
+      quantity: recovery size
+      replaced: all
+      contrast: pair
+      of: "texture, the layer put on the short reach against texture, long reach"
+      scale: ratio
+      inside: [0, 1]
+    - rule: "l5 texture: needs smaller pieces than the average of both reaches"
+      quantity: recovery size
+      replaced: all
+      contrast: pair
+      of: "texture, the layer put on the short reach against texture, average of both reaches"
+      scale: ratio
+      inside: [0, 1]
+
+metadata:
+  run_name: "context paper: the layer of calls put on the short reach, GraphSAGE (PANDA Radboud)"
+  description: >-
+    The last layer of the network trained local first, put on the stored GraphSAGE models of the
+    short reach without training: untouched test slides and the exchange test, beside both
+    reaches and their average. Seeds 0 and 1, outlines and texture.
