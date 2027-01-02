@@ -1,0 +1,20 @@
+# @package _global_
+# Context paper: test predictions of a model of `radboud_rpv_surroundings_prior` (PANDA
+# Radboud). The model is that of `radboud_rpv`; the loss is named because its counts lie in
+# the checkpoint. The stored probability is that of the logit alone, without the surroundings.
+
+defaults:
+  - /experiment/modeling/prediction/nuclei_level/context_paper/radboud_rpv
+  - _self_
+
+model:
+  train_loss: surroundings_prior
+  surroundings_edges: [0.01, 0.05, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 0.95, 0.99]
+
+logger:
+  tags:
+    intervention: radboud_rpv_surroundings_prior
+    role: surroundings_test_predictions
+
+metadata:
+  run_name: "context paper, Radboud: test predictions, the loss knows the surroundings, dilation ${data.dilation}"
