@@ -51,6 +51,48 @@
 # reports the strength of the correction instead. The form that goes to the second cohort is then
 # the simplest one, a weighted average with a small share of the long reach. If one of them fails,
 # the bound keeps its place for the reading in which it is better.
+#
+# OUTCOME (run d85e2846, 2027-01-02, code 4e1e627e; 978 test slides, close pairs on 631 of them),
+# change against the short reach, mean of three seeds; units as above, lone: carcinoma with less than a
+# tenth around it, surrounded: benign epithelium with at least half around it that is called:
+#                                gain  inside   foci   foci, all   lone  surrounded  wrong / right  net
+#   outlines
+#     long reach                +10.7   -22.6  -12.5     -8.8     -7.8     +25.9     13.5 / 12.3  -1.2
+#     average of both           +17.0    +4.3   -4.0     -4.8     -2.4     +18.8      6.0 /  6.4  +0.3
+#     a fifth of the long reach  +9.8    +4.6   -0.6     -1.6     +0.1      +7.6      2.0 /  2.5  +0.5
+#     bound on the long reach    +9.6    +4.6   -0.4     -1.5     +0.1      +6.6      2.0 /  2.6  +0.6
+#     surroundings              +14.4   +20.2   +1.2     -5.0     -4.9      +9.5      1.3 /  3.0  +1.7
+#     bounded surroundings      +10.9   +15.7   +1.3     -4.4     -1.5      +6.6      0.8 /  1.9  +1.1
+#     gate                      +17.7    +9.1   -3.3     -5.7     +0.7     +10.0      5.2 /  6.1  +0.9
+#   texture
+#     long reach                +13.3    -3.6   -4.0    -10.1     -5.4     +29.1     12.6 / 11.5  -1.0
+#     average of both           +11.1    +5.1   -0.3     -4.3     -1.4     +19.4      5.2 /  6.4  +1.2
+#     a fifth of the long reach  +5.8    +3.6   +0.2     -1.4     -0.2      +8.1      1.8 /  2.6  +0.8
+#     bound on the long reach    +5.9    +3.6   +0.2     -1.5     -0.2      +7.6      1.8 /  2.7  +0.8
+#     surroundings               +5.2   +11.2   -0.2     -6.5     -6.9     +10.9      1.4 /  3.4  +2.0
+#     bounded surroundings       +3.7    +8.7   +0.4     -5.4     -1.6      +6.8      0.8 /  2.2  +1.5
+#     gate                      +10.6    +6.9   +0.9     -4.4     +2.3      +8.5      4.9 /  5.5  +0.6
+#   q1  UNDECIDED for both, with the stated sign: -1.2 [-2.5, +0.2] and -1.0 [-2.2, +0.2] points.
+#   q2, q3  HOLD for both. The net benefit of the surroundings, +1.7 and +2.0 points, is gone once
+#       every benign nucleus counts (-0.1 for both).
+#   q4, q5, q6  HOLD for both, in every seed: at half the gain the bound on the long reach and the
+#       weighted average differ by at most 0.0001 inside a slide and 0.02 points of the isolated foci.
+#   q7, q8, q9  HOLD for outlines. NOT READABLE for texture: on these slides the surroundings gain at most
+#       46 % of what the long reach gains, at any strength, and the bounded form at most 29 %. The
+#       rules.csv of this run says "holds" for q7 to q10 with texture; that rests on those resamples
+#       alone in which half is reached. The module no longer gives a verdict there.
+#   q10 UNDECIDED for outlines (-0.4 [-1.2, +0.1] points), NOT READABLE for texture.
+#   q11 HOLDS for both: +0.4 [+0.2, +0.7] and +1.9 [+1.4, +2.5] points of the lone carcinoma.
+# So the bound is no remedy of its own. What protects small carcinoma is that the own score stays and
+# the correction is small: a fifth of the long reach keeps 92 % (outlines) and 44 % (texture) of its
+# gain, separates better inside a slide than either reach and loses 1.6 points of the isolated foci at
+# most, whichever benign nuclei count. It does not ask for anything to be fitted or bounded. The gate is
+# better than the average at an equal gain, by little, and has to be fitted.
+#
+# Added on 2027-01-02 at 17:26 UTC, AFTER that run (post hoc): the surroundings against the average at a
+# quarter of the gain (p1 to p3), which texture reaches. Seen without intervals: inside a slide +3.5 and
+# +6.6 against +1.3 and +2.1, foci at an equal rate on all benign nuclei -0.5 and -2.9 against -0.4 and
+# -0.8, lone carcinoma -0.6 and -3.6 against 0.0 and 0.0. The repetition gives their intervals.
 
 defaults:
   - /postprocessing/context_paper/explicit_surroundings
@@ -77,6 +119,7 @@ equal_gain:
     - {model: gate at 50 % of the gain, reference: weighted average at 50 % of the gain}
     - {model: bounded surroundings at 50 % of the gain, reference: surroundings at 50 % of the gain}
     - {model: "bound on the long reach, strength 0.25", reference: "weighted average, strength 0.2"}
+    - {model: surroundings at 25 % of the gain, reference: weighted average at 25 % of the gain}
   gate: # the one of `benefit_gate` that sees the surroundings
     sees_around: true
     groups_um: [30, 50]
@@ -243,6 +286,48 @@ reach_by_token:
       of: "texture, gate at 50 % of the gain against texture, weighted average at 50 % of the gain"
       scale: difference
       inside: [0, .inf]
+    - rule: "p1 outlines (post hoc): at a quarter of the gain the surroundings separate better inside a slide than the average"
+      quantity: "AUROC, slides with more carcinoma, against benign epithelium of the same slide"
+      replaced: nothing
+      contrast: pair
+      of: "outlines, surroundings at 25 % of the gain against outlines, weighted average at 25 % of the gain"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "p2 outlines (post hoc): at a quarter of the gain the surroundings find fewer isolated foci at an equal rate on every benign nucleus than the average"
+      quantity: "recall, isolated foci, at an equal rate on all benign nuclei"
+      replaced: nothing
+      contrast: pair
+      of: "outlines, surroundings at 25 % of the gain against outlines, weighted average at 25 % of the gain"
+      scale: difference
+      inside: [-.inf, 0]
+    - rule: "p3 outlines (post hoc): at a quarter of the gain the surroundings find less of the carcinoma that lies alone than the average"
+      quantity: "recall, carcinoma surrounded by benign tissue"
+      replaced: nothing
+      contrast: pair
+      of: "outlines, surroundings at 25 % of the gain against outlines, weighted average at 25 % of the gain"
+      scale: difference
+      inside: [-.inf, 0]
+    - rule: "p1 texture (post hoc): at a quarter of the gain the surroundings separate better inside a slide than the average"
+      quantity: "AUROC, slides with more carcinoma, against benign epithelium of the same slide"
+      replaced: nothing
+      contrast: pair
+      of: "texture, surroundings at 25 % of the gain against texture, weighted average at 25 % of the gain"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "p2 texture (post hoc): at a quarter of the gain the surroundings find fewer isolated foci at an equal rate on every benign nucleus than the average"
+      quantity: "recall, isolated foci, at an equal rate on all benign nuclei"
+      replaced: nothing
+      contrast: pair
+      of: "texture, surroundings at 25 % of the gain against texture, weighted average at 25 % of the gain"
+      scale: difference
+      inside: [-.inf, 0]
+    - rule: "p3 texture (post hoc): at a quarter of the gain the surroundings find less of the carcinoma that lies alone than the average"
+      quantity: "recall, carcinoma surrounded by benign tissue"
+      replaced: nothing
+      contrast: pair
+      of: "texture, surroundings at 25 % of the gain against texture, weighted average at 25 % of the gain"
+      scale: difference
+      inside: [-.inf, 0]
 
 metadata:
   run_name: "context paper: the rules that let the surroundings in at an equal gain and on close nuclei (PANDA Radboud)"

@@ -6,7 +6,8 @@ little, so what a rule costs can only be compared where it gains as much as anot
 rule is read at rising strengths, and its readings are taken where it has gained a stated share
 of what the long reach gains against the benign epithelium of slides without carcinoma
 (`at_gain`): linearly between the two strengths around that point, in every resample of slides
-anew. A rule that never gains as much has no reading there.
+anew. A rule that never gains as much has no reading there: resamples that do reach the gain do
+not stand for it, so an expectation at that point counts as not read (`NOT_REACHED`).
 
 With the logits of the short reach (`near`) and of the long reach (`far`) on the scale of the
 validation labels, the calls of the short reach around a nucleus (`around`, the mean over the
@@ -72,6 +73,7 @@ ALL_BENIGN = "all benign nuclei"
 GAIN = rbt.separation_name(nf.MORE, nf.NONE)
 FOCI_ALL = f"recall, isolated foci, at an equal rate on {ALL_BENIGN}"
 STRENGTH = "strength"
+NOT_REACHED = "gain not reached"  # in place of what a rule reads there
 CHUNK = 2000  # carcinoma nuclei whose neighbors are looked up at once
 _G: dict = {}
 
@@ -261,6 +263,14 @@ def with_equal_gains(
     return out
 
 
+def without_unreached(rules: pd.DataFrame) -> pd.DataFrame:
+    """The rules, with none decided where a model never gains as much."""
+    verdicts = ["read", "over_seeds"]
+    return rules.assign(
+        **{k: rules[k].where(rules["value"].notna(), NOT_REACHED) for k in verdicts}
+    )
+
+
 # --------------------------------------------------------------------------
 # The models
 # --------------------------------------------------------------------------
@@ -416,7 +426,7 @@ def analyze(
         ],
         ignore_index=True,
     )
-    rules = rbt.rule_table(config, table, by_seed)
+    rules = without_unreached(rbt.rule_table(config, table, by_seed))
     pd.DataFrame(rows).sort_values(["model", "seed"]).to_csv(
         out / "models.csv", index=False
     )

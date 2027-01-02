@@ -1,6 +1,7 @@
 """The rules at an equal gain and on close nuclei (postprocessing.context_paper.equal_gain)."""
 
 import numpy as np
+import pandas as pd
 import pytest
 from hydra import compose, initialize_config_dir
 from omegaconf import DictConfig
@@ -82,6 +83,15 @@ def test_the_readings_at_an_equal_gain() -> None:
     np.testing.assert_allclose(out[cost], [15, 5, 20, np.nan])
     # nothing to gain: the short reach
     np.testing.assert_allclose(eg.at_gain(reads, np.full(4, -0.1))[cost], 0)
+
+
+def test_no_verdict_where_the_gain_is_not_reached() -> None:
+    rules = pd.DataFrame(
+        {"value": [0.1, np.nan], "read": "holds", "over_seeds": "holds"}
+    )
+    read = eg.without_unreached(rules)
+    assert read["read"].tolist() == ["holds", eg.NOT_REACHED]
+    assert read["over_seeds"].tolist() == ["holds", eg.NOT_REACHED]
 
 
 def test_every_rule_names_a_pair_and_a_reading(config: DictConfig) -> None:
