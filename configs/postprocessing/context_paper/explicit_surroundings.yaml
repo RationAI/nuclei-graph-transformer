@@ -1,0 +1,270 @@
+# @package _global_
+
+# Context paper (postprocessing.context_paper.explicit_surroundings), PANDA Radboud: can the
+# gain of the long reach be had without its cost? The model with the short reach judges every
+# nucleus by itself; then the log odds of the mean called probability of the other nuclei
+# around a nucleus, times a strength, are added to its logit. Stored predictions, no training,
+# no GPU. Read beside both reaches and the means of their logits; outlines and texture, three
+# seeds.
+#
+#   uv run -m postprocessing.context_paper.explicit_surroundings
+#   uv run -m postprocessing.context_paper.explicit_surroundings explicit_surroundings.split=validation
+#
+# Two candidates, the same for both tokens, chosen on the validation slides on 2027-01-02:
+#   450 um, strength 0.5: the tissue that the long reach sees (its farthest neighbor lies
+#     434 um away in the median), at the strength that gives the gain of the long reach.
+#   200 um, strength 1: nearer tissue. The better one on the validation slides.
+# local_prior_posthoc took such a term (200 um) OFF the score and never added it.
+#
+# Validation slides (not logged; 300 resamples), three seeds, change against the short reach.
+# Gain: AUROC against the benign epithelium of slides without carcinoma; inside: against that
+# of the same slide; foci: recall of isolated foci; surrounded: calls on benign epithelium with
+# at least half carcinoma within 450 um.
+#                        gain                     inside                   foci                    surrounded
+#   outlines
+#     long reach         +0.013 [0.007, 0.020]    -0.017 [-0.023, -0.010]  -0.060 [-0.159, 0.038]  +0.268
+#     average of both    +0.017 [0.013, 0.021]    +0.006 [0.003, 0.008]    +0.014 [-0.038, 0.056]  +0.197
+#     450 um             +0.014 [0.012, 0.016]    +0.015 [0.013, 0.017]    -0.002 [-0.023, 0.014]  +0.118
+#     200 um             +0.013 [0.011, 0.015]    +0.022 [0.020, 0.024]    +0.016 [-0.001, 0.028]  +0.075
+#   texture
+#     long reach         +0.007 [0.004, 0.011]    -0.005 [-0.008, -0.002]  -0.141 [-0.235, -0.058] +0.260
+#     average of both    +0.007 [0.005, 0.010]    +0.004 [0.003, 0.006]    -0.059 [-0.119, -0.007] +0.176
+#     450 um             +0.007 [0.005, 0.008]    +0.008 [0.007, 0.009]    -0.029 [-0.057, -0.007] +0.135
+#     200 um             +0.006 [0.004, 0.007]    +0.013 [0.012, 0.015]    +0.009 [-0.012, 0.024]  +0.087
+# The term has a cost of its own: benign epithelium surrounded by carcinoma is called more
+# often, and carcinoma with less than a tenth of carcinoma around it is found less often
+# (-0.02 with outlines, -0.04 to -0.05 with texture).
+#
+# What is expected on the test slides, stated on 2027-01-02 at 10:58 UTC, before the term was
+# computed there. Known from the test slides (run e994af8b), long minus short reach: gain
+# +0.0107 (outlines) and +0.0133 (texture), inside a slide -0.0226 and -0.0036, isolated foci
+# -0.1245 and -0.0400. The bounds are half of the gain and a quarter of the loss of foci, those
+# of reach_combination. A candidate is a solution for a token if (s1), (s2) and (s3) hold.
+#   (s1) at least half of the gain: holds for outlines with both; for texture open, because the
+#        long reach gains more on the test slides than it does on the validation slides.
+#   (s2) higher separation inside a slide than the short reach: holds for all four.
+#   (s3) no more than a quarter of the loss of isolated foci: holds for outlines with both and
+#        for texture with 200 um; for texture with 450 um it fails.
+#   (s4) more isolated foci than the long reach: holds for outlines; for texture likely with
+#        200 um.
+#   (s5) fewer calls on benign epithelium surrounded by carcinoma than the long reach: all four.
+#   (s6) better inside a slide than the average of both reaches, which needs two models: all.
+# What follows. If a candidate is a solution for a token, the cost of the long reach does not
+# come from using far tissue but from where it enters: a local decision first and the
+# surroundings afterwards keep the gain. If (s1) fails, the long reach holds something that the
+# calls around a nucleus do not. If (s3) fails with (s1) met, the term trades foci for the gain
+# as the averages do, and is no solution.
+
+defaults:
+  - /postprocessing/context_paper/reach_by_token # inputs, thresholds, arms, kinds
+  - _self_
+
+explicit_surroundings:
+  split: test # or validation, where the strength and the radius were chosen
+  workers: 3
+  cell_um: 10 # of the grid on which the nuclei around a nucleus are summed
+  prior: 0.3 # the called probability of the `prior_nuclei` added around every nucleus
+  prior_nuclei: 0.5
+  clip: 0.0001 # of the mean called probability before its log odds
+  validation_resamples: 1000
+  seed: 0
+  means: # of the fitted logits of both reaches (`short`: the weight of the short reach)
+    - {label: average of both reaches, short: 0.5}
+    - {label: three quarters of the short reach, short: 0.75}
+  added: # to the logits of the short reach
+    - {label: short reach plus surroundings, radius_um: 450, strength: 0.5}
+    - {label: "short reach plus surroundings, 200 um", radius_um: 200, strength: 1}
+    - {label: "short reach plus surroundings, strength 0.25", radius_um: 450, strength: 0.25}
+    - {label: "short reach plus surroundings, strength 1", radius_um: 450, strength: 1}
+    - {label: "short reach plus surroundings, strength 2", radius_um: 450, strength: 2}
+  groups: # nuclei whose surroundings (labels) speak against their own label
+    radius_um: 450
+    surrounded: 0.5 # benign epithelium with at least this carcinoma share around it
+    alone: 0.1 # carcinoma with less than this share around it
+  pairs: # per token
+    - {model: long reach, reference: short reach}
+    - {model: average of both reaches, reference: short reach}
+    - {model: three quarters of the short reach, reference: short reach}
+    - {model: short reach plus surroundings, reference: short reach}
+    - {model: "short reach plus surroundings, 200 um", reference: short reach}
+    - {model: "short reach plus surroundings, strength 0.25", reference: short reach}
+    - {model: "short reach plus surroundings, strength 1", reference: short reach}
+    - {model: "short reach plus surroundings, strength 2", reference: short reach}
+    - {model: short reach plus surroundings, reference: long reach}
+    - {model: "short reach plus surroundings, 200 um", reference: long reach}
+    - {model: short reach plus surroundings, reference: average of both reaches}
+    - {model: short reach plus surroundings, reference: three quarters of the short reach}
+    - {model: "short reach plus surroundings, 200 um", reference: average of both reaches}
+    - {model: "short reach plus surroundings, 200 um", reference: three quarters of the short reach}
+
+reach_by_token:
+  seeds: [0, 1, 2]
+  rules: # on the stated threshold or without one; (s1) to (s3) make a candidate a solution
+    - rule: "s1 outlines, 450 um: keeps at least half of the gain of the long reach"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of slides with no carcinoma
+      replaced: nothing
+      contrast: pair
+      of: "outlines, short reach plus surroundings against outlines, short reach"
+      scale: difference
+      inside: [0.0054, .inf]
+    - rule: "s2 outlines, 450 um: separates better inside a slide than the short reach"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of the same slide
+      replaced: nothing
+      contrast: pair
+      of: "outlines, short reach plus surroundings against outlines, short reach"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "s3 outlines, 450 um: loses no more than a quarter of the isolated foci that the long reach loses"
+      quantity: recall, isolated foci
+      replaced: nothing
+      contrast: pair
+      of: "outlines, short reach plus surroundings against outlines, short reach"
+      scale: difference
+      inside: [-0.0311, .inf]
+    - rule: "s4 outlines, 450 um: finds more of the isolated foci than the long reach"
+      quantity: recall, isolated foci
+      replaced: nothing
+      contrast: pair
+      of: "outlines, short reach plus surroundings against outlines, long reach"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "s5 outlines, 450 um: calls less of the benign epithelium surrounded by carcinoma than the long reach"
+      quantity: rate on benign epithelium surrounded by carcinoma
+      replaced: nothing
+      contrast: pair
+      of: "outlines, short reach plus surroundings against outlines, long reach"
+      scale: difference
+      inside: [-.inf, 0]
+    - rule: "s6 outlines, 450 um: separates better inside a slide than the average of both reaches"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of the same slide
+      replaced: nothing
+      contrast: pair
+      of: "outlines, short reach plus surroundings against outlines, average of both reaches"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "s1 outlines, 200 um: keeps at least half of the gain of the long reach"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of slides with no carcinoma
+      replaced: nothing
+      contrast: pair
+      of: "outlines, short reach plus surroundings, 200 um against outlines, short reach"
+      scale: difference
+      inside: [0.0054, .inf]
+    - rule: "s2 outlines, 200 um: separates better inside a slide than the short reach"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of the same slide
+      replaced: nothing
+      contrast: pair
+      of: "outlines, short reach plus surroundings, 200 um against outlines, short reach"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "s3 outlines, 200 um: loses no more than a quarter of the isolated foci that the long reach loses"
+      quantity: recall, isolated foci
+      replaced: nothing
+      contrast: pair
+      of: "outlines, short reach plus surroundings, 200 um against outlines, short reach"
+      scale: difference
+      inside: [-0.0311, .inf]
+    - rule: "s4 outlines, 200 um: finds more of the isolated foci than the long reach"
+      quantity: recall, isolated foci
+      replaced: nothing
+      contrast: pair
+      of: "outlines, short reach plus surroundings, 200 um against outlines, long reach"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "s5 outlines, 200 um: calls less of the benign epithelium surrounded by carcinoma than the long reach"
+      quantity: rate on benign epithelium surrounded by carcinoma
+      replaced: nothing
+      contrast: pair
+      of: "outlines, short reach plus surroundings, 200 um against outlines, long reach"
+      scale: difference
+      inside: [-.inf, 0]
+    - rule: "s6 outlines, 200 um: separates better inside a slide than the average of both reaches"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of the same slide
+      replaced: nothing
+      contrast: pair
+      of: "outlines, short reach plus surroundings, 200 um against outlines, average of both reaches"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "s1 texture, 450 um: keeps at least half of the gain of the long reach"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of slides with no carcinoma
+      replaced: nothing
+      contrast: pair
+      of: "texture, short reach plus surroundings against texture, short reach"
+      scale: difference
+      inside: [0.0067, .inf]
+    - rule: "s2 texture, 450 um: separates better inside a slide than the short reach"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of the same slide
+      replaced: nothing
+      contrast: pair
+      of: "texture, short reach plus surroundings against texture, short reach"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "s3 texture, 450 um: loses no more than a quarter of the isolated foci that the long reach loses"
+      quantity: recall, isolated foci
+      replaced: nothing
+      contrast: pair
+      of: "texture, short reach plus surroundings against texture, short reach"
+      scale: difference
+      inside: [-0.0100, .inf]
+    - rule: "s4 texture, 450 um: finds more of the isolated foci than the long reach"
+      quantity: recall, isolated foci
+      replaced: nothing
+      contrast: pair
+      of: "texture, short reach plus surroundings against texture, long reach"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "s5 texture, 450 um: calls less of the benign epithelium surrounded by carcinoma than the long reach"
+      quantity: rate on benign epithelium surrounded by carcinoma
+      replaced: nothing
+      contrast: pair
+      of: "texture, short reach plus surroundings against texture, long reach"
+      scale: difference
+      inside: [-.inf, 0]
+    - rule: "s6 texture, 450 um: separates better inside a slide than the average of both reaches"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of the same slide
+      replaced: nothing
+      contrast: pair
+      of: "texture, short reach plus surroundings against texture, average of both reaches"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "s1 texture, 200 um: keeps at least half of the gain of the long reach"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of slides with no carcinoma
+      replaced: nothing
+      contrast: pair
+      of: "texture, short reach plus surroundings, 200 um against texture, short reach"
+      scale: difference
+      inside: [0.0067, .inf]
+    - rule: "s2 texture, 200 um: separates better inside a slide than the short reach"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of the same slide
+      replaced: nothing
+      contrast: pair
+      of: "texture, short reach plus surroundings, 200 um against texture, short reach"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "s3 texture, 200 um: loses no more than a quarter of the isolated foci that the long reach loses"
+      quantity: recall, isolated foci
+      replaced: nothing
+      contrast: pair
+      of: "texture, short reach plus surroundings, 200 um against texture, short reach"
+      scale: difference
+      inside: [-0.0100, .inf]
+    - rule: "s4 texture, 200 um: finds more of the isolated foci than the long reach"
+      quantity: recall, isolated foci
+      replaced: nothing
+      contrast: pair
+      of: "texture, short reach plus surroundings, 200 um against texture, long reach"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "s5 texture, 200 um: calls less of the benign epithelium surrounded by carcinoma than the long reach"
+      quantity: rate on benign epithelium surrounded by carcinoma
+      replaced: nothing
+      contrast: pair
+      of: "texture, short reach plus surroundings, 200 um against texture, long reach"
+      scale: difference
+      inside: [-.inf, 0]
+    - rule: "s6 texture, 200 um: separates better inside a slide than the average of both reaches"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of the same slide
+      replaced: nothing
+      contrast: pair
+      of: "texture, short reach plus surroundings, 200 um against texture, average of both reaches"
+      scale: difference
+      inside: [0, .inf]

@@ -1,0 +1,102 @@
+"""The surroundings of a nucleus added to the score of a local model."""
+
+from itertools import pairwise
+
+import numpy as np
+import pytest
+from hydra import compose, initialize_config_dir
+from omegaconf import DictConfig
+
+import postprocessing.context_paper.explicit_surroundings as ex
+import postprocessing.context_paper.reach_by_token as rbt
+from postprocessing.common import REPO
+from postprocessing.context_paper.stored_scores import Scores
+
+
+@pytest.fixture(scope="module")
+def config() -> DictConfig:
+    with initialize_config_dir(str(REPO / "configs"), version_base=None):
+        return compose(
+            "postprocessing",
+            ["+postprocessing=context_paper/explicit_surroundings"],
+        )
+
+
+def nuclei(seed: int = 0) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    rng = np.random.default_rng(seed)
+    slide = np.repeat([0, 1, 2], [400, 1, 300])
+    return (
+        slide,
+        rng.uniform(0, 900, (len(slide), 2)) + 5000,
+        rng.normal(0, 2, len(slide)),
+    )
+
+
+def test_the_sums_against_all_distances_between_cells() -> None:
+    slide, xy, values = nuclei()
+    total, n = ex.per_slide(slide, xy, np.abs(values), 200, 10)
+    for a, b in pairwise([0, 400, 401, 701]):
+        at = np.floor((xy[a:b] - xy[a:b].min(0)) / 10) * 10
+        near = np.hypot(*(at[:, None] - at[None]).transpose(2, 0, 1)) <= 200
+        np.fill_diagonal(near, False)
+        assert np.array_equal(n[a:b], near.sum(1))
+        assert total[a:b] == pytest.approx(near @ np.abs(values[a:b]), abs=1e-6)
+
+
+def test_the_term_is_the_log_odds_of_the_others(config: DictConfig) -> None:
+    slide = np.zeros(4, int)
+    xy = np.array([[0.0, 0], [15, 0], [30, 0], [5000, 0]])
+    z = np.array([-9.0, 2, 2, 0])
+    f = ex.surroundings_term(config, slide, xy, z, 100)
+    p = (2 / (1 + np.exp(-2)) + 0.15) / 2.5
+    assert f[0] == pytest.approx(np.log(p / (1 - p)))  # its own call plays no part
+    assert f[3] == pytest.approx(np.log(0.3 / 0.7))  # no other nucleus: the prior
+    assert f[1] < f[0]
+
+
+def test_the_models_of_a_pair_of_reaches(
+    config: DictConfig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The short reach plus the term, and the means of the fitted logits."""
+    slide, xy, z = nuclei()
+    monkeypatch.setattr(ex, "calibrated", lambda _, s: (s, 1.0, 0.0))
+    on = type("On", (), {"nuclei": type("N", (), {"slide": slide, "xy": xy})()})()
+    short, long = Scores(z, ex.NO_PIECES, z + 1), Scores(z[::-1], ex.NO_PIECES, z)
+    got = ex.scores_of(config, {}, (slide, xy), on, short, long)  # type: ignore[arg-type]
+    assert np.array_equal(got[ex.SHORT][1], z + 1)
+    assert got["average of both reaches"][0] == pytest.approx((z + z[::-1]) / 2)
+    term = ex.surroundings_term(config, slide, xy, z + 1, 450)
+    added = got["short reach plus surroundings"][1]
+    assert added == pytest.approx(z + 1 + 0.5 * term)
+    named = {str(p[k]) for p in config.explicit_surroundings.pairs for k in p}
+    assert named <= set(got)
+
+
+def test_nuclei_whose_surroundings_speak_against_them(config: DictConfig) -> None:
+    y = np.array([1, 1, 0, 0, 0], np.int8)
+    n = type("N", (), {})()
+    n.y, n.slide = y, np.array([0, 1, 0, 0, 1])
+    n.negatives = {ex.nf.EPITHELIUM: y == 0}
+    on = type("On", (), {})()
+    on.nuclei, on.weights = n, np.ones((3, 2))
+    on.share = np.array([0.05, np.nan, 0.5, 0.49, 0.9])
+    found, called = np.array([1.0, 1]), np.array([1.0, 1, 0])
+    read = ex.against_their_surroundings(config, on, found, called)
+    assert read[ex.ALONE, rbt.UNTOUCHED].tolist() == [1, 1, 1, 1]
+    assert read[ex.SURROUNDED, rbt.UNTOUCHED].tolist() == [0.5] * 4
+
+
+def test_the_resamples_keep_both_kinds_of_slides(config: DictConfig) -> None:
+    positive = np.array([True] * 5 + [False] * 3)
+    W = ex.drawn_weights(config, positive)
+    assert W.shape == (config.explicit_surroundings.validation_resamples, 8)
+    assert (W[:, :5].sum(1) == 5).all() and (W[:, 5:].sum(1) == 3).all()
+
+
+def test_every_rule_names_a_pair_that_is_read(config: DictConfig) -> None:
+    pairs = {
+        f"{ex.model_name(t, p.model)} against {ex.model_name(t, p.reference)}"
+        for t in rbt.tokens_of(config)
+        for p in config.explicit_surroundings.pairs
+    }
+    assert {str(r.of) for r in config.reach_by_token.rules} <= pairs
