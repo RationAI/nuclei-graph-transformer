@@ -1,0 +1,37 @@
+# @package _global_
+
+# Context paper: the fixed form of the correction and what it is read on with labels of carcinoma
+# alone (postprocessing.context_paper.surroundings_by_runs), shared by both cohorts. Included by
+# surroundings_by_runs_radboud and surroundings_by_runs_mmci, not run by itself.
+#
+# The form was fixed on 2027-01-02, after `bounded_surroundings` was read on the PANDA test
+# slides and before any score of the second cohort was read with it: the calls of the model with
+# the short reach around a nucleus, as log odds of their mean within 100, 200 and 450 um, the
+# mean of the three at strength one, under the smooth bound at scale one, put on the stored
+# logit. tests/test_surroundings_by_runs.py holds it against `bounded_surroundings`.
+
+kinds: [] # no predictions of the arms are read (model_pairs, reach_by_token)
+rf: {ci_level: 0.95}
+
+fixed_form: {radii_um: [100, 200, 450], strength: 1, bounded: true}
+
+explicit_surroundings: # as in explicit_surroundings.yaml
+  cell_um: 10
+  prior: 0.3
+  prior_nuclei: 0.5
+  clip: 0.0001
+  logit_clip: 16.0 # float32 probabilities saturate at |logit| ~ 16.6
+  groups: {radius_um: 450, surrounded: 0.5, alone: 0.1}
+
+natural: # as in natural_foci.yaml, with foci from the labels of carcinoma alone
+  link_um: 50
+  nuclei: [57, 1811]
+  alone_um: 450
+  min_benign: 30
+  separation: {carcinoma_per_slide: 2000, seed: 0}
+
+regions: {table_rate: 0.05} # of the benign nuclei of the test slides, as regions_by_runs_mmci
+
+surroundings_by_runs:
+  workers: 4
+  rules: []

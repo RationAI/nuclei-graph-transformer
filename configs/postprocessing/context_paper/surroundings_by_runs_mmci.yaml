@@ -1,0 +1,51 @@
+# @package _global_
+
+# Context paper (postprocessing.context_paper.surroundings_by_runs), MMCI: the fixed form of the
+# correction (surroundings_form) on the second cohort that it was fixed for. Sensitive cluster.
+# The expectations are added here, from the rehearsal on PANDA
+# (surroundings_by_runs_radboud), before this config is run.
+
+defaults:
+  - /postprocessing/context_paper/separation_by_distance_mmci
+  - /postprocessing/context_paper/surroundings_form
+  - _self_
+
+separation:
+  models: # test predictions of the kept weights (prediction configs context_paper/mmci_*), seed 0
+    outline_none: {label: "outlines, no context", eval_runs: [835e5ba5da2c40b19c7adc52de5dd4ae]}
+    texture_none: {label: "texture, no context", eval_runs: [4ae999a7a85745f5880a8ad206e1f9c2]}
+    rpv_outline_1: {label: "outlines, dilation 1", eval_runs: [1f5b134ad45149488b1284afcffb7fc6]}
+    rpv_outline_85: {label: "outlines, dilation 85", eval_runs: []} # trains until 4 January
+    rpv_texture_1: {label: "texture, dilation 1", eval_runs: [dbc0fcd08efe46e78800eb2aa15429fd]}
+    rpv_texture_85: {label: "texture, dilation 85", eval_runs: []} # trains until 4 January
+
+model_pairs:
+  models: # `of`: the name of the model among `separation.models`, which holds its runs
+    - {label: "outlines, no context", of: outline_none}
+    - {label: "outlines, short reach", of: rpv_outline_1}
+    - {label: "outlines, long reach", of: rpv_outline_85}
+    - {label: "outlines, average of both reaches", of: rpv_outline_1, joined: {rule: mean, far: rpv_outline_85}}
+    - {label: "outlines, smooth bound", of: rpv_outline_1, joined: {rule: smooth bound, far: rpv_outline_85, a: 0.25}}
+    - {label: "outlines, bounded layer", of: rpv_outline_1, surroundings: "${fixed_form}"}
+    - {label: "texture, no context", of: texture_none}
+    - {label: "texture, short reach", of: rpv_texture_1}
+    - {label: "texture, long reach", of: rpv_texture_85}
+    - {label: "texture, average of both reaches", of: rpv_texture_1, joined: {rule: mean, far: rpv_texture_85}}
+    - {label: "texture, smooth bound", of: rpv_texture_1, joined: {rule: smooth bound, far: rpv_texture_85, a: 0.25}}
+    - {label: "texture, bounded layer", of: rpv_texture_1, surroundings: "${fixed_form}"}
+  pairs:
+    - {model: "outlines, long reach", reference: "outlines, short reach"}
+    - {model: "outlines, average of both reaches", reference: "outlines, short reach"}
+    - {model: "outlines, smooth bound", reference: "outlines, short reach"}
+    - {model: "outlines, bounded layer", reference: "outlines, short reach"}
+    - {model: "outlines, bounded layer", reference: "outlines, long reach"}
+    - {model: "outlines, bounded layer", reference: "outlines, smooth bound"}
+    - {model: "texture, long reach", reference: "texture, short reach"}
+    - {model: "texture, average of both reaches", reference: "texture, short reach"}
+    - {model: "texture, smooth bound", reference: "texture, short reach"}
+    - {model: "texture, bounded layer", reference: "texture, short reach"}
+    - {model: "texture, bounded layer", reference: "texture, long reach"}
+    - {model: "texture, bounded layer", reference: "texture, smooth bound"}
+
+metadata:
+  run_name: "context paper: the fixed form of the correction on a second cohort (MMCI)"

@@ -303,8 +303,8 @@ def pooled_parts(
     ]
 
 
-def probabilities(config: DictConfig, n: Nuclei, run: str) -> NDArray[np.float32]:
-    """The test predictions of an evaluation run for the evaluated nuclei.
+def stored_predictions(config: DictConfig, n: Nuclei, run: str) -> pd.DataFrame:
+    """(slide, key, p) of every nucleus that an evaluation run scored on the test slides.
 
     From the first of `test_cache_dirs` that holds them, else from MLflow, one run at a time: a
     run holds a file per slide, and several runs at once slow the server down for everyone.
@@ -325,7 +325,12 @@ def probabilities(config: DictConfig, n: Nuclei, run: str) -> NDArray[np.float32
     same = df["slide"].to_numpy()[n.kept], df["key"].to_numpy()[n.kept]
     assert np.array_equal(same[0], n.slide), f"{run[:8]}: other slides"
     assert np.array_equal(same[1], n.key), f"{run[:8]}: other nuclei"
-    p = df["p"].to_numpy(np.float32)[n.kept]
+    return df
+
+
+def probabilities(config: DictConfig, n: Nuclei, run: str) -> NDArray[np.float32]:
+    """The stored predictions of an evaluation run for the evaluated nuclei."""
+    p = stored_predictions(config, n, run)["p"].to_numpy(np.float32)[n.kept]
     assert np.isfinite(p).all(), run[:8]
     return p
 

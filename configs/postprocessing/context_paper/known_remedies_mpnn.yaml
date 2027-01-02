@@ -24,6 +24,34 @@
 #   hard gate        fails k1 with outlines and meets k3.
 #   confidence and learned gate   meet k1; k3 fails or stays undecided for both tokens.
 #   soft gate, average            k1 and k2 hold; k3 open.
+# OUTCOME (run e1617727, code 7e90f843, read on 2027-01-02, one seed, preliminary): change against
+# the short reach at the stated threshold, in AUROC, in points and as a ratio of the recovery size:
+#                          gain     inside   foci    alone  surrounded  size
+#   outlines
+#     long reach           +0.026   -0.028   -17.2  -11.0   +27.3       4.18
+#     average              +0.029   +0.005    -6.1   -3.6   +17.7       2.10
+#     hard gate            +0.007   +0.002    -0.9   -1.5    +5.6       1.08
+#     soft gate            +0.023   +0.007    -2.1   -1.6   +11.4       1.53
+#     smooth bound         +0.015   +0.006    -0.6   -0.6    +5.7       1.20
+#     confidence gate      +0.027   -0.003    -9.4   -5.7   +19.8       2.23
+#     learned gate         +0.031   +0.006    -8.5   -1.8   +14.2       2.71
+#     the layer            +0.021   +0.027    +2.5   -5.5    +9.7       1.09
+#     bounded layer        +0.016   +0.020    +1.8   -1.7    +6.2       1.03
+#   texture
+#     long reach           -0.000   -0.028   -13.0  -12.6   +29.7       3.19
+#     average              +0.007   +0.000    -2.6   -2.8   +22.3       1.52
+#     hard gate            +0.001   +0.001    -0.2   -0.3    +4.7       1.01
+#     soft gate            +0.004   +0.002    -0.4   -0.4   +10.2       1.13
+#     smooth bound         +0.004   +0.002    -0.4   -0.4    +9.2       1.10
+#     confidence gate      +0.004   -0.006    -4.2   -5.2   +23.2       1.61
+#     learned gate         +0.007   +0.001    -4.9   -2.4   +20.1       1.93
+#     the layer            +0.008   +0.014    -0.0   -5.7   +11.8       1.12
+#     bounded layer        +0.005   +0.010    +0.6   -1.3    +6.8       1.03
+# As expected: the bounded layer meets k1 to k6 with both tokens; the smooth bound meets k1 to
+# k3 with both, also the open k1 with outlines; the hard gate fails k1 with outlines and meets
+# k3; the confidence and the learned gate meet k1 and not k3; the average leaves k3 undecided
+# with both tokens. Of the open ones the soft gate meets k1 to k3 with both tokens, which it
+# does not with the attention. Not as expected: k2 of the average with texture is undecided.
 
 defaults:
   - /postprocessing/context_paper/explicit_surroundings_layer_mpnn

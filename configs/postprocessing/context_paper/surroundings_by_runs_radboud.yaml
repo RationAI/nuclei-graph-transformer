@@ -1,0 +1,59 @@
+# @package _global_
+
+# Context paper (postprocessing.context_paper.surroundings_by_runs), PANDA Radboud: the fixed form
+# of the correction (surroundings_form) read with labels of carcinoma alone, as the second cohort
+# will be read. A rehearsal, not a test: on these slides the form was chosen and read before
+# (`bounded_surroundings`, run fd91243f, on benign epithelium). It shows which of the readings
+# keep their sign when the benign side is every other nucleus, stroma included, when the
+# thresholds come from the table and when nothing is fitted. The expectations for the second
+# cohort are stated from it. Attention, three seeds; stored predictions, no training, no GPU.
+# Expected (2027-01-02, 15:58 UTC, before the run): the bounded layer against the short reach
+# keeps the signs that it has on benign epithelium for the isolated foci (no loss), for the
+# carcinoma in benign tissue (a loss of one to two points) and for the benign nuclei among
+# carcinoma (more are called), with both tokens. The gain against slides without carcinoma and
+# inside a slide is smaller than on benign epithelium, because most benign nuclei are stroma,
+# which every model tells from carcinoma already. The long reach loses isolated foci here too.
+#
+#   uv run -m postprocessing.context_paper.surroundings_by_runs postprocessing=context_paper/surroundings_by_runs_radboud
+
+defaults:
+  - /postprocessing/context_paper/separation_by_distance
+  - /postprocessing/context_paper/surroundings_form
+  - _self_
+
+model_pairs:
+  models: # `of`: the name of the model among `separation.models`, which holds its runs
+    - {label: "outlines, no context", of: outline_self}
+    - {label: "outlines, short reach", of: rpv_outline_1}
+    - {label: "outlines, long reach", of: rpv_outline_85}
+    - {label: "outlines, average of both reaches", of: rpv_outline_1, joined: {rule: mean, far: rpv_outline_85}}
+    - {label: "outlines, smooth bound", of: rpv_outline_1, joined: {rule: smooth bound, far: rpv_outline_85, a: 0.25}}
+    - {label: "outlines, bounded layer", of: rpv_outline_1, surroundings: "${fixed_form}"}
+    - {label: "texture, no context", of: texture_self}
+    - {label: "texture, short reach", of: rpv_texture_1}
+    - {label: "texture, long reach", of: rpv_texture_85}
+    - {label: "texture, average of both reaches", of: rpv_texture_1, joined: {rule: mean, far: rpv_texture_85}}
+    - {label: "texture, smooth bound", of: rpv_texture_1, joined: {rule: smooth bound, far: rpv_texture_85, a: 0.25}}
+    - {label: "texture, bounded layer", of: rpv_texture_1, surroundings: "${fixed_form}"}
+  pairs:
+    - {model: "outlines, long reach", reference: "outlines, short reach"}
+    - {model: "outlines, average of both reaches", reference: "outlines, short reach"}
+    - {model: "outlines, smooth bound", reference: "outlines, short reach"}
+    - {model: "outlines, bounded layer", reference: "outlines, short reach"}
+    - {model: "outlines, bounded layer", reference: "outlines, long reach"}
+    - {model: "outlines, bounded layer", reference: "outlines, smooth bound"}
+    - {model: "texture, long reach", reference: "texture, short reach"}
+    - {model: "texture, average of both reaches", reference: "texture, short reach"}
+    - {model: "texture, smooth bound", reference: "texture, short reach"}
+    - {model: "texture, bounded layer", reference: "texture, short reach"}
+    - {model: "texture, bounded layer", reference: "texture, long reach"}
+    - {model: "texture, bounded layer", reference: "texture, smooth bound"}
+
+metadata:
+  run_name: "context paper: the fixed form of the correction read with labels of carcinoma alone (PANDA Radboud)"
+  description: >-
+    POST HOC (stored test predictions; no training). The calls of the model with the short
+    reach around a nucleus are added to its stored logit under a bound. Separation inside a
+    slide and against slides without carcinoma, recall of isolated foci, of slides with little
+    carcinoma and of carcinoma in benign tissue, and rates on benign nuclei, every nucleus that
+    is no carcinoma counting as benign. Slide-bootstrap intervals.
