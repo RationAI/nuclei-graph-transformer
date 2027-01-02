@@ -186,6 +186,7 @@ class GraphCollator:
         all_labels_graph: list[Tensor] = []
         all_focus_nuclei: list[Tensor] = []
         all_benign: list[Tensor] = []
+        all_surroundings: list[Tensor] = []
         all_sup_masks: list[Tensor] = []
         all_bboxes: list[Tensor] = []
         all_sort_indices: list[np.ndarray] = []
@@ -228,6 +229,9 @@ class GraphCollator:
                 benign = b["labels"].get("benign_epithelium")
                 if benign is not None:
                     all_benign.append(benign[sort_indices])
+                surroundings = b["labels"].get("surroundings")
+                if surroundings is not None:
+                    all_surroundings.append(surroundings[sort_indices])
 
             current_global_idx += len(sorted_pos)
 
@@ -246,6 +250,11 @@ class GraphCollator:
                 assert len(all_benign) == len(batch)
                 targets["benign_epithelium"] = self._pad(
                     torch.cat(all_benign), target_seq_len, value=False
+                )
+            if all_surroundings:
+                assert len(all_surroundings) == len(batch)
+                targets["surroundings"] = self._pad(
+                    torch.cat(all_surroundings), target_seq_len
                 )
 
         block_mask = (

@@ -1,3 +1,5 @@
+from collections.abc import Sequence
+
 import torch
 import torch.nn.functional as F
 from torch import Tensor, nn
@@ -13,6 +15,7 @@ TRAIN_LOSSES = (
     "crop_balanced",
     "focal",
     "floored_focus_weighted",
+    "surroundings_balanced",
 )
 
 
@@ -99,6 +102,43 @@ def crop_balanced_bce(
     return per_crop[has_nuclei].mean()
 
 
+def tissue_groups(
+    targets: Tensor, benign_epithelium: Tensor, surroundings: Tensor, edges: Tensor
+) -> tuple[Tensor, Tensor]:
+    """Kind of each nucleus and the bin of its surroundings, for `surroundings_weights`.
+
+    Kinds: other benign nuclei 0, benign epithelium 1, carcinoma 2. Bins of the carcinoma
+    share, cut at `edges`; nuclei with nothing around them (share below 0) have bin 0.
+    """
+    pos = targets > 0.5
+    benign = benign_epithelium.bool()
+    assert not bool((benign & pos).any()), "benign-epithelium flag on a positive"
+    kind = torch.where(pos, 2, benign.long())
+    share_bin = 1 + torch.bucketize(surroundings, edges, right=True)
+    return kind, torch.where(surroundings >= 0, share_bin, 0)
+
+
+def surroundings_weights(counts: Tensor, cap: float) -> Tensor:
+    """(kinds, bins): the weight that makes the kind of a nucleus independent of its bin.
+
+    Reweighing of Kamiran and Calders (2012): the count that independence expects in a cell
+    over the count found, at most `cap`. Every kind then keeps its total weight, so the cap
+    moves no weight between the kinds (and the largest weight can exceed it). Below the cap the
+    bins keep theirs too. A cell without nuclei has weight 1.
+    """
+    expected = counts.sum(1, keepdim=True) * counts.sum(0, keepdim=True)
+    expected = expected / counts.sum().clamp(min=1)
+    weights = torch.where(counts > 0, expected / counts.clamp(min=1), 1.0)
+    weights = weights.clamp(max=cap)
+    of_kind = counts.sum(1, keepdim=True)
+    kept = torch.where(
+        of_kind > 0,
+        of_kind / (weights * counts).sum(1, keepdim=True).clamp(min=1e-9),
+        1.0,
+    )
+    return weights * kept
+
+
 class NucleiModelMetaArch(BaseMetaArch):
     """Nucleus-level classification.
 
@@ -107,7 +147,10 @@ class NucleiModelMetaArch(BaseMetaArch):
             (`focus_weighted_bce`; needs the `focus_nuclei` labels of the dataset's `foci`) or
             "crop_balanced" (`crop_balanced_bce`) or "focal" (sigmoid focal loss, Lin et al. 2017,
             `torchvision.ops.sigmoid_focal_loss` without alpha class weighting, mean over the nuclei)
-            or "floored_focus_weighted" (`floored_focus_weighted_bce`; needs `focus_nuclei`).
+            or "floored_focus_weighted" (`floored_focus_weighted_bce`; needs `focus_nuclei`)
+            or "surroundings_balanced" (`surroundings_weights` of the nuclei seen in training so
+            far, this batch included; needs the dataset's `benign_epithelium` and
+            `surroundings_um`).
             Validation and test always use the mean BCE.
         focus_weight_power: The exponent of "focus_weighted".
         focal_gamma: The focusing parameter gamma of "focal".
@@ -116,6 +159,8 @@ class NucleiModelMetaArch(BaseMetaArch):
         benign_epithelium_weight: Weight of the benign-epithelium negatives in
             "floored_focus_weighted" (1: none; otherwise needs the dataset's `benign_epithelium`
             labels).
+        surroundings_edges, surroundings_cap: inner edges of the bins of the carcinoma share and
+            the cap of the weights of "surroundings_balanced".
     """
 
     def __init__(
@@ -130,6 +175,8 @@ class NucleiModelMetaArch(BaseMetaArch):
         focus_weight_exponent: float = 0.35,
         focus_weight_cap: float = 4.0,
         benign_epithelium_weight: float = 1.0,
+        surroundings_edges: Sequence[float] = (0.05, 0.2, 0.5, 0.8, 0.95),
+        surroundings_cap: float = 10.0,
     ) -> None:
         super().__init__(lr, warmup_epochs, net)
         assert train_loss in TRAIN_LOSSES, f"Invalid train_loss: {train_loss}"
@@ -143,6 +190,14 @@ class NucleiModelMetaArch(BaseMetaArch):
         self.focus_weight_exponent = focus_weight_exponent
         self.focus_weight_cap = focus_weight_cap
         self.benign_epithelium_weight = benign_epithelium_weight
+        self.surroundings_cap = surroundings_cap
+        if train_loss == "surroundings_balanced":
+            edges = torch.tensor(list(surroundings_edges), dtype=torch.float32)
+            assert bool((edges.diff() > 0).all()), "edges in rising order"
+            self.register_buffer("surroundings_edges", edges, persistent=False)
+            # kept in the checkpoint, so a resumed training goes on with the same weights
+            counts = torch.zeros(3, len(edges) + 2, dtype=torch.float64)
+            self.register_buffer("surroundings_counts", counts)
 
         self.val_metrics = binary_metrics("validation/")
         self.test_metrics = binary_metrics("test/")
@@ -227,6 +282,18 @@ class NucleiModelMetaArch(BaseMetaArch):
                 benign,
                 self.benign_epithelium_weight,
             )
+        if self.train_loss == "surroundings_balanced":
+            benign = batch["labels"].get("benign_epithelium")
+            share = batch["labels"].get("surroundings")
+            assert benign is not None and share is not None, (
+                "surroundings_balanced needs benign_epithelium and surroundings_um"
+            )
+            return self.surroundings_balanced_bce(
+                logits_sup,
+                targets_sup,
+                benign[: len(sup_mask)][sup_mask],
+                share[: len(sup_mask)][sup_mask],
+            )
         seq_lens = batch["seq_lens"]
         crop_ids = torch.repeat_interleave(
             torch.arange(len(seq_lens), device=seq_lens.device), seq_lens.long()
@@ -234,6 +301,18 @@ class NucleiModelMetaArch(BaseMetaArch):
         return crop_balanced_bce(
             logits_sup, targets_sup, crop_ids[sup_mask], len(seq_lens)
         )
+
+    def surroundings_balanced_bce(
+        self, logits: Tensor, targets: Tensor, benign: Tensor, share: Tensor
+    ) -> Tensor:
+        """BCE weighted by `surroundings_weights`, the mean over all nuclei (sum / count)."""
+        kind, where = tissue_groups(targets, benign, share, self.surroundings_edges)
+        counts = self.surroundings_counts
+        cell = kind * counts.shape[1] + where
+        counts += torch.bincount(cell, minlength=counts.numel()).view_as(counts)
+        weights = surroundings_weights(counts, self.surroundings_cap)
+        bce = F.binary_cross_entropy_with_logits(logits, targets, reduction="none")
+        return (weights.to(bce.dtype)[kind, where] * bce).mean()
 
     def validation_step(self, batch: Batch) -> Outputs | None:
         seq_len = int(batch["seq_lens"].sum().item())

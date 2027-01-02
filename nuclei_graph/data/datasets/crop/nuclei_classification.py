@@ -17,6 +17,7 @@ from nuclei_graph.data.context_swap import (
 )
 from nuclei_graph.data.datasets.crop.base import BaseCropDataset
 from nuclei_graph.data.foci import FociTable
+from nuclei_graph.data.surroundings import carcinoma_share
 from nuclei_graph.nuclei_graph_typing import Sample, Targets
 
 
@@ -31,6 +32,9 @@ class NucleiClassificationDataset(BaseCropDataset):
             (`nuclei_graph.data.benign_epithelium`). With it, each sample's labels also hold
             `benign_epithelium`, whether each nucleus is benign epithelium (training only; no
             random draw).
+        surroundings_um: A radius. With it, each sample's labels also hold `surroundings`, the
+            carcinoma share among the other supervised nuclei of the slide within it
+            (`nuclei_graph.data.surroundings`; training only, no random draw).
         context_swap: Pastes pieces of other slides into the crops
             (`nuclei_graph.data.context_swap`; training crops only). With `benign_epithelium`,
             benign pieces are grown from benign-epithelium nuclei, otherwise from any negative
@@ -43,6 +47,7 @@ class NucleiClassificationDataset(BaseCropDataset):
         *args: Any,
         foci: str | None = None,
         benign_epithelium: str | None = None,
+        surroundings_um: float | None = None,
         context_swap: ContextSwap | None = None,
         **kwargs: Any,
     ) -> None:
@@ -52,6 +57,10 @@ class NucleiClassificationDataset(BaseCropDataset):
             BenignEpitheliumTable(benign_epithelium)
             if benign_epithelium is not None
             else None
+        )
+        self.surroundings_um = surroundings_um
+        assert surroundings_um is None or context_swap is None, (
+            "the share of the surroundings is that of the slide, not of swapped tissue"
         )
         self.context_swap = None if self.full_slide else context_swap
         if self.context_swap is not None:
@@ -354,6 +363,15 @@ class NucleiClassificationDataset(BaseCropDataset):
             flags = self.benign_epithelium.mask(slide.slide_id, len(nuclei), ids)
             labels["benign_epithelium"] = torch.from_numpy(flags)[crop_indices_t]
         sup_mask = nuclei_sup.get_sup_mask(len(nuclei))[crop_indices_t]
+        if self.surroundings_um is not None:
+            share = carcinoma_share(
+                centroids,
+                nuclei_sup.get_targets(len(nuclei)).numpy(),
+                nuclei_sup.get_sup_mask(len(nuclei)).numpy(),
+                crop_indices,
+                self.surroundings_um,
+            )
+            labels["surroundings"] = torch.from_numpy(share)
 
         if self.context_swap is not None:
             swapped = self.swap_context(

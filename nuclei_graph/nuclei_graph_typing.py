@@ -72,6 +72,8 @@ class Targets(TypedDict):
     focus_nuclei: NotRequired[Tensor | None]
     # whether each nucleus is benign epithelium (training only, small_foci A5)
     benign_epithelium: NotRequired[Tensor | None]
+    # carcinoma share of the tissue around each nucleus, -1 without any (training only)
+    surroundings: NotRequired[Tensor | None]
 
 
 class Sample(TypedDict):

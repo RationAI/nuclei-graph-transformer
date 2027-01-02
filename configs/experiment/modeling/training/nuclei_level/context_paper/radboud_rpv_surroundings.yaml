@@ -1,0 +1,79 @@
+# @package _global_
+# Context paper, the cause of the cost of the reach (PANDA Radboud): `radboud_rpv` with one change,
+# the weights of the nuclei in the loss. In the training data the surroundings of a nucleus say
+# much about its label, so the mean loss rewards a model that reads the label from them. Here
+# every nucleus is weighted so that they say less: nuclei are counted by kind (carcinoma,
+# benign epithelium, other benign) and by the carcinoma share within 450 um, and a nucleus
+# weighs the count that independence of the two would give its cell over the count found
+# (reweighing of Kamiran and Calders, 2012), at most `surroundings_cap`, scaled so that every
+# kind keeps its total weight. The counts are those of the training so far. 450 um is the radius of the exchange test and of the
+# same-surroundings reading, and lies beyond the median distance of the farthest neighbor.
+# Validation loss and checkpoint rule stay those of `radboud_rpv` (the unweighted mean loss).
+#   uv run -m nuclei_graph \
+#     experiment/modeling/training=nuclei_level/context_paper/radboud_rpv_surroundings \
+#     data.dilation=85 seed=0
+# and with data.dilation=1. Read beside `radboud_rpv`, seed 0: as a test of the cause (C1 to C4)
+# and as a candidate for a mitigation (M1 to M3).
+# The masks of PANDA are least certain for benign epithelium inside carcinoma and for carcinoma
+# in benign tissue, the cells with the largest weights; the cap limits what such labels add.
+#
+# What the weights reach, measured on 73 training batches (4.7 M nuclei) on 2027-01-02. Of the
+# supervised nuclei 0.2 % are benign epithelium with more than half carcinoma around it and
+# 0.5 % are carcinoma with less than a fifth. Full independence would need weights above 200
+# there. With the cap of 10 the share of the surroundings still tells carcinoma from benign
+# epithelium, by 0.26 bits per nucleus instead of 0.68, and the effective number of nuclei is
+# 0.54 of the plain one (a cap of 20: 0.17 bits and 0.36; of 5: 0.34 and 0.65). So the weights
+# take away about 60 % of what the loss can gain from the surroundings, not all of it.
+#
+# What is expected, stated on 2027-01-02 at 09:56 UTC, before any model was trained with this
+# loss. Known, seed 0 of `radboud_rpv`: 78 [66, 92] nuclei with dilation 1 and 324 [260, 375]
+# with dilation 85 at the stated threshold.
+# (C1) With dilation 85 the recovery size falls: the ratio to `radboud_rpv` with dilation 85
+#      below 1 with its whole interval, at both thresholds. A guess: 0.5 to 0.85.
+# (C2) The reach costs less: the rise from dilation 1 to 85 over that of `radboud_rpv` below 1
+#      with its whole interval. A guess: 0.55 to 0.95.
+# (C3) The reach still costs: the recovery size with dilation 85 above that with dilation 1
+#      with its interval. An untrained average over the same lists loses pieces as well.
+# (C4) The gain of the long reach against the slides without carcinoma shrinks.
+# What follows. (C1) and (C2): the training objective sets a part of the cost. If (C2) fails and
+# the ratio of the rises lies inside 0.8 to 1.25 with its interval, taking away this part of
+# the incentive does not change the cost; since a third of it stays, that alone does not show
+# that the sampling causes the rest. One seed: a second follows before either is stated.
+#
+# As a mitigation the long reach with this loss has to meet all three on the untouched test
+# slides, where nothing is exchanged, each against `radboud_rpv`:
+# (M1) more of the isolated carcinoma is found than by the long reach with the mean loss, at an
+#      equal rate of false positives, and the separation inside a slide is higher;
+# (M2) at least half of what the long reach gains over the short one against the slides without
+#      carcinoma stays;
+# (M3) it does better than the plain mean of the stored short and long reach on one of the two
+#      without losing the other (reach_combination: that mean keeps the gain, leaves the
+#      separation inside a slide unchanged and loses 0.043 of the isolated foci).
+# Expected: (M1) is met; (M2) is open and the more likely one to fail, because the gain and the
+# cost may be the same use of the far tissue; no guess for (M3). If (M1) holds and (M2) fails,
+# the loss moves a model between the two reaches and is no mitigation.
+
+defaults:
+  - /experiment/modeling/training/nuclei_level/context_paper/radboud_rpv
+  - _self_
+
+# flags of the benign epithelium, as in small_foci A5
+benign_epithelium_table_run: 0605705066084e7ab9e2e2dc18c8367b
+benign_epithelium_table: ${mlflow_project_pc}/${benign_epithelium_table_run}/artifacts/benign_table/radboud_train_benign_epithelium.parquet
+
+data:
+  dataset:
+    benign_epithelium: ${benign_epithelium_table}
+    surroundings_um: 450
+
+model:
+  train_loss: surroundings_balanced
+  surroundings_edges: [0.05, 0.2, 0.5, 0.8, 0.95]
+  surroundings_cap: 10.0
+
+logger:
+  tags:
+    intervention: radboud_rpv_surroundings
+
+metadata:
+  run_name: "context paper, Radboud: outlines + RPV, balanced surroundings, dilation ${data.dilation}"

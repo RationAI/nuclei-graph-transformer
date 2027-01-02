@@ -25,6 +25,18 @@
 # interval holds 1, the sentence stays with the two separate readings and says so. The
 # families differ with dilation 1 as well (63 against 80 nuclei with outlines), so (D2) is the
 # reading that takes the short reach of each family as its own reference.
+#
+# Outcome: run 46e39b8b (2027-01-02, code ed5de7f7), read at 09:58 UTC. Both hold, at both
+# thresholds and in both seeds.
+# (D1) The ratio of texture to outlines with dilation 85 is 1.05 [0.92, 1.22] with GraphSAGE and
+#      0.57 [0.51, 0.67] with the attention, a quotient of 1.83 [1.57, 2.12] (seeds 1.71, 1.96);
+#      at the rate of the slides without carcinoma 1.84 [1.52, 2.15] (1.63, 2.07).
+# (D2) The rise of texture over the rise of outlines: 0.97 [0.80, 1.17] and 0.58 [0.51, 0.68],
+#      quotient 1.68 [1.33, 2.10] (1.52, 1.89); at the second threshold 1.59 [1.21, 2.01]
+#      (1.43, 1.73).
+# No rule: on untouched slides the same. What the longer reach changes in the separation inside
+# a slide is 0.022 [0.017, 0.026] better with texture than with outlines in the attention and
+# 0.017 [0.012, 0.023] worse in GraphSAGE, 0.039 [0.032, 0.046] apart.
 
 defaults:
   - /postprocessing/context_paper/model_pairs
