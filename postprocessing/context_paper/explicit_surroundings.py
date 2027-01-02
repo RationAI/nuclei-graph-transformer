@@ -9,7 +9,8 @@ calls every nucleus, and the score of a nucleus is
 
 with the mean over the OTHER nuclei of the slide within a radius (`surroundings_term`), or the
 mean of that term over several radii. One trained model, no training, the radii and the strength
-chosen on the validation slides. This is one
+chosen on the validation slides. On request the nuclei around count by how alike their groups
+are called (`alike_surroundings`). This is one
 step of auto-context (Tu, CVPR 2008) with a fixed form and no new kind of method; what is read
 is whether the cost of the long reach comes from the far tissue or from where it enters.
 
@@ -25,6 +26,8 @@ their label (`against_their_surroundings`), where such a term can only do harm. 
 
 import json
 import multiprocessing as mp
+from collections.abc import Callable, Mapping
+from functools import partial
 from itertools import pairwise
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -40,6 +43,7 @@ from rationai.mlkit import autolog, with_cli_args
 from rationai.mlkit.lightning.loggers import MLFlowLogger
 from scipy.signal import fftconvolve
 
+import postprocessing.context_paper.alike_surroundings as alike
 import postprocessing.context_paper.arm_predictions as arms
 import postprocessing.context_paper.coupling_table as ctab
 import postprocessing.context_paper.gated_reaches as gated
@@ -61,6 +65,9 @@ SURROUNDED = "rate on benign epithelium surrounded by carcinoma"
 ALONE = "recall, carcinoma surrounded by benign tissue"
 NO_PIECES = np.empty(0)
 _G: dict = {}
+
+# the term of every nucleus from slide (or crop), position and logit
+type Term = Callable[[NDArray, NDArray, NDArray], NDArray[np.float64]]
 
 
 class Split(NamedTuple):
@@ -142,15 +149,27 @@ def surroundings_term(
     return np.log(mean / (1 - mean))
 
 
-def crop_terms(
+def terms_of(config: DictConfig) -> dict[float | str, Term]:
+    """What is added: the `surroundings_term` per radius, a term of alike groups per label."""
+    added = config.explicit_surroundings.added
+    radii = sorted({float(r) for a in added if "alike" not in a for r in a.radii_um})
+    plain = {r: partial(surroundings_term, config, radius_um=r) for r in radii}
+    return plain | {
+        str(a.label): partial(alike.alike_term, config, a)
+        for a in added
+        if "alike" in a
+    }
+
+
+def crop_terms[K](
     config: DictConfig,
     n: sbd.Nuclei,
     untouched: NDArray,
     keys: pd.DataFrame,
     pieces: NDArray,
-    radii: list[float],
-) -> dict[float, NDArray[np.float64]]:
-    """Per radius the `surroundings_term` of the read nuclei `keys` of the exchange test.
+    terms: Mapping[K, Term],
+) -> dict[K, NDArray[np.float64]]:
+    """Each of the terms for the read nuclei `keys` of the exchange test.
 
     `pieces` holds their logits in the crops. Any other nucleus of a crop counts with the logit
     of its own slide (`untouched`). That of the short reach holds in the crop as well, save for
@@ -158,7 +177,7 @@ def crop_terms(
     """
     folder = ps.sweep_dir(config, "build")
     known = keys.assign(at=np.arange(len(keys)))
-    out = {r: np.full(len(keys), np.nan) for r in radii}
+    out = {k: np.full(len(keys), np.nan) for k in terms}
     for j in range(int(config.ct.shards_cpu)):
         table = pd.read_parquet(folder / f"crops_{j}.parquet").sort_values("start")
         with np.load(folder / f"members_{j}.npz") as f:
@@ -177,8 +196,8 @@ def crop_terms(
         at = at.to_numpy(np.int64)
         z = untouched[gid].astype(np.float64)
         z[read] = pieces[at]
-        for r, term in out.items():
-            term[at] = surroundings_term(config, crop, xy, z, r)[read]
+        for k, term in terms.items():
+            out[k][at] = term(crop, xy, z)[read]
     assert all(np.isfinite(term).all() for term in out.values())
     return out
 
@@ -319,25 +338,23 @@ def scores_of(
                 *(rule(a, b) for a, b in zip(near, far, strict=True))
             )
     n = on.nuclei
-    radii = sorted({float(r) for a in cfg.added for r in a.radii_um})
-    first = {
-        r: surroundings_term(config, *val_slides, short.validation, r) for r in radii
-    }
+    terms = terms_of(config)
+    first = {k: term(*val_slides, short.validation) for k, term in terms.items()}
     read = (
-        {r: surroundings_term(config, n.slide, n.xy, short.untouched, r) for r in radii}
+        {k: term(n.slide, n.xy, short.untouched) for k, term in terms.items()}
         if cfg.split == "test"
         else first
     )
     moved = (
-        dict.fromkeys(radii, NO_PIECES)
+        dict.fromkeys(terms, NO_PIECES)
         if keys is None
-        else crop_terms(config, n, short.untouched, keys, short.pieces, radii)
+        else crop_terms(config, n, short.untouched, keys, short.pieces, terms)
     )
     for a in cfg.added:
-        of = [float(r) for r in a.radii_um]
+        of = [str(a.label)] if "alike" in a else [float(r) for r in a.radii_um]
         out[str(a.label)] = Scores(
             *(
-                z + float(a.strength) * np.mean([term[r] for r in of], axis=0)
+                z + float(a.strength) * np.mean([term[k] for k in of], axis=0)
                 for z, term in zip(short, (first, moved, read), strict=True)
             )
         )

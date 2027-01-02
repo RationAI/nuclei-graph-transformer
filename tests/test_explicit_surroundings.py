@@ -1,6 +1,7 @@
 """The surroundings of a nucleus added to the score of a local model."""
 
 import inspect
+from functools import partial
 from itertools import pairwise
 from pathlib import Path
 
@@ -135,7 +136,8 @@ def test_the_surroundings_of_a_piece_are_those_of_its_crop(
     keys = keys.astype({"src": np.int8, "role": np.int8})
     own, pieces = np.array([9.0, 1, -1, 9]), np.array([-2.0, 5, 0.5])
     n = type("N", (), {"xy": xy})()
-    got = ex.crop_terms(layer, n, own, keys, pieces, [70, 200])
+    terms = {r: partial(ex.surroundings_term, layer, radius_um=r) for r in (70, 200)}
+    got = ex.crop_terms(layer, n, own, keys, pieces, terms)
 
     def odds(*z: float) -> float:
         p = (sum(1 / (1 + np.exp(-x)) for x in z) + 0.15) / (len(z) + 0.5)
@@ -189,6 +191,7 @@ def test_the_resamples_keep_both_kinds_of_slides(config: DictConfig) -> None:
         "explicit_surroundings_layer_sage",
         "explicit_surroundings_layer_mpnn",
         "known_remedies",
+        "alike_surroundings",
     ],
 )
 def test_every_rule_names_a_pair_that_is_read(name: str) -> None:

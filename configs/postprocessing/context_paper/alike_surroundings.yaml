@@ -1,0 +1,175 @@
+# @package _global_
+# Context paper: the local decision with the calls added afterwards (`explicit_surroundings_layer`),
+# where another nucleus counts by how alike the immediate groups of the two are called
+# (`alike_surroundings`). A benign gland inside carcinoma should then be pulled less by the
+# carcinoma around it, the largest cost that the layer has left. No training, no GPU.
+#
+#   uv run -m postprocessing.context_paper.explicit_surroundings postprocessing=context_paper/alike_surroundings
+#
+# Chosen on the validation slides on 2027-01-02 among about 40 forms: fixed and bounded
+# strengths, one radius, the nearest radius with a clear call, the highest radius, a term that
+# falls silent where the own group is sure, and alike groups of several widths. Change against the
+# short reach there, mean of three seeds (gain: against slides without carcinoma; inside a slide;
+# isolated foci found; benign epithelium with at least half carcinoma around it that is called;
+# carcinoma with less than a tenth around it that is found; the last three in points):
+#                          gain      inside    foci    surrounded   alone
+#   outlines  long reach   +0.013    -0.017    -6.0    +26.8        -1.8
+#             the layer    +0.014    +0.021    +1.2     +9.4        -2.4
+#             alike groups +0.015    +0.026     0.0     +5.8        -3.3
+#   texture   long reach   +0.007    -0.005   -14.1    +26.0        -5.1
+#             the layer    +0.006    +0.012    -0.7    +10.5        -5.0
+#             alike groups +0.006    +0.016    -1.8     +6.6        -6.8
+# No form on those calls removed the trade-off. Boosted trees on the own logit and the calls
+# around at seven scales, cross-fitted over two halves of the validation slides (seed 0), gain
+# more (+0.025 with outlines) and call 36 points more of the surrounded benign epithelium. Trees
+# that see only the calls within 50 um gain +0.009 at +2.6 points and lose no carcinoma.
+#
+# Stated on 2027-01-02 at 13:37 UTC, before the test slides were read for it; three seeds, the
+# bounds of `explicit_surroundings_layer`:
+#   a1  at least half of the gain of the long reach: holds for outlines, fails for texture, as for
+#       the layer.
+#   a2  better inside a slide than the short reach: holds for both.
+#   a3  at most a quarter of the isolated foci lost that the long reach loses: holds for
+#       outlines; for texture undecided or failed.
+#   a4  better inside a slide than the layer: holds for both.
+#   a5  less of the surrounded benign epithelium called than with the layer: holds for both.
+#   a6  exchange test: needs smaller pieces than the long reach: holds for both.
+#   a7  exchange test: needs pieces no more than a quarter larger than with the layer. Open. A
+#       small piece has few alike nuclei, so it is pulled down whatever lies around it.
+# It replaces the layer as the solution of the paper only if a1 to a3 hold wherever they hold for
+# the layer, and a4, a5 and a7 hold for both tokens. Otherwise it is reported as a variant that
+# trades one cost for another.
+
+defaults:
+  - /postprocessing/context_paper/explicit_surroundings_layer
+  - _self_
+
+explicit_surroundings:
+  added:
+    - {label: the layer put on the short reach, radii_um: [100, 200, 450], strength: 1}
+    - label: alike groups put on the short reach
+      radii_um: [100, 200, 450]
+      strength: 2
+      alike: # see `alike_surroundings`
+        group_um: 50 # the immediate group of a nucleus
+        width: 2 # of the kernel, in log odds of the group
+        step: 1.5 # between the log odds for which the weights are summed
+        nuclei: 100 # added to the weighted mean, of the probability `prior`
+        prior: 0.01
+  pairs: # per token
+    - {model: long reach, reference: short reach}
+    - {model: the layer put on the short reach, reference: short reach}
+    - {model: alike groups put on the short reach, reference: short reach}
+    - {model: the layer put on the short reach, reference: long reach}
+    - {model: alike groups put on the short reach, reference: long reach}
+    - {model: alike groups put on the short reach, reference: the layer put on the short reach}
+    - {model: alike groups put on the short reach, reference: average of both reaches}
+
+reach_by_token:
+  rules:
+    - rule: "a1 outlines: keeps at least half of the gain of the long reach"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of slides with no carcinoma
+      replaced: nothing
+      contrast: pair
+      of: "outlines, alike groups put on the short reach against outlines, short reach"
+      scale: difference
+      inside: [0.0054, .inf]
+    - rule: "a2 outlines: separates better inside a slide than the short reach"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of the same slide
+      replaced: nothing
+      contrast: pair
+      of: "outlines, alike groups put on the short reach against outlines, short reach"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "a3 outlines: loses no more than a quarter of the isolated foci that the long reach loses"
+      quantity: recall, isolated foci
+      replaced: nothing
+      contrast: pair
+      of: "outlines, alike groups put on the short reach against outlines, short reach"
+      scale: difference
+      inside: [-0.0311, .inf]
+    - rule: "a4 outlines: separates better inside a slide than the layer"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of the same slide
+      replaced: nothing
+      contrast: pair
+      of: "outlines, alike groups put on the short reach against outlines, the layer put on the short reach"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "a5 outlines: calls less of the benign epithelium surrounded by carcinoma than the layer"
+      quantity: rate on benign epithelium surrounded by carcinoma
+      replaced: nothing
+      contrast: pair
+      of: "outlines, alike groups put on the short reach against outlines, the layer put on the short reach"
+      scale: difference
+      inside: [-.inf, 0]
+    - rule: "a6 outlines: needs smaller pieces than the long reach"
+      quantity: recovery size
+      replaced: all
+      contrast: pair
+      of: "outlines, alike groups put on the short reach against outlines, long reach"
+      scale: ratio
+      inside: [0, 1]
+    - rule: "a7 outlines: needs pieces at most a quarter larger than with the layer"
+      quantity: recovery size
+      replaced: all
+      contrast: pair
+      of: "outlines, alike groups put on the short reach against outlines, the layer put on the short reach"
+      scale: ratio
+      inside: [0, 1.25]
+    - rule: "a1 texture: keeps at least half of the gain of the long reach"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of slides with no carcinoma
+      replaced: nothing
+      contrast: pair
+      of: "texture, alike groups put on the short reach against texture, short reach"
+      scale: difference
+      inside: [0.0067, .inf]
+    - rule: "a2 texture: separates better inside a slide than the short reach"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of the same slide
+      replaced: nothing
+      contrast: pair
+      of: "texture, alike groups put on the short reach against texture, short reach"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "a3 texture: loses no more than a quarter of the isolated foci that the long reach loses"
+      quantity: recall, isolated foci
+      replaced: nothing
+      contrast: pair
+      of: "texture, alike groups put on the short reach against texture, short reach"
+      scale: difference
+      inside: [-0.0100, .inf]
+    - rule: "a4 texture: separates better inside a slide than the layer"
+      quantity: AUROC, slides with more carcinoma, against benign epithelium of the same slide
+      replaced: nothing
+      contrast: pair
+      of: "texture, alike groups put on the short reach against texture, the layer put on the short reach"
+      scale: difference
+      inside: [0, .inf]
+    - rule: "a5 texture: calls less of the benign epithelium surrounded by carcinoma than the layer"
+      quantity: rate on benign epithelium surrounded by carcinoma
+      replaced: nothing
+      contrast: pair
+      of: "texture, alike groups put on the short reach against texture, the layer put on the short reach"
+      scale: difference
+      inside: [-.inf, 0]
+    - rule: "a6 texture: needs smaller pieces than the long reach"
+      quantity: recovery size
+      replaced: all
+      contrast: pair
+      of: "texture, alike groups put on the short reach against texture, long reach"
+      scale: ratio
+      inside: [0, 1]
+    - rule: "a7 texture: needs pieces at most a quarter larger than with the layer"
+      quantity: recovery size
+      replaced: all
+      contrast: pair
+      of: "texture, alike groups put on the short reach against texture, the layer put on the short reach"
+      scale: ratio
+      inside: [0, 1.25]
+
+metadata:
+  run_name: "context paper: the calls of alike groups added to the local decision (PANDA Radboud)"
+  description: >-
+    The logit of the short reach plus the log odds of the calls around a nucleus, where another
+    nucleus counts by how alike the immediate groups of the two are called, beside the plain layer
+    and both reaches: untouched test slides and the exchange test. Three seeds, outlines and
+    texture, no training.
