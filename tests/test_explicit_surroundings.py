@@ -2,7 +2,7 @@
 
 import inspect
 from functools import partial
-from itertools import pairwise
+from itertools import combinations, pairwise
 from pathlib import Path
 
 import numpy as np
@@ -107,7 +107,7 @@ def test_a_bounded_term_confirms_and_hardly_contradicts(
 def test_a_term_is_put_on_the_fitted_or_the_original_logit(
     config: DictConfig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Free terms go on the original logit and bounded ones on the fitted, unless `on` says."""
+    """Free terms go on the original logit and bounded ones on the fitted, unless `scale` says."""
     slide, xy, z = nuclei()
     fitted = Scores(2 * z + 1, ex.NO_PIECES, 2 * z + 1)
     monkeypatch.setattr(ex, "calibrated", lambda _, s: (fitted, 2.0, 1.0))
@@ -116,9 +116,9 @@ def test_a_term_is_put_on_the_fitted_or_the_original_logit(
     own = config.copy()
     own.explicit_surroundings.added = [
         item | {"label": "free"},
-        item | {"label": "free, fitted", "on": "fitted"},
+        item | {"label": "free, fitted", "scale": "fitted"},
         item | {"label": "bounded", "bounded": True},
-        item | {"label": "bounded, original", "bounded": True, "on": "original"},
+        item | {"label": "bounded, original", "bounded": True, "scale": "original"},
     ]
     got = ex.scores_of(own, {}, (slide, xy), on, short, short)  # type: ignore[arg-type]
     term = ex.surroundings_term(config, slide, xy, z, 200)
@@ -341,3 +341,20 @@ def test_networks_without_predictions_are_left_out(
         "e4",
     }
     assert "exchanged tissue: not predicted yet" in capsys.readouterr().out
+
+
+def test_the_four_forms_of_the_config_differ(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every option of the config reaches the forms, so no form is compared with itself."""
+    chosen = ["+postprocessing=context_paper/scale_and_bound"]
+    with initialize_config_dir(str(REPO / "configs"), version_base=None):
+        config = compose("postprocessing", chosen)
+    slide, xy, z = nuclei()
+    fitted = Scores(2 * z + 1, ex.NO_PIECES, 2 * z + 1)
+    monkeypatch.setattr(ex, "calibrated", lambda _, s: (fitted, 2.0, 1.0))
+    on = type("On", (), {"nuclei": type("N", (), {"slide": slide, "xy": xy})()})()
+    short = Scores(z, ex.NO_PIECES, z)
+    got = ex.scores_of(config, {}, (slide, xy), on, short, short)  # type: ignore[arg-type]
+    forms = [str(a.label) for a in config.explicit_surroundings.added]
+    assert len(forms) == 4
+    for a, b in combinations(forms, 2):
+        assert np.abs(got[a].untouched - got[b].untouched).max() > 0.01, (a, b)

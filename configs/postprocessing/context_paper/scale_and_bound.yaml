@@ -2,7 +2,7 @@
 # Context paper: is it the bound, or the scale of the own logit? `bounded_surroundings` puts the
 # bounded term on the own logit fitted to the validation labels, while the plain layer adds its
 # term to the logit as the model gives it, so two things differ between them. Here all four:
-# free or bounded, on the original or the fitted logit (`on`). Attention, three seeds.
+# free or bounded, on the original or the fitted logit (`scale`). Attention, three seeds.
 #
 #   uv run -m postprocessing.context_paper.explicit_surroundings postprocessing=context_paper/scale_and_bound
 #
@@ -23,6 +23,11 @@
 # Stated on 2027-01-02 at 14:39 UTC, before the test slides were read for it (c1 to c5, each token,
 # with and without the bound): the scale changes the two separations by less than 0.002 and the
 # three rates by less than two points, so what `bounded_surroundings` finds is the bound's.
+#
+# Run b4780d8c (2027-01-02, code 1b172cc2) does NOT answer this. The option was named `on` then,
+# which YAML reads as true and not as a name, so it was ignored and every form was compared with
+# itself; all its rules read exactly 0. The validation values above were not read through this
+# config and stand. The option is now named `scale`; the run is repeated with unchanged rules.
 
 defaults:
   - /postprocessing/context_paper/explicit_surroundings_layer
@@ -31,8 +36,8 @@ defaults:
 explicit_surroundings:
   added:
     - {label: the layer put on the short reach, radii_um: [100, 200, 450], strength: 1}
-    - {label: the layer put on the fitted short reach, radii_um: [100, 200, 450], strength: 1, on: fitted}
-    - {label: the bounded layer put on the original short reach, radii_um: [100, 200, 450], strength: 1, bounded: true, on: original}
+    - {label: the layer put on the fitted short reach, radii_um: [100, 200, 450], strength: 1, scale: fitted}
+    - {label: the bounded layer put on the original short reach, radii_um: [100, 200, 450], strength: 1, bounded: true, scale: original}
     - {label: the bounded layer put on the short reach, radii_um: [100, 200, 450], strength: 1, bounded: true}
   pairs: # per token
     - {model: long reach, reference: short reach}

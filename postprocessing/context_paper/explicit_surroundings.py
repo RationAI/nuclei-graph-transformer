@@ -69,7 +69,7 @@ SHORT, LONG = "short reach", "long reach"
 SURROUNDED = "rate on benign epithelium surrounded by carcinoma"
 ALONE = "recall, carcinoma surrounded by benign tissue"
 NO_PIECES = np.empty(0)
-# the own logit an added term is put on (`on`): on the scale of the validation labels, or as stored
+# the own logit an added term is put on (`scale`): on the scale of the validation labels, or as stored
 FITTED, ORIGINAL = "fitted", "original"
 _G: dict = {}
 
@@ -429,13 +429,16 @@ def scores_of(
         else crop_terms(config, n, short.untouched, keys, short.pieces, terms)
     )
     for a in cfg.added:
+        assert all(isinstance(k, str) for k in a), (
+            f"{a.label}: a key YAML reads as a flag"
+        )
         of = [str(a.label)] if "alike" in a else [float(r) for r in a.radii_um]
         around = [
             float(a.strength) * np.mean([term[k] for k in of], axis=0)
             for term in (first, moved, read)
         ]
         bounded = bool(a.get("bounded", False))
-        scale = str(a.get("on", FITTED if bounded else ORIGINAL))
+        scale = str(a.get("scale", FITTED if bounded else ORIGINAL))
         assert scale in (FITTED, ORIGINAL), scale
         own = near if scale == FITTED else short
         out[str(a.label)] = Scores(
