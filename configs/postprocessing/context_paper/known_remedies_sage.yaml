@@ -24,6 +24,36 @@
 #   hard gate        fails k1 with outlines and meets k3.
 #   confidence and learned gate   meet k1; k3 fails or stays undecided for both tokens.
 #   soft gate, average            k1 and k2 hold; k3 open.
+#
+# OUTCOME (run 47dbe095, code 7e90f843, read on 2027-01-02, two seeds): change against the short
+# reach at the stated threshold, in AUROC, in points and as a ratio of the recovery size:
+#                          gain     inside   foci    alone  surrounded  size
+#   outlines
+#     long reach           +0.038   -0.020   -16.9   -9.8   +36.7       5.23
+#     average              +0.038   +0.013    -5.0   -2.2   +26.9       2.09
+#     hard gate            +0.012   +0.006    -0.9   -1.1    +9.1       1.06
+#     soft gate            +0.030   +0.013    -2.3   -0.8   +17.5       1.44
+#     smooth bound         +0.026   +0.012    -1.1   -0.7   +12.0       1.20
+#     confidence gate      +0.037   +0.004    -7.2   -3.9   +28.9       2.15
+#     learned gate         +0.043   +0.014    -9.4   -2.7   +26.8       3.49
+#     the layer            +0.026   +0.031    +2.6   -3.7    +9.5       1.10
+#     bounded layer        +0.020   +0.024    +2.4   -1.3    +6.6       1.04
+#   texture
+#     long reach           -0.001   -0.037   -23.5  -21.5   +29.7       5.08
+#     average              +0.010   +0.003    -5.7   -7.6   +20.6       1.96
+#     hard gate            +0.002   +0.002    -0.1   -0.7    +3.7       1.02
+#     soft gate            +0.007   +0.004    -2.4   -3.9   +12.7       1.41
+#     smooth bound         +0.006   +0.004    -0.6   -1.7    +6.6       1.14
+#     confidence gate      +0.007   -0.005    -8.1  -10.8   +21.5       2.19
+#     learned gate         +0.010   +0.005    -8.2   -7.5   +15.5       2.60
+#     the layer            +0.010   +0.017    +0.6   -5.8    +9.4       1.21
+#     bounded layer        +0.007   +0.012    +0.9   -1.2    +5.5       1.06
+# As expected, and the open points: the smooth bound meets k1 with outlines too, the bounded layer
+# is undecided there (it keeps 53 % of the gain, the lower end of the interval is below half), and
+# the soft gate is undecided in k3 with outlines and meets it with texture. The layer meets k1 to
+# k3 for both tokens, the bounded layer k2 to k6. So the picture of the attention holds for
+# GraphSAGE: what keeps the own score and limits the surroundings keeps the small foci, and the
+# gates that weigh both models lose them.
 
 defaults:
   - /postprocessing/context_paper/explicit_surroundings_layer_sage
