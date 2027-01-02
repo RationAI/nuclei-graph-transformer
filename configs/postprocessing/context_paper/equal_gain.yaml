@@ -93,6 +93,14 @@
 # quarter of the gain (p1 to p3), which texture reaches. Seen without intervals: inside a slide +3.5 and
 # +6.6 against +1.3 and +2.1, foci at an equal rate on all benign nuclei -0.5 and -2.9 against -0.4 and
 # -0.8, lone carcinoma -0.6 and -3.6 against 0.0 and 0.0. The repetition gives their intervals.
+# OUTCOME (run eb22fb33, code c4a807fb): every value of the first run again. The surroundings minus the
+# average, outlines / texture:
+#   p1  HOLDS for both: +2.1 [+1.0, +3.7] / +4.5 [+2.3, +8.2] thousandths of AUROC inside a slide.
+#   p2  UNDECIDED for outlines, -0.2 [-0.5, +0.1] points; HOLDS for texture, -2.1 [-4.9, -0.8] points.
+#   p3  HOLDS for both: -0.7 [-1.2, -0.3] / -3.5 [-6.4, -1.9] points of the lone carcinoma.
+# With texture this is the mean of the seeds and of seeds 1 and 2; seed 0 alone does not reach a quarter.
+# So at an equal gain the surroundings are a trade and no improvement: better against the benign
+# epithelium of the same slide, worse for carcinoma that lies alone.
 
 defaults:
   - /postprocessing/context_paper/explicit_surroundings
