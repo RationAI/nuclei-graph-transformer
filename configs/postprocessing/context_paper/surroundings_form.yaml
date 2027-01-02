@@ -34,4 +34,5 @@ regions: {table_rate: 0.05} # of the benign nuclei of the test slides, as region
 
 surroundings_by_runs:
   workers: 4
+  benign: [] # parts of the benign nuclei on which the models are read again
   rules: []

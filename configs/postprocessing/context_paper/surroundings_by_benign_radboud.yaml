@@ -1,0 +1,22 @@
+# @package _global_
+
+# Context paper (postprocessing.context_paper.surroundings_by_runs), PANDA Radboud: which benign
+# nuclei decide whether the two fixed forms of the correction lose isolated foci. As
+# surroundings_by_runs_radboud, and every model is read again with the benign epithelium alone and
+# with the benign nuclei that have hardly any carcinoma around them on the benign side, for the
+# threshold (5 % of them called) and for the separation. Post hoc: asked after the rehearsal (run
+# 5c94be43) had shown that the bounded layer loses isolated foci at an equal rate over all benign
+# nuclei and not on benign epithelium. The values were seen on stored scores on 2027-01-02 at
+# 16:15 UTC; this run logs them with their intervals.
+#
+#   uv run -m postprocessing.context_paper.surroundings_by_runs postprocessing=context_paper/surroundings_by_benign_radboud
+
+defaults:
+  - /postprocessing/context_paper/surroundings_by_runs_radboud
+  - _self_
+
+surroundings_by_runs:
+  benign: [benign epithelium, benign nuclei with hardly any carcinoma around them]
+
+metadata:
+  run_name: "context paper: isolated foci under the fixed forms of the correction, by who counts as benign (PANDA Radboud)"

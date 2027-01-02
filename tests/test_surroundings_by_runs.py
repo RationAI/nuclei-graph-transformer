@@ -15,7 +15,11 @@ import postprocessing.context_paper.surroundings_by_runs as sr
 from tests.test_regions_by_reach import config_of
 
 
-NAMES = ["surroundings_by_runs_radboud", "surroundings_by_runs_mmci"]
+NAMES = [
+    "surroundings_by_runs_radboud",
+    "surroundings_by_benign_radboud",
+    "surroundings_by_runs_mmci",
+]
 
 
 @pytest.fixture(scope="module", params=NAMES)
@@ -40,7 +44,7 @@ def tissue(seed: int = 0) -> sbd.Nuclei:
         kept=np.ones(n, bool),
         xy=xy.reshape(-1, 2),
         y=y.ravel(),
-        negatives={},
+        negatives={"benign epithelium": (y.ravel() == 0) & (np.arange(n) % 3 == 0)},
         weights=rng.multinomial(6, np.full(6, 1 / 6), 50).astype(np.float64),
         private=[],
     )
@@ -125,6 +129,25 @@ def test_the_readings_against_the_labels(config: DictConfig) -> None:
     assert all(len(x) == 1 + len(n.weights) for x in read.values())
 
 
+def test_a_part_of_the_benign_nuclei_sets_its_own_threshold(config: DictConfig) -> None:
+    config, n = small(config), tissue()
+    config.surroundings_by_runs.benign = ["benign epithelium", sr.APART]
+    on = sr.reads_of(config, n)
+    assert list(on.benign) == [rr.TABLE, "benign epithelium", sr.APART]
+    assert (on.benign[sr.APART] == ((n.y == 0) & (on.share < 0.1))).all()
+    z = np.random.default_rng(1).normal(2.0 * n.y - 1, 1.0)
+    inside = next(
+        name for name, _ in sr.readings(config, on, z, 0.0) if "the same slide" in name
+    )
+    for where, of in on.benign.items():
+        read = sr.readings(config, on, z, 0.0, where)[inside, rbt.UNTOUCHED][0]
+        slides = [
+            (z[(n.slide == s) & (n.y == 1), None] > z[(n.slide == s) & of]).mean()
+            for s in on.sides[where].slides["more carcinoma"]
+        ]
+        assert read == pytest.approx(np.mean(slides)), where
+
+
 def test_left_out_nuclei_count_around_the_others(
     config: DictConfig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -180,7 +203,8 @@ def test_the_tables_of_a_small_cohort(
         config.separation.models[name].eval_runs = [f"{name} a", f"{name} b"]
     sr.analyze(config, n, tmp_path)
     pairs = pd.read_csv(tmp_path / "pairs.csv")
-    assert set(pairs["same_rate_on"]) == {rr.HALF, rr.TABLE}
+    parts = list(config.surroundings_by_runs.benign)
+    assert set(pairs["same_rate_on"]) == {rr.HALF, rr.TABLE, *parts}
     assert set(pairs["replaced"]) == {rbt.UNTOUCHED}
     rate = pairs[
         (pairs["quantity"] == sr.ALL_BENIGN)

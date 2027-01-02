@@ -19,6 +19,10 @@ the nuclei, their labels of carcinoma and the stored scores. So it reads either 
   not comparable with those on benign epithelium.
 - A model is read at its own call, a probability of one half, and at the threshold at which it
   calls `regions.table_rate` of the benign nuclei of the slides, all of them pooled.
+- On request (`surroundings_by_runs.benign`) a model is read again with a part of the benign
+  nuclei alone on the benign side, both for its threshold and for the separation: a population
+  of the cohort (`Nuclei.negatives`), or the benign nuclei `APART`, with less than
+  `groups.alone` carcinoma around them.
 - A carcinoma focus is a set of carcinoma nuclei linked by steps of at most `link_um`.
 
 Read are the separation without a threshold inside a slide and against slides without
@@ -50,6 +54,7 @@ from scipy.spatial import cKDTree
 
 import postprocessing.context_paper.explicit_surroundings as explicit
 import postprocessing.context_paper.gated_reaches as gated
+import postprocessing.context_paper.local_prior_posthoc as lp
 import postprocessing.context_paper.model_pairs as pairs_mod
 import postprocessing.context_paper.natural_foci as nf
 import postprocessing.context_paper.reach_by_token as rbt
@@ -66,6 +71,7 @@ ALL_BENIGN = f"rate on all {BENIGN}"
 NEGATIVE = f"rate on {BENIGN} of slides with {nf.NONE}"
 SURROUNDED = f"rate on {BENIGN} surrounded by carcinoma"
 ALONE = explicit.ALONE
+APART = "benign nuclei with hardly any carcinoma around them"
 MEAN, BOUND = "mean", "smooth bound"  # the rules of `joined`
 _G: dict = {}
 
@@ -80,12 +86,15 @@ class Tissue(NamedTuple):
 class Reads(NamedTuple):
     """What the scores are read on.
 
-    `share`: the carcinoma share (labels) among the other evaluated nuclei around a nucleus.
+    `benign`: per threshold the nuclei that it is set on and carcinoma is told from, and `sides`
+    their slides. `share`: the carcinoma share (labels) among the other evaluated nuclei around a
+    nucleus.
     """
 
     nuclei: sbd.Nuclei
     groups: dict[str, nf.Groups]
-    sides: nf.Sides
+    benign: dict[str, NDArray[np.bool_]]
+    sides: dict[str, nf.Sides]
     share: NDArray[np.float64]
 
 
@@ -120,17 +129,22 @@ def reads_of(config: DictConfig, n: sbd.Nuclei) -> Reads:
         float(config.natural.alone_um),
     )
     kinds = nf.slide_kinds(config, np.bincount(carcinoma, minlength=slides))
+    radius, cell = float(cfg.groups.radius_um), float(cfg.cell_um)
+    share = explicit.share_around(n.slide, n.xy, n.y == 1, radius, cell)
+    known = n.negatives | {APART: (n.y == 0) & (share < float(cfg.groups.alone))}
+    benign = {rr.TABLE: n.y == 0}
+    for name in config.surroundings_by_runs.benign:
+        assert not (known[name] & (n.y == 1)).any(), name
+        benign[str(name)] = known[name]
     return Reads(
         nuclei=n,
         groups=nf.natural_groups(*foci, carcinoma, slides),
-        sides=nf.sides_of(config, kinds, carcinoma, n.slide[n.y == 0]),
-        share=explicit.share_around(
-            n.slide,
-            n.xy,
-            n.y == 1,
-            float(cfg.groups.radius_um),
-            float(cfg.cell_um),
-        ),
+        benign=benign,
+        sides={
+            where: nf.sides_of(config, kinds, carcinoma, n.slide[of])
+            for where, of in benign.items()
+        },
+        share=share,
     )
 
 
@@ -219,9 +233,13 @@ def logits_of(
 
 
 def readings(
-    config: DictConfig, on: Reads, z: NDArray, threshold: float
+    config: DictConfig, on: Reads, z: NDArray, threshold: float, against: str = rr.TABLE
 ) -> rbt.Readings:
-    """What is read of one run of a model at one threshold."""
+    """What is read of one run of a model at one threshold.
+
+    The rates are those of all benign nuclei; `against` names the ones that the separation is
+    read on.
+    """
     cfg, n, W = config.explicit_surroundings.groups, on.nuclei, on.nuclei.weights
     carcinoma, benign = n.y == 1, n.y == 0
     found = (z[carcinoma] >= threshold).astype(np.float64)
@@ -241,7 +259,8 @@ def readings(
         ALONE: nf.over_slides(found[alone], n.slide[carcinoma][alone], W),
     }
     read |= {(name, rbt.UNTOUCHED): x for name, x in rates.items()}
-    parts = rbt.separation_readings(on.sides, z[carcinoma], z[benign], W)
+    side = on.benign[against]
+    parts = rbt.separation_readings(on.sides[against], z[carcinoma], z[side], W)
     return read | {
         (q.replace(nf.EPITHELIUM, BENIGN), replaced): x
         for (q, replaced), x in parts.items()
@@ -253,13 +272,17 @@ def read_run(job: tuple[int, int]) -> tuple[dict, dict[str, rbt.Readings]]:
     config, on, tissue = (_G[k] for k in ("config", "on", "tissue"))
     m, n = config.model_pairs.models[job[0]], on.nuclei
     z = logits_of(config, n, tissue, m, job[1])
-    at = {
-        rr.HALF: 0.0,
-        rr.TABLE: rr.table_threshold(n, z, float(config.regions.table_rate)),
+    rate = float(config.regions.table_rate)
+    at = {rr.HALF: 0.0} | {
+        where: float(lp.threshold_at_fpr(z[of], rate))
+        for where, of in on.benign.items()
     }
     row = {"model": str(m.label), "run": job[1]}
     row |= {f"threshold, {where}": t for where, t in at.items()}
-    return row, {where: readings(config, on, z, t) for where, t in at.items()}
+    return row, {
+        where: readings(config, on, z, t, rr.TABLE if where == rr.HALF else where)
+        for where, t in at.items()
+    }
 
 
 def units_table(on: Reads, config: DictConfig) -> pd.DataFrame:
@@ -275,8 +298,11 @@ def units_table(on: Reads, config: DictConfig) -> pd.DataFrame:
         (SURROUNDED, (n.y == 0) & (on.share >= float(cfg.surrounded))),
     ):
         rows.append((name, int(use.sum()), len(np.unique(n.slide[use]))))
-    for kind, slides in on.sides.slides.items():
-        rows.append((f"slides with {kind}, separation", len(slides), len(slides)))
+    for where, of in on.benign.items():
+        rows.append((where, int(of.sum()), len(np.unique(n.slide[of]))))
+        for kind, slides in on.sides[where].slides.items():
+            name = f"slides with {kind}, separation, {where}"
+            rows.append((name, len(slides), len(slides)))
     return pd.DataFrame(rows, columns=["of", "units", "slides"])
 
 
